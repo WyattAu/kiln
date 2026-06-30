@@ -1,0 +1,21 @@
+[package]
+name = "ecom-core"
+description = "Domain types, enums, errors, pagination, money, and brand configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+thiserror.workspace = true
+axum = { workspace = true }
+sqlx = { workspace = true }
+tracing.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true

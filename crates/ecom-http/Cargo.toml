@@ -1,0 +1,74 @@
+[package]
+name = "ecom-http"
+description = "Axum HTTP server — routes, middleware, state for the e-commerce platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Architecture
+ecom-core = { path = "../ecom-core" }
+ecom-db = { path = "../ecom-db" }
+ecom-wallet = { path = "../ecom-wallet" }
+ecom-email = { path = "../ecom-email" }
+ecom-worker = { path = "../ecom-worker" }
+
+# Web framework
+axum = { workspace = true }
+axum-extra = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tokio = { workspace = true }
+
+# Database
+sqlx = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Utilities
+validator = { workspace = true }
+thiserror.workspace = true
+anyhow.workspace = true
+uuid = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+jsonwebtoken = { workspace = true }
+argon2 = { workspace = true }
+totp-rs = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tera.workspace = true
+tower_governor = { workspace = true }
+rand.workspace = true
+dotenvy.workspace = true
+async-stream = "0.3"
+tokio-stream = "0.1"
+futures = "0.3"
+dashmap.workspace = true
+sha2.workspace = true
+hex.workspace = true
+flume.workspace = true
+clap.workspace = true
+sentry = { workspace = true }
+constant_time_eq = "0.3"
+hmac.workspace = true
+image = { workspace = true }
+mime = { workspace = true }
+reqwest = { workspace = true }
+pulldown-cmark = { workspace = true }
+async-trait = "0.1"
+
+# Optional Redis
+fred = { version = "9", features = ["i-all"], optional = true }
+deadpool-redis = { workspace = true, optional = true }
+redis = { workspace = true, optional = true }
+
+[features]
+default = []
+redis-cache = ["fred"]
+redis-queue = ["deadpool-redis", "redis"]
+
+[lints]
+workspace = true

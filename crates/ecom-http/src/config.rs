@@ -1,0 +1,141 @@
+//! Centralized application configuration.
+//!
+//! All environment variables are read once at startup via `clap`'s `#[arg(env)]`
+//! derive. This eliminates per-request `std::env::var` syscalls (notably the
+//! `JWT_SECRET` hot-path bug) and validates required values before the server
+//! starts accepting traffic.
+
+use clap::Parser;
+
+/// KP e-commerce API server configuration.
+///
+/// Values are read from environment variables (or a `.env` file via `clap`'s
+/// built-in support). Required variables cause an immediate, descriptive error
+/// at startup if missing.
+#[derive(Debug, Clone, Parser)]
+#[command(name = "kp-api", about = "KP E-Commerce API Server")]
+pub struct Config {
+    // ── Required ──────────────────────────────────────────────────────
+    /// `PostgreSQL` connection string.
+    #[arg(long, env = "DATABASE_URL")]
+    pub database_url: String,
+
+    /// HMAC secret for JWT signing and verification.
+    #[arg(long, env = "JWT_SECRET")]
+    pub jwt_secret: String,
+
+    // ── Optional with defaults ────────────────────────────────────────
+    /// Server listen port.
+    #[arg(long, env = "PORT", default_value_t = 4000)]
+    pub port: u16,
+
+    /// Comma-separated list of allowed CORS origins.
+    #[arg(long, env = "CORS_ORIGINS", default_value = "http://localhost:4321")]
+    pub cors_origins: String,
+
+    /// Sentry DSN for error tracking (empty or unset = disabled).
+    #[arg(long, env = "SENTRY_DSN", default_value = "")]
+    pub sentry_dsn: String,
+
+    /// BIP39 mnemonic for HD wallet (unset = placeholder addresses).
+    #[arg(long, env = "WALLET_MNEMONIC", default_value = "")]
+    pub wallet_mnemonic: String,
+
+    /// Redis URL for caching (unset = in-memory cache).
+    #[arg(long, env = "REDIS_URL", default_value = "")]
+    pub redis_url: String,
+
+    /// Admin email for contact form notifications.
+    #[arg(long, env = "ADMIN_EMAIL", default_value = "")]
+    pub admin_email: String,
+
+    /// Base URL for links in emails.
+    #[arg(long, env = "PUBLIC_BASE_URL", default_value = "http://localhost:4000")]
+    pub public_base_url: String,
+
+    /// Tracing log filter.
+    #[arg(long, env = "RUST_LOG", default_value = "info")]
+    pub rust_log: String,
+
+    // ── Database pool tuning ──────────────────────────────────────────
+    /// Maximum number of database connections in the pool.
+    #[arg(long, env = "DB_MAX_CONNECTIONS", default_value_t = 20)]
+    pub db_max_connections: u32,
+
+    /// Minimum number of idle connections maintained in the pool.
+    #[arg(long, env = "DB_MIN_CONNECTIONS", default_value_t = 1)]
+    pub db_min_connections: u32,
+
+    /// Timeout in seconds when acquiring a connection from the pool.
+    #[arg(long, env = "DB_ACQUIRE_TIMEOUT_SECS", default_value_t = 15)]
+    pub db_acquire_timeout_secs: u64,
+
+    /// Timeout in seconds before an idle connection is closed.
+    #[arg(long, env = "DB_IDLE_TIMEOUT_SECS", default_value_t = 600)]
+    pub db_idle_timeout_secs: u64,
+
+    /// Maximum lifetime in seconds for any connection in the pool.
+    #[arg(long, env = "DB_MAX_LIFETIME_SECS", default_value_t = 1800)]
+    pub db_max_lifetime_secs: u64,
+
+    // ── Background workers ────────────────────────────────────────────
+    /// Interval in hours for the data retention worker to run.
+    #[arg(long, env = "DATA_RETENTION_INTERVAL_HOURS", default_value_t = 24)]
+    pub data_retention_interval_hours: u64,
+
+    /// Interval in seconds for the subscription billing worker. Default: 300 (5 min).
+    #[arg(long, env = "SUBSCRIPTION_WORKER_INTERVAL_SECS", default_value_t = 300)]
+    pub subscription_worker_interval_secs: u64,
+
+    /// Max subscriptions to bill per worker cycle.
+    #[arg(long, env = "SUBSCRIPTION_WORKER_BATCH_SIZE", default_value_t = 50)]
+    pub subscription_worker_batch_size: i64,
+
+    /// Max dunning retries before subscription expires.
+    #[arg(
+        long,
+        env = "SUBSCRIPTION_WORKER_MAX_DUNNING_RETRIES",
+        default_value_t = 3
+    )]
+    pub subscription_worker_max_dunning_retries: i32,
+
+    /// Fena checkout base URL.
+    #[arg(
+        long,
+        env = "FENA_CHECKOUT_URL",
+        default_value = "https://checkout.fena.co.uk"
+    )]
+    pub fena_checkout_url: String,
+
+    /// Webhook secret for Fena payment webhook signature verification.
+    #[arg(long, env = "FENA_WEBHOOK_SECRET", default_value = "")]
+    pub fena_webhook_secret: String,
+
+    /// Etherscan API key for ETH/ERC-20 payment verification (optional; improves rate limits).
+    #[arg(long, env = "ETHERSCAN_API_KEY", default_value = "")]
+    pub etherscan_api_key: String,
+
+    /// `GoCardless` API access token for Direct Debit payments.
+    #[arg(long, env = "GOCARDLESS_ACCESS_TOKEN", default_value = "")]
+    pub gocardless_access_token: String,
+
+    /// `GoCardless` webhook endpoint secret for signature verification.
+    #[arg(long, env = "GOCARDLESS_WEBHOOK_SECRET", default_value = "")]
+    pub gocardless_webhook_secret: String,
+
+    /// `GoCardless` environment: `sandbox` or `live`.
+    #[arg(long, env = "GOCARDLESS_ENVIRONMENT", default_value = "live")]
+    pub gocardless_environment: String,
+
+    /// `GoCardless` creditor ID (your organisation's GC creditor ID; empty = default creditor).
+    #[arg(long, env = "GOCARDLESS_CREDITOR_ID", default_value = "")]
+    pub gocardless_creditor_id: String,
+
+    /// Interval in seconds for the abandoned cart worker. Default: 3600 (1 hour).
+    #[arg(long, env = "ABANDONED_CART_INTERVAL_SECS", default_value_t = 3600)]
+    pub abandoned_cart_interval_secs: u64,
+
+    /// Hours before an unpaid order is considered abandoned. Default: 24.
+    #[arg(long, env = "ABANDONED_CART_HOURS", default_value_t = 24)]
+    pub abandoned_cart_hours: i64,
+}

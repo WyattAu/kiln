@@ -1,0 +1,350 @@
+//! Application state shared across all route handlers.
+
+use std::sync::Arc;
+
+use axum::extract::FromRef;
+use ecom_core::BrandConfig;
+use ecom_email::EmailClient;
+use ecom_wallet::HdWallet;
+use ecom_worker::{EmailSender, JobQueue, NotificationService};
+use sqlx::PgPool;
+
+use crate::adapters::{
+    AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
+    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, RefundAdapter, ReviewAdapter,
+    ShippingAdapter, SubscriptionAdapter, UserAdapter,
+};
+use crate::cache::CacheLayer;
+use crate::config::Config;
+use crate::ports::{
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
+    OrderPort, PaymentPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, UserPort,
+};
+
+/// Shared application state.
+#[derive(Clone)]
+pub struct AppState {
+    pool: PgPool,
+    config: Config,
+    brand_config: BrandConfig,
+    wallet: Option<HdWallet>,
+    email_client: Option<EmailClient>,
+    email_sender: Option<EmailSender>,
+    job_queue: Option<Arc<JobQueue>>,
+    notifications: Option<NotificationService>,
+    cache: CacheLayer,
+    // Port trait objects
+    catalog: Arc<dyn CatalogPort>,
+    orders: Arc<dyn OrderPort>,
+    users: Arc<dyn UserPort>,
+    payments: Arc<dyn PaymentPort>,
+    subscriptions: Arc<dyn SubscriptionPort>,
+    batches: Arc<dyn BatchPort>,
+    reviews: Arc<dyn ReviewPort>,
+    blog: Arc<dyn BlogPort>,
+    analytics: Arc<dyn AnalyticsPort>,
+    shipping: Arc<dyn ShippingPort>,
+    refunds: Arc<dyn RefundPort>,
+    addresses: Arc<dyn AddressPort>,
+    audit: Arc<dyn AuditPort>,
+    gdpr: Arc<dyn GdprPort>,
+    fena: Arc<dyn FenaPort>,
+}
+
+impl AppState {
+    /// Create a new application state.
+    pub async fn new(pool: PgPool, config: Config) -> Self {
+        let brand_config = config_to_brand_config(&config);
+        let cache = CacheLayer::new(if config.redis_url.is_empty() {
+            None
+        } else {
+            Some(config.redis_url.as_str())
+        })
+        .await;
+        Self {
+            catalog: Arc::new(CatalogAdapter::new(pool.clone())),
+            orders: Arc::new(OrderAdapter::new(pool.clone())),
+            users: Arc::new(UserAdapter::new(pool.clone())),
+            payments: Arc::new(PaymentAdapter::new(pool.clone())),
+            subscriptions: Arc::new(SubscriptionAdapter::new(pool.clone())),
+            batches: Arc::new(BatchAdapter::new(pool.clone())),
+            reviews: Arc::new(ReviewAdapter::new(pool.clone())),
+            blog: Arc::new(BlogAdapter::new(pool.clone())),
+            analytics: Arc::new(AnalyticsAdapter::new(pool.clone())),
+            shipping: Arc::new(ShippingAdapter::new(pool.clone())),
+            refunds: Arc::new(RefundAdapter::new(pool.clone())),
+            addresses: Arc::new(AddressAdapter::new(pool.clone())),
+            audit: Arc::new(AuditAdapter::new(pool.clone())),
+            gdpr: Arc::new(GdprAdapter::new(pool.clone())),
+            fena: Arc::new(FenaAdapter::new(pool.clone())),
+            pool,
+            config,
+            brand_config,
+            wallet: None,
+            email_client: None,
+            email_sender: None,
+            job_queue: None,
+            notifications: None,
+            cache,
+        }
+    }
+
+    /// Get the application config.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Get the brand configuration (public-safe subset via `.public()`).
+    #[must_use]
+    pub const fn brand_config(&self) -> &BrandConfig {
+        &self.brand_config
+    }
+
+    /// Create application state with an HD wallet.
+    #[must_use]
+    pub fn with_wallet(mut self, wallet: HdWallet) -> Self {
+        self.wallet = Some(wallet);
+        self
+    }
+
+    /// Create application state with an email client.
+    #[must_use]
+    pub fn with_email(mut self, email_client: EmailClient) -> Self {
+        self.email_client = Some(email_client);
+        self
+    }
+
+    /// Set the email queue sender.
+    #[must_use]
+    pub fn with_email_sender(mut self, sender: EmailSender) -> Self {
+        self.email_sender = Some(sender);
+        self
+    }
+
+    /// Set the Redis job queue.
+    #[must_use]
+    pub fn with_job_queue(mut self, queue: Arc<JobQueue>) -> Self {
+        self.job_queue = Some(queue);
+        self
+    }
+
+    /// Set the notification service.
+    #[must_use]
+    pub fn with_notifications(mut self, notifications: NotificationService) -> Self {
+        self.notifications = Some(notifications);
+        self
+    }
+
+    /// Get the database pool.
+    #[must_use]
+    pub const fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    /// Get the HD wallet (if configured).
+    #[must_use]
+    pub const fn wallet(&self) -> Option<&HdWallet> {
+        self.wallet.as_ref()
+    }
+
+    /// Get the email client (if configured).
+    #[must_use]
+    pub const fn email_client(&self) -> Option<&EmailClient> {
+        self.email_client.as_ref()
+    }
+
+    /// Get the email queue sender (if configured).
+    #[must_use]
+    pub const fn email_sender(&self) -> Option<&EmailSender> {
+        self.email_sender.as_ref()
+    }
+
+    /// Get the Redis job queue (if configured).
+    #[must_use]
+    pub const fn job_queue(&self) -> Option<&Arc<JobQueue>> {
+        self.job_queue.as_ref()
+    }
+
+    /// Get the notification service (if configured).
+    #[must_use]
+    pub const fn notifications(&self) -> Option<&NotificationService> {
+        self.notifications.as_ref()
+    }
+
+    /// Get the cache layer.
+    #[must_use]
+    pub const fn cache(&self) -> &CacheLayer {
+        &self.cache
+    }
+
+    /// Get the catalog port.
+    #[must_use]
+    pub fn product_repo(&self) -> &Arc<dyn CatalogPort> {
+        &self.catalog
+    }
+
+    /// Get the user port.
+    #[must_use]
+    pub fn user_repo(&self) -> &Arc<dyn UserPort> {
+        &self.users
+    }
+
+    /// Get the batch port.
+    #[must_use]
+    pub fn batch_repo(&self) -> &Arc<dyn BatchPort> {
+        &self.batches
+    }
+
+    /// Get the order port.
+    #[must_use]
+    pub fn order_repo(&self) -> &Arc<dyn OrderPort> {
+        &self.orders
+    }
+
+    /// Get the payment port.
+    #[must_use]
+    pub fn payment_repo(&self) -> &Arc<dyn PaymentPort> {
+        &self.payments
+    }
+
+    /// Get the review port.
+    #[must_use]
+    pub fn review_repo(&self) -> &Arc<dyn ReviewPort> {
+        &self.reviews
+    }
+
+    /// Get the analytics port.
+    #[must_use]
+    pub fn analytics_repo(&self) -> &Arc<dyn AnalyticsPort> {
+        &self.analytics
+    }
+
+    /// Get the subscription port.
+    #[must_use]
+    pub fn subscription_repo(&self) -> &Arc<dyn SubscriptionPort> {
+        &self.subscriptions
+    }
+
+    /// Get the blog port.
+    #[must_use]
+    pub fn blog_repo(&self) -> &Arc<dyn BlogPort> {
+        &self.blog
+    }
+
+    /// Get the shipping port.
+    #[must_use]
+    pub fn shipping_repo(&self) -> &Arc<dyn ShippingPort> {
+        &self.shipping
+    }
+
+    /// Get the refund port.
+    #[must_use]
+    pub fn refund_repo(&self) -> &Arc<dyn RefundPort> {
+        &self.refunds
+    }
+
+    /// Get the FENA port.
+    #[must_use]
+    pub fn fena_repo(&self) -> &Arc<dyn FenaPort> {
+        &self.fena
+    }
+
+    /// Get the address port.
+    #[must_use]
+    pub fn address_repo(&self) -> &Arc<dyn AddressPort> {
+        &self.addresses
+    }
+
+    /// Get the audit port.
+    #[must_use]
+    pub fn audit_repo(&self) -> &Arc<dyn AuditPort> {
+        &self.audit
+    }
+
+    /// Get the GDPR port.
+    #[must_use]
+    pub fn gdpr_repo(&self) -> &Arc<dyn GdprPort> {
+        &self.gdpr
+    }
+}
+
+impl FromRef<AppState> for PgPool {
+    fn from_ref(state: &AppState) -> Self {
+        state.pool.clone()
+    }
+}
+
+impl FromRef<AppState> for Config {
+    fn from_ref(state: &AppState) -> Self {
+        state.config.clone()
+    }
+}
+
+/// Derive a [`BrandConfig`] from the legacy [`Config`] environment-based config.
+///
+/// This is a transitional bridge: eventually each brand will ship a `brand.toml`
+/// file that provides a richer configuration. For now, we map the existing env
+/// vars into the typed `BrandConfig` so the `/api/v1/tenant/config` endpoint
+/// works immediately.
+fn config_to_brand_config(config: &Config) -> BrandConfig {
+    let domain = config
+        .public_base_url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .to_string();
+
+    // Derive a human-readable brand name from the domain.
+    // e.g., "kingstonpeptides.com" → "Kingstonpeptides"
+    //       "my-brand.com" → "My Brand"
+    let raw_name = domain.split('.').next().unwrap_or("Brand");
+    let brand_name = raw_name
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let mut brand = BrandConfig::minimal(&brand_name, &domain);
+    brand.brand.legal_name = format!("{brand_name} Ltd");
+    brand.contact.email.clone_from(&config.admin_email);
+    brand.server.jwt_secret.clone_from(&config.jwt_secret);
+    brand.server.database_url.clone_from(&config.database_url);
+    brand.server.redis_url.clone_from(&config.redis_url);
+    brand
+        .server
+        .wallet_mnemonic
+        .clone_from(&config.wallet_mnemonic);
+    brand
+        .server
+        .gocardless_token
+        .clone_from(&config.gocardless_access_token);
+    brand
+        .server
+        .gocardless_webhook_secret
+        .clone_from(&config.gocardless_webhook_secret);
+    brand
+        .server
+        .gocardless_creditor_id
+        .clone_from(&config.gocardless_creditor_id);
+    brand
+        .server
+        .fena_webhook_secret
+        .clone_from(&config.fena_webhook_secret);
+    brand.server.sentry_dsn.clone_from(&config.sentry_dsn);
+    brand.server.admin_email.clone_from(&config.admin_email);
+    brand
+        .payments
+        .etherscan_api_key
+        .clone_from(&config.etherscan_api_key);
+    brand.features.gocardless = !config.gocardless_access_token.is_empty();
+    brand.features.fena = !config.fena_webhook_secret.is_empty();
+    brand.email.from_email.clone_from(&config.admin_email);
+
+    brand
+}

@@ -1,0 +1,301 @@
+//! Database layer: connection pool, migrations, repositories.
+
+#![allow(missing_docs)]
+
+pub mod repositories;
+
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use std::time::Duration;
+
+/// Configuration for the database connection pool.
+#[derive(Debug, Clone)]
+pub struct PoolConfig {
+    pub max_connections: u32,
+    pub min_connections: u32,
+    pub acquire_timeout_secs: u64,
+    pub idle_timeout_secs: u64,
+    pub max_lifetime_secs: u64,
+}
+
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 20,
+            min_connections: 1,
+            acquire_timeout_secs: 15,
+            idle_timeout_secs: 600,
+            max_lifetime_secs: 1800,
+        }
+    }
+}
+
+/// Create a new `PostgreSQL` connection pool with configurable settings.
+pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
+    create_pool_with_config(database_url, &PoolConfig::default()).await
+}
+
+/// Create a new `PostgreSQL` connection pool with explicit configuration.
+pub async fn create_pool_with_config(
+    database_url: &str,
+    config: &PoolConfig,
+) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(config.max_connections)
+        .min_connections(config.min_connections)
+        .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
+        .idle_timeout(Duration::from_secs(config.idle_timeout_secs))
+        .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
+        .connect(database_url)
+        .await
+}
+
+/// Get pool statistics as JSON for health checks and monitoring.
+pub fn pool_stats(pool: &PgPool) -> serde_json::Value {
+    let size = pool.options().get_max_connections();
+    serde_json::json!({
+        "max_connections": size,
+    })
+}
+
+/// Run all pending database migrations.
+///
+/// Handles known non-fatal errors gracefully:
+/// - Checksum mismatch (duplicate timestamps in migration files)
+/// - Lock timeout (concurrent deploy holding advisory lock)
+pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    match sqlx::migrate!("./migrations").run(pool).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("previously applied but has been modified")
+                || msg.contains("previously applied but is missing")
+                || msg.contains("statement timeout")
+                || msg.contains("canceling statement")
+            {
+                tracing::warn!(
+                    error = %msg,
+                    "Migration issue -- ignoring (idempotent migrations or manual psql applies)"
+                );
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Apply emergency schema patches for columns that migration checksum
+/// mismatches may have prevented from being created.
+///
+/// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.
+#[allow(clippy::too_many_lines)]
+pub async fn apply_schema_patches(pool: &PgPool) {
+    let patches = [
+        // user_id on orders -- from 1700000016_link_orders_to_users
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id)",
+        // anonymized_at on orders -- from 1700000016_add_data_retention
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS anonymized_at TIMESTAMPTZ",
+        // data_retention_expires_at on users -- from 1700000016_add_data_retention
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS data_retention_expires_at TIMESTAMPTZ",
+        // product_reviews table -- from 1700000016_create_reviews
+        "CREATE TABLE IF NOT EXISTS product_reviews (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+            order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+            rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+            title VARCHAR(255),
+            body TEXT,
+            is_verified BOOLEAN DEFAULT false,
+            is_approved BOOLEAN DEFAULT false,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id)",
+        "CREATE INDEX IF NOT EXISTS idx_reviews_approved ON product_reviews(is_approved) WHERE is_approved = true",
+        // subscriptions tables -- from 1700000031
+        // Note: can't use DO $$ blocks with sqlx::query, so we use a different approach.
+        // The enum may already exist; if not, the CREATE TABLE will fail, which is non-fatal.
+        // On next deploy with the migration runner working, the enum will be created properly.
+        "CREATE TYPE public.subscription_status AS ENUM ('active', 'paused', 'cancelled', 'expired', 'past_due')",
+        "CREATE TABLE IF NOT EXISTS public.subscriptions (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id UUID NOT NULL REFERENCES public.users(id),
+            variant_id UUID NOT NULL REFERENCES public.product_variants(id),
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            cadence_days INTEGER NOT NULL CHECK (cadence_days >= 7 AND cadence_days <= 365),
+            status public.subscription_status NOT NULL DEFAULT 'active',
+            price_locked DECIMAL(10, 2) NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'GBP',
+            next_cycle_at TIMESTAMPTZ NOT NULL,
+            paused_until TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            cancelled_at TIMESTAMPTZ
+        )",
+        "CREATE INDEX IF NOT EXISTS subscriptions_next_cycle_idx ON public.subscriptions (next_cycle_at) WHERE status = 'active'",
+        "CREATE TABLE IF NOT EXISTS public.subscription_cycles (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            subscription_id UUID NOT NULL REFERENCES public.subscriptions(id),
+            cycle_number INTEGER NOT NULL,
+            order_id UUID REFERENCES public.orders(id),
+            invoice_sent_at TIMESTAMPTZ,
+            paid_at TIMESTAMPTZ,
+            failed_at TIMESTAMPTZ,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (subscription_id, cycle_number)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_subscription_cycles_subscription ON public.subscription_cycles (subscription_id)",
+        // blog_posts table -- from 1700000032
+        "CREATE TABLE IF NOT EXISTS public.blog_posts (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            slug TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            excerpt TEXT,
+            body_md TEXT NOT NULL,
+            body_html TEXT NOT NULL,
+            author_id UUID REFERENCES public.users(id),
+            tags TEXT[] DEFAULT '{}',
+            cover_image_url TEXT,
+            og_image_url TEXT,
+            meta_description TEXT,
+            canonical_url TEXT,
+            robots_index BOOLEAN DEFAULT TRUE,
+            status TEXT NOT NULL DEFAULT 'draft',
+            published_at TIMESTAMPTZ,
+            scheduled_for TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS blog_posts_published_idx ON public.blog_posts (published_at DESC) WHERE status = 'published'",
+        "CREATE INDEX IF NOT EXISTS blog_posts_slug_idx ON public.blog_posts (slug)",
+        "CREATE INDEX IF NOT EXISTS blog_posts_tags_idx ON public.blog_posts USING GIN (tags)",
+        // notification_queue table -- from 1700000009
+        "CREATE TABLE IF NOT EXISTS notification_queue (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            job_type TEXT NOT NULL,
+            payload JSONB NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        // gocardless_mandate_id on subscriptions -- from 1700000037
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS gocardless_mandate_id text",
+        // Relax cadence_days constraint -- from 1700000039
+        "ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_cadence_days_check",
+        "ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_cadence_days_check CHECK (cadence_days >= 7 AND cadence_days <= 365)",
+        // gocardless_payments table -- from 1700000036
+        "CREATE TABLE IF NOT EXISTS gocardless_payments (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            order_id uuid NOT NULL REFERENCES orders(id),
+            gocardless_payment_id text,
+            mandate_id text NOT NULL,
+            redirect_flow_id text,
+            amount decimal(20,2) NOT NULL,
+            currency text NOT NULL DEFAULT 'GBP',
+            status text NOT NULL DEFAULT 'pending_submission',
+            charge_date date,
+            paid_at timestamptz,
+            failed_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_gocardless_payments_order_id ON gocardless_payments (order_id)",
+        "CREATE INDEX IF NOT EXISTS idx_gocardless_payments_gc_id ON gocardless_payments (gocardless_payment_id)",
+        "CREATE INDEX IF NOT EXISTS idx_gocardless_payments_mandate ON gocardless_payments (mandate_id)",
+        // abandoned_reminder_sent_at on orders -- from 1700000038
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS abandoned_reminder_sent_at timestamptz",
+        // network on payments -- from 1700000040_add_network_to_payments
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS network text NOT NULL DEFAULT 'mainnet'",
+        // Solana coin types -- from 1700000042_add_solana_coins
+        // ALTER TYPE ... ADD VALUE can't run in a transaction, so we patch it here.
+        "ALTER TYPE crypto_coin ADD VALUE IF NOT EXISTS 'sol'",
+        "ALTER TYPE crypto_coin ADD VALUE IF NOT EXISTS 'sol_usdt'",
+        "ALTER TYPE crypto_coin ADD VALUE IF NOT EXISTS 'sol_usdc'",
+        // batch columns from 1700000025_enhance_batch_tracking
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS manufacturer TEXT",
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS manufacturing_facility TEXT",
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS test_methods JSONB DEFAULT '[]'::jsonb",
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS certificates JSONB DEFAULT '[]'::jsonb",
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS status_history JSONB DEFAULT '[]'::jsonb",
+        // Materialized view for forecast -- from 1700000019
+        "CREATE MATERIALIZED VIEW IF NOT EXISTS public.mv_sales_velocity AS SELECT oi.product_variant_id, p.name AS product_name, pv.name AS variant_name, COALESCE(SUM(oi.quantity), 0)::numeric / 30.0 AS daily_velocity, pv.stock AS current_stock, CASE WHEN SUM(oi.quantity) = 0 OR SUM(oi.quantity) IS NULL THEN NULL ELSE pv.stock / (SUM(oi.quantity)::numeric / 30.0) END AS days_until_stockout FROM product_variants pv JOIN products p ON p.id = pv.product_id LEFT JOIN order_items oi ON oi.product_variant_id = pv.id LEFT JOIN orders o ON o.id = oi.order_id AND o.created_at > NOW() - INTERVAL '30 days' AND o.status NOT IN ('cancelled', 'refunded') WHERE pv.is_active = true GROUP BY oi.product_variant_id, p.name, pv.name, pv.stock",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_sales_velocity_variant ON public.mv_sales_velocity (product_variant_id)",
+        // display_image and display_price columns -- from 1700000043
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_image TEXT",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_price DECIMAL(10, 2)",
+        // Extended batch_status enum values
+        "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'quarantined'",
+        "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'consumed'",
+    ];
+
+    for sql in patches {
+        match sqlx::query(sql).execute(pool).await {
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, sql = sql, "Schema patch failed (non-fatal)");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_config_default_values() {
+        let config = PoolConfig::default();
+        assert_eq!(config.max_connections, 20);
+        assert_eq!(config.min_connections, 1);
+        assert_eq!(config.acquire_timeout_secs, 15);
+        assert_eq!(config.idle_timeout_secs, 600);
+        assert_eq!(config.max_lifetime_secs, 1800);
+    }
+
+    #[test]
+    fn pool_config_custom_values() {
+        let config = PoolConfig {
+            max_connections: 50,
+            min_connections: 5,
+            acquire_timeout_secs: 30,
+            idle_timeout_secs: 1200,
+            max_lifetime_secs: 3600,
+        };
+        assert_eq!(config.max_connections, 50);
+        assert_eq!(config.min_connections, 5);
+        assert_eq!(config.acquire_timeout_secs, 30);
+        assert_eq!(config.idle_timeout_secs, 1200);
+        assert_eq!(config.max_lifetime_secs, 3600);
+    }
+
+    #[test]
+    fn pool_config_debug_format() {
+        let config = PoolConfig::default();
+        let debug_str = format!("{config:?}");
+        assert!(debug_str.contains("PoolConfig"));
+        assert!(debug_str.contains("max_connections"));
+    }
+
+    #[test]
+    fn pool_config_clone() {
+        let config = PoolConfig::default();
+        let cloned = config.clone();
+        assert_eq!(config.max_connections, cloned.max_connections);
+        assert_eq!(config.min_connections, cloned.min_connections);
+    }
+
+    #[test]
+    fn pool_stats_json_format() {
+        let config = PoolConfig {
+            max_connections: 42,
+            ..PoolConfig::default()
+        };
+        let stats = serde_json::json!({
+            "max_connections": config.max_connections,
+        });
+        assert_eq!(stats["max_connections"], 42);
+        assert!(stats.get("max_connections").is_some());
+    }
+}

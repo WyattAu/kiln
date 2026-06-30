@@ -1,0 +1,458 @@
+//! Route definitions and composition.
+
+use crate::state::AppState;
+use axum::{
+    Router,
+    extract::Path as AxumPath,
+    http::{HeaderMap, HeaderValue, StatusCode},
+    response::IntoResponse,
+    routing::{delete, get, patch, post, put},
+};
+
+mod admin_batches;
+mod admin_blog_posts;
+mod admin_orders;
+mod admin_payments;
+mod admin_products;
+mod admin_subscriptions;
+mod analytics;
+mod audit;
+mod auth;
+mod blog_posts;
+mod contact;
+mod fena;
+mod gdpr;
+mod gocardless;
+mod health;
+pub mod metrics;
+mod og_image;
+mod orders;
+mod payments;
+mod products;
+mod refunds;
+mod reviews;
+mod shipping;
+mod stock;
+mod subscriptions;
+mod tenant_config;
+
+/// Build the top-level router with all routes.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/", get(root_handler))
+        .route("/health", get(health::health))
+        .route("/health/diagnostics", get(health::diagnostics))
+        .route("/uploads/{*path}", get(serve_upload))
+        .route("/og/{slug}", get(og_image::og_image))
+        .nest("/api/v1", api_v1())
+}
+
+/// Root handler — returns service info so visiting the API URL directly
+/// doesn't produce a 404/405 error in browsers.
+async fn root_handler() -> impl IntoResponse {
+    axum::response::Json(serde_json::json!({
+        "service": "kp-api",
+        "status": "running",
+        "docs": "/api/v1/health",
+        "website": "https://kingstonpeptides.com"
+    }))
+}
+
+/// Serve uploaded files with immutable cache headers.
+///
+/// Path traversal is prevented by stripping all non-`Normal` components (which removes `..`,
+/// `/`, and prefix components) and then verifying the canonicalized path stays within `uploads/`.
+pub async fn serve_upload(AxumPath(path): AxumPath<String>) -> impl IntoResponse {
+    // Strip non-normal components (removes "..", "/", and prefix components)
+    let normalized = std::path::Path::new(&path)
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .collect::<std::path::PathBuf>();
+
+    let full_path = std::path::PathBuf::from("uploads").join(&normalized);
+
+    // Canonicalize and verify the resolved path is still under uploads/
+    let Ok(canonical) = std::fs::canonicalize(&full_path) else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let Ok(uploads_root) = std::fs::canonicalize("uploads") else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    if !canonical.starts_with(&uploads_root) {
+        return (StatusCode::FORBIDDEN, "Forbidden").into_response();
+    }
+
+    if !canonical.exists() || !canonical.is_file() {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+
+    let mime_type = match full_path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+
+    std::fs::read(&full_path).map_or_else(
+        |_| (StatusCode::INTERNAL_SERVER_ERROR, "Read error").into_response(),
+        |bytes| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                HeaderValue::from_static(mime_type),
+            );
+            headers.insert(
+                axum::http::header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+            (headers, bytes).into_response()
+        },
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn api_v1() -> Router<AppState> {
+    Router::new()
+        // Metrics
+        .route("/metrics", get(metrics::metrics_endpoint))
+        // Health
+        .route("/health", get(health::health))
+        .route("/health/db", get(health::health_db))
+        .route("/health/diagnostics", get(health::diagnostics))
+        // Tenant config (public, no auth)
+        .route("/tenant/config", get(tenant_config::tenant_config))
+        // Auth
+        .route("/auth/login", post(auth::login))
+        .route("/auth/register", post(auth::register))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/refresh", post(auth::refresh))
+        .route("/auth/me", get(auth::me))
+        .route("/auth/change-password", post(auth::change_password))
+        .route("/auth/forgot-password", post(auth::forgot_password))
+        .route("/auth/reset-password", post(auth::reset_password))
+        .route(
+            "/auth/profile",
+            get(auth::get_profile).put(auth::update_profile),
+        )
+        .route("/auth/profile/address", post(auth::create_address))
+        .route(
+            "/auth/profile/address/{id}",
+            put(auth::update_address).delete(auth::delete_address),
+        )
+        // Public Products
+        .route("/products", get(products::list_products))
+        .route("/products/search", get(products::search_products))
+        .route("/products/suggest", get(products::search_suggestions))
+        .route("/products/popular", get(products::popular_products))
+        .route("/products/{slug}", get(products::get_product_by_slug))
+        .route(
+            "/products/{slug}/full",
+            get(products::get_product_by_slug_full),
+        )
+        .route(
+            "/products/{slug}/reviews",
+            get(reviews::list_product_reviews),
+        )
+        .route("/config", get(products::get_config))
+        // Public Orders
+        .route("/orders", post(orders::create_order))
+        .route("/orders/validate", post(orders::validate_cart))
+        .route("/orders/validate-prices", post(orders::validate_prices))
+        .route("/orders/lookup", post(orders::lookup_order))
+        .route("/orders/{token}", get(orders::get_order_by_token))
+        // Customer Order History (requires auth)
+        .route("/orders/history", get(orders::order_history))
+        .route(
+            "/orders/history/{order_number}",
+            get(orders::order_history_detail),
+        )
+        .route("/orders/{id}/review", post(reviews::submit_review))
+        // Public Payments
+        .route("/payments", post(payments::create_payment))
+        .route("/payments/coins", get(payments::list_coins))
+        .route("/payments/rates", get(payments::get_rates))
+        .route("/payments/{id}", get(payments::get_payment))
+        .route("/payments/{id}/stream", get(payments::payment_stream))
+        // Fena Bank Transfer (deprecated — replaced by GoCardless Instant Bank Pay)
+        // Code retained in fena.rs for reference; routes disabled.
+        // .route("/fena/payment/create", post(fena::create_payment))
+        // .route("/fena/status/{order_id}", get(fena::get_status))
+        // .route("/fena/webhook", post(fena::webhook))
+        // GoCardless Direct Debit
+        .route("/gocardless/create", post(gocardless::create_redirect_flow))
+        .route(
+            "/gocardless/complete",
+            get(gocardless::complete_redirect_flow),
+        )
+        .route("/gocardless/diagnostic", get(gocardless::diagnostic))
+        // GoCardless Instant Bank Pay
+        .route("/gocardless/ibp/create", post(gocardless::create_ibp))
+        .route("/gocardless/ibp-complete", get(gocardless::complete_ibp))
+        .route("/gocardless/status/{order_id}", get(gocardless::get_status))
+        .route("/gocardless/webhook", post(gocardless::webhook))
+        // Public Stock
+        .route("/stock/{variant_id}", get(stock::check_stock))
+        .route("/stock/bulk", post(stock::bulk_stock))
+        .route("/stock/alerts", get(stock::stock_alerts))
+        // Shipping
+        .route("/shipping/estimate", get(shipping::shipping_estimate))
+        .route("/shipping/rates", get(shipping::shipping_rates))
+        .route("/shipping/zones", get(shipping::list_shipping_zones))
+        .route(
+            "/address/postcode/{postcode}",
+            get(shipping::address_lookup),
+        )
+        // Public Blog
+        .route("/blog", get(blog_posts::list_blog_posts))
+        .route("/blog/{slug}", get(blog_posts::get_blog_post))
+        // Customer Subscriptions (auth required)
+        .route("/subscriptions", get(subscriptions::list_my_subscriptions))
+        .route("/subscriptions", post(subscriptions::create_subscription))
+        .route(
+            "/subscriptions/{id}",
+            get(subscriptions::get_my_subscription).patch(subscriptions::update_my_subscription),
+        )
+        .route(
+            "/subscriptions/{id}/pause",
+            post(subscriptions::pause_my_subscription),
+        )
+        .route(
+            "/subscriptions/{id}/cancel",
+            post(subscriptions::cancel_my_subscription),
+        )
+        .route(
+            "/subscriptions/{id}/setup-mandate",
+            post(subscriptions::setup_mandate),
+        )
+        // Contact
+        .route("/contact", post(contact::send_contact))
+        // Account GDPR (auth required)
+        .route("/account/export", get(gdpr::self_export))
+        .route("/account/erasure", post(gdpr::self_erasure))
+        // GDPR
+        .route("/gdpr/orders/{email}", get(gdpr::order_history))
+        .route("/gdpr/export/{email}", get(gdpr::data_export))
+        .route("/gdpr/erasure", post(gdpr::request_erasure))
+        // Admin Products
+        .route(
+            "/admin/products",
+            get(admin_products::list_products).post(admin_products::create_product),
+        )
+        .route(
+            "/admin/products/rankings",
+            get(admin_products::list_rankings).post(admin_products::set_rankings),
+        )
+        .route(
+            "/admin/products/{id}",
+            get(admin_products::get_product)
+                .patch(admin_products::update_product)
+                .delete(admin_products::delete_product),
+        )
+        .route(
+            "/admin/products/{id}/images",
+            post(admin_products::upload_images),
+        )
+        .route(
+            "/admin/products/{id}/images/{index}",
+            delete(admin_products::delete_image),
+        )
+        .route(
+            "/admin/products/{id}/variants",
+            post(admin_products::create_variant),
+        )
+        .route(
+            "/admin/variants/{id}",
+            patch(admin_products::update_variant).delete(admin_products::delete_variant),
+        )
+        .route(
+            "/admin/products/{product_id}/variants/{variant_id}/image",
+            post(admin_products::upload_variant_image),
+        )
+        // Admin Batches
+        .route(
+            "/admin/batches",
+            get(admin_batches::list_batches).post(admin_batches::create_batch),
+        )
+        .route("/admin/batches/expiring", get(admin_batches::list_expiring))
+        .route(
+            "/admin/batches/expiry",
+            get(admin_batches::batch_expiry_dashboard),
+        )
+        .route(
+            "/admin/batches/recalculate",
+            post(admin_batches::recalculate_stock),
+        )
+        .route(
+            "/admin/batches/{id}",
+            get(admin_batches::get_batch)
+                .patch(admin_batches::update_batch)
+                .delete(admin_batches::delete_batch),
+        )
+        .route(
+            "/admin/batches/{id}/stock",
+            get(admin_batches::get_batch_stock),
+        )
+        .route(
+            "/admin/batches/{id}/coa",
+            post(admin_batches::upload_coa).get(admin_batches::download_coa),
+        )
+        .route(
+            "/admin/batches/{id}/certificates",
+            get(admin_batches::get_batch_certificates),
+        )
+        .route(
+            "/admin/batches/{id}/status",
+            post(admin_batches::update_batch_status),
+        )
+        .route(
+            "/admin/batches/expiring-alerts",
+            get(admin_batches::expiring_batches_with_alerts),
+        )
+        .route(
+            "/admin/batches/product/{product_id}",
+            get(admin_batches::batches_by_product),
+        )
+        // Admin Orders
+        .route("/admin/orders", get(admin_orders::list_orders))
+        .route("/admin/orders/export", get(admin_orders::export_orders))
+        .route(
+            "/admin/orders/{id}",
+            get(admin_orders::get_order).patch(admin_orders::update_order_status),
+        )
+        .route(
+            "/admin/orders/{id}/invoice",
+            get(admin_orders::order_invoice),
+        )
+        .route(
+            "/admin/orders/email/{email}",
+            get(admin_orders::orders_by_email),
+        )
+        .route(
+            "/admin/orders/{id}/cancel",
+            post(admin_orders::cancel_order),
+        )
+        // Admin Shipping
+        .route("/admin/shipping/create", post(shipping::create_shipment))
+        // Admin Payments
+        .route("/admin/payments", get(admin_payments::list_payments))
+        .route(
+            "/admin/payments/pending",
+            get(admin_payments::pending_payments),
+        )
+        .route("/admin/payments/stats", get(admin_payments::payment_stats))
+        // Admin Subscriptions
+        .route(
+            "/admin/subscriptions",
+            get(admin_subscriptions::list_subscriptions),
+        )
+        .route(
+            "/admin/subscriptions/{id}",
+            get(admin_subscriptions::get_subscription)
+                .patch(admin_subscriptions::update_subscription_status),
+        )
+        .route(
+            "/admin/subscriptions/{id}/details",
+            patch(admin_subscriptions::update_subscription_details),
+        )
+        .route(
+            "/admin/subscriptions/{id}/pause",
+            post(admin_subscriptions::pause_subscription),
+        )
+        .route(
+            "/admin/subscriptions/{id}/cancel",
+            post(admin_subscriptions::cancel_subscription),
+        )
+        .route(
+            "/admin/subscriptions/{id}/trigger-billing",
+            post(admin_subscriptions::trigger_billing),
+        )
+        // Admin Analytics
+        .route("/admin/analytics/revenue", get(analytics::revenue))
+        .route("/admin/analytics/summary", get(analytics::summary))
+        .route(
+            "/admin/analytics/orders-by-status",
+            get(analytics::orders_by_status),
+        )
+        .route(
+            "/admin/analytics/top-products",
+            get(analytics::top_products),
+        )
+        .route("/admin/analytics/chart-data", get(analytics::chart_data))
+        .route(
+            "/admin/analytics/conversion-funnel",
+            get(analytics::conversion_funnel),
+        )
+        .route(
+            "/admin/analytics/customer-metrics",
+            get(analytics::customer_metrics),
+        )
+        .route(
+            "/admin/analytics/product-performance",
+            get(analytics::product_performance),
+        )
+        .route("/admin/analytics/realtime", get(analytics::realtime))
+        .route("/admin/analytics/forecast", get(analytics::forecast))
+        .route(
+            "/admin/analytics/revenue-chart",
+            get(analytics::revenue_chart),
+        )
+        .route(
+            "/admin/analytics/conversion-funnel-enhanced",
+            get(analytics::conversion_funnel_enhanced),
+        )
+        .route(
+            "/admin/analytics/refresh-views",
+            post(analytics::refresh_views),
+        )
+        .route(
+            "/admin/analytics/forecast/demand",
+            get(analytics::forecast_demand),
+        )
+        .route(
+            "/admin/analytics/forecast/low-stock",
+            get(analytics::low_stock_forecasts),
+        )
+        // Admin Refunds
+        .route("/admin/refunds/stats", get(refunds::refund_stats))
+        .route(
+            "/admin/refunds/order/{order_id}",
+            get(refunds::refunds_by_order),
+        )
+        .route("/admin/refunds", post(refunds::create_refund))
+        .route("/admin/refunds/{id}/process", post(refunds::process_refund))
+        // Admin Audit
+        .route("/admin/audit", get(audit::list_audit))
+        // Admin Blog
+        .route(
+            "/admin/blog",
+            get(admin_blog_posts::list_blog_posts).post(admin_blog_posts::create_blog_post),
+        )
+        .route(
+            "/admin/blog/{id}",
+            get(admin_blog_posts::get_blog_post)
+                .put(admin_blog_posts::update_blog_post)
+                .delete(admin_blog_posts::delete_blog_post),
+        )
+        .route(
+            "/admin/blog/{id}/publish",
+            post(admin_blog_posts::publish_blog_post),
+        )
+        .route(
+            "/admin/blog/{id}/schedule",
+            post(admin_blog_posts::schedule_blog_post),
+        )
+        // Customer Reviews (auth required)
+        .route("/reviews/{id}/helpful", post(reviews::mark_review_helpful))
+        // Admin Reviews
+        .route("/admin/reviews", get(reviews::list_all_reviews))
+        .route("/admin/reviews/pending", get(reviews::list_pending_reviews))
+        .route("/admin/reviews/stats", get(reviews::review_stats))
+        .route("/admin/reviews/{id}/approve", put(reviews::approve_review))
+        .route(
+            "/admin/reviews/{id}/respond",
+            post(reviews::admin_respond_to_review),
+        )
+        .route("/admin/reviews/{id}", delete(reviews::delete_review))
+}

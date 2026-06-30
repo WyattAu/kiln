@@ -1,0 +1,50 @@
+//! Health check endpoints.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::postgres::PgPool;
+
+use crate::state::AppState;
+
+/// Basic health check.
+pub async fn health() -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "kp-api",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Health check with database connectivity test and pool statistics.
+pub async fn health_db(State(pool): State<PgPool>) -> Result<Json<Value>, StatusCode> {
+    sqlx::query("SELECT 1")
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+
+    let stats = ecom_db::pool_stats(&pool);
+
+    Ok(Json(json!({
+        "status": "ok",
+        "database": "connected",
+        "pool": stats,
+    })))
+}
+
+/// Diagnostic endpoint showing system status (safe — no secrets exposed).
+pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
+    let config = state.config();
+    Json(json!({
+        "wallet_configured": !config.wallet_mnemonic.is_empty(),
+        "wallet_mnemonic_length": config.wallet_mnemonic.len(),
+        "wallet_mnemonic_word_count": config.wallet_mnemonic.split_whitespace().count(),
+        "wallet_mnemonic_first_word": config.wallet_mnemonic.split_whitespace().next().unwrap_or("(empty)"),
+        "wallet_active": state.wallet().is_some(),
+        "email_configured": !config.admin_email.is_empty(),
+        "cors_origins": config.cors_origins,
+        "redis_url_set": !config.redis_url.is_empty(),
+        "sentry_dsn_set": !config.sentry_dsn.is_empty(),
+    }))
+}

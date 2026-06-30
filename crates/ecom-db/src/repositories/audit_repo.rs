@@ -1,0 +1,53 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPool;
+use uuid::Uuid;
+
+/// Database row for the `audit_logs` table.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct AuditRow {
+    pub id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub action: String,
+    pub entity_type: String,
+    pub entity_id: Option<String>,
+    pub changes: Option<serde_json::Value>,
+    pub ip_address: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Repository for the `audit_logs` table.
+#[derive(Clone)]
+pub struct AuditRepo {
+    pool: PgPool,
+}
+
+impl AuditRepo {
+    /// Create a new audit log repository.
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// List audit log entries, newest first, paginated by `LIMIT`/`OFFSET`.
+    pub async fn list(&self, limit: i64, offset: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
+        sqlx::query_as::<_, AuditRow>(
+            "SELECT id, user_id, action, entity_type, entity_id::text, changes, ip_address::text, created_at FROM audit_logs ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    // ── Worker methods (called by data_retention) ────────────────────
+
+    /// Delete audit log entries older than 5 years. Returns the count deleted.
+    pub async fn delete_older_than_5_years(&self) -> Result<u64, sqlx::Error> {
+        let result =
+            sqlx::query("DELETE FROM audit_logs WHERE created_at < now() - INTERVAL '5 years'")
+                .execute(&self.pool)
+                .await?;
+        Ok(result.rows_affected())
+    }
+}

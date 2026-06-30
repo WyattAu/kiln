@@ -1,0 +1,16 @@
+[package]
+name = "ecom-email"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ecom-core = { path = "../ecom-core" }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tracing.workspace = true
+tera.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true

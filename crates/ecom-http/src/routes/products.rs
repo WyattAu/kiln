@@ -1,0 +1,418 @@
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
+use ecom_db::repositories::product_repo::{
+    ProductRow, ProductWithVariants, SearchSuggestion, VariantRow,
+};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+const LIST_TTL: Duration = Duration::from_secs(60);
+const PRODUCT_TTL: Duration = Duration::from_secs(300);
+
+/// GET /api/v1/products - public product listing
+pub async fn list_products(
+    State(state): State<AppState>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    let cache = state.cache();
+    let cache_key = format!("products:list:{}:{}", params.page(), params.per_page());
+
+    if let Some((products, total)) = cache.get::<(Vec<ProductRow>, u64)>(&cache_key).await {
+        return Ok(Json(PaginatedResponse::new(products, total, &params)));
+    }
+
+    let repo = state.product_repo();
+    let (products, total) = repo
+        .list_active(i64::from(params.page()), i64::from(params.per_page()))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = ?e, "list_products: DB query failed");
+            CoreError::Internal(anyhow::anyhow!(e))
+        })?;
+    let total = total.cast_unsigned();
+
+    cache
+        .set(&cache_key, &(products.clone(), total), LIST_TTL)
+        .await;
+
+    Ok(Json(PaginatedResponse::new(products, total, &params)))
+}
+
+// ── Future-merge note: /products/search + /products/suggest ──────────────
+//
+// The current split:
+//
+//   * `/products/search` (this handler) — full-text search driven by
+//     `search_vector @@ to_tsquery('english', $1)` with all the side-options
+//     (category, price range, sort, pagination). Designed for the dedicated
+//     catalog page or full-search-after-Enter.
+//   * `/products/suggest` (below) — autocomplete driven by `pg_trgm` similarity
+//     with a 5-row limit. Designed for the hero search-bar dropdown.
+//
+// Both endpoints share:
+//
+//   * The same `name` + `description` + `category` + `other_names` +
+//     `hidden_names` match surface (after migration
+//     `1700000035_search_vector_other_names_and_hidden_names.sql` — see
+//     `.specs/09_search_aliases/PLAN.md`).
+//   * Cache TTL of 60 s on list endpoints and `products:popular` global key.
+//
+// Why two endpoints today:
+//
+//   * Different rate limits (autocomplete can fire every keystroke; full
+//     search only fires on submit).
+//   * Different `per_page` expectations (5 vs default 20).
+//   * Different scoring — `ts_rank_cd` vs `GREATEST(similarity())`.
+//
+// Consolidation plan (deferred; see SPEC):
+//
+//   1. Add an `intent=autocomplete|full` discriminator to `/products/search`
+//      and route both UI paths through it.
+//   2. Drop `search_suggestions` and the `.route("/products/suggest", ...)`
+//      line in `crates/api/src/routes/mod.rs`.
+//   3. Delete the dead `fetchPopularProducts()` function in
+//      `apps/web/src/lib/product-cache.ts`.
+//   4. Update `Hero.tsx` (`apps/web/src/components/Hero.tsx`) to remove the
+//      parallel `displayedSuggestions()` / `performFullSearch` split; render
+//      from a single fetch state.
+//
+// What does NOT change in the merge:
+//
+//   * `crates/db/src/repositories/product_repo.rs::search_with_filters` keeps
+//     its shape (already takes `intent`-like dispatch via `query.is_some()`).
+//   * Cache TTLs (60 s list / 300 s detail).
+//   * Rate-limit middleware (per-IP limits unchanged).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// GET /api/v1/products/search - full-text search with category, price range, and sort.
+///
+/// Supports query parameters: `q` (search term), `category`, `min_price`, `max_price`,
+/// `sort` (`relevance`/`price_asc`/`price_desc`/`newest`/`name`), `page`, `per_page`.
+/// The `q` parameter is optional; when omitted, all active products are returned
+/// filtered by the other parameters.
+pub async fn search_products(
+    State(state): State<AppState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
+
+    let cache = state.cache();
+    let cache_key = format!(
+        "products:search:{:?}:{page}:{per_page}:{:?}:{:?}:{:?}:{:?}",
+        params.q, params.category, params.sort, params.min_price, params.max_price
+    );
+
+    if let Some((products, total)) = cache.get::<(Vec<ProductRow>, u64)>(&cache_key).await {
+        let pagination = PaginationParams {
+            page: Some(u32::try_from(page).unwrap_or(1)),
+            per_page: Some(u32::try_from(per_page).unwrap_or(20)),
+        };
+        return Ok(Json(PaginatedResponse::new(products, total, &pagination)));
+    }
+
+    let repo = state.product_repo();
+    let (products, total) = repo
+        .search_with_filters(
+            params.q.as_deref(),
+            params.category.as_deref(),
+            params.min_price,
+            params.max_price,
+            params.sort.as_deref(),
+            page,
+            per_page,
+        )
+        .await?;
+    let total = total.cast_unsigned();
+
+    cache
+        .set(&cache_key, &(products.clone(), total), LIST_TTL)
+        .await;
+
+    let pagination = PaginationParams {
+        page: Some(u32::try_from(page).unwrap_or(1)),
+        per_page: Some(u32::try_from(per_page).unwrap_or(20)),
+    };
+    Ok(Json(PaginatedResponse::new(products, total, &pagination)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SuggestParams {
+    pub q: Option<String>,
+}
+
+/// GET /api/v1/products/suggest - autocomplete suggestions using trigram similarity.
+///
+/// NOTE: See the merge-note block above `search_products` for the planned
+/// consolidation of `/products/search` + `/products/suggest` into a single
+/// endpoint. Until that lands, this handler is the autocomplete companion
+/// to `search_products`.
+///
+/// Returns up to 5 product suggestions based on name similarity. Requires at
+/// least 2 characters in the query. Results include category for filtering.
+pub async fn search_suggestions(
+    State(state): State<AppState>,
+    Query(params): Query<SuggestParams>,
+) -> Result<Json<ApiResponse<Vec<SearchSuggestion>>>, CoreError> {
+    let query_str = params
+        .q
+        .ok_or_else(|| CoreError::BadRequest("Query parameter 'q' required".into()))?;
+
+    if query_str.len() < 2 {
+        return Ok(Json(ApiResponse::ok(vec![])));
+    }
+
+    let repo = state.product_repo();
+    let suggestions = repo.search_suggest(&query_str, 5).await?;
+
+    Ok(Json(ApiResponse::ok(suggestions)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchParams {
+    pub q: Option<String>,
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
+    pub category: Option<String>,
+    pub sort: Option<String>,
+    pub min_price: Option<f64>,
+    pub max_price: Option<f64>,
+}
+
+/// GET /api/v1/products/popular - top products by rank
+pub async fn popular_products(
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<ProductRow>>>, CoreError> {
+    let cache = state.cache();
+    let cache_key = "products:popular";
+
+    if let Some(products) = cache.get::<Vec<ProductRow>>(cache_key).await {
+        return Ok(Json(ApiResponse::ok(products)));
+    }
+
+    let repo = state.product_repo();
+    let products = repo.list_popular(20).await?;
+
+    cache.set(cache_key, &products, LIST_TTL).await;
+
+    Ok(Json(ApiResponse::ok(products)))
+}
+
+/// GET /api/v1/products/{slug} - product detail with variants
+pub async fn get_product_by_slug(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<ApiResponse<ProductWithVariants>>, CoreError> {
+    let cache = state.cache();
+    let cache_key = format!("products:slug:{slug}");
+
+    if let Some(result) = cache.get::<ProductWithVariants>(&cache_key).await {
+        return Ok(Json(ApiResponse::ok(result)));
+    }
+
+    let repo = state.product_repo();
+    let result = repo
+        .find_by_slug(&slug)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    cache.set(&cache_key, &result, PRODUCT_TTL).await;
+
+    Ok(Json(ApiResponse::ok(result)))
+}
+
+/// GET /api/v1/products/{slug}/full - product detail with all variants and batches
+///
+/// OPTIMIZATION: Replaced N+1 query pattern (1 product query + 1 per variant for batches)
+/// with a single JOIN query that fetches product, variants, and batches together.
+/// Then assembles the nested structure in Rust.
+#[allow(clippy::too_many_lines)]
+pub async fn get_product_by_slug_full(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<ApiResponse<ProductFullResponse>>, CoreError> {
+    let repo = state.product_repo();
+    let rows = repo.find_full_by_slug(&slug).await?;
+
+    if rows.is_empty() {
+        return Err(CoreError::NotFound("Product not found".into()));
+    }
+
+    let first = &rows[0];
+    let product = ProductRow {
+        id: first.product_id,
+        name: first.product_name.clone(),
+        slug: first.slug.clone(),
+        description: first.description.clone(),
+        images: first.images.clone(),
+        is_active: first.product_is_active,
+        popularity_rank: first.popularity_rank,
+        created_at: first.product_created_at,
+        updated_at: first.product_updated_at,
+        long_description: first.long_description.clone(),
+        category: first.category.clone(),
+        other_names: first.other_names.clone(),
+        hidden_names: first.hidden_names.clone(),
+        properties: first.properties.clone(),
+        min_price: first.min_price,
+        purity_label: first.purity_label.clone(),
+        display_image: first.display_image.clone(),
+        display_price: first.display_price,
+    };
+
+    let mut variants_map: std::collections::HashMap<Uuid, (VariantRow, Vec<BatchInfo>)> =
+        std::collections::HashMap::new();
+
+    for row in &rows {
+        let variant = VariantRow {
+            id: row.variant_id,
+            product_id: row.product_id,
+            name: row.variant_name.clone(),
+            sku: row.sku.clone(),
+            price: row.price,
+            stock: row.stock,
+            is_active: row.variant_is_active,
+            created_at: row.variant_created_at,
+            updated_at: row.variant_updated_at,
+            mass: row.mass,
+            image_url: row.image_url.clone(),
+        };
+
+        let entry = variants_map
+            .entry(row.variant_id)
+            .or_insert_with(|| (variant, Vec::new()));
+
+        if let (
+            Some(batch_id),
+            Some(batch_number),
+            Some(quantity),
+            Some(remaining_quantity),
+            Some(cost_price),
+            Some(batch_status),
+        ) = (
+            row.batch_id,
+            &row.batch_number,
+            row.quantity,
+            row.remaining_quantity,
+            row.cost_price,
+            &row.batch_status,
+        ) {
+            entry.1.push(BatchInfo {
+                id: batch_id,
+                batch_number: batch_number.clone(),
+                quantity,
+                remaining_quantity,
+                cost_price,
+                manufacturing_date: row.manufacturing_date,
+                expiry_date: row.expiry_date,
+                status: batch_status.clone(),
+                lot_number: row.lot_number.clone(),
+                purity_coa_url: row.purity_coa_url.clone(),
+                heavy_metals_coa_url: row.heavy_metals_coa_url.clone(),
+                endotoxin_coa_url: row.endotoxin_coa_url.clone(),
+                constituent_label: row.constituent_label.clone(),
+            });
+        }
+    }
+
+    // COA fallback: if a batch lacks COA URLs, inherit from the most recent
+    // batch of the same variant that had them. This ensures customers always
+    // see a COA for every batch, maintaining trust without the cost of
+    // purchasing a new COA per batch.
+    let batch_repo = state.batch_repo();
+    let mut variants_with_batches = Vec::with_capacity(variants_map.len());
+
+    for (variant, mut batches) in variants_map.into_values() {
+        if let Ok(Some(fallback)) = batch_repo.get_latest_coa_for_variant(variant.id).await {
+            for batch in &mut batches {
+                if batch.purity_coa_url.is_none() {
+                    batch.purity_coa_url.clone_from(&fallback.purity_coa_url);
+                }
+                if batch.heavy_metals_coa_url.is_none() {
+                    batch
+                        .heavy_metals_coa_url
+                        .clone_from(&fallback.heavy_metals_coa_url);
+                }
+                if batch.endotoxin_coa_url.is_none() {
+                    batch
+                        .endotoxin_coa_url
+                        .clone_from(&fallback.endotoxin_coa_url);
+                }
+            }
+        }
+        variants_with_batches.push(VariantWithBatches { variant, batches });
+    }
+
+    Ok(Json(ApiResponse::ok(ProductFullResponse {
+        product,
+        variants: variants_with_batches,
+    })))
+}
+
+/// GET /api/v1/config - public configuration (shipping, currencies)
+pub async fn get_config() -> Json<ApiResponse<serde_json::Value>> {
+    Json(ApiResponse::ok(serde_json::json!({
+        "shipping": {
+            "uk_standard": 4.99,
+            "uk_express": 7.99,
+            "free_threshold": 50.00,
+            "currency": "GBP"
+        },
+        "currencies": ["GBP", "BTC", "ETH", "USDT", "USDC", "LBTC", "LUSDT", "EURC", "TBTC"],
+        "crypto_coins": [
+            {"id": "btc", "label": "Bitcoin", "confirmations": 3},
+            {"id": "eth", "label": "Ethereum", "confirmations": 12},
+            {"id": "usdt", "label": "Tether (ERC-20)", "confirmations": 12},
+            {"id": "usdc", "label": "USD Coin (ERC-20)", "confirmations": 12},
+            {"id": "lbtc", "label": "Liquid Bitcoin", "confirmations": 3},
+            {"id": "lusdt", "label": "Liquid Tether", "confirmations": 3},
+            {"id": "eurc", "label": "Euro Coin (ERC-20)", "confirmations": 12},
+            {"id": "tbtc", "label": "Threshold Bitcoin (ERC-20)", "confirmations": 12}
+        ],
+        "payment_methods": [
+            {"id": "crypto", "label": "Cryptocurrency"},
+            {"id": "fena", "label": "Bank Transfer (Fena)"}
+        ]
+    })))
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ProductFullResponse {
+    pub product: ProductRow,
+    pub variants: Vec<VariantWithBatches>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct VariantWithBatches {
+    pub variant: VariantRow,
+    pub batches: Vec<BatchInfo>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct BatchInfo {
+    pub id: uuid::Uuid,
+    pub batch_number: String,
+    pub quantity: i32,
+    pub remaining_quantity: i32,
+    pub cost_price: rust_decimal::Decimal,
+    pub manufacturing_date: Option<chrono::NaiveDate>,
+    pub expiry_date: Option<chrono::NaiveDate>,
+    pub status: String,
+    pub lot_number: Option<String>,
+    /// Wave 4 / Task 9 — public certificate-of-analysis URLs surfaced
+    /// through the /api/v1/products/{slug}/full endpoint so the public
+    /// product page can render batch cards with download links.
+    pub purity_coa_url: Option<String>,
+    pub heavy_metals_coa_url: Option<String>,
+    pub endotoxin_coa_url: Option<String>,
+    /// Wave 4 / Task 12 — labels a batch with the constituent peptide it
+    /// carries. Null on individual-product batches; set on blend-product
+    /// batches so the public product page can group COA cards by peptide
+    /// (e.g. BPC-157 / TB-500 / GHK-Cu for the GLOW blend).
+    pub constituent_label: Option<String>,
+}

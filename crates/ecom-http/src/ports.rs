@@ -1,0 +1,857 @@
+//! Port traits for the hexagonal architecture.
+//!
+//! One trait per repository in `ecom_db::repositories`. Each trait mirrors the
+//! concrete repo's public method signatures exactly, so the HTTP layer can
+//! depend on abstractions instead of concrete types.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use uuid::Uuid;
+
+use ecom_db::repositories::{
+    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
+    payment_repo, product_repo, refund_repo, review_repo, shipping_repo, subscription_repo,
+    user_repo,
+};
+
+// ── Product / catalog ──────────────────────────────────────────────
+
+#[async_trait]
+pub trait CatalogPort: Send + Sync {
+    async fn list_active(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn list_all(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn find_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<product_repo::ProductWithVariants>, sqlx::Error>;
+    async fn search(
+        &self,
+        query: &str,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn search_advanced(
+        &self,
+        params: &product_repo::AdvancedSearchParams<'_>,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn create(
+        &self,
+        input: product_repo::CreateProduct,
+    ) -> Result<product_repo::ProductRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: product_repo::UpdateProduct,
+    ) -> Result<product_repo::ProductRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn search_fulltext(
+        &self,
+        query: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::SearchResult>, sqlx::Error>;
+    async fn search_suggest(
+        &self,
+        query: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::SearchSuggestion>, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn search_with_filters(
+        &self,
+        query: Option<&str>,
+        category: Option<&str>,
+        min_price: Option<f64>,
+        max_price: Option<f64>,
+        sort_by: Option<&str>,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<product_repo::ProductRow>, sqlx::Error>;
+    async fn exists(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn list_variants_by_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error>;
+    async fn create_variant(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        sku: &str,
+        price: Decimal,
+        stock: i32,
+        mass: Option<i16>,
+    ) -> Result<product_repo::VariantRow, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn update_variant(
+        &self,
+        id: Uuid,
+        name: Option<&str>,
+        sku: Option<&str>,
+        price: Option<Decimal>,
+        stock: Option<i32>,
+        is_active: Option<bool>,
+        mass: Option<i16>,
+        image_url: Option<&str>,
+    ) -> Result<product_repo::VariantRow, sqlx::Error>;
+    async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn get_variant_stock(&self, id: Uuid) -> Result<Option<i32>, sqlx::Error>;
+    async fn fetch_variants_active_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error>;
+    async fn fetch_variant_prices_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<product_repo::VariantPriceCheck>, sqlx::Error>;
+    async fn get_images(&self, id: Uuid) -> Result<Option<serde_json::Value>, sqlx::Error>;
+    async fn update_images(
+        &self,
+        id: Uuid,
+        images: &serde_json::Value,
+    ) -> Result<bool, sqlx::Error>;
+    async fn update_rankings(
+        &self,
+        updates: &[product_repo::RankingUpdate],
+    ) -> Result<(), sqlx::Error>;
+    async fn set_rankings(&self, ranked_ids: &[Uuid]) -> Result<(), sqlx::Error>;
+    async fn list_for_rankings(&self) -> Result<Vec<product_repo::RankingProductRow>, sqlx::Error>;
+    async fn list_popular(&self, limit: i64) -> Result<Vec<product_repo::ProductRow>, sqlx::Error>;
+    async fn list_low_stock(
+        &self,
+        threshold: i32,
+    ) -> Result<Vec<product_repo::LowStockItem>, sqlx::Error>;
+    async fn find_full_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Vec<product_repo::VariantBatchRow>, sqlx::Error>;
+}
+
+// ── Orders ─────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait OrderPort: Send + Sync {
+    async fn list(
+        &self,
+        filters: &order_repo::OrderFilters,
+    ) -> Result<(Vec<order_repo::OrderRow>, i64), sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
+    async fn get_items(&self, order_id: Uuid)
+    -> Result<Vec<order_repo::OrderItemRow>, sqlx::Error>;
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<order_repo::OrderRow, sqlx::Error>;
+    async fn find_by_token(&self, token: Uuid)
+    -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
+    async fn list_by_user_id(
+        &self,
+        user_id: Uuid,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<order_repo::OrderRow>, i64), sqlx::Error>;
+    async fn find_by_user_id_and_order_number(
+        &self,
+        user_id: Uuid,
+        order_number: &str,
+    ) -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
+    async fn find_by_email_and_order_number(
+        &self,
+        email: &str,
+        order_number: &str,
+    ) -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
+    async fn list_by_email(&self, email: &str) -> Result<Vec<order_repo::OrderRow>, sqlx::Error>;
+    async fn export(
+        &self,
+        status: Option<&str>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+    ) -> Result<Vec<order_repo::OrderRow>, sqlx::Error>;
+    async fn cancel(&self, id: Uuid) -> Result<order_repo::OrderRow, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn create_order_with_items(
+        &self,
+        order_number: &str,
+        email: &str,
+        first_name: &str,
+        last_name: &str,
+        phone: Option<&str>,
+        notes: Option<&str>,
+        subtotal: Decimal,
+        shipping_cost: Decimal,
+        total: Decimal,
+        secure_token: Uuid,
+        shipping_address: Option<&serde_json::Value>,
+        billing_address: Option<&serde_json::Value>,
+        user_id: Option<Uuid>,
+        items: &[(Uuid, &str, &str, Decimal, i32)],
+    ) -> Result<(Uuid, String, Uuid), sqlx::Error>;
+    async fn find_brief_by_payment_id(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<Option<(Uuid, String, String, String)>, sqlx::Error>;
+    async fn mark_paid_by_payment_id_if_pending(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<u64, sqlx::Error>;
+    async fn create_subscription_cycle_order(
+        &self,
+        order_number: &str,
+        total: Decimal,
+        secure_token: Uuid,
+        user_id: Uuid,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn create_subscription_cycle_order_item(
+        &self,
+        order_id: Uuid,
+        quantity: i32,
+        variant_id: Uuid,
+    ) -> Result<(), sqlx::Error>;
+    async fn find_order_number_by_id(&self, order_id: Uuid) -> Result<String, sqlx::Error>;
+    async fn find_abandoned_carts(
+        &self,
+        cutoff: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String)>, sqlx::Error>;
+    async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error>;
+}
+
+// ── Users ──────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait UserPort: Send + Sync {
+    async fn find_by_email(&self, email: &str) -> Result<Option<user_repo::UserRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        email: &str,
+        password_hash: &str,
+        role: &str,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error>;
+    async fn update_last_login(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<user_repo::UserRow>, sqlx::Error>;
+    async fn update_profile(
+        &self,
+        id: Uuid,
+        first_name: &str,
+        last_name: &str,
+        email: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error>;
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> Result<(), sqlx::Error>;
+    async fn find_ids_by_email(&self, email: &str) -> Result<Vec<Uuid>, sqlx::Error>;
+    async fn anonymize_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error>;
+}
+
+// ── Payments ───────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait PaymentPort: Send + Sync {
+    async fn find_pending_order_by_token(
+        &self,
+        token: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal)>, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_payment(
+        &self,
+        order_id: Uuid,
+        coin: &str,
+        amount: Decimal,
+        wallet_address: &str,
+        payment_address: &str,
+        required_confirmations: i32,
+        expires_at: DateTime<Utc>,
+        exchange_rate: Decimal,
+        network: &str,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn find_basic_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<payment_repo::PaymentBasic>, sqlx::Error>;
+    async fn find_stream_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<payment_repo::PaymentBasic>, sqlx::Error>;
+    async fn list_combined(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
+    async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
+    async fn stats(&self) -> Result<payment_repo::PaymentStats, sqlx::Error>;
+    async fn find_pending_for_polling(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<payment_repo::PendingPayment>, sqlx::Error>;
+    async fn update_confirmation_status(
+        &self,
+        payment_id: Uuid,
+        confirmations: i32,
+        tx_hash: Option<&str>,
+        status: &str,
+    ) -> Result<(), sqlx::Error>;
+    async fn get_required_confirmations(&self, payment_id: Uuid) -> Result<i32, sqlx::Error>;
+    async fn find_payment_notification_info(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error>;
+    async fn expire_pending(&self) -> Result<u64, sqlx::Error>;
+}
+
+// ── Subscriptions ──────────────────────────────────────────────────
+
+#[async_trait]
+pub trait SubscriptionPort: Send + Sync {
+    async fn create(
+        &self,
+        user_id: Uuid,
+        variant_id: Uuid,
+        quantity: i32,
+        cadence_days: i32,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn list(
+        &self,
+        filters: &subscription_repo::SubscriptionFilters,
+    ) -> Result<(Vec<subscription_repo::SubscriptionRow>, i64), sqlx::Error>;
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<subscription_repo::SubscriptionRow>, sqlx::Error>;
+    async fn get_cycles(
+        &self,
+        subscription_id: Uuid,
+    ) -> Result<Vec<subscription_repo::SubscriptionCycleRow>, sqlx::Error>;
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn pause(
+        &self,
+        id: Uuid,
+        paused_until: DateTime<Utc>,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn cancel(&self, id: Uuid) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn set_mandate_id(&self, id: Uuid, mandate_id: String) -> Result<(), sqlx::Error>;
+    async fn clear_mandate_id(&self, mandate_id: &str) -> Result<u64, sqlx::Error>;
+    async fn update_details(
+        &self,
+        id: Uuid,
+        quantity: i32,
+        cadence_days: i32,
+        price_locked: Decimal,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn trigger_billing(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn list_by_user_id(
+        &self,
+        user_id: Uuid,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<subscription_repo::SubscriptionRow>, i64), sqlx::Error>;
+    async fn find_due_for_billing(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error>;
+    async fn find_past_due(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error>;
+    async fn find_resumable(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error>;
+    async fn create_cycle(
+        &self,
+        subscription_id: Uuid,
+        cycle_number: i32,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error>;
+    async fn next_cycle_number(&self, subscription_id: Uuid) -> Result<i32, sqlx::Error>;
+    async fn mark_cycle_paid(
+        &self,
+        cycle_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error>;
+    async fn mark_cycle_failed(
+        &self,
+        cycle_id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error>;
+    async fn advance_next_cycle(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn mark_past_due(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn mark_expired(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn resume(&self, id: Uuid) -> Result<subscription_repo::SubscriptionRow, sqlx::Error>;
+    async fn variant_exists_and_active(&self, variant_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn has_active_subscription(
+        &self,
+        user_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<bool, sqlx::Error>;
+    async fn get_subscription_product_info(
+        &self,
+        subscription_id: Uuid,
+    ) -> Result<Option<(String, String)>, sqlx::Error>;
+    async fn find_pending_payment_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::PendingOrderPayment>, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_gocardless_payment(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        redirect_flow_id: &str,
+        amount: Decimal,
+        status: &str,
+        charge_date: chrono::NaiveDate,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn insert_gocardless_payment_ibp(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        amount: Decimal,
+        status: &str,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn find_subscription_id_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error>;
+    async fn get_payment_status(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::GoCardlessPaymentStatus>, sqlx::Error>;
+    async fn mark_payment_confirmed(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error>;
+    async fn mark_payment_failed(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error>;
+    async fn mark_payment_submitted(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error>;
+    async fn mark_order_paid_by_payment(
+        &self,
+        gocardless_payment_id: &str,
+    ) -> Result<Option<Uuid>, sqlx::Error>;
+    async fn get_order_id_by_payment(
+        &self,
+        gocardless_payment_id: &str,
+    ) -> Result<Option<Uuid>, sqlx::Error>;
+    async fn get_order_email_info(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::OrderEmailInfo>, sqlx::Error>;
+    async fn find_invoice_email_info(
+        &self,
+        order_id: Uuid,
+        subscription_id: Uuid,
+    ) -> Result<Option<(String, String, String, String, i32, String, String, String)>, sqlx::Error>;
+    async fn insert_gocardless_mandate_payment(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        amount: Decimal,
+        status: &str,
+        charge_date: chrono::NaiveDate,
+    ) -> Result<(), sqlx::Error>;
+}
+
+// ── Batches ────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait BatchPort: Send + Sync {
+    async fn list(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<batch_repo::BatchRow>, sqlx::Error>;
+    async fn list_expiring(&self, days: i32) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        input: batch_repo::CreateBatch,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: batch_repo::UpdateBatch,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn get_variant_stock(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Vec<batch_repo::BatchVariantStockRow>, sqlx::Error>;
+    async fn get_batch_with_certificates(
+        &self,
+        batch_id: Uuid,
+    ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error>;
+    async fn update_batch_status_with_history(
+        &self,
+        batch_id: Uuid,
+        new_status: &str,
+        user_id: &str,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error>;
+    async fn get_latest_coa_for_variant(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Option<batch_repo::CoaUrls>, sqlx::Error>;
+    async fn recalculate_variant_stock(&self) -> Result<u64, sqlx::Error>;
+    async fn list_by_product_variant(
+        &self,
+        product_variant_id: Uuid,
+    ) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
+    async fn list_critical_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
+    async fn list_warning_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
+    async fn list_info_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
+    async fn update_coa_document(&self, batch_id: Uuid, url: &str) -> Result<(), sqlx::Error>;
+    async fn get_coa_document(&self, batch_id: Uuid)
+    -> Result<Option<Option<String>>, sqlx::Error>;
+    async fn list_expiring_alerts(
+        &self,
+        days: i32,
+    ) -> Result<Vec<batch_repo::ExpiringBatchAlert>, sqlx::Error>;
+    async fn update_coa_field(
+        &self,
+        id: Uuid,
+        column: &str,
+        url: &str,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error>;
+    async fn get_expiring_batches_with_alerts(
+        &self,
+        days_until_expiry: i32,
+    ) -> Result<Vec<batch_repo::ExpiringBatchWithAlert>, sqlx::Error>;
+}
+
+// ── Reviews ────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait ReviewPort: Send + Sync {
+    async fn list_approved(
+        &self,
+        product_id: Uuid,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewRow>, i64, Decimal), sqlx::Error>;
+    async fn get_product_reviews_with_stats(
+        &self,
+        product_id: Uuid,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewRow>, review_repo::ProductReviewStats), sqlx::Error>;
+    async fn create(
+        &self,
+        user_id: Option<Uuid>,
+        input: review_repo::CreateReview,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<review_repo::ReviewRow>, sqlx::Error>;
+    async fn approve(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn mark_verified_purchase(
+        &self,
+        review_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn increment_helpful(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn admin_respond(
+        &self,
+        id: Uuid,
+        response: &str,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn get_pending_reviews(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewWithProduct>, i64), sqlx::Error>;
+    async fn get_review_stats(&self) -> Result<review_repo::GlobalReviewStats, sqlx::Error>;
+    async fn list_all(
+        &self,
+        filters: &review_repo::ReviewFilters,
+    ) -> Result<(Vec<review_repo::ReviewWithProduct>, i64), sqlx::Error>;
+    async fn find_product_id_by_slug(&self, slug: &str) -> Result<Option<Uuid>, sqlx::Error>;
+    async fn get_order_for_review(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Option<String>)>, sqlx::Error>;
+    async fn get_order_variant_ids(&self, order_id: Uuid) -> Result<Vec<Uuid>, sqlx::Error>;
+    async fn get_product_id_for_variant(&self, variant_id: Uuid) -> Result<Uuid, sqlx::Error>;
+    async fn find_existing_review(
+        &self,
+        product_id: Uuid,
+        order_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error>;
+}
+
+// ── Blog ───────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait BlogPort: Send + Sync {
+    async fn list(
+        &self,
+        page: i64,
+        limit: i64,
+        filter: &blog_repo::BlogPostFilter,
+    ) -> Result<(Vec<blog_repo::BlogPostRow>, i64), sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error>;
+    async fn find_by_slug(&self, slug: &str)
+    -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        input: blog_repo::CreateBlogPost,
+    ) -> Result<blog_repo::BlogPostRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: blog_repo::UpdateBlogPost,
+    ) -> Result<blog_repo::BlogPostRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn publish(&self, id: Uuid) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error>;
+    async fn schedule(
+        &self,
+        id: Uuid,
+        scheduled_for: DateTime<Utc>,
+    ) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error>;
+}
+
+// ── Analytics ──────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait AnalyticsPort: Send + Sync {
+    async fn refresh_revenue_daily(&self) -> Result<(), sqlx::Error>;
+    async fn refresh_sales_velocity(&self) -> Result<(), sqlx::Error>;
+    async fn refresh_top_products(&self) -> Result<(), sqlx::Error>;
+    async fn daily_revenue(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(chrono::NaiveDate, i64, Decimal, Decimal)>, sqlx::Error>;
+    async fn product_performance(
+        &self,
+    ) -> Result<Vec<(String, Option<String>, i64, i64, Decimal)>, sqlx::Error>;
+    async fn conversion_funnel(&self) -> Result<(i64, i64, i64, i64), sqlx::Error>;
+    async fn customer_metrics(
+        &self,
+    ) -> Result<(i64, i64, Option<Decimal>, Option<Decimal>), sqlx::Error>;
+    async fn realtime_data(
+        &self,
+    ) -> Result<(Vec<(String, String, String, Decimal, DateTime<Utc>)>, i64), sqlx::Error>;
+    async fn forecast_data(
+        &self,
+    ) -> Result<Vec<(String, String, String, Decimal, i64, Option<Decimal>)>, sqlx::Error>;
+    async fn top_products(
+        &self,
+    ) -> Result<Vec<(String, Option<String>, i64, Decimal)>, sqlx::Error>;
+    async fn orders_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error>;
+    async fn current_month_status_breakdown(&self) -> Result<Vec<(String, i64)>, sqlx::Error>;
+    async fn get_realtime_metrics(&self) -> Result<(i64, i64, i64, Decimal), sqlx::Error>;
+    async fn get_revenue_chart_data(
+        &self,
+        period: &str,
+    ) -> Result<Vec<(String, Decimal, i64, Decimal)>, sqlx::Error>;
+    async fn get_conversion_funnel_enhanced(
+        &self,
+        days: i32,
+    ) -> Result<(i64, i64, i64, i64, f64), sqlx::Error>;
+    async fn refresh_materialized_views(&self) -> Result<(), sqlx::Error>;
+    async fn generate_forecast(
+        &self,
+        product_variant_id: Uuid,
+        days_ahead: i32,
+    ) -> Result<Vec<(chrono::NaiveDate, Decimal, Decimal, Decimal)>, sqlx::Error>;
+    async fn get_forecast_accuracy(
+        &self,
+        product_variant_id: Uuid,
+    ) -> Result<(Decimal, Decimal), sqlx::Error>;
+    async fn get_low_stock_forecasts(
+        &self,
+    ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error>;
+    async fn summary(&self) -> Result<(i64, Decimal, i64, i64), sqlx::Error>;
+}
+
+// ── Shipping ───────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait ShippingPort: Send + Sync {
+    async fn find_zone_for_country(
+        &self,
+        country: &str,
+    ) -> Result<Option<(Uuid, String, Decimal, Decimal, i32, i32)>, sqlx::Error>;
+    async fn list_zone_methods_with_id(
+        &self,
+        zone_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, String, Decimal, Option<String>)>, sqlx::Error>;
+    async fn list_zone_methods(
+        &self,
+        zone_id: Uuid,
+    ) -> Result<Vec<(String, String, Decimal, Option<String>)>, sqlx::Error>;
+    async fn list_active_zones(
+        &self,
+    ) -> Result<Vec<(Uuid, String, serde_json::Value, Decimal, Decimal, i32, i32)>, sqlx::Error>;
+    async fn create_shipment(
+        &self,
+        order_id: Uuid,
+        carrier: &str,
+        tracking_number: &str,
+        tracking_url: &str,
+    ) -> Result<shipping_repo::ShipmentRow, sqlx::Error>;
+    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn find_order_contact_info(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(String, String, String)>, sqlx::Error>;
+}
+
+// ── Refunds ────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait RefundPort: Send + Sync {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        payment_id: Option<Uuid>,
+        amount: Decimal,
+        reason: &str,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn mark_processing(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn count_all(&self) -> Result<i64, sqlx::Error>;
+    async fn sum_completed_amount(&self) -> Result<Decimal, sqlx::Error>;
+    async fn count_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error>;
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error>;
+}
+
+// ── Addresses ──────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait AddressPort: Send + Sync {
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<address_repo::AddressRow>, sqlx::Error>;
+    async fn clear_defaults(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    #[allow(clippy::too_many_arguments, clippy::similar_names)]
+    async fn create(
+        &self,
+        user_id: Uuid,
+        label: &str,
+        line1: &str,
+        line2: Option<&str>,
+        city: &str,
+        county: Option<&str>,
+        postcode: &str,
+        country: &str,
+        is_default: bool,
+    ) -> Result<Uuid, sqlx::Error>;
+    #[allow(clippy::too_many_arguments, clippy::similar_names)]
+    async fn update(
+        &self,
+        id: Uuid,
+        user_id: Uuid,
+        label: &str,
+        line1: &str,
+        line2: Option<&str>,
+        city: &str,
+        county: Option<&str>,
+        postcode: &str,
+        country: &str,
+        is_default: bool,
+    ) -> Result<bool, sqlx::Error>;
+    async fn delete(&self, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error>;
+}
+
+// ── Audit ──────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait AuditPort: Send + Sync {
+    async fn list(&self, limit: i64, offset: i64)
+    -> Result<Vec<audit_repo::AuditRow>, sqlx::Error>;
+    async fn delete_older_than_5_years(&self) -> Result<u64, sqlx::Error>;
+}
+
+// ── GDPR ───────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait GdprPort: Send + Sync {
+    async fn list_orders_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::OrderBasicRow>, sqlx::Error>;
+    async fn list_order_history_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::OrderBasicRow>, sqlx::Error>;
+    async fn list_addresses_by_user_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::AddressBasicRow>, sqlx::Error>;
+    async fn anonymize_orders_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error>;
+    async fn anonymize_addresses_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete_refresh_tokens_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn anonymize_audit_logs_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn anonymize_notifications_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error>;
+    async fn delete_old_notification_queue_entries(&self) -> Result<u64, sqlx::Error>;
+}
+
+// ── FENA ───────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait FenaPort: Send + Sync {
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<fena_repo::FenaPaymentRow>, sqlx::Error>;
+    async fn find_pending_payment_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal)>, sqlx::Error>;
+    async fn create_payment(
+        &self,
+        order_id: Uuid,
+        fena_payment_id: &str,
+        amount: Decimal,
+        checkout_url: &str,
+    ) -> Result<Uuid, sqlx::Error>;
+    async fn get_status_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<fena_repo::FenaStatusRow>, sqlx::Error>;
+    async fn find_by_fena_payment_id(
+        &self,
+        fena_payment_id: &str,
+    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error>;
+    async fn update_payment_status(
+        &self,
+        payment_id: Uuid,
+        status: &str,
+        paid_at: Option<DateTime<Utc>>,
+    ) -> Result<(), sqlx::Error>;
+    async fn mark_order_paid(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn get_order_email_details(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error>;
+}

@@ -1,0 +1,997 @@
+//! GoCardless Direct Debit payment endpoints.
+//!
+//! Flow: redirect flow (mandate setup) then create payment then webhook confirmation.
+//! Mirrors the `fena.rs` pattern but with a two-step mandate+payment flow.
+
+#![allow(clippy::too_many_lines, clippy::doc_markdown)]
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderName};
+use ecom_core::{ApiResponse, CoreError};
+use ecom_db::repositories::subscription_repo::GoCardlessPaymentStatus;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+// ── GoCardless API types ───────────────────────────────────────────
+
+/// Extract the base URL from the incoming request's Host header.
+/// Supports multi-domain deployments (.com, .co.uk, www variants).
+fn request_base_url(headers: &HeaderMap, fallback: &str) -> String {
+    // Check X-Forwarded-Host first (Render proxy), then Host
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(HeaderName::from_static("host")))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if host.is_empty() {
+        return fallback.to_string();
+    }
+    // Determine scheme: assume HTTPS for production domains
+    let scheme = if host.starts_with("localhost") {
+        "http"
+    } else {
+        "https"
+    };
+    format!("{scheme}://{host}")
+}
+
+/// GoCardless API base URL (sandbox or live).
+#[allow(clippy::missing_const_for_fn)]
+fn gc_api_base(env: &str) -> &str {
+    if env == "sandbox" {
+        "https://api-sandbox.gocardless.com"
+    } else {
+        "https://api.gocardless.com"
+    }
+}
+
+/// GoCardless API version header.
+const GC_VERSION: &str = "2015-07-06";
+
+// ── Request / Response structs ─────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRedirectFlowRequest {
+    pub order_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(clippy::struct_field_names)]
+pub struct CompleteRedirectFlowQuery {
+    pub flow_id: String,
+    pub order_id: Option<Uuid>,
+    /// Present when completing a subscription mandate setup (no order).
+    pub subscription_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RedirectFlowResponse {
+    pub redirect_url: String,
+    pub flow_id: String,
+}
+
+// ── GoCardless API response types ──────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+struct GcRedirectFlowResponse {
+    redirect_flows: GcRedirectFlow,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcRedirectFlow {
+    id: String,
+    redirect_url: String,
+    links: GcRedirectFlowLinks,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcRedirectFlowLinks {
+    #[serde(default)]
+    mandate: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcPaymentResponse {
+    payments: GcPayment,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct GcPayment {
+    id: String,
+    status: String,
+    charge_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcWebhookPayload {
+    events: Vec<GcEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcEvent {
+    #[serde(rename = "type")]
+    event_type: String,
+    action: String,
+    links: GcEventLinks,
+}
+
+#[derive(Debug, Deserialize)]
+struct GcEventLinks {
+    payment: Option<String>,
+    mandate: Option<String>,
+}
+
+// ── Endpoints ──────────────────────────────────────────────────────
+
+/// POST /api/v1/gocardless/create
+///
+/// Creates a GoCardless Redirect Flow for mandate setup.
+/// The customer is redirected to a GoCardless-hosted page to enter
+/// GET /api/v1/gocardless/diagnostic -- test GoCardless API connectivity from Render
+pub async fn diagnostic(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let config = state.config();
+    let client = reqwest::Client::new();
+    let api_url = format!(
+        "{}/redirect_flows",
+        gc_api_base(&config.gocardless_environment)
+    );
+
+    let base_url = request_base_url(&headers, &config.public_base_url);
+
+    let mut result = serde_json::json!({
+        "environment": config.gocardless_environment,
+        "token_set": !config.gocardless_access_token.is_empty(),
+        "token_prefix": config.gocardless_access_token.get(..8).unwrap_or(""),
+        "api_url": api_url,
+        "base_url": base_url,
+    });
+
+    match client
+        .post(&api_url)
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({
+            "redirect_flows": {
+                "description": "KP diagnostic test",
+                "session_token": "diag-test",
+                "success_redirect_url": format!("{base_url}/payment/gocardless/complete"),
+            }
+        }))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            result["gc_status"] = serde_json::json!(status);
+            result["gc_body"] = serde_json::json!(body);
+            result["ok"] = serde_json::json!((200..400).contains(&status));
+        }
+        Err(e) => {
+            result["gc_error"] = serde_json::json!(e.to_string());
+            result["ok"] = serde_json::json!(false);
+        }
+    }
+
+    Ok(Json(result))
+}
+
+pub async fn create_redirect_flow(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateRedirectFlowRequest>,
+) -> Result<Json<ApiResponse<RedirectFlowResponse>>, CoreError> {
+    let config = state.config();
+
+    if config.gocardless_access_token.is_empty() {
+        return Err(CoreError::BadRequest("GoCardless is not configured".into()));
+    }
+
+    // Look up order
+    let order = state
+        .subscription_repo()
+        .find_pending_payment_order(body.order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
+
+    let (order_id, order_number, _total) = (order.id, order.order_number, order.total);
+
+    // Call GoCardless API to create a redirect flow
+    let client = reqwest::Client::new();
+    let api_url = format!(
+        "{}/redirect_flows",
+        gc_api_base(&config.gocardless_environment)
+    );
+
+    let base_url = request_base_url(&headers, &config.public_base_url);
+
+    let mut request_body = serde_json::json!({
+        "redirect_flows": {
+            "description": format!("Order {order_number}"),
+            "session_token": order_id.to_string(),
+            "success_redirect_url": format!("{base_url}/payment/gocardless/complete?flow_id={{FLOW_ID}}&order_id={order_id}"),
+            "prefilled_customer": {},
+        }
+    });
+
+    if !config.gocardless_creditor_id.is_empty() {
+        request_body["redirect_flows"]["links"] =
+            serde_json::json!({"creditor": config.gocardless_creditor_id});
+    }
+
+    let resp = client
+        .post(&api_url)
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("GoCardless API error: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        tracing::error!(status = %status, body = %body, "GoCardless redirect flow creation failed");
+        return Err(CoreError::BadRequest(format!(
+            "GoCardless API error ({status}): {body}"
+        )));
+    }
+
+    let gc_resp: GcRedirectFlowResponse = resp.json().await.map_err(|e| {
+        CoreError::Internal(anyhow::anyhow!("Failed to parse GoCardless response: {e}"))
+    })?;
+
+    tracing::info!(
+        flow_id = %gc_resp.redirect_flows.id,
+        order_id = %order_id,
+        "GoCardless redirect flow created"
+    );
+
+    Ok(Json(ApiResponse::ok(RedirectFlowResponse {
+        redirect_url: gc_resp.redirect_flows.redirect_url,
+        flow_id: gc_resp.redirect_flows.id,
+    })))
+}
+
+/// Complete a GoCardless redirect flow and extract the mandate ID.
+///
+/// Shared by both the order-based and subscription-mandate paths.
+async fn complete_gc_flow_get_mandate(
+    access_token: &str,
+    environment: &str,
+    flow_id: &str,
+) -> Result<String, CoreError> {
+    let client = reqwest::Client::new();
+    let api_url = format!(
+        "{}/redirect_flows/{}/actions/complete",
+        gc_api_base(environment),
+        flow_id
+    );
+
+    let resp = client
+        .post(&api_url)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("GoCardless API error: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "GoCardless API returned {status}: {body}"
+        )));
+    }
+
+    let gc_resp: GcRedirectFlowResponse = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to parse GC response: {e}")))?;
+
+    let mandate_id = gc_resp.redirect_flows.links.mandate.unwrap_or_default();
+
+    if mandate_id.is_empty() {
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "GoCardless returned no mandate ID after redirect flow completion"
+        )));
+    }
+
+    Ok(mandate_id)
+}
+
+/// GET /api/v1/gocardless/complete?flow_id=...&order_id=... (or ?subscription_id=...)
+///
+/// Called after the customer completes the GoCardless mandate setup.
+/// When `order_id` is provided: completes the flow, creates a payment against
+/// the mandate, and stores the payment record.
+/// When `subscription_id` is provided: completes the flow and stores the
+/// mandate on the subscription for recurring billing (no immediate payment).
+pub async fn complete_redirect_flow(
+    State(state): State<AppState>,
+    Query(query): Query<CompleteRedirectFlowQuery>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let config = state.config();
+    let repo = state.subscription_repo();
+
+    // --- Subscription mandate setup (no order/payment) ---
+    if let Some(sub_id) = query.subscription_id {
+        let mandate_id = complete_gc_flow_get_mandate(
+            &config.gocardless_access_token,
+            &config.gocardless_environment,
+            &query.flow_id,
+        )
+        .await?;
+
+        if let Err(e) = repo.set_mandate_id(sub_id, mandate_id.clone()).await {
+            tracing::warn!(subscription_id = %sub_id, error = %e, "Failed to store mandate on subscription");
+        } else {
+            tracing::info!(subscription_id = %sub_id, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription via mandate setup");
+        }
+
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "mandate_id": mandate_id,
+            "subscription_id": sub_id,
+            "status": "mandate_established",
+        }))));
+    }
+
+    // --- Order-based flow (original path) ---
+    let order_id_param = query
+        .order_id
+        .context("order_id or subscription_id is required")?;
+
+    // Look up order
+    let order = repo
+        .find_pending_payment_order(order_id_param)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
+
+    let (order_id, order_number, total) = (order.id, order.order_number, order.total);
+
+    // Complete the redirect flow
+    let client = reqwest::Client::new();
+    let api_url = format!(
+        "{}/redirect_flows/{}/actions/complete",
+        gc_api_base(&config.gocardless_environment),
+        query.flow_id
+    );
+
+    let resp = client
+        .post(&api_url)
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({"data": {}}))
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("GoCardless API error: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        tracing::error!(status = %status, body = %body, "GoCardless redirect flow completion failed");
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "GoCardless complete returned {status}"
+        )));
+    }
+
+    let gc_resp: GcRedirectFlowResponse = resp.json().await.map_err(|e| {
+        CoreError::Internal(anyhow::anyhow!("Failed to parse GoCardless response: {e}"))
+    })?;
+
+    let mandate_id = gc_resp.redirect_flows.links.mandate.unwrap_or_default();
+
+    if mandate_id.is_empty() {
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "GoCardless returned no mandate ID after redirect flow completion"
+        )));
+    }
+
+    tracing::info!(
+        flow_id = %query.flow_id,
+        mandate_id = %mandate_id,
+        "GoCardless mandate established"
+    );
+
+    // Create payment against mandate
+    let charge_date = chrono::Utc::now().date_naive() + chrono::Duration::days(5);
+    let payment_api_url = format!("{}/payments", gc_api_base(&config.gocardless_environment));
+
+    // GoCardless expects amount in minor units (pence for GBP)
+    let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
+
+    let payment_body = serde_json::json!({
+        "payments": {
+            "amount": pence,
+            "currency": "GBP",
+            "charge_date": charge_date.format("%Y-%m-%d").to_string(),
+            "reference": order_number,
+            "links": {
+                "mandate": mandate_id
+            }
+        }
+    });
+
+    let pay_resp = client
+        .post(&payment_api_url)
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&payment_body)
+        .send()
+        .await
+        .map_err(|e| {
+            CoreError::Internal(anyhow::anyhow!("GoCardless payment creation error: {e}"))
+        })?;
+
+    if !pay_resp.status().is_success() {
+        let status = pay_resp.status();
+        let body = pay_resp.text().await.unwrap_or_default();
+        tracing::error!(status = %status, body = %body, "GoCardless payment creation failed");
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "GoCardless payment API returned {status}"
+        )));
+    }
+
+    let gc_payment: GcPaymentResponse = pay_resp.json().await.map_err(|e| {
+        CoreError::Internal(anyhow::anyhow!(
+            "Failed to parse GoCardless payment response: {e}"
+        ))
+    })?;
+
+    let gc_payment_id = gc_payment.payments.id.clone();
+    let gc_status = gc_payment.payments.status.clone();
+
+    // Store the payment record
+    let _id: Uuid = repo
+        .insert_gocardless_payment(
+            order_id,
+            &gc_payment_id,
+            &mandate_id,
+            &query.flow_id,
+            total,
+            &gc_status,
+            charge_date,
+        )
+        .await?;
+
+    tracing::info!(
+        gc_payment_id = %gc_payment_id,
+        mandate_id = %mandate_id,
+        order_id = %order_id,
+        status = %gc_status,
+        "GoCardless payment created"
+    );
+
+    // Check if this order belongs to a subscription cycle.
+    // If so, store the mandate_id on the subscription for recurring billing.
+    let sub_id: Option<Uuid> = repo
+        .find_subscription_id_by_order(order_id)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(sid) = sub_id {
+        if let Err(e) = repo.set_mandate_id(sid, mandate_id.clone()).await {
+            tracing::warn!(subscription_id = %sid, error = %e, "Failed to store mandate on subscription");
+        } else {
+            tracing::info!(subscription_id = %sid, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription for recurring billing");
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "gc_payment_id": gc_payment_id,
+        "mandate_id": mandate_id,
+        "status": gc_status,
+        "charge_date": charge_date,
+    }))))
+}
+
+// ── Instant Bank Pay (Open Banking) ────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateIbpRequest {
+    pub order_id: Uuid,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IbpResponse {
+    pub authorisation_url: String,
+    pub billing_request_id: String,
+    pub mandate_id: Option<String>,
+}
+
+/// POST /api/v1/gocardless/ibp/create
+///
+/// Creates a GoCardless Instant Bank Pay billing request for instant
+/// bank transfer via Open Banking. Customer is redirected to their
+/// banking app to approve the payment.
+pub async fn create_ibp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateIbpRequest>,
+) -> Result<Json<ApiResponse<IbpResponse>>, CoreError> {
+    let config = state.config();
+
+    if config.gocardless_access_token.is_empty() {
+        return Err(CoreError::BadRequest("GoCardless is not configured".into()));
+    }
+
+    // Look up order
+    let order = state
+        .subscription_repo()
+        .find_pending_payment_order(body.order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
+
+    let (order_id, order_number, total) = (order.id, order.order_number, order.total);
+    let base_url = request_base_url(&headers, &config.public_base_url);
+    let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
+    let client = reqwest::Client::new();
+    let api_base = gc_api_base(&config.gocardless_environment);
+
+    // Step 1: Create a billing request with payment request
+    let br_resp = client
+        .post(format!("{api_base}/billing_requests"))
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({
+            "billing_requests": {
+                "mandate_request": {
+                    "scheme": "bacs"
+                },
+                "payment_request": {
+                    "description": format!("Order {order_number}"),
+                    "amount": pence,
+                    "currency": "GBP",
+                    "scheme": "faster_payments"
+                }
+            }
+        }))
+        .send()
+        .await
+        .map_err(|e| {
+            CoreError::Internal(anyhow::anyhow!("GoCardless billing request error: {e}"))
+        })?;
+
+    if !br_resp.status().is_success() {
+        let status = br_resp.status();
+        let body = br_resp.text().await.unwrap_or_default();
+        tracing::error!(status = %status, body = %body, "GoCardless billing request failed");
+        return Err(CoreError::BadRequest(format!(
+            "GoCardless billing request error ({status}): {body}"
+        )));
+    }
+
+    let br_json: serde_json::Value = br_resp.json().await.map_err(|e| {
+        CoreError::Internal(anyhow::anyhow!(
+            "Failed to parse billing request response: {e}"
+        ))
+    })?;
+    let billing_request_id = br_json["billing_requests"]["id"]
+        .as_str()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing billing request ID")))?
+        .to_string();
+
+    // Step 2: Create an Instant Bank Pay link
+    let ibp_resp = client
+        .post(format!("{api_base}/billing_request_flows"))
+        .header("Authorization", format!("Bearer {}", config.gocardless_access_token))
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({
+            "billing_request_flows": {
+                "redirect_uri": format!("{base_url}/payment/gocardless/ibp-complete?billing_request_id={billing_request_id}&order_id={order_id}"),
+                "exit_uri": format!("{base_url}/payment/gocardless/setup?order_id={order_id}"),
+                "links": {
+                    "billing_request": billing_request_id
+                }
+            }
+        }))
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("GoCardless IBP flow error: {e}")))?;
+
+    if !ibp_resp.status().is_success() {
+        let status = ibp_resp.status();
+        let body = ibp_resp.text().await.unwrap_or_default();
+        tracing::error!(status = %status, body = %body, "GoCardless IBP flow creation failed");
+        return Err(CoreError::BadRequest(format!(
+            "GoCardless IBP error ({status}): {body}"
+        )));
+    }
+
+    let ibp_json: serde_json::Value = ibp_resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to parse IBP response: {e}")))?;
+    let authorisation_url = ibp_json["billing_request_flows"]["authorisation_url"]
+        .as_str()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing authorisation URL")))?
+        .to_string();
+
+    // Step 3: Create an Instant Bank Pay installer (enables IBP on the flow)
+    let _ = client
+        .post(format!(
+            "{api_base}/billing_requests/{billing_request_id}/actions/instant_bank_pay"
+        ))
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({
+            "data": {
+                "bank": {}
+            }
+        }))
+        .send()
+        .await;
+
+    tracing::info!(
+        billing_request_id = %billing_request_id,
+        order_id = %order_id,
+        "GoCardless Instant Bank Pay flow created"
+    );
+
+    Ok(Json(ApiResponse::ok(IbpResponse {
+        authorisation_url,
+        billing_request_id,
+        mandate_id: None,
+    })))
+}
+
+/// GET /api/v1/gocardless/ibp-complete?billing_request_id=...&order_id=...
+///
+/// Called after the customer completes Instant Bank Pay.
+/// Checks the billing request status and creates a payment if confirmed.
+pub async fn complete_ibp(
+    State(state): State<AppState>,
+    Query(query): Query<CompleteRedirectFlowQuery>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let config = state.config();
+    let repo = state.subscription_repo();
+
+    // Look up order
+    let order_id_param = query
+        .order_id
+        .context("order_id is required for IBP completion")?;
+    let order = repo
+        .find_pending_payment_order(order_id_param)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
+
+    let (order_id, order_number, total) = (order.id, order.order_number, order.total);
+
+    // Fetch billing request status from GoCardless
+    let client = reqwest::Client::new();
+    let api_base = gc_api_base(&config.gocardless_environment);
+
+    let resp = client
+        .get(format!("{api_base}/billing_requests/{}", query.flow_id))
+        .header(
+            "Authorization",
+            format!("Bearer {}", config.gocardless_access_token),
+        )
+        .header("GoCardless-Version", GC_VERSION)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("GoCardless API error: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(CoreError::BadRequest(format!(
+            "GoCardless billing request fetch error ({status}): {body}"
+        )));
+    }
+
+    let br_json: serde_json::Value = resp.json().await.map_err(|e| {
+        CoreError::Internal(anyhow::anyhow!("Failed to parse billing request: {e}"))
+    })?;
+
+    let br_status = br_json["billing_requests"]["status"]
+        .as_str()
+        .unwrap_or("unknown");
+    let mandate_id = br_json["billing_requests"]["mandate_request_links"]
+        .get("mandate")
+        .and_then(|m| m.as_str())
+        .unwrap_or("");
+
+    tracing::info!(
+        billing_request_id = %query.flow_id,
+        status = br_status,
+        mandate_id = mandate_id,
+        order_id = %order_id,
+        "GoCardless IBP completion checked"
+    );
+
+    // Store the payment record
+    let gc_payment_id = query.flow_id.clone();
+    let _id: Uuid = repo
+        .insert_gocardless_payment_ibp(order_id, &gc_payment_id, mandate_id, total, br_status)
+        .await?;
+
+    // If IBP includes a mandate, store it on the subscription
+    if !mandate_id.is_empty() {
+        let sub_id: Option<Uuid> = repo
+            .find_subscription_id_by_order(order_id)
+            .await
+            .ok()
+            .flatten();
+
+        if let Some(sid) = sub_id {
+            let _ = repo.set_mandate_id(sid, mandate_id.to_string()).await;
+            tracing::info!(subscription_id = %sid, mandate_id, "Stored IBP mandate on subscription");
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "billing_request_id": gc_payment_id,
+        "mandate_id": mandate_id,
+        "status": br_status,
+        "order_number": order_number,
+    }))))
+}
+
+/// GET /api/v1/gocardless/status/{order_id}
+///
+/// Returns the latest GoCardless payment status for an order.
+pub async fn get_status(
+    State(state): State<AppState>,
+    Path(order_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<GoCardlessPaymentStatus>>, CoreError> {
+    let row = state
+        .subscription_repo()
+        .get_payment_status(order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("No GoCardless payment found for this order".into()))?;
+
+    Ok(Json(ApiResponse::ok(row)))
+}
+
+/// POST /api/v1/gocardless/webhook
+///
+/// GoCardless webhook endpoint. Verifies HMAC-SHA256 signature over raw body,
+/// then processes events.
+pub async fn webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    type HmacSha256 = Hmac<Sha256>;
+
+    let webhook_secret = &state.config().gocardless_webhook_secret;
+    if webhook_secret.is_empty() {
+        return Err(CoreError::BadRequest(
+            "GoCardless webhook secret not configured".into(),
+        ));
+    }
+
+    // GoCardless sends signature in "Webhook-Signature" header
+    // as "hex=..." (HMAC-SHA256 of raw body)
+    let signature_header = headers
+        .get("Webhook-Signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    // Extract the hex value from "hex=abcd1234..." or just "abcd1234..."
+    let provided_sig = signature_header
+        .strip_prefix("hex=")
+        .unwrap_or(signature_header);
+
+    let mut mac = HmacSha256::new_from_slice(webhook_secret.as_bytes())
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid webhook secret length")))?;
+    mac.update(&body_bytes);
+    let computed = hex::encode(mac.finalize().into_bytes());
+
+    if !constant_time_eq::constant_time_eq(computed.as_bytes(), provided_sig.as_bytes()) {
+        tracing::warn!("GoCardless webhook signature mismatch");
+        return Err(CoreError::Unauthorized);
+    }
+
+    let payload: GcWebhookPayload = serde_json::from_slice(&body_bytes)
+        .map_err(|e| CoreError::BadRequest(format!("Invalid webhook payload: {e}")))?;
+
+    for event in &payload.events {
+        if let Err(e) = process_event(state.clone(), event).await {
+            tracing::warn!(
+                event_type = %event.event_type,
+                action = %event.action,
+                error = %e,
+                "Failed to process GoCardless webhook event"
+            );
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({"ok": true}))))
+}
+
+/// Process a single GoCardless webhook event.
+async fn process_event(state: AppState, event: &GcEvent) -> Result<(), anyhow::Error> {
+    let repo = state.subscription_repo();
+    let event_key = format!("{}.{}", event.event_type, event.action);
+    tracing::info!(event = %event_key, "GoCardless webhook event received");
+
+    match (event.event_type.as_str(), event.action.as_str()) {
+        ("payments", "confirmed") => {
+            let gc_payment_id = event.links.payment.as_deref().context("No payment link")?;
+
+            // Update payment status
+            repo.mark_payment_confirmed(gc_payment_id).await?;
+
+            // Mark order as paid
+            let order_id: Uuid = repo
+                .mark_order_paid_by_payment(gc_payment_id)
+                .await?
+                .context("Order not found for GoCardless payment")?;
+
+            tracing::info!(order_id = %order_id, gc_payment_id = %gc_payment_id, "GoCardless: order marked as paid");
+
+            // Send confirmation email
+            send_payment_email(&state, order_id, "confirmed").await;
+        }
+        ("payments", "failed") => {
+            let gc_payment_id = event.links.payment.as_deref().context("No payment link")?;
+
+            repo.mark_payment_failed(gc_payment_id).await?;
+
+            // Look up order for email notification + subscription linkage
+            let order_id: Option<Uuid> = repo.get_order_id_by_payment(gc_payment_id).await?;
+
+            tracing::warn!(gc_payment_id = %gc_payment_id, "GoCardless payment failed");
+
+            if let Some(oid) = order_id {
+                send_payment_email(&state, oid, "failed").await;
+
+                // Wire failure to subscription dunning: find the subscription
+                // associated with this cycle's order and mark it past_due.
+                let sub_id: Option<Uuid> =
+                    repo.find_subscription_id_by_order(oid).await.ok().flatten();
+
+                if let Some(sid) = sub_id {
+                    if let Err(e) = repo.mark_past_due(sid).await {
+                        tracing::warn!(
+                            subscription_id = %sid,
+                            error = %e,
+                            "Failed to mark subscription past_due after GC payment failure"
+                        );
+                    } else {
+                        tracing::info!(
+                            subscription_id = %sid,
+                            "Marked subscription past_due due to GC payment failure"
+                        );
+                    }
+                }
+            }
+        }
+        ("payments", "submitted") => {
+            if let Some(gc_payment_id) = &event.links.payment {
+                repo.mark_payment_submitted(gc_payment_id).await?;
+            }
+        }
+        ("mandates", "cancelled") => {
+            if let Some(mandate_id) = &event.links.mandate {
+                tracing::info!(mandate_id = %mandate_id, "GoCardless mandate cancelled");
+
+                // Clear the mandate from all subscriptions using it and mark
+                // them past_due so the dunning cycle can notify the customer.
+                match repo.clear_mandate_id(mandate_id).await {
+                    Ok(count) if count > 0 => {
+                        tracing::info!(
+                            mandate_id = %mandate_id,
+                            affected = count,
+                            "Cleared mandate and marked subscriptions past_due"
+                        );
+                    }
+                    Ok(_) => {
+                        tracing::debug!(mandate_id = %mandate_id, "No subscriptions using this mandate");
+                    }
+                    Err(e) => {
+                        tracing::warn!(mandate_id = %mandate_id, error = %e, "Failed to clear mandate from subscriptions");
+                    }
+                }
+            }
+        }
+        _ => {
+            tracing::debug!(event = %event_key, "Unhandled GoCardless event (ignored)");
+        }
+    }
+
+    Ok(())
+}
+
+/// Send payment notification email (best-effort).
+/// Follows the same pattern as fena.rs webhook handler.
+async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
+    if order_id == Uuid::nil() {
+        return;
+    }
+    let Some(sender) = state.email_sender() else {
+        return;
+    };
+
+    let order_details = state
+        .subscription_repo()
+        .get_order_email_info(order_id)
+        .await;
+
+    let Ok(Some(info)) = order_details else {
+        return;
+    };
+
+    let data = ecom_email::templates::PaymentReceivedData {
+        first_name: info.first_name,
+        order_number: info.order_number.clone(),
+        coin: "Direct Debit".to_string(),
+        amount: format!("{}", info.total),
+        gbp_total: format!("{}", info.total),
+        confirmations: 1,
+        base_url: state.config().public_base_url.clone(),
+    };
+    let mut ctx = std::collections::HashMap::new();
+    ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
+    ctx.insert(
+        "order_number".to_string(),
+        serde_json::json!(data.order_number),
+    );
+    ctx.insert("coin".to_string(), serde_json::json!(data.coin));
+    ctx.insert("amount".to_string(), serde_json::json!(data.amount));
+    ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
+    ctx.insert(
+        "confirmations".to_string(),
+        serde_json::json!(data.confirmations),
+    );
+    ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
+
+    match ecom_email::templates::render("payment_received", &ctx) {
+        Ok(html) => {
+            let subject = if result == "failed" {
+                format!("Payment Issue - {}", info.order_number)
+            } else {
+                format!("Payment Received - {}", info.order_number)
+            };
+            if let Err(e) = sender.send(&info.email, &subject, &html).await {
+                tracing::warn!(error = %e, "Failed to enqueue GoCardless payment email");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to render payment_received template");
+        }
+    }
+}
+
+use anyhow::Context as _;

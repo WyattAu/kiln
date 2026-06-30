@@ -1,0 +1,1601 @@
+//! Adapter wrappers — thin delegating implementations of the port traits.
+//!
+//! Each adapter wraps a concrete `ecom_db` repository and forwards every method
+//! call, so the HTTP layer can be coded against the trait while the brand
+//! binary wires the real repository.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::ports::{
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
+    OrderPort, PaymentPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, UserPort,
+};
+use ecom_db::repositories::{
+    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo, OrderRepo,
+    PaymentRepo, ProductRepo, RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, UserRepo,
+    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
+    payment_repo, product_repo, refund_repo, review_repo, shipping_repo, subscription_repo,
+    user_repo,
+};
+
+// ── Product / catalog ──────────────────────────────────────────────
+
+pub struct CatalogAdapter {
+    repo: ProductRepo,
+}
+
+impl CatalogAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: ProductRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl CatalogPort for CatalogAdapter {
+    async fn list_active(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo.list_active(page, limit).await
+    }
+    async fn list_all(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo.list_all(page, limit).await
+    }
+    async fn find_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<product_repo::ProductWithVariants>, sqlx::Error> {
+        self.repo.find_by_slug(slug).await
+    }
+    async fn search(
+        &self,
+        query: &str,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo.search(query, page, limit).await
+    }
+    async fn search_advanced(
+        &self,
+        params: &product_repo::AdvancedSearchParams<'_>,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo.search_advanced(params).await
+    }
+    async fn create(
+        &self,
+        input: product_repo::CreateProduct,
+    ) -> Result<product_repo::ProductRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: product_repo::UpdateProduct,
+    ) -> Result<product_repo::ProductRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn search_fulltext(
+        &self,
+        query: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::SearchResult>, sqlx::Error> {
+        self.repo.search_fulltext(query, limit).await
+    }
+    async fn search_suggest(
+        &self,
+        query: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::SearchSuggestion>, sqlx::Error> {
+        self.repo.search_suggest(query, limit).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn search_with_filters(
+        &self,
+        query: Option<&str>,
+        category: Option<&str>,
+        min_price: Option<f64>,
+        max_price: Option<f64>,
+        sort_by: Option<&str>,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo
+            .search_with_filters(
+                query, category, min_price, max_price, sort_by, page, per_page,
+            )
+            .await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<product_repo::ProductRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn exists(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.exists(id).await
+    }
+    async fn list_variants_by_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error> {
+        self.repo.list_variants_by_product(product_id).await
+    }
+    async fn create_variant(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        sku: &str,
+        price: Decimal,
+        stock: i32,
+        mass: Option<i16>,
+    ) -> Result<product_repo::VariantRow, sqlx::Error> {
+        self.repo
+            .create_variant(product_id, name, sku, price, stock, mass)
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn update_variant(
+        &self,
+        id: Uuid,
+        name: Option<&str>,
+        sku: Option<&str>,
+        price: Option<Decimal>,
+        stock: Option<i32>,
+        is_active: Option<bool>,
+        mass: Option<i16>,
+        image_url: Option<&str>,
+    ) -> Result<product_repo::VariantRow, sqlx::Error> {
+        self.repo
+            .update_variant(id, name, sku, price, stock, is_active, mass, image_url)
+            .await
+    }
+    async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete_variant(id).await
+    }
+    async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.recalculate_display_fields(product_id).await
+    }
+    async fn get_variant_stock(&self, id: Uuid) -> Result<Option<i32>, sqlx::Error> {
+        self.repo.get_variant_stock(id).await
+    }
+    async fn fetch_variants_active_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error> {
+        self.repo.fetch_variants_active_by_ids(ids).await
+    }
+    async fn fetch_variant_prices_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<product_repo::VariantPriceCheck>, sqlx::Error> {
+        self.repo.fetch_variant_prices_by_ids(ids).await
+    }
+    async fn get_images(&self, id: Uuid) -> Result<Option<serde_json::Value>, sqlx::Error> {
+        self.repo.get_images(id).await
+    }
+    async fn update_images(
+        &self,
+        id: Uuid,
+        images: &serde_json::Value,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.update_images(id, images).await
+    }
+    async fn update_rankings(
+        &self,
+        updates: &[product_repo::RankingUpdate],
+    ) -> Result<(), sqlx::Error> {
+        self.repo.update_rankings(updates).await
+    }
+    async fn set_rankings(&self, ranked_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+        self.repo.set_rankings(ranked_ids).await
+    }
+    async fn list_for_rankings(&self) -> Result<Vec<product_repo::RankingProductRow>, sqlx::Error> {
+        self.repo.list_for_rankings().await
+    }
+    async fn list_popular(&self, limit: i64) -> Result<Vec<product_repo::ProductRow>, sqlx::Error> {
+        self.repo.list_popular(limit).await
+    }
+    async fn list_low_stock(
+        &self,
+        threshold: i32,
+    ) -> Result<Vec<product_repo::LowStockItem>, sqlx::Error> {
+        self.repo.list_low_stock(threshold).await
+    }
+    async fn find_full_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Vec<product_repo::VariantBatchRow>, sqlx::Error> {
+        self.repo.find_full_by_slug(slug).await
+    }
+}
+
+// ── Orders ─────────────────────────────────────────────────────────
+
+pub struct OrderAdapter {
+    repo: OrderRepo,
+}
+
+impl OrderAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: OrderRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl OrderPort for OrderAdapter {
+    async fn list(
+        &self,
+        filters: &order_repo::OrderFilters,
+    ) -> Result<(Vec<order_repo::OrderRow>, i64), sqlx::Error> {
+        self.repo.list(filters).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<order_repo::OrderRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn get_items(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<order_repo::OrderItemRow>, sqlx::Error> {
+        self.repo.get_items(order_id).await
+    }
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<order_repo::OrderRow, sqlx::Error> {
+        self.repo.update_status(id, status).await
+    }
+    async fn find_by_token(
+        &self,
+        token: Uuid,
+    ) -> Result<Option<order_repo::OrderRow>, sqlx::Error> {
+        self.repo.find_by_token(token).await
+    }
+    async fn list_by_user_id(
+        &self,
+        user_id: Uuid,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<order_repo::OrderRow>, i64), sqlx::Error> {
+        self.repo.list_by_user_id(user_id, page, per_page).await
+    }
+    async fn find_by_user_id_and_order_number(
+        &self,
+        user_id: Uuid,
+        order_number: &str,
+    ) -> Result<Option<order_repo::OrderRow>, sqlx::Error> {
+        self.repo
+            .find_by_user_id_and_order_number(user_id, order_number)
+            .await
+    }
+    async fn find_by_email_and_order_number(
+        &self,
+        email: &str,
+        order_number: &str,
+    ) -> Result<Option<order_repo::OrderRow>, sqlx::Error> {
+        self.repo
+            .find_by_email_and_order_number(email, order_number)
+            .await
+    }
+    async fn list_by_email(&self, email: &str) -> Result<Vec<order_repo::OrderRow>, sqlx::Error> {
+        self.repo.list_by_email(email).await
+    }
+    async fn export(
+        &self,
+        status: Option<&str>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+    ) -> Result<Vec<order_repo::OrderRow>, sqlx::Error> {
+        self.repo.export(status, from_date, to_date).await
+    }
+    async fn cancel(&self, id: Uuid) -> Result<order_repo::OrderRow, sqlx::Error> {
+        self.repo.cancel(id).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn create_order_with_items(
+        &self,
+        order_number: &str,
+        email: &str,
+        first_name: &str,
+        last_name: &str,
+        phone: Option<&str>,
+        notes: Option<&str>,
+        subtotal: Decimal,
+        shipping_cost: Decimal,
+        total: Decimal,
+        secure_token: Uuid,
+        shipping_address: Option<&serde_json::Value>,
+        billing_address: Option<&serde_json::Value>,
+        user_id: Option<Uuid>,
+        items: &[(Uuid, &str, &str, Decimal, i32)],
+    ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
+        self.repo
+            .create_order_with_items(
+                order_number,
+                email,
+                first_name,
+                last_name,
+                phone,
+                notes,
+                subtotal,
+                shipping_cost,
+                total,
+                secure_token,
+                shipping_address,
+                billing_address,
+                user_id,
+                items,
+            )
+            .await
+    }
+    async fn find_brief_by_payment_id(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<Option<(Uuid, String, String, String)>, sqlx::Error> {
+        self.repo.find_brief_by_payment_id(payment_id).await
+    }
+    async fn mark_paid_by_payment_id_if_pending(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<u64, sqlx::Error> {
+        self.repo
+            .mark_paid_by_payment_id_if_pending(payment_id)
+            .await
+    }
+    async fn create_subscription_cycle_order(
+        &self,
+        order_number: &str,
+        total: Decimal,
+        secure_token: Uuid,
+        user_id: Uuid,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create_subscription_cycle_order(order_number, total, secure_token, user_id)
+            .await
+    }
+    async fn create_subscription_cycle_order_item(
+        &self,
+        order_id: Uuid,
+        quantity: i32,
+        variant_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .create_subscription_cycle_order_item(order_id, quantity, variant_id)
+            .await
+    }
+    async fn find_order_number_by_id(&self, order_id: Uuid) -> Result<String, sqlx::Error> {
+        self.repo.find_order_number_by_id(order_id).await
+    }
+    async fn find_abandoned_carts(
+        &self,
+        cutoff: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String)>, sqlx::Error> {
+        self.repo.find_abandoned_carts(cutoff, limit).await
+    }
+    async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_abandoned_reminder_sent(order_id).await
+    }
+    async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error> {
+        self.repo.anonymize_old_orders().await
+    }
+}
+
+// ── Users ──────────────────────────────────────────────────────────
+
+pub struct UserAdapter {
+    repo: UserRepo,
+}
+
+impl UserAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: UserRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl UserPort for UserAdapter {
+    async fn find_by_email(&self, email: &str) -> Result<Option<user_repo::UserRow>, sqlx::Error> {
+        self.repo.find_by_email(email).await
+    }
+    async fn create(
+        &self,
+        email: &str,
+        password_hash: &str,
+        role: &str,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error> {
+        self.repo
+            .create(email, password_hash, role, first_name, last_name)
+            .await
+    }
+    async fn update_last_login(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.update_last_login(id).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<user_repo::UserRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn update_profile(
+        &self,
+        id: Uuid,
+        first_name: &str,
+        last_name: &str,
+        email: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error> {
+        self.repo
+            .update_profile(id, first_name, last_name, email)
+            .await
+    }
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> Result<(), sqlx::Error> {
+        self.repo.update_password(id, password_hash).await
+    }
+    async fn find_ids_by_email(&self, email: &str) -> Result<Vec<Uuid>, sqlx::Error> {
+        self.repo.find_ids_by_email(email).await
+    }
+    async fn anonymize_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo.anonymize_by_email(anonymized_email, email).await
+    }
+}
+
+// ── Payments ───────────────────────────────────────────────────────
+
+pub struct PaymentAdapter {
+    repo: PaymentRepo,
+}
+
+impl PaymentAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: PaymentRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl PaymentPort for PaymentAdapter {
+    async fn find_pending_order_by_token(
+        &self,
+        token: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal)>, sqlx::Error> {
+        self.repo.find_pending_order_by_token(token).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_payment(
+        &self,
+        order_id: Uuid,
+        coin: &str,
+        amount: Decimal,
+        wallet_address: &str,
+        payment_address: &str,
+        required_confirmations: i32,
+        expires_at: DateTime<Utc>,
+        exchange_rate: Decimal,
+        network: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .insert_payment(
+                order_id,
+                coin,
+                amount,
+                wallet_address,
+                payment_address,
+                required_confirmations,
+                expires_at,
+                exchange_rate,
+                network,
+            )
+            .await
+    }
+    async fn find_basic_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<payment_repo::PaymentBasic>, sqlx::Error> {
+        self.repo.find_basic_by_id(id).await
+    }
+    async fn find_stream_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<payment_repo::PaymentBasic>, sqlx::Error> {
+        self.repo.find_stream_by_id(id).await
+    }
+    async fn list_combined(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
+        self.repo.list_combined(limit, offset).await
+    }
+    async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
+        self.repo.list_pending_combined().await
+    }
+    async fn stats(&self) -> Result<payment_repo::PaymentStats, sqlx::Error> {
+        self.repo.stats().await
+    }
+    async fn find_pending_for_polling(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<payment_repo::PendingPayment>, sqlx::Error> {
+        self.repo.find_pending_for_polling(limit).await
+    }
+    async fn update_confirmation_status(
+        &self,
+        payment_id: Uuid,
+        confirmations: i32,
+        tx_hash: Option<&str>,
+        status: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .update_confirmation_status(payment_id, confirmations, tx_hash, status)
+            .await
+    }
+    async fn get_required_confirmations(&self, payment_id: Uuid) -> Result<i32, sqlx::Error> {
+        self.repo.get_required_confirmations(payment_id).await
+    }
+    async fn find_payment_notification_info(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error> {
+        self.repo.find_payment_notification_info(payment_id).await
+    }
+    async fn expire_pending(&self) -> Result<u64, sqlx::Error> {
+        self.repo.expire_pending().await
+    }
+}
+
+// ── Subscriptions ──────────────────────────────────────────────────
+
+pub struct SubscriptionAdapter {
+    repo: SubscriptionRepo,
+}
+
+impl SubscriptionAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: SubscriptionRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl SubscriptionPort for SubscriptionAdapter {
+    async fn create(
+        &self,
+        user_id: Uuid,
+        variant_id: Uuid,
+        quantity: i32,
+        cadence_days: i32,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo
+            .create(user_id, variant_id, quantity, cadence_days)
+            .await
+    }
+    async fn list(
+        &self,
+        filters: &subscription_repo::SubscriptionFilters,
+    ) -> Result<(Vec<subscription_repo::SubscriptionRow>, i64), sqlx::Error> {
+        self.repo.list(filters).await
+    }
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<subscription_repo::SubscriptionRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn get_cycles(
+        &self,
+        subscription_id: Uuid,
+    ) -> Result<Vec<subscription_repo::SubscriptionCycleRow>, sqlx::Error> {
+        self.repo.get_cycles(subscription_id).await
+    }
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.update_status(id, status).await
+    }
+    async fn pause(
+        &self,
+        id: Uuid,
+        paused_until: DateTime<Utc>,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.pause(id, paused_until).await
+    }
+    async fn cancel(&self, id: Uuid) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.cancel(id).await
+    }
+    async fn set_mandate_id(&self, id: Uuid, mandate_id: String) -> Result<(), sqlx::Error> {
+        self.repo.set_mandate_id(id, mandate_id).await
+    }
+    async fn clear_mandate_id(&self, mandate_id: &str) -> Result<u64, sqlx::Error> {
+        self.repo.clear_mandate_id(mandate_id).await
+    }
+    async fn update_details(
+        &self,
+        id: Uuid,
+        quantity: i32,
+        cadence_days: i32,
+        price_locked: Decimal,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo
+            .update_details(id, quantity, cadence_days, price_locked)
+            .await
+    }
+    async fn trigger_billing(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.trigger_billing(id).await
+    }
+    async fn list_by_user_id(
+        &self,
+        user_id: Uuid,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<subscription_repo::SubscriptionRow>, i64), sqlx::Error> {
+        self.repo.list_by_user_id(user_id, page, per_page).await
+    }
+    async fn find_due_for_billing(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error> {
+        self.repo.find_due_for_billing(limit).await
+    }
+    async fn find_past_due(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error> {
+        self.repo.find_past_due(limit).await
+    }
+    async fn find_resumable(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<subscription_repo::SubscriptionRow>, sqlx::Error> {
+        self.repo.find_resumable(limit).await
+    }
+    async fn create_cycle(
+        &self,
+        subscription_id: Uuid,
+        cycle_number: i32,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error> {
+        self.repo.create_cycle(subscription_id, cycle_number).await
+    }
+    async fn next_cycle_number(&self, subscription_id: Uuid) -> Result<i32, sqlx::Error> {
+        self.repo.next_cycle_number(subscription_id).await
+    }
+    async fn mark_cycle_paid(
+        &self,
+        cycle_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error> {
+        self.repo.mark_cycle_paid(cycle_id, order_id).await
+    }
+    async fn mark_cycle_failed(
+        &self,
+        cycle_id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionCycleRow, sqlx::Error> {
+        self.repo.mark_cycle_failed(cycle_id).await
+    }
+    async fn advance_next_cycle(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.advance_next_cycle(id).await
+    }
+    async fn mark_past_due(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.mark_past_due(id).await
+    }
+    async fn mark_expired(
+        &self,
+        id: Uuid,
+    ) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.mark_expired(id).await
+    }
+    async fn resume(&self, id: Uuid) -> Result<subscription_repo::SubscriptionRow, sqlx::Error> {
+        self.repo.resume(id).await
+    }
+    async fn variant_exists_and_active(&self, variant_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.variant_exists_and_active(variant_id).await
+    }
+    async fn has_active_subscription(
+        &self,
+        user_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.has_active_subscription(user_id, variant_id).await
+    }
+    async fn get_subscription_product_info(
+        &self,
+        subscription_id: Uuid,
+    ) -> Result<Option<(String, String)>, sqlx::Error> {
+        self.repo
+            .get_subscription_product_info(subscription_id)
+            .await
+    }
+    async fn find_pending_payment_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::PendingOrderPayment>, sqlx::Error> {
+        self.repo.find_pending_payment_order(order_id).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_gocardless_payment(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        redirect_flow_id: &str,
+        amount: Decimal,
+        status: &str,
+        charge_date: chrono::NaiveDate,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .insert_gocardless_payment(
+                order_id,
+                gocardless_payment_id,
+                mandate_id,
+                redirect_flow_id,
+                amount,
+                status,
+                charge_date,
+            )
+            .await
+    }
+    async fn insert_gocardless_payment_ibp(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        amount: Decimal,
+        status: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .insert_gocardless_payment_ibp(
+                order_id,
+                gocardless_payment_id,
+                mandate_id,
+                amount,
+                status,
+            )
+            .await
+    }
+    async fn find_subscription_id_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo.find_subscription_id_by_order(order_id).await
+    }
+    async fn get_payment_status(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::GoCardlessPaymentStatus>, sqlx::Error> {
+        self.repo.get_payment_status(order_id).await
+    }
+    async fn mark_payment_confirmed(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error> {
+        self.repo
+            .mark_payment_confirmed(gocardless_payment_id)
+            .await
+    }
+    async fn mark_payment_failed(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error> {
+        self.repo.mark_payment_failed(gocardless_payment_id).await
+    }
+    async fn mark_payment_submitted(&self, gocardless_payment_id: &str) -> Result<(), sqlx::Error> {
+        self.repo
+            .mark_payment_submitted(gocardless_payment_id)
+            .await
+    }
+    async fn mark_order_paid_by_payment(
+        &self,
+        gocardless_payment_id: &str,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo
+            .mark_order_paid_by_payment(gocardless_payment_id)
+            .await
+    }
+    async fn get_order_id_by_payment(
+        &self,
+        gocardless_payment_id: &str,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo
+            .get_order_id_by_payment(gocardless_payment_id)
+            .await
+    }
+    async fn get_order_email_info(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<subscription_repo::OrderEmailInfo>, sqlx::Error> {
+        self.repo.get_order_email_info(order_id).await
+    }
+    async fn find_invoice_email_info(
+        &self,
+        order_id: Uuid,
+        subscription_id: Uuid,
+    ) -> Result<Option<(String, String, String, String, i32, String, String, String)>, sqlx::Error>
+    {
+        self.repo
+            .find_invoice_email_info(order_id, subscription_id)
+            .await
+    }
+    async fn insert_gocardless_mandate_payment(
+        &self,
+        order_id: Uuid,
+        gocardless_payment_id: &str,
+        mandate_id: &str,
+        amount: Decimal,
+        status: &str,
+        charge_date: chrono::NaiveDate,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .insert_gocardless_mandate_payment(
+                order_id,
+                gocardless_payment_id,
+                mandate_id,
+                amount,
+                status,
+                charge_date,
+            )
+            .await
+    }
+}
+
+// ── Batches ────────────────────────────────────────────────────────
+
+pub struct BatchAdapter {
+    repo: BatchRepo,
+}
+
+impl BatchAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: BatchRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl BatchPort for BatchAdapter {
+    async fn list(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error> {
+        self.repo.list(page, limit).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn list_expiring(&self, days: i32) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.list_expiring(days).await
+    }
+    async fn create(
+        &self,
+        input: batch_repo::CreateBatch,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: batch_repo::UpdateBatch,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn get_variant_stock(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Vec<batch_repo::BatchVariantStockRow>, sqlx::Error> {
+        self.repo.get_variant_stock(variant_id).await
+    }
+    async fn get_batch_with_certificates(
+        &self,
+        batch_id: Uuid,
+    ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.get_batch_with_certificates(batch_id).await
+    }
+    async fn update_batch_status_with_history(
+        &self,
+        batch_id: Uuid,
+        new_status: &str,
+        user_id: &str,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error> {
+        self.repo
+            .update_batch_status_with_history(batch_id, new_status, user_id)
+            .await
+    }
+    async fn get_latest_coa_for_variant(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Option<batch_repo::CoaUrls>, sqlx::Error> {
+        self.repo.get_latest_coa_for_variant(variant_id).await
+    }
+    async fn recalculate_variant_stock(&self) -> Result<u64, sqlx::Error> {
+        self.repo.recalculate_variant_stock().await
+    }
+    async fn list_by_product_variant(
+        &self,
+        product_variant_id: Uuid,
+    ) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.list_by_product_variant(product_variant_id).await
+    }
+    async fn list_critical_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.list_critical_expiry().await
+    }
+    async fn list_warning_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.list_warning_expiry().await
+    }
+    async fn list_info_expiry(&self) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.list_info_expiry().await
+    }
+    async fn update_coa_document(&self, batch_id: Uuid, url: &str) -> Result<(), sqlx::Error> {
+        self.repo.update_coa_document(batch_id, url).await
+    }
+    async fn get_coa_document(
+        &self,
+        batch_id: Uuid,
+    ) -> Result<Option<Option<String>>, sqlx::Error> {
+        self.repo.get_coa_document(batch_id).await
+    }
+    async fn list_expiring_alerts(
+        &self,
+        days: i32,
+    ) -> Result<Vec<batch_repo::ExpiringBatchAlert>, sqlx::Error> {
+        self.repo.list_expiring_alerts(days).await
+    }
+    async fn update_coa_field(
+        &self,
+        id: Uuid,
+        column: &str,
+        url: &str,
+    ) -> Result<batch_repo::BatchRow, sqlx::Error> {
+        self.repo.update_coa_field(id, column, url).await
+    }
+    async fn get_expiring_batches_with_alerts(
+        &self,
+        days_until_expiry: i32,
+    ) -> Result<Vec<batch_repo::ExpiringBatchWithAlert>, sqlx::Error> {
+        self.repo
+            .get_expiring_batches_with_alerts(days_until_expiry)
+            .await
+    }
+}
+
+// ── Reviews ────────────────────────────────────────────────────────
+
+pub struct ReviewAdapter {
+    repo: ReviewRepo,
+}
+
+impl ReviewAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: ReviewRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl ReviewPort for ReviewAdapter {
+    async fn list_approved(
+        &self,
+        product_id: Uuid,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewRow>, i64, Decimal), sqlx::Error> {
+        self.repo.list_approved(product_id, page, limit).await
+    }
+    async fn get_product_reviews_with_stats(
+        &self,
+        product_id: Uuid,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewRow>, review_repo::ProductReviewStats), sqlx::Error> {
+        self.repo
+            .get_product_reviews_with_stats(product_id, page, limit)
+            .await
+    }
+    async fn create(
+        &self,
+        user_id: Option<Uuid>,
+        input: review_repo::CreateReview,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error> {
+        self.repo.create(user_id, input).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<review_repo::ReviewRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn approve(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error> {
+        self.repo.approve(id).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn mark_verified_purchase(
+        &self,
+        review_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error> {
+        self.repo.mark_verified_purchase(review_id, order_id).await
+    }
+    async fn increment_helpful(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error> {
+        self.repo.increment_helpful(id).await
+    }
+    async fn admin_respond(
+        &self,
+        id: Uuid,
+        response: &str,
+    ) -> Result<review_repo::ReviewRow, sqlx::Error> {
+        self.repo.admin_respond(id, response).await
+    }
+    async fn get_pending_reviews(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<review_repo::ReviewWithProduct>, i64), sqlx::Error> {
+        self.repo.get_pending_reviews(page, limit).await
+    }
+    async fn get_review_stats(&self) -> Result<review_repo::GlobalReviewStats, sqlx::Error> {
+        self.repo.get_review_stats().await
+    }
+    async fn list_all(
+        &self,
+        filters: &review_repo::ReviewFilters,
+    ) -> Result<(Vec<review_repo::ReviewWithProduct>, i64), sqlx::Error> {
+        self.repo.list_all(filters).await
+    }
+    async fn find_product_id_by_slug(&self, slug: &str) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo.find_product_id_by_slug(slug).await
+    }
+    async fn get_order_for_review(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Option<String>)>, sqlx::Error> {
+        self.repo.get_order_for_review(order_id).await
+    }
+    async fn get_order_variant_ids(&self, order_id: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+        self.repo.get_order_variant_ids(order_id).await
+    }
+    async fn get_product_id_for_variant(&self, variant_id: Uuid) -> Result<Uuid, sqlx::Error> {
+        self.repo.get_product_id_for_variant(variant_id).await
+    }
+    async fn find_existing_review(
+        &self,
+        product_id: Uuid,
+        order_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo
+            .find_existing_review(product_id, order_id, user_id)
+            .await
+    }
+}
+
+// ── Blog ───────────────────────────────────────────────────────────
+
+pub struct BlogAdapter {
+    repo: BlogRepo,
+}
+
+impl BlogAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: BlogRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl BlogPort for BlogAdapter {
+    async fn list(
+        &self,
+        page: i64,
+        limit: i64,
+        filter: &blog_repo::BlogPostFilter,
+    ) -> Result<(Vec<blog_repo::BlogPostRow>, i64), sqlx::Error> {
+        self.repo.list(page, limit, filter).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn find_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error> {
+        self.repo.find_by_slug(slug).await
+    }
+    async fn create(
+        &self,
+        input: blog_repo::CreateBlogPost,
+    ) -> Result<blog_repo::BlogPostRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: blog_repo::UpdateBlogPost,
+    ) -> Result<blog_repo::BlogPostRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn publish(&self, id: Uuid) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error> {
+        self.repo.publish(id).await
+    }
+    async fn schedule(
+        &self,
+        id: Uuid,
+        scheduled_for: DateTime<Utc>,
+    ) -> Result<Option<blog_repo::BlogPostRow>, sqlx::Error> {
+        self.repo.schedule(id, scheduled_for).await
+    }
+}
+
+// ── Analytics ──────────────────────────────────────────────────────
+
+pub struct AnalyticsAdapter {
+    repo: AnalyticsRepo,
+}
+
+impl AnalyticsAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: AnalyticsRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl AnalyticsPort for AnalyticsAdapter {
+    async fn refresh_revenue_daily(&self) -> Result<(), sqlx::Error> {
+        self.repo.refresh_revenue_daily().await
+    }
+    async fn refresh_sales_velocity(&self) -> Result<(), sqlx::Error> {
+        self.repo.refresh_sales_velocity().await
+    }
+    async fn refresh_top_products(&self) -> Result<(), sqlx::Error> {
+        self.repo.refresh_top_products().await
+    }
+    async fn daily_revenue(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(chrono::NaiveDate, i64, Decimal, Decimal)>, sqlx::Error> {
+        self.repo.daily_revenue(limit).await
+    }
+    async fn product_performance(
+        &self,
+    ) -> Result<Vec<(String, Option<String>, i64, i64, Decimal)>, sqlx::Error> {
+        self.repo.product_performance().await
+    }
+    async fn conversion_funnel(&self) -> Result<(i64, i64, i64, i64), sqlx::Error> {
+        self.repo.conversion_funnel().await
+    }
+    async fn customer_metrics(
+        &self,
+    ) -> Result<(i64, i64, Option<Decimal>, Option<Decimal>), sqlx::Error> {
+        self.repo.customer_metrics().await
+    }
+    async fn realtime_data(
+        &self,
+    ) -> Result<(Vec<(String, String, String, Decimal, DateTime<Utc>)>, i64), sqlx::Error> {
+        self.repo.realtime_data().await
+    }
+    async fn forecast_data(
+        &self,
+    ) -> Result<Vec<(String, String, String, Decimal, i64, Option<Decimal>)>, sqlx::Error> {
+        self.repo.forecast_data().await
+    }
+    async fn top_products(
+        &self,
+    ) -> Result<Vec<(String, Option<String>, i64, Decimal)>, sqlx::Error> {
+        self.repo.top_products().await
+    }
+    async fn orders_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        self.repo.orders_by_status().await
+    }
+    async fn current_month_status_breakdown(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        self.repo.current_month_status_breakdown().await
+    }
+    async fn get_realtime_metrics(&self) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
+        self.repo.get_realtime_metrics().await
+    }
+    async fn get_revenue_chart_data(
+        &self,
+        period: &str,
+    ) -> Result<Vec<(String, Decimal, i64, Decimal)>, sqlx::Error> {
+        self.repo.get_revenue_chart_data(period).await
+    }
+    async fn get_conversion_funnel_enhanced(
+        &self,
+        days: i32,
+    ) -> Result<(i64, i64, i64, i64, f64), sqlx::Error> {
+        self.repo.get_conversion_funnel_enhanced(days).await
+    }
+    async fn refresh_materialized_views(&self) -> Result<(), sqlx::Error> {
+        self.repo.refresh_materialized_views().await
+    }
+    async fn generate_forecast(
+        &self,
+        product_variant_id: Uuid,
+        days_ahead: i32,
+    ) -> Result<Vec<(chrono::NaiveDate, Decimal, Decimal, Decimal)>, sqlx::Error> {
+        self.repo
+            .generate_forecast(product_variant_id, days_ahead)
+            .await
+    }
+    async fn get_forecast_accuracy(
+        &self,
+        product_variant_id: Uuid,
+    ) -> Result<(Decimal, Decimal), sqlx::Error> {
+        self.repo.get_forecast_accuracy(product_variant_id).await
+    }
+    async fn get_low_stock_forecasts(
+        &self,
+    ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error> {
+        self.repo.get_low_stock_forecasts().await
+    }
+    async fn summary(&self) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
+        self.repo.summary().await
+    }
+}
+
+// ── Shipping ───────────────────────────────────────────────────────
+
+pub struct ShippingAdapter {
+    repo: ShippingRepo,
+}
+
+impl ShippingAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: ShippingRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl ShippingPort for ShippingAdapter {
+    async fn find_zone_for_country(
+        &self,
+        country: &str,
+    ) -> Result<Option<(Uuid, String, Decimal, Decimal, i32, i32)>, sqlx::Error> {
+        self.repo.find_zone_for_country(country).await
+    }
+    async fn list_zone_methods_with_id(
+        &self,
+        zone_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, String, Decimal, Option<String>)>, sqlx::Error> {
+        self.repo.list_zone_methods_with_id(zone_id).await
+    }
+    async fn list_zone_methods(
+        &self,
+        zone_id: Uuid,
+    ) -> Result<Vec<(String, String, Decimal, Option<String>)>, sqlx::Error> {
+        self.repo.list_zone_methods(zone_id).await
+    }
+    async fn list_active_zones(
+        &self,
+    ) -> Result<Vec<(Uuid, String, serde_json::Value, Decimal, Decimal, i32, i32)>, sqlx::Error>
+    {
+        self.repo.list_active_zones().await
+    }
+    async fn create_shipment(
+        &self,
+        order_id: Uuid,
+        carrier: &str,
+        tracking_number: &str,
+        tracking_url: &str,
+    ) -> Result<shipping_repo::ShipmentRow, sqlx::Error> {
+        self.repo
+            .create_shipment(order_id, carrier, tracking_number, tracking_url)
+            .await
+    }
+    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_order_shipped(order_id).await
+    }
+    async fn find_order_contact_info(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(String, String, String)>, sqlx::Error> {
+        self.repo.find_order_contact_info(order_id).await
+    }
+}
+
+// ── Refunds ────────────────────────────────────────────────────────
+
+pub struct RefundAdapter {
+    repo: RefundRepo,
+}
+
+impl RefundAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: RefundRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl RefundPort for RefundAdapter {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        payment_id: Option<Uuid>,
+        amount: Decimal,
+        reason: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo.create(order_id, payment_id, amount, reason).await
+    }
+    async fn mark_processing(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_processing(id).await
+    }
+    async fn count_all(&self) -> Result<i64, sqlx::Error> {
+        self.repo.count_all().await
+    }
+    async fn sum_completed_amount(&self) -> Result<Decimal, sqlx::Error> {
+        self.repo.sum_completed_amount().await
+    }
+    async fn count_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        self.repo.count_by_status().await
+    }
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error> {
+        self.repo.list_by_order(order_id).await
+    }
+}
+
+// ── Addresses ──────────────────────────────────────────────────────
+
+pub struct AddressAdapter {
+    repo: AddressRepo,
+}
+
+impl AddressAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: AddressRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl AddressPort for AddressAdapter {
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<address_repo::AddressRow>, sqlx::Error> {
+        self.repo.list_by_user(user_id).await
+    }
+    async fn clear_defaults(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.clear_defaults(user_id).await
+    }
+    #[allow(clippy::too_many_arguments, clippy::similar_names)]
+    async fn create(
+        &self,
+        user_id: Uuid,
+        label: &str,
+        line1: &str,
+        line2: Option<&str>,
+        city: &str,
+        county: Option<&str>,
+        postcode: &str,
+        country: &str,
+        is_default: bool,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create(
+                user_id, label, line1, line2, city, county, postcode, country, is_default,
+            )
+            .await
+    }
+    #[allow(clippy::too_many_arguments, clippy::similar_names)]
+    async fn update(
+        &self,
+        id: Uuid,
+        user_id: Uuid,
+        label: &str,
+        line1: &str,
+        line2: Option<&str>,
+        city: &str,
+        county: Option<&str>,
+        postcode: &str,
+        country: &str,
+        is_default: bool,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .update(
+                id, user_id, label, line1, line2, city, county, postcode, country, is_default,
+            )
+            .await
+    }
+    async fn delete(&self, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id, user_id).await
+    }
+}
+
+// ── Audit ──────────────────────────────────────────────────────────
+
+pub struct AuditAdapter {
+    repo: AuditRepo,
+}
+
+impl AuditAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: AuditRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl AuditPort for AuditAdapter {
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<audit_repo::AuditRow>, sqlx::Error> {
+        self.repo.list(limit, offset).await
+    }
+    async fn delete_older_than_5_years(&self) -> Result<u64, sqlx::Error> {
+        self.repo.delete_older_than_5_years().await
+    }
+}
+
+// ── GDPR ───────────────────────────────────────────────────────────
+
+pub struct GdprAdapter {
+    repo: GdprRepo,
+}
+
+impl GdprAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: GdprRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl GdprPort for GdprAdapter {
+    async fn list_orders_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::OrderBasicRow>, sqlx::Error> {
+        self.repo.list_orders_by_email(email).await
+    }
+    async fn list_order_history_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::OrderBasicRow>, sqlx::Error> {
+        self.repo.list_order_history_by_email(email).await
+    }
+    async fn list_addresses_by_user_email(
+        &self,
+        email: &str,
+    ) -> Result<Vec<gdpr_repo::AddressBasicRow>, sqlx::Error> {
+        self.repo.list_addresses_by_user_email(email).await
+    }
+    async fn anonymize_orders_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .anonymize_orders_by_email(anonymized_email, email)
+            .await
+    }
+    async fn anonymize_addresses_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.anonymize_addresses_by_user(user_id).await
+    }
+    async fn delete_refresh_tokens_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_refresh_tokens_by_user(user_id).await
+    }
+    async fn anonymize_audit_logs_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.anonymize_audit_logs_by_user(user_id).await
+    }
+    async fn anonymize_notifications_by_email(
+        &self,
+        anonymized_email: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .anonymize_notifications_by_email(anonymized_email, email)
+            .await
+    }
+    async fn delete_old_notification_queue_entries(&self) -> Result<u64, sqlx::Error> {
+        self.repo.delete_old_notification_queue_entries().await
+    }
+}
+
+// ── FENA ───────────────────────────────────────────────────────────
+
+pub struct FenaAdapter {
+    repo: FenaRepo,
+}
+
+impl FenaAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: FenaRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl FenaPort for FenaAdapter {
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<fena_repo::FenaPaymentRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn find_pending_payment_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal)>, sqlx::Error> {
+        self.repo.find_pending_payment_order(order_id).await
+    }
+    async fn create_payment(
+        &self,
+        order_id: Uuid,
+        fena_payment_id: &str,
+        amount: Decimal,
+        checkout_url: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create_payment(order_id, fena_payment_id, amount, checkout_url)
+            .await
+    }
+    async fn get_status_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<fena_repo::FenaStatusRow>, sqlx::Error> {
+        self.repo.get_status_by_order(order_id).await
+    }
+    async fn find_by_fena_payment_id(
+        &self,
+        fena_payment_id: &str,
+    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error> {
+        self.repo.find_by_fena_payment_id(fena_payment_id).await
+    }
+    async fn update_payment_status(
+        &self,
+        payment_id: Uuid,
+        status: &str,
+        paid_at: Option<DateTime<Utc>>,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .update_payment_status(payment_id, status, paid_at)
+            .await
+    }
+    async fn mark_order_paid(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_order_paid(order_id).await
+    }
+    async fn get_order_email_details(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error> {
+        self.repo.get_order_email_details(order_id).await
+    }
+}

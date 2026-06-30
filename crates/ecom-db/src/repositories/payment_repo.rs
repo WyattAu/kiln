@@ -1,0 +1,298 @@
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPool;
+use uuid::Uuid;
+
+/// Basic payment row used by the public payment lookup and SSE stream.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PaymentBasic {
+    pub id: Uuid,
+    pub order_id: Uuid,
+    pub coin: String,
+    pub amount: Decimal,
+    pub payment_address: String,
+    pub status: String,
+    pub confirmations: i32,
+    pub required_confirmations: i32,
+    pub expires_at: DateTime<Utc>,
+    pub tx_hash: Option<String>,
+    pub network: String,
+}
+
+/// Combined payment row from the `payments` and `gocardless_payments` tables.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PaymentRow {
+    pub id: Uuid,
+    pub order_id: Uuid,
+    pub method: String,
+    pub amount: Decimal,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Aggregate payment counts used by the admin stats endpoint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaymentStats {
+    pub crypto_total: i64,
+    pub crypto_pending: i64,
+    pub crypto_confirmed: i64,
+    pub gc_total: i64,
+    pub gc_pending: i64,
+    pub gc_confirmed: i64,
+    pub expired: i64,
+}
+
+/// A pending payment row from the database, extended with amount for verification.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PendingPayment {
+    /// Payment UUID.
+    pub id: Uuid,
+    /// Coin identifier (btc, eth, etc.).
+    pub coin: String,
+    /// The payment address to check.
+    pub payment_address: String,
+    /// Required confirmations for this payment.
+    pub required_confirmations: i32,
+    /// Expiry timestamp.
+    pub expires_at: DateTime<Utc>,
+    /// Expected crypto amount (for amount verification).
+    #[sqlx(default)]
+    pub amount: Decimal,
+    /// Blockchain network (mainnet, bsc, polygon, arbitrum, tron).
+    #[sqlx(default)]
+    pub network: String,
+}
+
+/// Repository for payment database operations.
+#[derive(Clone)]
+pub struct PaymentRepo {
+    pool: PgPool,
+}
+
+impl PaymentRepo {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Find a pending order by its secure token, returning `(id, status, total)`.
+    pub async fn find_pending_order_by_token(
+        &self,
+        token: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, Decimal)>(
+            "SELECT id, status::text, total FROM orders WHERE secure_token = $1 AND status = 'pending_payment'",
+        )
+        .bind(token)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Insert a new crypto payment and return its id.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_payment(
+        &self,
+        order_id: Uuid,
+        coin: &str,
+        amount: Decimal,
+        wallet_address: &str,
+        payment_address: &str,
+        required_confirmations: i32,
+        expires_at: DateTime<Utc>,
+        exchange_rate: Decimal,
+        network: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        sqlx::query_scalar(
+            r"INSERT INTO payments (order_id, coin, amount, wallet_address, payment_address, required_confirmations, expires_at, exchange_rate, network)
+               VALUES ($1, $2::crypto_coin, $3, $4, $5, $6, $7, $8, $9)
+               RETURNING id",
+        )
+        .bind(order_id)
+        .bind(coin)
+        .bind(amount)
+        .bind(wallet_address)
+        .bind(payment_address)
+        .bind(required_confirmations)
+        .bind(expires_at)
+        .bind(exchange_rate)
+        .bind(network)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Find a payment by id (full row including `network`).
+    pub async fn find_basic_by_id(&self, id: Uuid) -> Result<Option<PaymentBasic>, sqlx::Error> {
+        sqlx::query_as::<_, PaymentBasic>(
+            "SELECT id, order_id, coin::text, amount, payment_address, status::text, confirmations, required_confirmations, expires_at, tx_hash, network FROM payments WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Find a payment by id for the SSE stream (omits `network`, matching the
+    /// original stream query).
+    pub async fn find_stream_by_id(&self, id: Uuid) -> Result<Option<PaymentBasic>, sqlx::Error> {
+        sqlx::query_as::<_, PaymentBasic>(
+            "SELECT id, order_id, coin::text, amount, payment_address, status::text, confirmations, required_confirmations, expires_at, tx_hash FROM payments WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// List combined crypto + `GoCardless` payments (paginated).
+    pub async fn list_combined(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<PaymentRow>, sqlx::Error> {
+        sqlx::query_as::<_, PaymentRow>(
+            r"SELECT id, order_id, method, amount, status, created_at FROM (
+                SELECT id, order_id, coin::text AS method, amount, status::text AS status, created_at FROM payments
+                UNION ALL
+                SELECT id, order_id, 'gocardless' AS method, amount, status, created_at FROM gocardless_payments
+            ) combined ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// List pending combined crypto + `GoCardless` payments.
+    pub async fn list_pending_combined(&self) -> Result<Vec<PaymentRow>, sqlx::Error> {
+        sqlx::query_as::<_, PaymentRow>(
+            r"SELECT id, order_id, method, amount, status, created_at FROM (
+                SELECT id, order_id, coin::text AS method, amount, status::text AS status, created_at FROM payments
+                WHERE status IN ('pending', 'confirming')
+                UNION ALL
+                SELECT id, order_id, 'gocardless' AS method, amount, status, created_at FROM gocardless_payments
+                WHERE status IN ('pending_submission', 'submitted')
+            ) combined ORDER BY created_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Aggregate payment statistics across crypto and `GoCardless` payments.
+    pub async fn stats(&self) -> Result<PaymentStats, sqlx::Error> {
+        let crypto_total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM payments")
+            .fetch_one(&self.pool)
+            .await?;
+        let crypto_pending: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM payments WHERE status IN ('pending', 'confirming')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        let crypto_confirmed: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM payments WHERE status = 'completed'")
+                .fetch_one(&self.pool)
+                .await?;
+
+        let gc_total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM gocardless_payments")
+            .fetch_one(&self.pool)
+            .await?;
+        let gc_pending: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM gocardless_payments WHERE status IN ('pending_submission', 'submitted')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        let gc_confirmed: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM gocardless_payments WHERE status = 'confirmed'")
+                .fetch_one(&self.pool)
+                .await?;
+
+        let expired: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM payments WHERE status = 'expired'")
+                .fetch_one(&self.pool)
+                .await?;
+
+        Ok(PaymentStats {
+            crypto_total: crypto_total.0,
+            crypto_pending: crypto_pending.0,
+            crypto_confirmed: crypto_confirmed.0,
+            gc_total: gc_total.0,
+            gc_pending: gc_pending.0,
+            gc_confirmed: gc_confirmed.0,
+            expired: expired.0,
+        })
+    }
+
+    // ── Worker methods (called by payment_poller) ────────────────────
+
+    /// Find pending/confirming payments for the poller (oldest first).
+    pub async fn find_pending_for_polling(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<PendingPayment>, sqlx::Error> {
+        sqlx::query_as::<_, PendingPayment>(
+            r"SELECT id, coin::text, payment_address, required_confirmations, expires_at, amount, network
+               FROM payments
+               WHERE status IN ('pending', 'confirming')
+               ORDER BY created_at ASC
+               LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Update a payment's confirmations, `tx_hash`, and status.
+    pub async fn update_confirmation_status(
+        &self,
+        payment_id: Uuid,
+        confirmations: i32,
+        tx_hash: Option<&str>,
+        status: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"UPDATE payments SET
+               confirmations = $2, tx_hash = COALESCE($3, tx_hash),
+               status = $4::payment_status, updated_at = now()
+               WHERE id = $1",
+        )
+        .bind(payment_id)
+        .bind(confirmations)
+        .bind(tx_hash)
+        .bind(status)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Get the required confirmations for a payment.
+    pub async fn get_required_confirmations(&self, payment_id: Uuid) -> Result<i32, sqlx::Error> {
+        let row: (i32,) =
+            sqlx::query_as("SELECT required_confirmations FROM payments WHERE id = $1")
+                .bind(payment_id)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(row.0)
+    }
+
+    /// Find payment notification details: `(id, coin, amount, confirmations)`.
+    pub async fn find_payment_notification_info(
+        &self,
+        payment_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, Decimal, i32)>(
+            r"SELECT p.id, p.coin::text, p.amount, p.confirmations FROM payments p WHERE p.id = $1",
+        )
+        .bind(payment_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Expire pending/confirming payments past their expiry. Returns the count affected.
+    pub async fn expire_pending(&self) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE payments SET status = 'expired'::payment_status, updated_at = now()
+               WHERE status IN ('pending', 'confirming') AND expires_at < now()",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+}

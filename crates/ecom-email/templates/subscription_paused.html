@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subscription Paused</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background: #f5f5f5; }
+    .container { max-width: 600px; margin: 0 auto; background: #ffffff; }
+    .header { background: #1a1a2e; padding: 24px; text-align: center; }
+    .header h1 { color: #ffffff; margin: 0; font-size: 20px; }
+    .content { padding: 24px; }
+    .badge { display: inline-block; padding: 4px 12px; background: #e0e7ff; color: #3730a3; border-radius: 999px; font-weight: 600; font-size: 14px; }
+    .detail { margin: 8px 0; color: #333; }
+    .detail-label { color: #666; font-size: 14px; }
+    .btn { display: inline-block; padding: 12px 24px; background: #4f46e5; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600; }
+    .footer { padding: 24px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>KP E-Commerce</h1>
+    </div>
+    <div class="content">
+      <p>Hi {{ first_name }},</p>
+      <p>Your subscription has been paused. <span class="badge">Paused</span></p>
+      <div class="detail">
+        <div class="detail-label">Subscription</div>
+        <strong>{{ product_name }} ({{ variant_name }})</strong>
+      </div>
+      <div class="detail">
+        <div class="detail-label">Quantity</div>
+        <strong>{{ quantity }}</strong>
+      </div>
+      <div class="detail">
+        <div class="detail-label">Price per Cycle</div>
+        <strong>{{ price }}</strong>
+      </div>
+      {% if resume_date %}
+      <div class="detail">
+        <div class="detail-label">Auto-Resume Date</div>
+        <strong>{{ resume_date }}</strong>
+      </div>
+      {% endif %}
+      <p>Your subscription has been paused and no further orders will be created until you resume.</p>
+      <p><a href="{{ base_url }}/account" class="btn">Manage Subscription</a></p>
+    </div>
+    <div class="footer">
+      <p>KP E-Commerce &mdash; This is an automated email.</p>
+    </div>
+  </div>
+</body>
+</html>

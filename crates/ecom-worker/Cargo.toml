@@ -1,0 +1,25 @@
+[package]
+name = "ecom-worker"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ecom-core = { path = "../ecom-core" }
+ecom-db = { path = "../ecom-db" }
+ecom-email = { path = "../ecom-email" }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+tracing.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+sqlx = { workspace = true }
+flume.workspace = true
+deadpool-redis = { workspace = true }
+redis = { workspace = true }
+rust_decimal = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,260 @@
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
+use ecom_db::repositories::review_repo::{
+    CreateReview, ReviewFilters, ReviewRow, ReviewWithProduct,
+};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::middleware::auth::{AuthUser, RequireAdmin};
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewListParams {
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReviewListResponse {
+    pub reviews: Vec<ReviewRow>,
+    pub average_rating: Decimal,
+    pub total_reviews: u64,
+    pub page: u32,
+    pub per_page: u32,
+}
+
+/// GET /api/v1/products/:slug/reviews - list approved reviews for a product
+pub async fn list_product_reviews(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(params): Query<ReviewListParams>,
+) -> Result<Json<ApiResponse<ReviewListResponse>>, CoreError> {
+    let repo = state.review_repo();
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
+
+    let product = repo
+        .find_product_id_by_slug(&slug)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    let (reviews, total, average_rating) = repo.list_approved(product, page, per_page).await?;
+
+    Ok(Json(ApiResponse::ok(ReviewListResponse {
+        reviews,
+        average_rating,
+        total_reviews: total.cast_unsigned(),
+        page: params.page.unwrap_or(1).max(1),
+        per_page: params.per_page.unwrap_or(20).clamp(1, 100),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SubmitReviewRequest {
+    pub rating: i32,
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub images: Option<Vec<String>>,
+}
+
+/// POST /api/v1/orders/:id/review - submit a review for an order.
+///
+/// Checks for verified purchase by validating the order belongs to the user
+/// and has a completed status before allowing the review.
+pub async fn submit_review(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(order_id): Path<Uuid>,
+    Json(body): Json<SubmitReviewRequest>,
+) -> Result<Json<ApiResponse<ReviewRow>>, CoreError> {
+    if body.rating < 1 || body.rating > 5 {
+        return Err(CoreError::BadRequest(
+            "Rating must be between 1 and 5".into(),
+        ));
+    }
+
+    let user_uuid = Uuid::parse_str(&auth.user_id)
+        .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?;
+    let repo = state.review_repo();
+
+    // Verify order belongs to this user and is completed
+    let order = repo
+        .get_order_for_review(order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    let completed = order.1 == "delivered" || order.1 == "shipped" || order.1 == "paid";
+    if !completed {
+        return Err(CoreError::BadRequest(
+            "Order must be completed before reviewing".into(),
+        ));
+    }
+
+    // Get the product from order items
+    let items = repo.get_order_variant_ids(order_id).await?;
+
+    if items.is_empty() {
+        return Err(CoreError::BadRequest("Order has no items".into()));
+    }
+
+    // Get the product_id from the first variant
+    let product_id: Uuid = repo.get_product_id_for_variant(items[0]).await?;
+
+    // Check if user already reviewed this product for this order
+    let existing = repo
+        .find_existing_review(product_id, order_id, user_uuid)
+        .await?;
+
+    if existing.is_some() {
+        return Err(CoreError::Conflict(
+            "You have already reviewed this product for this order".into(),
+        ));
+    }
+
+    let images_value = body
+        .images
+        .map(|imgs| serde_json::to_value(imgs).unwrap_or_else(|_| serde_json::json!([])));
+
+    let review = repo
+        .create(
+            Some(user_uuid),
+            CreateReview {
+                product_id,
+                order_id: Some(order_id),
+                rating: body.rating,
+                title: body.title,
+                body: body.body,
+                images: images_value,
+            },
+        )
+        .await?;
+
+    // Mark as verified purchase since the order was validated
+    let review = repo
+        .mark_verified_purchase(review.id, order_id)
+        .await
+        .unwrap_or(review);
+
+    Ok(Json(ApiResponse::ok(review)))
+}
+
+/// POST /api/v1/reviews/:id/helpful - upvote a review as helpful.
+pub async fn mark_review_helpful(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<ReviewRow>>, CoreError> {
+    let repo = state.review_repo();
+    let review = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Review not found".into()))?;
+
+    if !review.is_approved {
+        return Err(CoreError::BadRequest(
+            "Cannot vote on unapproved reviews".into(),
+        ));
+    }
+
+    let updated = repo.increment_helpful(id).await?;
+    Ok(Json(ApiResponse::ok(updated)))
+}
+
+/// GET /api/v1/admin/reviews - list all reviews (admin)
+pub async fn list_all_reviews(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Query(filters): Query<ReviewFilters>,
+) -> Result<Json<PaginatedResponse<ReviewWithProduct>>, CoreError> {
+    let repo = state.review_repo();
+    let page = filters.page.unwrap_or(1).max(1);
+    let per_page = filters.per_page.unwrap_or(20).clamp(1, 100);
+    let (reviews, total) = repo.list_all(&filters).await?;
+    let params = PaginationParams {
+        page: Some(page),
+        per_page: Some(per_page),
+    };
+    Ok(Json(PaginatedResponse::new(
+        reviews,
+        total.cast_unsigned(),
+        &params,
+    )))
+}
+
+/// PUT /api/v1/admin/reviews/:id/approve - approve a review (admin)
+pub async fn approve_review(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<ReviewRow>>, CoreError> {
+    let repo = state.review_repo();
+    let review = repo.approve(id).await?;
+    Ok(Json(ApiResponse::ok(review)))
+}
+
+/// DELETE /api/v1/admin/reviews/:id - delete a review (admin)
+pub async fn delete_review(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.review_repo();
+    let deleted = repo.delete(id).await?;
+    if !deleted {
+        return Err(CoreError::NotFound("Review not found".into()));
+    }
+    Ok(Json(ApiResponse::ok(serde_json::json!({"deleted": true}))))
+}
+
+/// POST /api/v1/admin/reviews/:id/respond - admin response to a review.
+pub async fn admin_respond_to_review(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AdminRespondRequest>,
+) -> Result<Json<ApiResponse<ReviewRow>>, CoreError> {
+    let repo = state.review_repo();
+    let review = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Review not found".into()))?;
+
+    if !review.is_approved {
+        return Err(CoreError::BadRequest(
+            "Cannot respond to unapproved reviews".into(),
+        ));
+    }
+
+    let updated = repo.admin_respond(id, &body.response).await?;
+    Ok(Json(ApiResponse::ok(updated)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminRespondRequest {
+    pub response: String,
+}
+
+/// GET /api/v1/admin/reviews/pending - list reviews pending moderation.
+pub async fn list_pending_reviews(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Query(params): Query<ReviewListParams>,
+) -> Result<Json<ApiResponse<(Vec<ReviewWithProduct>, i64)>>, CoreError> {
+    let repo = state.review_repo();
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
+    let (reviews, total) = repo.get_pending_reviews(page, per_page).await?;
+    Ok(Json(ApiResponse::ok((reviews, total))))
+}
+
+/// GET /api/v1/admin/reviews/stats - overall review statistics.
+pub async fn review_stats(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<ecom_db::repositories::review_repo::GlobalReviewStats>>, CoreError> {
+    let repo = state.review_repo();
+    let global_stats = repo.get_review_stats().await?;
+    Ok(Json(ApiResponse::ok(global_stats)))
+}

@@ -1,0 +1,550 @@
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPool;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BatchRow {
+    pub id: Uuid,
+    pub batch_number: String,
+    pub product_variant_id: Uuid,
+    pub quantity: i32,
+    pub remaining_quantity: i32,
+    pub cost_price: Decimal,
+    pub manufacturing_date: Option<chrono::NaiveDate>,
+    pub expiry_date: Option<chrono::NaiveDate>,
+    pub status: String,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub lot_number: Option<String>,
+    pub purity_coa_url: Option<String>,
+    pub heavy_metals_coa_url: Option<String>,
+    pub endotoxin_coa_url: Option<String>,
+    pub manufacturer: Option<String>,
+    pub manufacturing_facility: Option<String>,
+    pub test_methods: Option<serde_json::Value>,
+    pub certificates: Option<serde_json::Value>,
+    pub status_history: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatusChange {
+    pub status: String,
+    pub changed_at: String,
+    pub changed_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ExpiringBatchAlert {
+    /// Batch UUID.
+    pub batch_id: Uuid,
+    /// Batch number.
+    pub batch_number: String,
+    /// Expiry date (nullable).
+    pub expiry_date: Option<chrono::NaiveDate>,
+    /// Days until expiry, computed by the database.
+    pub days_until_expiry: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpiringBatchWithAlert {
+    pub batch: BatchRow,
+    pub days_until_expiry: i32,
+    pub alert_level: String,
+}
+
+/// COA URL triple, used for the customer-facing fallback.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct CoaUrls {
+    /// Purity analysis certificate URL.
+    pub purity_coa_url: Option<String>,
+    /// Heavy metals analysis certificate URL.
+    pub heavy_metals_coa_url: Option<String>,
+    /// Endotoxin analysis certificate URL.
+    pub endotoxin_coa_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BatchVariantStockRow {
+    pub id: Uuid,
+    pub batch_id: Uuid,
+    pub product_variant_id: Uuid,
+    pub quantity_assigned: i32,
+    pub quantity_remaining: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBatch {
+    pub batch_number: String,
+    pub product_variant_id: Uuid,
+    pub quantity: i32,
+    pub cost_price: Decimal,
+    pub manufacturing_date: Option<String>,
+    pub expiry_date: Option<String>,
+    pub notes: Option<String>,
+    pub manufacturer: Option<String>,
+    pub manufacturing_facility: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateBatch {
+    pub batch_number: Option<String>,
+    pub quantity: Option<i32>,
+    pub remaining_quantity: Option<i32>,
+    pub cost_price: Option<Decimal>,
+    pub manufacturing_date: Option<String>,
+    pub expiry_date: Option<String>,
+    pub status: Option<String>,
+    pub notes: Option<String>,
+    pub manufacturer: Option<String>,
+    pub manufacturing_facility: Option<String>,
+    pub purity_coa_url: Option<String>,
+    pub heavy_metals_coa_url: Option<String>,
+    pub endotoxin_coa_url: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct BatchRepo {
+    pool: PgPool,
+}
+
+impl BatchRepo {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn list(&self, page: i64, limit: i64) -> Result<(Vec<BatchRow>, i64), sqlx::Error> {
+        let offset = (page - 1) * limit;
+        let rows = sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM batches")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok((rows, count.0))
+    }
+
+    pub async fn find_by_id(&self, id: Uuid) -> Result<Option<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    pub async fn list_expiring(&self, days: i32) -> Result<Vec<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches
+               WHERE status = 'active'
+                 AND expiry_date IS NOT NULL
+                 AND expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+               ORDER BY expiry_date ASC",
+        )
+        .bind(days)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    pub async fn create(&self, input: CreateBatch) -> Result<BatchRow, sqlx::Error> {
+        let mfg = input
+            .manufacturing_date
+            .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
+        let exp = input
+            .expiry_date
+            .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
+        sqlx::query_as::<_, BatchRow>(
+            r"INSERT INTO batches (batch_number, product_variant_id, quantity, remaining_quantity,
+                                     cost_price, manufacturing_date, expiry_date, notes,
+                                     manufacturer, manufacturing_facility)
+               VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)
+               RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
+                         cost_price, manufacturing_date, expiry_date, status::text, notes,
+                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+        )
+        .bind(&input.batch_number)
+        .bind(input.product_variant_id)
+        .bind(input.quantity)
+        .bind(input.cost_price)
+        .bind(mfg)
+        .bind(exp)
+        .bind(&input.notes)
+        .bind(&input.manufacturer)
+        .bind(&input.manufacturing_facility)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    pub async fn update(&self, id: Uuid, input: UpdateBatch) -> Result<BatchRow, sqlx::Error> {
+        let mfg = input
+            .manufacturing_date
+            .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
+        let exp = input
+            .expiry_date
+            .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
+        sqlx::query_as::<_, BatchRow>(
+            r"UPDATE batches SET
+               batch_number = COALESCE($2, batch_number),
+               quantity = COALESCE($3, quantity),
+               remaining_quantity = COALESCE($4, remaining_quantity),
+               cost_price = COALESCE($5, cost_price),
+               manufacturing_date = COALESCE($6, manufacturing_date),
+               expiry_date = COALESCE($7, expiry_date),
+               status = COALESCE($8::batch_status, status),
+               notes = COALESCE($9, notes),
+               manufacturer = COALESCE($10, manufacturer),
+               manufacturing_facility = COALESCE($11, manufacturing_facility),
+               purity_coa_url = COALESCE($12, purity_coa_url),
+               heavy_metals_coa_url = COALESCE($13, heavy_metals_coa_url),
+               endotoxin_coa_url = COALESCE($14, endotoxin_coa_url),
+               updated_at = now()
+               WHERE id = $1
+               RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
+                         cost_price, manufacturing_date, expiry_date, status::text, notes,
+                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+        )
+        .bind(id)
+        .bind(&input.batch_number)
+        .bind(input.quantity)
+        .bind(input.remaining_quantity)
+        .bind(input.cost_price)
+        .bind(mfg)
+        .bind(exp)
+        .bind(&input.status)
+        .bind(&input.notes)
+        .bind(&input.manufacturer)
+        .bind(&input.manufacturing_facility)
+        .bind(&input.purity_coa_url)
+        .bind(&input.heavy_metals_coa_url)
+        .bind(&input.endotoxin_coa_url)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let r = sqlx::query("DELETE FROM batches WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    pub async fn get_variant_stock(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Vec<BatchVariantStockRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchVariantStockRow>(
+            "SELECT id, batch_id, product_variant_id, quantity_assigned, quantity_remaining, created_at FROM batch_variant_stocks WHERE product_variant_id = $1 ORDER BY created_at",
+        )
+        .bind(variant_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    pub async fn get_batch_with_certificates(
+        &self,
+        batch_id: Uuid,
+    ) -> Result<Option<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches WHERE id = $1",
+        )
+        .bind(batch_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    pub async fn update_batch_status_with_history(
+        &self,
+        batch_id: Uuid,
+        new_status: &str,
+        user_id: &str,
+    ) -> Result<BatchRow, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"UPDATE batches SET
+               status = $2::batch_status,
+               status_history = status_history || jsonb_build_array(
+                   jsonb_build_object(
+                       'status', $2,
+                       'changed_at', now()::text,
+                       'changed_by', $3
+                   )
+               ),
+               updated_at = now()
+               WHERE id = $1
+               RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
+                         cost_price, manufacturing_date, expiry_date, status::text, notes,
+                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+        )
+        .bind(batch_id)
+        .bind(new_status)
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Get the most recent COA URLs for a product variant, across ALL batches.
+    ///
+    /// This is used for the customer-facing COA fallback: if the current active
+    /// batch lacks its own COA, the most recent batch (any status) that HAD a
+    /// COA provides the URLs. The customer always sees a COA for every batch.
+    ///
+    /// Returns `None` if no batch for this variant has ever had a COA.
+    pub async fn get_latest_coa_for_variant(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Option<CoaUrls>, sqlx::Error> {
+        sqlx::query_as::<_, CoaUrls>(
+            r"SELECT purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url
+               FROM batches
+               WHERE product_variant_id = $1
+                 AND (purity_coa_url IS NOT NULL
+                      OR heavy_metals_coa_url IS NOT NULL
+                      OR endotoxin_coa_url IS NOT NULL)
+               ORDER BY created_at DESC
+               LIMIT 1",
+        )
+        .bind(variant_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Recalculate `product_variants.stock` from active batch allocations.
+    ///
+    /// Sums `batch_variant_stocks.quantity_remaining` for each variant where the
+    /// parent batch is `active` and writes the result back to
+    /// `product_variants.stock`. Returns the number of rows updated.
+    pub async fn recalculate_variant_stock(&self) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE product_variants pv SET stock = (
+                SELECT COALESCE(SUM(bvs.quantity_remaining), 0)
+                FROM batch_variant_stocks bvs
+                JOIN batches b ON b.id = bvs.batch_id
+                WHERE bvs.product_variant_id = pv.id AND b.status = 'active'
+            ), updated_at = now()",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// List batches for a given product variant, newest first.
+    pub async fn list_by_product_variant(
+        &self,
+        product_variant_id: Uuid,
+    ) -> Result<Vec<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches WHERE product_variant_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(product_variant_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Active batches expiring within 30 days (critical bucket).
+    pub async fn list_critical_expiry(&self) -> Result<Vec<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches
+               WHERE status = 'active'
+                 AND expiry_date IS NOT NULL
+                 AND expiry_date <= CURRENT_DATE + INTERVAL '30 days'
+               ORDER BY expiry_date ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Active batches expiring between 31 and 60 days (warning bucket).
+    pub async fn list_warning_expiry(&self) -> Result<Vec<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches
+               WHERE status = 'active'
+                 AND expiry_date IS NOT NULL
+                 AND expiry_date > CURRENT_DATE + INTERVAL '30 days'
+                 AND expiry_date <= CURRENT_DATE + INTERVAL '60 days'
+               ORDER BY expiry_date ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Active batches expiring between 61 and 90 days (info bucket).
+    pub async fn list_info_expiry(&self) -> Result<Vec<BatchRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches
+               WHERE status = 'active'
+                 AND expiry_date IS NOT NULL
+                 AND expiry_date > CURRENT_DATE + INTERVAL '60 days'
+                 AND expiry_date <= CURRENT_DATE + INTERVAL '90 days'
+               ORDER BY expiry_date ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Record a COA document URL on a batch (sets `coa_upload_date` to now).
+    pub async fn update_coa_document(&self, batch_id: Uuid, url: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE batches SET coa_document_url = $2, coa_upload_date = now(), updated_at = now() WHERE id = $1",
+        )
+        .bind(batch_id)
+        .bind(url)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Fetch the COA document URL for a batch.
+    ///
+    /// Outer `Option` distinguishes "batch not found" (`None`) from "batch found
+    /// but no COA uploaded" (`Some(None)`).
+    pub async fn get_coa_document(
+        &self,
+        batch_id: Uuid,
+    ) -> Result<Option<Option<String>>, sqlx::Error> {
+        sqlx::query_scalar("SELECT coa_document_url FROM batches WHERE id = $1")
+            .bind(batch_id)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// List expiring batches with days-until-expiry computed by the database.
+    ///
+    /// Simpler than [`get_expiring_batches_with_alerts`] — used by the
+    /// public stock-alerts endpoint which only needs the batch ID, number,
+    /// expiry date, and computed days.
+    pub async fn list_expiring_alerts(
+        &self,
+        days: i32,
+    ) -> Result<Vec<ExpiringBatchAlert>, sqlx::Error> {
+        sqlx::query_as::<_, ExpiringBatchAlert>(
+            r"SELECT b.id as batch_id, b.batch_number, b.expiry_date,
+                     (b.expiry_date - CURRENT_DATE) as days_until_expiry
+               FROM batches b
+               WHERE b.status = 'active'
+                 AND b.expiry_date IS NOT NULL
+                 AND b.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+               ORDER BY b.expiry_date ASC",
+        )
+        .bind(days)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Update a single COA URL field on a batch by column name.
+    ///
+    /// `column` must be one of: `purity_coa_url`, `heavy_metals_coa_url`,
+    /// `endotoxin_coa_url`.
+    pub async fn update_coa_field(
+        &self,
+        id: Uuid,
+        column: &str,
+        url: &str,
+    ) -> Result<BatchRow, sqlx::Error> {
+        let sql = format!(
+            r"UPDATE batches SET {column} = $1, updated_at = now() WHERE id = $2
+               RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
+                         cost_price, manufacturing_date, expiry_date, status::text, notes,
+                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history"
+        );
+        sqlx::query_as::<_, BatchRow>(&sql)
+            .bind(url)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    pub async fn get_expiring_batches_with_alerts(
+        &self,
+        days_until_expiry: i32,
+    ) -> Result<Vec<ExpiringBatchWithAlert>, sqlx::Error> {
+        let rows = sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+               FROM batches
+               WHERE status = 'active'
+                 AND expiry_date IS NOT NULL
+                 AND expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+               ORDER BY expiry_date ASC",
+        )
+        .bind(days_until_expiry)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let result = rows
+            .into_iter()
+            .map(|batch| {
+                let days = batch.expiry_date.map_or(i32::MAX, |exp| {
+                    let now = chrono::Utc::now().date_naive();
+                    #[allow(clippy::cast_possible_truncation)]
+                    let d = (exp - now).num_days() as i32;
+                    d
+                });
+
+                let alert_level = if days <= 0 {
+                    "expired"
+                } else if days <= 14 {
+                    "critical"
+                } else if days <= 30 {
+                    "warning"
+                } else {
+                    "info"
+                }
+                .to_string();
+
+                ExpiringBatchWithAlert {
+                    batch,
+                    days_until_expiry: days,
+                    alert_level,
+                }
+            })
+            .collect();
+
+        Ok(result)
+    }
+}

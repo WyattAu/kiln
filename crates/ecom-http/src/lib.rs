@@ -1,0 +1,29 @@
+//! # ecom-http
+//!
+//! HTTP transport layer for the e-commerce platform.
+//!
+//! Contains all route handlers, middleware, state, and configuration.
+//! This crate is the sole HTTP layer — the brand binary wires concrete
+//! repository implementations and infrastructure, then serves the router.
+//!
+//! ## Module Layout
+//!
+//! | Module | Purpose |
+//! |--------|---------|
+//! | [`config`] | Environment-based configuration (`clap` derive) |
+//! | [`state`] | `AppState` — shared state with repos, wallet, email, cache |
+//! | [`routes`] | All Axum route handlers (public + admin) |
+//! | [`middleware`] | Auth, CSRF, rate limiting, security headers, logging |
+//! | [`cache`] | Redis-backed or in-memory cache layer |
+//! | [`exchange_rates`] | Fiat exchange rate fetching |
+
+#![allow(missing_docs)]
+
+pub mod adapters;
+pub mod cache;
+pub mod config;
+pub mod exchange_rates;
+pub mod middleware;
+pub mod ports;
+pub mod routes;
+pub mod state;

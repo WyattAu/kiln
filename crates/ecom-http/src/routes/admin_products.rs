@@ -1,0 +1,502 @@
+use std::io::Cursor;
+use std::path::{Path as StdPath, PathBuf};
+
+use axum::Json;
+use axum::extract::{Multipart, Path, Query, State};
+use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
+use ecom_db::repositories::product_repo::{
+    CreateProduct, ProductRow, ProductWithVariants, RankingProductRow, UpdateProduct, VariantRow,
+};
+use image::DynamicImage;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::middleware::auth::RequireAdminOrManager;
+use crate::state::AppState;
+
+const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
+const MAX_FILES: usize = 10;
+const UPLOAD_BASE: &str = "uploads/products";
+
+fn uploads_dir() -> PathBuf {
+    PathBuf::from(UPLOAD_BASE)
+}
+
+fn product_uploads_dir(product_id: &Uuid) -> PathBuf {
+    uploads_dir().join(product_id.to_string())
+}
+
+fn detect_image_type(data: &[u8]) -> Option<&'static str> {
+    if data.len() < 4 {
+        return None;
+    }
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if data.starts_with(b"RIFF") && data.len() >= 12 && &data[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn resize_image(img: &DynamicImage, max_width: u32) -> DynamicImage {
+    let w = img.width();
+    if w <= max_width {
+        return img.clone();
+    }
+    let ratio = f64::from(max_width) / f64::from(w);
+    let h = (f64::from(img.height()) * ratio) as u32;
+    img.resize_exact(max_width, h, image::imageops::FilterType::Lanczos3)
+}
+
+fn save_webp(img: &DynamicImage, path: &StdPath) -> Result<(), CoreError> {
+    let mut buf = Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::WebP)
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("WebP encode failed: {e}")))?;
+    std::fs::write(path, buf.into_inner())
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct UploadResponse {
+    pub urls: Vec<String>,
+}
+
+pub async fn upload_images(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    mut multipart: Multipart,
+) -> Result<Json<ApiResponse<UploadResponse>>, CoreError> {
+    let repo = state.product_repo();
+    let exists = repo.exists(id).await?;
+    if !exists {
+        return Err(CoreError::NotFound("Product not found".into()));
+    }
+
+    let dir = product_uploads_dir(&id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to create upload dir: {e}")))?;
+
+    let mut urls: Vec<String> = Vec::new();
+    let mut file_count: usize = 0;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| CoreError::BadRequest(format!("Multipart error: {e}")))?
+    {
+        let name = field.name().unwrap_or_default().to_string();
+        if name != "files" {
+            continue;
+        }
+
+        file_count += 1;
+        if file_count > MAX_FILES {
+            return Err(CoreError::BadRequest(format!(
+                "Too many files. Maximum is {MAX_FILES}"
+            )));
+        }
+
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| CoreError::BadRequest(format!("Failed to read file: {e}")))?;
+
+        if data.len() > MAX_FILE_SIZE {
+            return Err(CoreError::BadRequest(format!(
+                "File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes",
+                size = data.len()
+            )));
+        }
+
+        let img_type = detect_image_type(&data).ok_or_else(|| {
+            CoreError::BadRequest("Only JPG, PNG, and WebP files are allowed".into())
+        })?;
+
+        let img = image::load_from_memory(&data)
+            .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+
+        let file_id = Uuid::new_v4();
+
+        let sizes: &[(u32, &str)] = &[(200, "thumb"), (800, "medium"), (1920, "large")];
+
+        for &(max_w, suffix) in sizes {
+            let resized = resize_image(&img, max_w);
+            let filename = format!("{file_id}_{suffix}.webp");
+            let filepath = dir.join(&filename);
+            save_webp(&resized, &filepath)?;
+        }
+
+        let orig_filename = format!("{file_id}_original.{img_type}");
+        let orig_filepath = dir.join(&orig_filename);
+        std::fs::write(&orig_filepath, &*data)
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
+
+        let url = format!("/{UPLOAD_BASE}/{id}/{file_id}_large.webp");
+        urls.push(url);
+    }
+
+    if urls.is_empty() {
+        return Err(CoreError::BadRequest("No files uploaded".into()));
+    }
+
+    let existing = repo
+        .get_images(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    let mut images_array = existing.as_array().cloned().unwrap_or_default();
+
+    for url in &urls {
+        images_array.push(serde_json::Value::String(url.clone()));
+    }
+
+    let new_images = serde_json::Value::Array(images_array);
+    repo.update_images(id, &new_images).await?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+
+    Ok(Json(ApiResponse::ok(UploadResponse { urls })))
+}
+
+pub async fn delete_image(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path((id, index)): Path<(Uuid, usize)>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.product_repo();
+
+    let existing = repo
+        .get_images(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    let images_array = existing
+        .as_array()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("images is not an array")))?;
+
+    if index >= images_array.len() {
+        return Err(CoreError::BadRequest(format!(
+            "Index {index} out of bounds (has {} images)",
+            images_array.len()
+        )));
+    }
+
+    let removed_url = images_array[index]
+        .as_str()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Image URL is not a string")))?;
+
+    let removed_path = removed_url.strip_prefix('/').unwrap_or(removed_url);
+
+    let base_name = StdPath::new(removed_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+
+    let product_dir = product_uploads_dir(&id);
+    if product_dir.exists() {
+        let prefix = base_name.to_string();
+        if let Ok(entries) = std::fs::read_dir(&product_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name();
+                if let Some(f_str) = fname.to_str()
+                    && f_str.starts_with(&prefix)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    let mut new_array = images_array.clone();
+    new_array.remove(index);
+    let new_images = serde_json::Value::Array(new_array);
+
+    repo.update_images(id, &new_images).await?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "deleted": true,
+        "remaining": new_images.as_array().map_or(0, std::vec::Vec::len),
+    }))))
+}
+
+pub async fn list_products(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    let repo = state.product_repo();
+    let (products, total) = repo
+        .list_all(i64::from(params.page()), i64::from(params.per_page()))
+        .await?;
+    Ok(Json(PaginatedResponse::new(
+        products,
+        total.cast_unsigned(),
+        &params,
+    )))
+}
+
+pub async fn get_product(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<ProductWithVariants>>, CoreError> {
+    let repo = state.product_repo();
+    let product = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    let variants = repo.list_variants_by_product(id).await?;
+
+    Ok(Json(ApiResponse::ok(ProductWithVariants {
+        product,
+        variants,
+    })))
+}
+
+pub async fn create_product(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(body): Json<CreateProduct>,
+) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
+    let repo = state.product_repo();
+    let product = repo.create(body).await?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+
+    Ok(Json(ApiResponse::ok(product)))
+}
+
+pub async fn update_product(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateProduct>,
+) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
+    let repo = state.product_repo();
+    let product = repo.update(id, body).await?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache
+        .invalidate(&format!("products:slug:{}", product.slug))
+        .await;
+
+    Ok(Json(ApiResponse::ok(product)))
+}
+
+pub async fn delete_product(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.product_repo();
+    let deleted = repo.delete(id).await?;
+    if !deleted {
+        return Err(CoreError::NotFound("Product not found".into()));
+    }
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({"deleted": true}))))
+}
+
+pub async fn create_variant(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(product_id): Path<Uuid>,
+    Json(body): Json<CreateVariantRequest>,
+) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {
+    let repo = state.product_repo();
+    let variant = repo
+        .create_variant(
+            product_id, &body.name, &body.sku, body.price, body.stock, body.mass,
+        )
+        .await?;
+    Ok(Json(ApiResponse::ok(variant)))
+}
+
+pub async fn update_variant(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateVariantRequest>,
+) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {
+    let repo = state.product_repo();
+    let variant = repo
+        .update_variant(
+            id,
+            body.name.as_deref(),
+            body.sku.as_deref(),
+            body.price,
+            body.stock,
+            body.is_active,
+            body.mass,
+            body.image_url.as_deref(),
+        )
+        .await?;
+    Ok(Json(ApiResponse::ok(variant)))
+}
+
+pub async fn delete_variant(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.product_repo();
+    let deleted = repo.delete_variant(id).await?;
+    if !deleted {
+        return Err(CoreError::NotFound("Variant not found".into()));
+    }
+    Ok(Json(ApiResponse::ok(serde_json::json!({"deleted": true}))))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateVariantRequest {
+    pub name: String,
+    pub sku: String,
+    pub price: Decimal,
+    pub stock: i32,
+    pub mass: Option<i16>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateVariantRequest {
+    pub name: Option<String>,
+    pub sku: Option<String>,
+    pub price: Option<Decimal>,
+    pub stock: Option<i32>,
+    pub is_active: Option<bool>,
+    pub mass: Option<i16>,
+    pub image_url: Option<String>,
+}
+
+// ── Variant Image Upload ─────────────────────────────────────────
+
+/// Upload an image for a product variant.
+///
+/// `POST /api/v1/admin/products/{product_id}/variants/{id}/image`
+pub async fn upload_variant_image(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path((_product_id, variant_id)): Path<(Uuid, Uuid)>,
+    mut multipart: Multipart,
+) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {
+    let upload_base = "uploads/variants";
+    let dir = PathBuf::from(upload_base).join(variant_id.to_string());
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to create dir: {e}")))?;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| CoreError::BadRequest(format!("Multipart error: {e}")))?
+    {
+        let name = field.name().unwrap_or_default().to_string();
+        if name != "file" {
+            continue;
+        }
+
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| CoreError::BadRequest(format!("Failed to read file: {e}")))?;
+
+        if data.len() > MAX_FILE_SIZE {
+            return Err(CoreError::BadRequest(format!(
+                "File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes",
+                size = data.len()
+            )));
+        }
+
+        let _img_type = detect_image_type(&data).ok_or_else(|| {
+            CoreError::BadRequest("Only JPG, PNG, and WebP files are allowed".into())
+        })?;
+
+        let img = image::load_from_memory(&data)
+            .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+
+        let file_id = Uuid::new_v4();
+        let sizes: &[(u32, &str)] = &[(200, "thumb"), (800, "medium"), (1920, "large")];
+
+        for &(max_w, suffix) in sizes {
+            let resized = resize_image(&img, max_w);
+            let filename = format!("{file_id}_{suffix}.webp");
+            let filepath = dir.join(&filename);
+            save_webp(&resized, &filepath)?;
+        }
+
+        let url = format!("/{upload_base}/{variant_id}/{file_id}_large.webp");
+        let repo = state.product_repo();
+        let variant = repo
+            .update_variant(variant_id, None, None, None, None, None, None, Some(&url))
+            .await?;
+
+        return Ok(Json(ApiResponse::ok(variant)));
+    }
+
+    Err(CoreError::BadRequest("No file uploaded".into()))
+}
+
+// ── Rankings V2 (drag-and-drop) ───────────────────────────────────
+
+/// `GET /api/v1/admin/products/rankings` — list all products for rankings page.
+///
+/// Returns products sorted by `popularity_rank ASC NULLS LAST, name ASC`.
+/// Products with `popularity_rank = NULL` are unranked (right panel).
+pub async fn list_rankings(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<RankingProductRow>>>, CoreError> {
+    let repo = state.product_repo();
+    let products = repo.list_for_rankings().await?;
+    Ok(Json(ApiResponse::ok(products)))
+}
+
+/// Request body for `set_rankings`.
+#[derive(Debug, Deserialize)]
+pub struct SetRankingsRequest {
+    /// Ordered list of product IDs. Rank 1 = first element, rank N = last.
+    pub ranked_ids: Vec<Uuid>,
+}
+
+/// `POST /api/v1/admin/products/rankings` — set product rankings from drag-and-drop order.
+///
+/// Products in `ranked_ids` get ranks 1..N.
+/// Products NOT in the list get `popularity_rank = NULL`.
+pub async fn set_rankings(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(body): Json<SetRankingsRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.product_repo();
+    repo.set_rankings(&body.ranked_ids).await?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "ranked_count": body.ranked_ids.len(),
+    }))))
+}
