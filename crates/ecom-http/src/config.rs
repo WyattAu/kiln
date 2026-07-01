@@ -168,4 +168,18 @@ pub struct Config {
     /// Interval in seconds for the reorder reminder worker. Default: 86400 (24h).
     #[arg(long, env = "REORDER_REMINDER_INTERVAL_SECS", default_value_t = 86400)]
     pub reorder_reminder_interval_secs: u64,
+
+    // ── Regulatory Compliance Scanner ─────────────────────────────
+    /// Enable the regulatory compliance scanner worker. Default: false.
+    #[arg(long, env = "REGULATORY_SCAN_ENABLED", default_value_t = false)]
+    pub regulatory_scan_enabled: bool,
+
+    /// Interval in seconds for the regulatory scanner worker. Default: 86400 (24h).
+    #[arg(long, env = "REGULATORY_SCAN_INTERVAL_SECS", default_value_t = 86_400)]
+    pub regulatory_scan_interval_secs: u64,
+
+    // ── B2B Purchase Orders ───────────────────────────────────────
+    /// Enable B2B purchase order submission. Default: false.
+    #[arg(long, env = "B2B_ENABLED", default_value_t = false)]
+    pub b2b_enabled: bool,
 }

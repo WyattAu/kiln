@@ -12,14 +12,15 @@ use uuid::Uuid;
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, UserPort,
+    OrderPort, PaymentPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    SubscriptionPort, UserPort,
 };
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo, OrderRepo,
-    PaymentRepo, ProductRepo, RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, UserRepo,
-    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
-    payment_repo, product_repo, refund_repo, review_repo, shipping_repo, subscription_repo,
-    user_repo,
+    PaymentRepo, ProductRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
+    SubscriptionRepo, UserRepo, address_repo, audit_repo, batch_repo, blog_repo, fena_repo,
+    gdpr_repo, order_repo, payment_repo, po_repo, product_repo, refund_repo, review_repo,
+    shipping_repo, subscription_repo, user_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1603,5 +1604,62 @@ impl FenaPort for FenaAdapter {
         order_id: Uuid,
     ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error> {
         self.repo.get_order_email_details(order_id).await
+    }
+}
+
+// ── Purchase Orders (B2B) ──────────────────────────────────────────
+
+pub struct PurchaseOrderAdapter {
+    repo: PurchaseOrderRepo,
+}
+
+impl PurchaseOrderAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: PurchaseOrderRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl PurchaseOrderPort for PurchaseOrderAdapter {
+    async fn create(
+        &self,
+        input: po_repo::CreatePurchaseOrder,
+    ) -> Result<po_repo::PurchaseOrderRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<po_repo::PurchaseOrderRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn find_by_po_number(
+        &self,
+        po_number: &str,
+    ) -> Result<Option<po_repo::PurchaseOrderRow>, sqlx::Error> {
+        self.repo.find_by_po_number(po_number).await
+    }
+    async fn list_by_status(
+        &self,
+        status: &str,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<po_repo::PurchaseOrderRow>, i64), sqlx::Error> {
+        self.repo.list_by_status(status, page, limit).await
+    }
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error> {
+        self.repo.list_by_user(user_id).await
+    }
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<po_repo::PurchaseOrderRow, sqlx::Error> {
+        self.repo.update_status(id, status).await
+    }
+    async fn list_pending(&self) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error> {
+        self.repo.list_pending().await
     }
 }

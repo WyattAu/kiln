@@ -242,6 +242,42 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_email_variant ON reorder_reminders (email, product_variant_id)",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_created_at ON reorder_reminders (created_at)",
+        // cas_number column on products -- regulatory compliance (Feature 1)
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS cas_number TEXT",
+        // regulatory_flags table -- stores ECHA SVHC / ANNEX XVII scan results
+        "CREATE TABLE IF NOT EXISTS regulatory_flags (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            cas_number TEXT NOT NULL,
+            regulation_type TEXT NOT NULL,
+            regulation_detail TEXT,
+            region TEXT NOT NULL DEFAULT 'EU',
+            status TEXT NOT NULL DEFAULT 'flagged',
+            scanned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE(product_id, cas_number, region)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_regulatory_flags_product ON regulatory_flags(product_id)",
+        "CREATE INDEX IF NOT EXISTS idx_regulatory_flags_status ON regulatory_flags(status) WHERE status = 'flagged'",
+        // purchase_orders table -- B2B purchase order + invoice system (Feature 2)
+        "CREATE TABLE IF NOT EXISTS purchase_orders (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            po_number TEXT UNIQUE NOT NULL,
+            user_id UUID REFERENCES users(id),
+            company_name TEXT NOT NULL,
+            company_email TEXT NOT NULL,
+            company_address TEXT,
+            vat_number TEXT,
+            order_id UUID REFERENCES orders(id),
+            net_terms_days INTEGER NOT NULL DEFAULT 30,
+            status TEXT NOT NULL DEFAULT 'pending',
+            total_amount DECIMAL(10,2) NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'GBP',
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status)",
+        "CREATE INDEX IF NOT EXISTS idx_purchase_orders_user ON purchase_orders(user_id)",
     ];
 
     for sql in patches {

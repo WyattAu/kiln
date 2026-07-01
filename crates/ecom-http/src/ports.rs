@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use ecom_db::repositories::{
     address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
-    payment_repo, product_repo, refund_repo, review_repo, shipping_repo, subscription_repo,
-    user_repo,
+    payment_repo, po_repo, product_repo, refund_repo, review_repo, shipping_repo,
+    subscription_repo, user_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -858,4 +858,35 @@ pub trait FenaPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error>;
+}
+
+// ── Purchase Orders (B2B) ──────────────────────────────────────────
+
+#[async_trait]
+pub trait PurchaseOrderPort: Send + Sync {
+    async fn create(
+        &self,
+        input: po_repo::CreatePurchaseOrder,
+    ) -> Result<po_repo::PurchaseOrderRow, sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<po_repo::PurchaseOrderRow>, sqlx::Error>;
+    async fn find_by_po_number(
+        &self,
+        po_number: &str,
+    ) -> Result<Option<po_repo::PurchaseOrderRow>, sqlx::Error>;
+    async fn list_by_status(
+        &self,
+        status: &str,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<po_repo::PurchaseOrderRow>, i64), sqlx::Error>;
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error>;
+    async fn update_status(
+        &self,
+        id: Uuid,
+        status: &str,
+    ) -> Result<po_repo::PurchaseOrderRow, sqlx::Error>;
+    async fn list_pending(&self) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error>;
 }

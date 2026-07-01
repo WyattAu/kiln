@@ -11,14 +11,15 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, RefundAdapter, ReviewAdapter,
-    ShippingAdapter, SubscriptionAdapter, UserAdapter,
+    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, PurchaseOrderAdapter, RefundAdapter,
+    ReviewAdapter, ShippingAdapter, SubscriptionAdapter, UserAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, UserPort,
+    OrderPort, PaymentPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    SubscriptionPort, UserPort,
 };
 
 /// Shared application state.
@@ -49,6 +50,7 @@ pub struct AppState {
     audit: Arc<dyn AuditPort>,
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
+    purchase_orders: Arc<dyn PurchaseOrderPort>,
 }
 
 impl AppState {
@@ -77,6 +79,7 @@ impl AppState {
             audit: Arc::new(AuditAdapter::new(pool.clone())),
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
+            purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -266,6 +269,12 @@ impl AppState {
     #[must_use]
     pub fn gdpr_repo(&self) -> &Arc<dyn GdprPort> {
         &self.gdpr
+    }
+
+    /// Get the purchase order port (B2B).
+    #[must_use]
+    pub fn purchase_order_repo(&self) -> &Arc<dyn PurchaseOrderPort> {
+        &self.purchase_orders
     }
 }
 

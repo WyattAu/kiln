@@ -30,6 +30,7 @@ mod og_image;
 mod orders;
 mod payments;
 mod products;
+mod purchase_orders;
 mod refunds;
 mod reviews;
 mod shipping;
@@ -170,6 +171,8 @@ fn api_v1() -> Router<AppState> {
             get(orders::order_history_detail),
         )
         .route("/orders/{id}/review", post(reviews::submit_review))
+        // B2B Purchase Orders (auth required, customer role)
+        .route("/orders/po", post(purchase_orders::submit_purchase_order))
         // Public Payments
         .route("/payments", post(payments::create_payment))
         .route("/payments/coins", get(payments::list_coins))
@@ -338,6 +341,23 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/orders/{id}/cancel",
             post(admin_orders::cancel_order),
+        )
+        // Admin B2B Purchase Orders
+        .route(
+            "/admin/purchase-orders",
+            get(purchase_orders::list_purchase_orders),
+        )
+        .route(
+            "/admin/purchase-orders/{id}",
+            get(purchase_orders::get_purchase_order),
+        )
+        .route(
+            "/admin/purchase-orders/{id}/status",
+            patch(purchase_orders::update_purchase_order_status),
+        )
+        .route(
+            "/admin/purchase-orders/{id}/invoice",
+            get(purchase_orders::purchase_order_invoice),
         )
         // Admin Shipping
         .route("/admin/shipping/create", post(shipping::create_shipment))

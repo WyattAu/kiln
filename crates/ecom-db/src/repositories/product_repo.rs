@@ -970,6 +970,57 @@ impl ProductRepo {
         .fetch_all(&self.pool)
         .await
     }
+
+    // ── Regulatory compliance (CAS numbers + regulatory flags) ──────
+
+    /// List all products that have a CAS number set.
+    ///
+    /// Returns `(id, name, cas_number)` tuples for the regulatory scanner.
+    pub async fn list_products_with_cas(
+        &self,
+    ) -> Result<Vec<(Uuid, String, Option<String>)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, Option<String>)>(
+            r"SELECT id, name, cas_number FROM products
+               WHERE cas_number IS NOT NULL AND cas_number <> ''",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Upsert a regulatory flag for a product + CAS number + region.
+    ///
+    /// On conflict, updates the regulation type, detail, status, and scan time.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_regulatory_flag(
+        &self,
+        product_id: Uuid,
+        cas_number: &str,
+        regulation_type: &str,
+        regulation_detail: Option<&str>,
+        region: &str,
+        status: &str,
+    ) -> Result<RegulatoryFlagRow, sqlx::Error> {
+        sqlx::query_as::<_, RegulatoryFlagRow>(
+            r"INSERT INTO regulatory_flags
+                  (product_id, cas_number, regulation_type, regulation_detail, region, status)
+               VALUES ($1, $2, $3, $4, $5, $6)
+               ON CONFLICT (product_id, cas_number, region) DO UPDATE
+               SET regulation_type   = EXCLUDED.regulation_type,
+                   regulation_detail = EXCLUDED.regulation_detail,
+                   status            = EXCLUDED.status,
+                   scanned_at        = NOW()
+               RETURNING id, product_id, cas_number, regulation_type, regulation_detail,
+                         region, status, scanned_at",
+        )
+        .bind(product_id)
+        .bind(cas_number)
+        .bind(regulation_type)
+        .bind(regulation_detail)
+        .bind(region)
+        .bind(status)
+        .fetch_one(&self.pool)
+        .await
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1021,6 +1072,22 @@ pub struct RankingProductRow {
     pub popularity_rank: Option<i32>,
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
+}
+
+/// Database row for the `regulatory_flags` table.
+///
+/// Tracks per-product regulatory status (SVHC, ANNEX XVII, etc.)
+/// produced by the regulatory scanner worker.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct RegulatoryFlagRow {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub cas_number: String,
+    pub regulation_type: String,
+    pub regulation_detail: Option<String>,
+    pub region: String,
+    pub status: String,
+    pub scanned_at: DateTime<Utc>,
 }
 
 /// Flat row from the product + variants + batches JOIN.
