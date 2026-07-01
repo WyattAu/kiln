@@ -21,6 +21,7 @@ use crate::state::AppState;
 
 /// Extract the base URL from the incoming request's Host header.
 /// Supports multi-domain deployments (.com, .co.uk, www variants).
+#[allow(dead_code)]
 fn request_base_url(headers: &HeaderMap, fallback: &str) -> String {
     // Check X-Forwarded-Host first (Render proxy), then Host
     let host = headers
@@ -136,7 +137,7 @@ struct GcEventLinks {
 /// GET /api/v1/gocardless/diagnostic -- test GoCardless API connectivity from Render
 pub async fn diagnostic(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let config = state.config();
     let client = reqwest::Client::new();
@@ -145,14 +146,14 @@ pub async fn diagnostic(
         gc_api_base(&config.gocardless_environment)
     );
 
-    let base_url = request_base_url(&headers, &config.public_base_url);
+    let frontend_url = &config.public_base_url;
 
     let mut result = serde_json::json!({
         "environment": config.gocardless_environment,
         "token_set": !config.gocardless_access_token.is_empty(),
         "token_prefix": config.gocardless_access_token.get(..8).unwrap_or(""),
         "api_url": api_url,
-        "base_url": base_url,
+        "base_url": frontend_url,
     });
 
     match client
@@ -167,7 +168,7 @@ pub async fn diagnostic(
             "redirect_flows": {
                 "description": "KP diagnostic test",
                 "session_token": "diag-test",
-                "success_redirect_url": format!("{base_url}/payment/gocardless/complete"),
+                "success_redirect_url": format!("{frontend_url}/payment/gocardless/complete?flow_id={{FLOW_ID}}"),
             }
         }))
         .send()
@@ -191,7 +192,7 @@ pub async fn diagnostic(
 
 pub async fn create_redirect_flow(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<CreateRedirectFlowRequest>,
 ) -> Result<Json<ApiResponse<RedirectFlowResponse>>, CoreError> {
     let config = state.config();
@@ -216,13 +217,15 @@ pub async fn create_redirect_flow(
         gc_api_base(&config.gocardless_environment)
     );
 
-    let base_url = request_base_url(&headers, &config.public_base_url);
+    // Redirect URLs must point to the FRONTEND (kingstonpeptides.com),
+    // not the API. The frontend pages call the API to complete the flow.
+    let frontend_url = &config.public_base_url;
 
     let mut request_body = serde_json::json!({
         "redirect_flows": {
             "description": format!("Order {order_number}"),
             "session_token": order_id.to_string(),
-            "success_redirect_url": format!("{base_url}/payment/gocardless/complete?flow_id={{FLOW_ID}}&order_id={order_id}"),
+            "success_redirect_url": format!("{frontend_url}/payment/gocardless/complete?flow_id={{FLOW_ID}}&order_id={order_id}"),
             "prefilled_customer": {},
         }
     });
@@ -533,7 +536,7 @@ pub struct IbpResponse {
 /// banking app to approve the payment.
 pub async fn create_ibp(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<CreateIbpRequest>,
 ) -> Result<Json<ApiResponse<IbpResponse>>, CoreError> {
     let config = state.config();
@@ -550,7 +553,7 @@ pub async fn create_ibp(
         .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
 
     let (order_id, order_number, total) = (order.id, order.order_number, order.total);
-    let base_url = request_base_url(&headers, &config.public_base_url);
+    let frontend_url = &config.public_base_url;
     let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
     let client = reqwest::Client::new();
     let api_base = gc_api_base(&config.gocardless_environment);
@@ -610,8 +613,8 @@ pub async fn create_ibp(
         .header("Accept", "application/json")
         .json(&serde_json::json!({
             "billing_request_flows": {
-                "redirect_uri": format!("{base_url}/payment/gocardless/ibp-complete?billing_request_id={billing_request_id}&order_id={order_id}"),
-                "exit_uri": format!("{base_url}/payment/gocardless/setup?order_id={order_id}"),
+                "redirect_uri": format!("{frontend_url}/payment/gocardless/ibp-complete?billing_request_id={billing_request_id}&order_id={order_id}"),
+                "exit_uri": format!("{frontend_url}/payment/gocardless/ibp-complete?order_id={order_id}"),
                 "links": {
                     "billing_request": billing_request_id
                 }
