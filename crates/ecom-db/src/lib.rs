@@ -228,6 +228,18 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         // Extended batch_status enum values
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'quarantined'",
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'consumed'",
+        // capi_sent_at on orders -- Server-Side Conversions API dedup marker
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS capi_sent_at TIMESTAMPTZ",
+        // reorder_reminders table -- tracks sent reorder reminder emails (one per cycle)
+        "CREATE TABLE IF NOT EXISTS reorder_reminders (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT NOT NULL,
+            product_variant_id UUID NOT NULL,
+            last_order_date TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_email_variant ON reorder_reminders (email, product_variant_id)",
+        "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_created_at ON reorder_reminders (created_at)",
     ];
 
     for sql in patches {

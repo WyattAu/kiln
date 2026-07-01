@@ -547,4 +547,58 @@ impl BatchRepo {
 
         Ok(result)
     }
+
+    /// Public batch lookup by batch number.
+    ///
+    /// JOINs `batches → product_variants → products` in a single query and
+    /// returns the customer-facing fields (batch number, product/variant names,
+    /// manufacturing/expiry dates, COA URLs, and status). Used by the
+    /// `/api/v1/batches/lookup/{batch_number}` public endpoint so customers can
+    /// verify their products by typing a batch number.
+    pub async fn find_by_batch_number(
+        &self,
+        batch_number: &str,
+    ) -> Result<Option<BatchLookupRow>, sqlx::Error> {
+        sqlx::query_as::<_, BatchLookupRow>(
+            r"SELECT b.batch_number,
+                      p.name AS product_name,
+                      pv.name AS variant_name,
+                      b.manufacturing_date,
+                      b.expiry_date,
+                      b.purity_coa_url,
+                      b.heavy_metals_coa_url,
+                      b.endotoxin_coa_url,
+                      b.status::text AS status
+               FROM batches b
+               JOIN product_variants pv ON pv.id = b.product_variant_id
+               JOIN products p ON p.id = pv.product_id
+               WHERE b.batch_number = $1",
+        )
+        .bind(batch_number)
+        .fetch_optional(&self.pool)
+        .await
+    }
+}
+
+/// Customer-facing batch lookup result (flat row from the batches JOIN).
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BatchLookupRow {
+    /// Batch number.
+    pub batch_number: String,
+    /// Product display name.
+    pub product_name: String,
+    /// Variant display name.
+    pub variant_name: String,
+    /// Manufacturing date.
+    pub manufacturing_date: Option<chrono::NaiveDate>,
+    /// Expiry date.
+    pub expiry_date: Option<chrono::NaiveDate>,
+    /// Purity analysis certificate URL.
+    pub purity_coa_url: Option<String>,
+    /// Heavy metals analysis certificate URL.
+    pub heavy_metals_coa_url: Option<String>,
+    /// Endotoxin analysis certificate URL.
+    pub endotoxin_coa_url: Option<String>,
+    /// Batch status.
+    pub status: String,
 }

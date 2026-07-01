@@ -458,4 +458,145 @@ impl OrderRepo {
         .await?;
         Ok(result.rows_affected())
     }
+
+    // ── Worker methods (called by capi_worker) ───────────────────────
+
+    /// Find orders marked as `paid` within the last `since_mins` minutes that
+    /// have not yet been sent to the Conversions API (`capi_sent_at IS NULL`).
+    pub async fn find_recently_paid_unsent(
+        &self,
+        since_mins: i64,
+    ) -> Result<Vec<OrderRow>, sqlx::Error> {
+        sqlx::query_as::<_, OrderRow>(
+            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                      subtotal, shipping_cost, total, status::text, secure_token,
+                      shipping_address, billing_address, created_at, updated_at
+               FROM orders
+               WHERE status = 'paid'::order_status
+                 AND capi_sent_at IS NULL
+                 AND updated_at >= now() - ($1 || ' minutes')::interval
+               ORDER BY updated_at ASC
+               LIMIT 200",
+        )
+        .bind(since_mins)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Mark an order as sent to the Conversions API.
+    pub async fn mark_capi_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE orders SET capi_sent_at = now() WHERE id = $1")
+            .bind(order_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    // ── Worker methods (called by reorder_reminder) ──────────────────
+
+    /// Find customers who are due for a reorder reminder.
+    ///
+    /// Groups order items by customer email + product variant, keeping only
+    /// customers with >= 2 orders of the same variant. Calculates the median
+    /// days between their orders, and returns candidates where the current
+    /// time is >= `last_order_date + median_days * 0.75`. At most one reminder
+    /// is sent per cycle (deduplicated via the `reorder_reminders` table).
+    pub async fn find_reorder_candidates(&self) -> Result<Vec<ReorderCandidate>, sqlx::Error> {
+        sqlx::query_as::<_, ReorderCandidate>(
+            r"WITH order_dates AS (
+                 SELECT DISTINCT
+                   o.email,
+                   o.first_name,
+                   oi.product_variant_id,
+                   oi.product_name,
+                   oi.variant_name,
+                   p.slug AS product_slug,
+                   o.created_at AS order_date
+                 FROM order_items oi
+                 JOIN orders o ON o.id = oi.order_id
+                 JOIN product_variants pv ON pv.id = oi.product_variant_id
+                 JOIN products p ON p.id = pv.product_id
+                 WHERE o.status NOT IN ('cancelled', 'refunded')
+                   AND o.email NOT LIKE '%@anonymized.local'
+               ),
+               gaps AS (
+                 SELECT
+                   email, first_name, product_variant_id, product_name,
+                   variant_name, product_slug, order_date,
+                   EXTRACT(EPOCH FROM (order_date - LAG(order_date) OVER w)) / 86400.0 AS gap_days
+                 FROM order_dates
+                 WINDOW w AS (PARTITION BY email, product_variant_id ORDER BY order_date)
+               ),
+               agg AS (
+                 SELECT
+                   email, first_name, product_variant_id, product_name,
+                   variant_name, product_slug,
+                   COUNT(order_date) AS order_count,
+                   MAX(order_date) AS last_order_date,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_days
+                 FROM gaps
+                 GROUP BY email, first_name, product_variant_id, product_name,
+                          variant_name, product_slug
+                 HAVING COUNT(order_date) >= 2
+               )
+               SELECT
+                 email, first_name, product_variant_id, product_name,
+                 variant_name, product_slug, last_order_date,
+                 COALESCE(median_days, 0)::float8 AS median_cycle_days
+               FROM agg
+               WHERE median_days IS NOT NULL
+                 AND median_days > 0
+                 AND now() >= last_order_date + (median_days * 0.75 * INTERVAL '1 day')
+                 AND NOT EXISTS (
+                   SELECT 1 FROM reorder_reminders rr
+                   WHERE rr.email = agg.email
+                     AND rr.product_variant_id = agg.product_variant_id
+                     AND rr.created_at >= agg.last_order_date
+                 )
+               LIMIT 100",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Record that a reorder reminder was sent for an email + variant pair,
+    /// so the worker does not send a duplicate for the same reorder cycle.
+    pub async fn mark_reorder_sent(
+        &self,
+        email: &str,
+        product_variant_id: Uuid,
+        last_order_date: DateTime<Utc>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"INSERT INTO reorder_reminders (email, product_variant_id, last_order_date)
+               VALUES ($1, $2, $3)",
+        )
+        .bind(email)
+        .bind(product_variant_id)
+        .bind(last_order_date)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// A customer due for a reorder reminder, returned by [`OrderRepo::find_reorder_candidates`].
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ReorderCandidate {
+    /// Customer email.
+    pub email: String,
+    /// Customer first name.
+    pub first_name: String,
+    /// Product variant id.
+    pub product_variant_id: Uuid,
+    /// Product display name.
+    pub product_name: String,
+    /// Variant display name.
+    pub variant_name: String,
+    /// Product slug (for building a reorder link).
+    pub product_slug: String,
+    /// Date of the customer's most recent order of this variant.
+    pub last_order_date: DateTime<Utc>,
+    /// Median days between this customer's orders of this variant.
+    pub median_cycle_days: f64,
 }

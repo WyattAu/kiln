@@ -20,6 +20,8 @@ flume.workspace = true
 deadpool-redis = { workspace = true }
 redis = { workspace = true }
 rust_decimal = { workspace = true }
+sha2 = { workspace = true }
+hex.workspace = true
 
 [lints]
 workspace = true

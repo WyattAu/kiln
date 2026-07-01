@@ -980,6 +980,12 @@ impl BatchPort for BatchAdapter {
             .get_expiring_batches_with_alerts(days_until_expiry)
             .await
     }
+    async fn find_by_batch_number(
+        &self,
+        batch_number: &str,
+    ) -> Result<Option<batch_repo::BatchLookupRow>, sqlx::Error> {
+        self.repo.find_by_batch_number(batch_number).await
+    }
 }
 
 // ── Reviews ────────────────────────────────────────────────────────

@@ -538,6 +538,10 @@ pub trait BatchPort: Send + Sync {
         &self,
         days_until_expiry: i32,
     ) -> Result<Vec<batch_repo::ExpiringBatchWithAlert>, sqlx::Error>;
+    async fn find_by_batch_number(
+        &self,
+        batch_number: &str,
+    ) -> Result<Option<batch_repo::BatchLookupRow>, sqlx::Error>;
 }
 
 // ── Reviews ────────────────────────────────────────────────────────

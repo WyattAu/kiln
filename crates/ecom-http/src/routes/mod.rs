@@ -18,6 +18,7 @@ mod admin_subscriptions;
 mod analytics;
 mod audit;
 mod auth;
+mod batch_lookup;
 mod blog_posts;
 mod contact;
 mod fena;
@@ -196,6 +197,11 @@ fn api_v1() -> Router<AppState> {
         .route("/stock/{variant_id}", get(stock::check_stock))
         .route("/stock/bulk", post(stock::bulk_stock))
         .route("/stock/alerts", get(stock::stock_alerts))
+        // Public Batch Lookup (no auth)
+        .route(
+            "/batches/lookup/{batch_number}",
+            get(batch_lookup::lookup_batch),
+        )
         // Shipping
         .route("/shipping/estimate", get(shipping::shipping_estimate))
         .route("/shipping/rates", get(shipping::shipping_rates))

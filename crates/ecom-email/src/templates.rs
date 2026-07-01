@@ -26,6 +26,8 @@ pub mod template_names {
     pub const SUBSCRIPTION_CANCELLED: &str = "subscription_cancelled";
     /// Abandoned cart reminder.
     pub const ABANDONED_CART: &str = "abandoned_cart";
+    /// Reorder reminder for consumable products.
+    pub const REORDER_REMINDER: &str = "reorder_reminder";
 }
 
 /// Data for the order confirmation email.
@@ -186,6 +188,21 @@ pub struct AbandonedCartData {
     pub base_url: String,
 }
 
+/// Data for the reorder reminder email.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderReminderData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Product display name.
+    pub product_name: String,
+    /// Variant display name.
+    pub variant_name: String,
+    /// Product slug (for the reorder link).
+    pub product_slug: String,
+    /// Base URL for links.
+    pub base_url: String,
+}
+
 /// Build a Tera instance with inline templates.
 ///
 /// # Errors
@@ -229,6 +246,10 @@ pub fn build_tera() -> Result<Tera> {
     tera.add_raw_template(
         template_names::ABANDONED_CART,
         include_str!("../templates/abandoned_cart.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::REORDER_REMINDER,
+        include_str!("../templates/reorder_reminder.html"),
     )?;
 
     Ok(tera)

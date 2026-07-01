@@ -138,4 +138,34 @@ pub struct Config {
     /// Hours before an unpaid order is considered abandoned. Default: 24.
     #[arg(long, env = "ABANDONED_CART_HOURS", default_value_t = 24)]
     pub abandoned_cart_hours: i64,
+
+    // ── Server-Side Conversions API (CAPI) ────────────────────────
+    /// Meta (Facebook) Pixel ID for server-side conversion tracking.
+    #[arg(long, env = "META_PIXEL_ID", default_value = "")]
+    pub meta_pixel_id: String,
+
+    /// Meta (Facebook) Conversions API access token.
+    #[arg(long, env = "META_ACCESS_TOKEN", default_value = "")]
+    pub meta_access_token: String,
+
+    /// `TikTok` Pixel ID for server-side conversion tracking.
+    #[arg(long, env = "TIKTOK_PIXEL_ID", default_value = "")]
+    pub tiktok_pixel_id: String,
+
+    /// `TikTok` Events API access token.
+    #[arg(long, env = "TIKTOK_ACCESS_TOKEN", default_value = "")]
+    pub tiktok_access_token: String,
+
+    /// Google Ads Conversion ID (format: AW-XXXXXXXXX).
+    #[arg(long, env = "GOOGLE_ADS_CONV_ID", default_value = "")]
+    pub google_ads_conv_id: String,
+
+    /// Google Ads Conversion label.
+    #[arg(long, env = "GOOGLE_ADS_CONV_LABEL", default_value = "")]
+    pub google_ads_conv_label: String,
+
+    // ── Reorder Reminders ─────────────────────────────────────────
+    /// Interval in seconds for the reorder reminder worker. Default: 86400 (24h).
+    #[arg(long, env = "REORDER_REMINDER_INTERVAL_SECS", default_value_t = 86400)]
+    pub reorder_reminder_interval_secs: u64,
 }
