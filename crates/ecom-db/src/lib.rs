@@ -91,6 +91,8 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 #[allow(clippy::too_many_lines)]
 pub async fn apply_schema_patches(pool: &PgPool) {
     let patches = [
+        // pgcrypto for SHA-256 hashing in anonymization
+        "CREATE EXTENSION IF NOT EXISTS pgcrypto",
         // user_id on orders -- from 1700000016_link_orders_to_users
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL",
         "CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id)",

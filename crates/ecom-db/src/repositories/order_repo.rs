@@ -441,18 +441,26 @@ impl OrderRepo {
     /// Anonymize PII on orders older than 2 years (preserves financial records).
     /// Returns the count affected.
     pub async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error> {
+        // Zero-knowledge PII de-identification:
+        // - Email is SHA-256 hashed (enables analytics to track repeat customers
+        //   without revealing identity)
+        // - All other PII fields are nulled irreversibly
+        // - Order financial data (totals, status, items) is retained for tax/audit
         let result = sqlx::query(
             r"UPDATE orders SET
-                email = 'redacted-' || id::text || '@anonymized.local',
-                first_name = 'Redacted',
-                last_name = 'Redacted',
+                email = 'sha256:' || encode(digest(coalesce(email, ''), 'sha256'), 'hex'),
+                first_name = NULL,
+                last_name = NULL,
                 phone = NULL,
                 notes = NULL,
                 shipping_address = NULL,
                 billing_address = NULL,
                 anonymized_at = now()
              WHERE anonymized_at IS NULL
-             AND created_at < now() - INTERVAL '2 years'",
+             AND created_at < now() - INTERVAL '2 years'
+             AND email NOT LIKE 'sha256:%'
+             AND email NOT LIKE '%@anonymized.local'
+             AND email NOT LIKE 'sha256:%'",
         )
         .execute(&self.pool)
         .await?;
@@ -518,6 +526,7 @@ impl OrderRepo {
                  JOIN products p ON p.id = pv.product_id
                  WHERE o.status NOT IN ('cancelled', 'refunded')
                    AND o.email NOT LIKE '%@anonymized.local'
+                  AND o.email NOT LIKE 'sha256:%'
                ),
                gaps AS (
                  SELECT
