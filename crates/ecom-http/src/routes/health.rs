@@ -12,7 +12,7 @@ use crate::state::AppState;
 pub async fn health() -> Json<Value> {
     Json(json!({
         "status": "ok",
-        "service": "kp-api",
+        "service": "ecom-server",
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
