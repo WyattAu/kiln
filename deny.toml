@@ -1,0 +1,28 @@
+[advisories]
+# RUSTSEC-2026-0002: lru IterMut unsoundness
+# Transitive dependency via alloy 0.8 (Solana payment verification).
+# We never call lru::IterMut directly. Fix requires alloy 2.x upgrade.
+# Tracked for upgrade in Q3 2026.
+ignore = ["RUSTSEC-2026-0002"]
+
+[licenses]
+# Proprietary engine — no copyleft allowed
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "BSL-1.0",
+    "OpenSSL",
+    "Unlicense",
+]
+
+[bans]
+# No duplicate major versions allowed
+multiple-versions = "warn"
+wildcards = "deny"

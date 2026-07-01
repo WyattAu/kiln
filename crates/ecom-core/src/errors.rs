@@ -14,6 +14,7 @@ use crate::api::ApiError;
 /// Core error type used across all API handlers.
 #[derive(Debug, thiserror::Error)]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum CoreError {
     #[error("Not found: {0}")]
     NotFound(String),

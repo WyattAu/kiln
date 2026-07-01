@@ -16,6 +16,7 @@ use std::str::FromStr;
 #[sqlx(type_name = "order_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum OrderStatus {
     PendingPayment,
     Paid,
@@ -45,6 +46,7 @@ impl fmt::Display for OrderStatus {
 #[sqlx(type_name = "payment_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum PaymentStatus {
     Pending,
     Confirming,
@@ -72,6 +74,7 @@ impl fmt::Display for PaymentStatus {
 #[sqlx(type_name = "crypto_coin", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum CryptoCoin {
     Btc,
     Eth,
@@ -151,6 +154,7 @@ impl CryptoCoin {
 #[sqlx(type_name = "user_role", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum UserRole {
     Admin,
     Manager,
@@ -182,6 +186,7 @@ impl UserRole {
 #[sqlx(type_name = "batch_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum BatchStatus {
     Active,
     Expired,
@@ -203,6 +208,7 @@ impl fmt::Display for BatchStatus {
 #[sqlx(type_name = "carrier", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum Carrier {
     RoyalMail,
     Evri,
@@ -222,6 +228,7 @@ impl fmt::Display for Carrier {
 #[sqlx(type_name = "shipment_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum ShipmentStatus {
     Pending,
     LabelCreated,
@@ -251,6 +258,7 @@ impl fmt::Display for ShipmentStatus {
 #[sqlx(type_name = "refund_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum RefundStatus {
     Pending,
     Processing,
