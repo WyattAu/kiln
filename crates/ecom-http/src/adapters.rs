@@ -12,17 +12,18 @@ use uuid::Uuid;
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
-    FenaPort, GdprPort, NotificationPrefsPort, OrderPort, PaymentPort, PromoPort,
-    PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort,
-    WishlistPort,
+    FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PaymentPort,
+    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, StripePort,
+    SubscriptionPort, TaxPort, UserPort, WishlistPort,
 };
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FeatureFlagRepo, FenaRepo,
-    GdprRepo, NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo, PromoRepo,
-    PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, TaxRepo, UserRepo,
-    WishlistRepo, address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo,
-    gdpr_repo, notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, shipping_repo, subscription_repo, tax_repo, user_repo,
+    FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo,
+    PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, StripeRepo,
+    SubscriptionRepo, TaxRepo, UserRepo, WishlistRepo, address_repo, audit_repo, batch_repo,
+    blog_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo,
+    refund_repo, review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, user_repo,
     wishlist_repo,
 };
 
@@ -1984,5 +1985,157 @@ impl FeatureFlagPort for FeatureFlagAdapter {
     }
     async fn delete(&self, feature_key: &str) -> Result<bool, sqlx::Error> {
         self.repo.delete(feature_key).await
+    }
+}
+
+// ── Stripe payments ────────────────────────────────────────────────
+
+pub struct StripeAdapter {
+    repo: StripeRepo,
+}
+
+impl StripeAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: StripeRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl StripePort for StripeAdapter {
+    async fn create(
+        &self,
+        input: stripe_repo::CreateStripePayment,
+    ) -> Result<stripe_repo::StripePaymentRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<stripe_repo::StripePaymentRow>, sqlx::Error> {
+        self.repo.find_by_order_id(order_id).await
+    }
+    async fn find_by_intent_id(
+        &self,
+        payment_intent_id: &str,
+    ) -> Result<Option<stripe_repo::StripePaymentRow>, sqlx::Error> {
+        self.repo.find_by_intent_id(payment_intent_id).await
+    }
+    async fn mark_confirmed(
+        &self,
+        payment_intent_id: &str,
+        payment_method_id: Option<&str>,
+        card_brand: Option<&str>,
+        card_last4: Option<&str>,
+        receipt_url: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .mark_confirmed(
+                payment_intent_id,
+                payment_method_id,
+                card_brand,
+                card_last4,
+                receipt_url,
+            )
+            .await
+    }
+}
+
+// ── Fraud scores ───────────────────────────────────────────────────
+
+pub struct FraudAdapter {
+    repo: FraudRepo,
+}
+
+impl FraudAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: FraudRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl FraudPort for FraudAdapter {
+    async fn create(
+        &self,
+        input: fraud_repo::CreateFraudScore,
+    ) -> Result<fraud_repo::FraudScoreRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn find_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<fraud_repo::FraudScoreRow>, sqlx::Error> {
+        self.repo.find_by_order(order_id).await
+    }
+    async fn list_pending_reviews(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<fraud_repo::FraudScoreRow>, i64), sqlx::Error> {
+        self.repo.list_pending_reviews(page, limit).await
+    }
+    async fn resolve(
+        &self,
+        order_id: Uuid,
+        reviewed_by: Uuid,
+        decision: &str,
+        notes: Option<&str>,
+    ) -> Result<fraud_repo::FraudScoreRow, sqlx::Error> {
+        self.repo
+            .resolve(order_id, reviewed_by, decision, notes)
+            .await
+    }
+}
+
+// ── Loyalty ────────────────────────────────────────────────────────
+
+pub struct LoyaltyAdapter {
+    repo: LoyaltyRepo,
+}
+
+impl LoyaltyAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: LoyaltyRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl LoyaltyPort for LoyaltyAdapter {
+    async fn get_or_create(
+        &self,
+        user_id: Uuid,
+    ) -> Result<loyalty_repo::LoyaltyAccountRow, sqlx::Error> {
+        self.repo.get_or_create(user_id).await
+    }
+    async fn award_for_order(
+        &self,
+        user_id: Uuid,
+        order_id: Uuid,
+        points: i32,
+    ) -> Result<loyalty_repo::LoyaltyTxRow, sqlx::Error> {
+        self.repo.award_for_order(user_id, order_id, points).await
+    }
+    async fn redeem(
+        &self,
+        user_id: Uuid,
+        points: i32,
+        order_id: Option<Uuid>,
+    ) -> Result<loyalty_repo::LoyaltyTxRow, sqlx::Error> {
+        self.repo.redeem(user_id, points, order_id).await
+    }
+    async fn list_transactions(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<loyalty_repo::LoyaltyTxRow>, sqlx::Error> {
+        self.repo.list_transactions(user_id, limit).await
+    }
+    async fn expire_old_points(&self) -> Result<u64, sqlx::Error> {
+        self.repo.expire_old_points().await
     }
 }

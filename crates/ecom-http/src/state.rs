@@ -12,17 +12,18 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FeatureFlagAdapter, FenaAdapter, GdprAdapter, NotificationPrefsAdapter, OrderAdapter,
-    PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter,
-    ShippingAdapter, SubscriptionAdapter, TaxAdapter, UserAdapter, WishlistAdapter,
+    FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter,
+    NotificationPrefsAdapter, OrderAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter,
+    RefundAdapter, ReviewAdapter, ShippingAdapter, StripeAdapter, SubscriptionAdapter, TaxAdapter,
+    UserAdapter, WishlistAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
-    FenaPort, GdprPort, NotificationPrefsPort, OrderPort, PaymentPort, PromoPort,
-    PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort,
-    WishlistPort,
+    FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PaymentPort,
+    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, StripePort,
+    SubscriptionPort, TaxPort, UserPort, WishlistPort,
 };
 
 /// Shared application state.
@@ -60,6 +61,9 @@ pub struct AppState {
     wishlist: Arc<dyn WishlistPort>,
     notification_prefs: Arc<dyn NotificationPrefsPort>,
     feature_flags: Arc<dyn FeatureFlagPort>,
+    stripe: Arc<dyn StripePort>,
+    fraud: Arc<dyn FraudPort>,
+    loyalty: Arc<dyn LoyaltyPort>,
 }
 
 impl AppState {
@@ -94,6 +98,9 @@ impl AppState {
             wishlist: Arc::new(WishlistAdapter::new(pool.clone())),
             notification_prefs: Arc::new(NotificationPrefsAdapter::new(pool.clone())),
             feature_flags: Arc::new(FeatureFlagAdapter::new(pool.clone())),
+            stripe: Arc::new(StripeAdapter::new(pool.clone())),
+            fraud: Arc::new(FraudAdapter::new(pool.clone())),
+            loyalty: Arc::new(LoyaltyAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -333,6 +340,24 @@ impl AppState {
     #[must_use]
     pub fn feature_flags(&self) -> &Arc<dyn FeatureFlagPort> {
         &self.feature_flags
+    }
+
+    /// Get the Stripe payment port.
+    #[must_use]
+    pub fn stripe_repo(&self) -> &Arc<dyn StripePort> {
+        &self.stripe
+    }
+
+    /// Get the fraud-scoring port.
+    #[must_use]
+    pub fn fraud_repo(&self) -> &Arc<dyn FraudPort> {
+        &self.fraud
+    }
+
+    /// Get the loyalty port.
+    #[must_use]
+    pub fn loyalty_repo(&self) -> &Arc<dyn LoyaltyPort> {
+        &self.loyalty
     }
 }
 

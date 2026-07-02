@@ -27,4 +27,5 @@ pub mod invoice;
 pub mod middleware;
 pub mod ports;
 pub mod routes;
+pub mod services;
 pub mod state;

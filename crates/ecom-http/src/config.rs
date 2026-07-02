@@ -132,6 +132,14 @@ pub struct Config {
     #[arg(long, env = "GOCARDLESS_CREDITOR_ID", default_value = "")]
     pub gocardless_creditor_id: String,
 
+    /// Stripe secret key for card payments (e.g., `sk_live_...` or `sk_test_...`).
+    #[arg(long, env = "STRIPE_SECRET_KEY", default_value = "")]
+    pub stripe_secret_key: String,
+
+    /// Stripe webhook signing secret (e.g., `whsec_...`).
+    #[arg(long, env = "STRIPE_WEBHOOK_SECRET", default_value = "")]
+    pub stripe_webhook_secret: String,
+
     /// Interval in seconds for the abandoned cart worker. Default: 3600 (1 hour).
     #[arg(long, env = "ABANDONED_CART_INTERVAL_SECS", default_value_t = 3600)]
     pub abandoned_cart_interval_secs: u64,

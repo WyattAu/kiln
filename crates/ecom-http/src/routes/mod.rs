@@ -12,6 +12,7 @@ use axum::{
 mod admin_batches;
 mod admin_blog_posts;
 mod admin_features;
+mod admin_fraud;
 mod admin_orders;
 mod admin_payments;
 mod admin_products;
@@ -26,6 +27,7 @@ mod fena;
 mod gdpr;
 mod gocardless;
 mod health;
+mod loyalty;
 pub mod metrics;
 mod notifications;
 mod og_image;
@@ -38,6 +40,7 @@ mod refunds;
 mod reviews;
 mod shipping;
 mod stock;
+mod stripe;
 mod subscriptions;
 mod tax;
 mod tenant_config;
@@ -558,5 +561,28 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/features/{key}",
             put(admin_features::update_feature).delete(admin_features::reset_feature),
+        )
+        // Admin Fraud Review
+        .route("/admin/fraud/pending", get(admin_fraud::list_pending))
+        .route(
+            "/admin/fraud/{order_id}",
+            get(admin_fraud::get_fraud_detail),
+        )
+        .route(
+            "/admin/fraud/{order_id}/resolve",
+            post(admin_fraud::resolve_fraud),
+        )
+        // Customer Loyalty (auth required)
+        .route("/loyalty/balance", get(loyalty::get_balance))
+        .route("/loyalty/history", get(loyalty::get_history))
+        // Stripe Payments (public — feature-gated by config)
+        .route(
+            "/payments/stripe/create-intent",
+            post(stripe::create_intent),
+        )
+        .route("/payments/stripe/webhook", post(stripe::webhook))
+        .route(
+            "/payments/stripe/status/{order_id}",
+            get(stripe::payment_status),
         )
 }

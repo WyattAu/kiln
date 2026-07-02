@@ -1,0 +1,226 @@
+//! Fraud detection rules engine.
+//!
+//! Evaluates orders at creation time using configurable rules.
+//! Each rule adds points to a risk score. The total score determines
+//! the risk level: low (< 30), medium (30-59), high (>= 60).
+
+use ecom_db::repositories::order_repo::OrderRow;
+use rust_decimal::Decimal;
+use serde::Serialize;
+use uuid::Uuid;
+
+/// A single triggered rule with its point value.
+#[derive(Debug, Clone, Serialize)]
+pub struct TriggeredRule {
+    pub rule: &'static str,
+    pub description: &'static str,
+    pub points: i32,
+}
+
+/// Result of evaluating an order for fraud risk.
+#[derive(Debug, Clone, Serialize)]
+pub struct FraudAssessment {
+    pub risk_score: i32,
+    pub risk_level: &'static str,
+    pub triggered_rules: Vec<TriggeredRule>,
+}
+
+impl FraudAssessment {
+    /// An assessment with no triggered rules (lowest risk).
+    pub const fn clean() -> Self {
+        Self {
+            risk_score: 0,
+            risk_level: "low",
+            triggered_rules: Vec::new(),
+        }
+    }
+}
+
+/// Context available to the rules engine for evaluation.
+pub struct FraudContext<'a> {
+    pub order: &'a OrderRow,
+    pub user_id: Option<Uuid>,
+    pub is_new_user: bool,
+    pub previous_order_count: i64,
+    pub previous_avg_order_value: Decimal,
+}
+
+/// Evaluate an order for fraud risk.
+///
+/// Each rule is evaluated independently. The total score is the sum
+/// of all triggered rule points. The risk level is derived from the score:
+/// - 0-29: low (auto-approve)
+/// - 30-59: medium (flag for review)
+/// - 60+: high (flag for review, notify admin)
+pub fn assess(ctx: &FraudContext) -> FraudAssessment {
+    let mut rules = Vec::new();
+
+    // Rule 1: High-value first order (new user + high value)
+    if ctx.is_new_user && ctx.order.total > Decimal::new(15000, 2) {
+        rules.push(TriggeredRule {
+            rule: "new_account_high_value",
+            description: "New account placing a high-value order (>£150)",
+            points: 25,
+        });
+    }
+
+    // Rule 2: Order value significantly exceeds customer average
+    if ctx.previous_order_count > 0 && ctx.previous_avg_order_value > Decimal::ZERO {
+        let threshold = ctx.previous_avg_order_value * Decimal::from(3);
+        if ctx.order.total > threshold {
+            rules.push(TriggeredRule {
+                rule: "value_exceeds_average_3x",
+                description: "Order value exceeds 3x the customer's average",
+                points: 20,
+            });
+        }
+    }
+
+    // Rule 3: Very high absolute value (any customer)
+    if ctx.order.total > Decimal::new(50000, 2) {
+        rules.push(TriggeredRule {
+            rule: "very_high_value",
+            description: "Order value exceeds £500",
+            points: 15,
+        });
+    }
+
+    // Rule 4: New account with medium-high value
+    if ctx.is_new_user && ctx.order.total > Decimal::new(7500, 2) {
+        rules.push(TriggeredRule {
+            rule: "new_account_medium_value",
+            description: "New account with order >£75",
+            points: 10,
+        });
+    }
+
+    // Rule 5: First-time customer with very high value
+    if ctx.previous_order_count == 0 && ctx.order.total > Decimal::new(25000, 2) {
+        rules.push(TriggeredRule {
+            rule: "first_order_very_high",
+            description: "First order exceeding £250",
+            points: 15,
+        });
+    }
+
+    let score: i32 = rules.iter().map(|r| r.points).sum();
+    let level = if score >= 60 {
+        "high"
+    } else if score >= 30 {
+        "medium"
+    } else {
+        "low"
+    };
+
+    FraudAssessment {
+        risk_score: score,
+        risk_level: level,
+        triggered_rules: rules,
+    }
+}
+
+/// Whether an order should be auto-approved based on its risk level.
+#[must_use]
+pub fn should_auto_approve(assessment: &FraudAssessment) -> bool {
+    assessment.risk_level == "low"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use uuid::Uuid;
+
+    fn make_order(total_pence: i64) -> OrderRow {
+        OrderRow {
+            id: Uuid::new_v4(),
+            order_number: "TEST-001".into(),
+            email: "test@example.com".into(),
+            first_name: "Test".into(),
+            last_name: "User".into(),
+            phone: None,
+            notes: None,
+            subtotal: Decimal::new(total_pence, 2),
+            shipping_cost: Decimal::ZERO,
+            total: Decimal::new(total_pence, 2),
+            status: "pending_payment".into(),
+            secure_token: Uuid::new_v4(),
+            shipping_address: None,
+            billing_address: None,
+            payment_method: "crypto".into(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn low_risk_existing_customer_small_order() {
+        let order = make_order(5000); // £50
+        let ctx = FraudContext {
+            order: &order,
+            user_id: Some(Uuid::new_v4()),
+            is_new_user: false,
+            previous_order_count: 5,
+            previous_avg_order_value: Decimal::new(6000, 2), // £60 avg
+        };
+        let result = assess(&ctx);
+        assert_eq!(result.risk_level, "low");
+        assert!(result.triggered_rules.is_empty());
+    }
+
+    #[test]
+    fn high_risk_new_user_large_order() {
+        let order = make_order(20000); // £200
+        let ctx = FraudContext {
+            order: &order,
+            user_id: None,
+            is_new_user: true,
+            previous_order_count: 0,
+            previous_avg_order_value: Decimal::ZERO,
+        };
+        let result = assess(&ctx);
+        assert!(result.risk_score >= 25);
+        assert!(
+            result
+                .triggered_rules
+                .iter()
+                .any(|r| r.rule == "new_account_high_value")
+        );
+    }
+
+    #[test]
+    fn medium_risk_value_exceeds_average() {
+        let order = make_order(30000); // £300
+        let ctx = FraudContext {
+            order: &order,
+            user_id: Some(Uuid::new_v4()),
+            is_new_user: false,
+            previous_order_count: 3,
+            previous_avg_order_value: Decimal::new(8000, 2), // £80 avg, 3x = £240
+        };
+        let result = assess(&ctx);
+        assert!(result.risk_score > 0);
+        assert!(
+            result
+                .triggered_rules
+                .iter()
+                .any(|r| r.rule == "value_exceeds_average_3x")
+        );
+    }
+
+    #[test]
+    fn auto_approve_low_risk() {
+        let assessment = FraudAssessment::clean();
+        assert!(should_auto_approve(&assessment));
+    }
+
+    #[test]
+    fn no_auto_approve_high_risk() {
+        let assessment = FraudAssessment {
+            risk_score: 65,
+            risk_level: "high",
+            triggered_rules: vec![],
+        };
+        assert!(!should_auto_approve(&assessment));
+    }
+}

@@ -1,0 +1,277 @@
+//! Repository for the `loyalty_accounts` and `loyalty_transactions` tables.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPool;
+use uuid::Uuid;
+
+/// Database row for the `loyalty_accounts` table.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct LoyaltyAccountRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub points_balance: i32,
+    pub lifetime_points: i32,
+    pub tier: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Database row for the `loyalty_transactions` table.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct LoyaltyTxRow {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub order_id: Option<Uuid>,
+    pub points: i32,
+    pub reason: String,
+    pub balance_after: i32,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Repository for loyalty-account database operations.
+#[derive(Clone)]
+pub struct LoyaltyRepo {
+    pool: PgPool,
+}
+
+impl LoyaltyRepo {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Get or create the loyalty account for a user.
+    pub async fn get_or_create(&self, user_id: Uuid) -> Result<LoyaltyAccountRow, sqlx::Error> {
+        // Try to fetch existing
+        if let Some(row) = sqlx::query_as::<_, LoyaltyAccountRow>(
+            "SELECT * FROM loyalty_accounts WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?
+        {
+            return Ok(row);
+        }
+        // Create new
+        sqlx::query_as::<_, LoyaltyAccountRow>(
+            r"INSERT INTO loyalty_accounts (user_id)
+             VALUES ($1)
+             ON CONFLICT (user_id) DO NOTHING;
+             SELECT * FROM loyalty_accounts WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Award points for an order. Idempotent — returns existing if already awarded.
+    pub async fn award_for_order(
+        &self,
+        user_id: Uuid,
+        order_id: Uuid,
+        points: i32,
+    ) -> Result<LoyaltyTxRow, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Check if already awarded for this order
+        let existing: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM loyalty_transactions WHERE order_id = $1 AND points > 0",
+        )
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((tx_id,)) = existing {
+            tx.commit().await?;
+            return sqlx::query_as::<_, LoyaltyTxRow>(
+                "SELECT * FROM loyalty_transactions WHERE id = $1",
+            )
+            .bind(tx_id)
+            .fetch_one(&self.pool)
+            .await;
+        }
+
+        // Get account
+        let account = sqlx::query_as::<_, LoyaltyAccountRow>(
+            "SELECT * FROM loyalty_accounts WHERE user_id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let new_balance = account.points_balance + points;
+        let new_lifetime = account.lifetime_points + points;
+        let expiry = Utc::now()
+            + chrono::Duration::try_days(365).unwrap_or_else(|| chrono::Duration::days(365));
+
+        // Update account balance
+        sqlx::query(
+            r"UPDATE loyalty_accounts SET
+                points_balance = $2,
+                lifetime_points = $3,
+                tier = CASE
+                    WHEN $3 >= 10000 THEN 'platinum'
+                    WHEN $3 >= 5000 THEN 'gold'
+                    WHEN $3 >= 1000 THEN 'silver'
+                    ELSE 'bronze'
+                END,
+                updated_at = NOW()
+              WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .bind(new_balance)
+        .bind(new_lifetime)
+        .execute(&mut *tx)
+        .await?;
+
+        // Insert transaction
+        let tx_row = sqlx::query_as::<_, LoyaltyTxRow>(
+            r"INSERT INTO loyalty_transactions (account_id, order_id, points, reason, balance_after, expires_at)
+             VALUES ($1, $2, $3, 'order_complete', $4, $5)
+             RETURNING *",
+        )
+        .bind(account.id)
+        .bind(order_id)
+        .bind(points)
+        .bind(new_balance)
+        .bind(expiry)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(tx_row)
+    }
+
+    /// Redeem points (deduct from balance).
+    /// Returns the transaction row, or an error if insufficient balance.
+    pub async fn redeem(
+        &self,
+        user_id: Uuid,
+        points: i32,
+        order_id: Option<Uuid>,
+    ) -> Result<LoyaltyTxRow, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        let account = sqlx::query_as::<_, LoyaltyAccountRow>(
+            "SELECT * FROM loyalty_accounts WHERE user_id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if account.points_balance < points {
+            tx.rollback().await?;
+            return Err(sqlx::Error::Protocol(
+                "Insufficient loyalty points for redemption".into(),
+            ));
+        }
+
+        let new_balance = account.points_balance - points;
+
+        sqlx::query("UPDATE loyalty_accounts SET points_balance = $2, updated_at = NOW() WHERE user_id = $1")
+            .bind(user_id)
+            .bind(new_balance)
+            .execute(&mut *tx)
+            .await?;
+
+        let tx_row = sqlx::query_as::<_, LoyaltyTxRow>(
+            r"INSERT INTO loyalty_transactions (account_id, order_id, points, reason, balance_after)
+             VALUES ($1, $2, $3, 'redemption', $4)
+             RETURNING *",
+        )
+        .bind(account.id)
+        .bind(order_id)
+        .bind(-points)
+        .bind(new_balance)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(tx_row)
+    }
+
+    /// List transactions for an account (most recent first).
+    pub async fn list_transactions(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<LoyaltyTxRow>, sqlx::Error> {
+        let account = sqlx::query_as::<_, LoyaltyAccountRow>(
+            "SELECT * FROM loyalty_accounts WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(account) = account else {
+            return Ok(Vec::new());
+        };
+
+        sqlx::query_as::<_, LoyaltyTxRow>(
+            "SELECT * FROM loyalty_transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT $2",
+        )
+        .bind(account.id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Expire points that have passed their expiry date.
+    /// Returns the number of transactions expired.
+    pub async fn expire_old_points(&self) -> Result<u64, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Find expired transactions that haven't been expired yet
+        let expired: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+            r"SELECT t.id, t.account_id, t.points FROM loyalty_transactions t
+              WHERE t.expires_at IS NOT NULL
+                AND t.expires_at < NOW()
+                AND t.points > 0
+                AND NOT EXISTS (
+                    SELECT 1 FROM loyalty_transactions e
+                    WHERE e.account_id = t.account_id
+                      AND e.reason = 'expiry'
+                      AND e.order_id IS NULL
+                )",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut count = 0u64;
+        for (_tx_id, account_id, points) in &expired {
+            // Get current balance
+            let account: LoyaltyAccountRow =
+                sqlx::query_as("SELECT * FROM loyalty_accounts WHERE id = $1 FOR UPDATE")
+                    .bind(account_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+
+            let deduction = (*points).min(account.points_balance);
+            let new_balance = account.points_balance - deduction;
+
+            sqlx::query(
+                "UPDATE loyalty_accounts SET points_balance = $2, updated_at = NOW() WHERE id = $1",
+            )
+            .bind(account_id)
+            .bind(new_balance)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                r"INSERT INTO loyalty_transactions (account_id, order_id, points, reason, balance_after)
+                 VALUES ($1, NULL, $2, 'expiry', $3)",
+            )
+            .bind(account_id)
+            .bind(-deduction)
+            .bind(new_balance)
+            .execute(&mut *tx)
+            .await?;
+
+            count += 1;
+        }
+
+        tx.commit().await?;
+        Ok(count)
+    }
+}

@@ -10,9 +10,10 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ecom_db::repositories::{
-    address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo, gdpr_repo,
-    notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo,
-    refund_repo, review_repo, shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
+    address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo, fraud_repo,
+    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo,
+    subscription_repo, tax_repo, user_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1056,4 +1057,84 @@ pub trait FeatureFlagPort: Send + Sync {
         updated_by: Uuid,
     ) -> Result<feature_flag_repo::FeatureOverrideRow, sqlx::Error>;
     async fn delete(&self, feature_key: &str) -> Result<bool, sqlx::Error>;
+}
+
+// ── Stripe payments ────────────────────────────────────────────────
+
+#[async_trait]
+pub trait StripePort: Send + Sync {
+    async fn create(
+        &self,
+        input: stripe_repo::CreateStripePayment,
+    ) -> Result<stripe_repo::StripePaymentRow, sqlx::Error>;
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<stripe_repo::StripePaymentRow>, sqlx::Error>;
+    async fn find_by_intent_id(
+        &self,
+        payment_intent_id: &str,
+    ) -> Result<Option<stripe_repo::StripePaymentRow>, sqlx::Error>;
+    async fn mark_confirmed(
+        &self,
+        payment_intent_id: &str,
+        payment_method_id: Option<&str>,
+        card_brand: Option<&str>,
+        card_last4: Option<&str>,
+        receipt_url: Option<&str>,
+    ) -> Result<bool, sqlx::Error>;
+}
+
+// ── Fraud scores ───────────────────────────────────────────────────
+
+#[async_trait]
+pub trait FraudPort: Send + Sync {
+    async fn create(
+        &self,
+        input: fraud_repo::CreateFraudScore,
+    ) -> Result<fraud_repo::FraudScoreRow, sqlx::Error>;
+    async fn find_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<fraud_repo::FraudScoreRow>, sqlx::Error>;
+    async fn list_pending_reviews(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<fraud_repo::FraudScoreRow>, i64), sqlx::Error>;
+    async fn resolve(
+        &self,
+        order_id: Uuid,
+        reviewed_by: Uuid,
+        decision: &str,
+        notes: Option<&str>,
+    ) -> Result<fraud_repo::FraudScoreRow, sqlx::Error>;
+}
+
+// ── Loyalty ────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait LoyaltyPort: Send + Sync {
+    async fn get_or_create(
+        &self,
+        user_id: Uuid,
+    ) -> Result<loyalty_repo::LoyaltyAccountRow, sqlx::Error>;
+    async fn award_for_order(
+        &self,
+        user_id: Uuid,
+        order_id: Uuid,
+        points: i32,
+    ) -> Result<loyalty_repo::LoyaltyTxRow, sqlx::Error>;
+    async fn redeem(
+        &self,
+        user_id: Uuid,
+        points: i32,
+        order_id: Option<Uuid>,
+    ) -> Result<loyalty_repo::LoyaltyTxRow, sqlx::Error>;
+    async fn list_transactions(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<loyalty_repo::LoyaltyTxRow>, sqlx::Error>;
+    async fn expire_old_points(&self) -> Result<u64, sqlx::Error>;
 }
