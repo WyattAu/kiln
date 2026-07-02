@@ -917,7 +917,7 @@ impl ProductRepo {
                       long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
                FROM products
                WHERE is_active = true AND popularity_rank > 0
-               ORDER BY popularity_rank DESC
+               ORDER BY popularity_rank ASC NULLS LAST
                LIMIT $1",
         )
         .bind(limit)
