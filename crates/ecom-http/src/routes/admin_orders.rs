@@ -1,16 +1,18 @@
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::Response;
 use axum::http::header;
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
-use ecom_db::repositories::order_repo::{OrderFilters, OrderItemRow, OrderRow};
+use ecom_db::repositories::order_repo::{OrderFilters, OrderItemRow, OrderRepo, OrderRow};
+use ecom_worker::assemble_invoice_data;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
-
+use crate::state::config_to_brand_info;
 pub async fn list_orders(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
@@ -245,6 +247,48 @@ pub async fn order_invoice(
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .body(html)
+        .map_err(|e| CoreError::Internal(e.into()))
+}
+
+/// GET /api/v1/admin/orders/{id}/invoice/pdf - branded PDF invoice download.
+///
+/// Generates a tax/VAT-compliant PDF on demand using the brand context derived
+/// from configuration. If the order already has an allocated `invoice_number`
+/// it is reused; otherwise a transient number is derived from the order id so
+/// the PDF is always self-consistent.
+pub async fn order_invoice_pdf(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Response<Body>, CoreError> {
+    let repo = OrderRepo::new(state.pool().clone());
+    let order = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    let items = repo.get_items(id).await?;
+
+    // Prefer a previously-allocated invoice number; fall back to a deterministic
+    // transient label so the generated PDF always carries a stable identifier.
+    let invoice_number = repo
+        .invoice_number_for(id)
+        .await?
+        .unwrap_or_else(|| format!("INV-DRAFT-{}", order.order_number));
+
+    let brand = config_to_brand_info(state.config());
+    let invoice_data = assemble_invoice_data(&invoice_number, &order, &items, &brand);
+
+    let pdf_bytes = ecom_worker::invoice_generator::generate_invoice_pdf(&invoice_data)
+        .map_err(CoreError::Internal)?;
+
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/pdf")
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{}.pdf\"", invoice_data.invoice_number),
+        )
+        .header(header::CACHE_CONTROL, "private, max-age=60")
+        .body(Body::from(pdf_bytes))
         .map_err(|e| CoreError::Internal(e.into()))
 }
 

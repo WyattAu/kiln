@@ -282,6 +282,10 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status)",
         "CREATE INDEX IF NOT EXISTS idx_purchase_orders_user ON purchase_orders(user_id)",
+        // invoice_number + invoice_sent_at on orders -- branded invoice system
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_number TEXT",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_sent_at TIMESTAMPTZ",
+        "CREATE INDEX IF NOT EXISTS idx_orders_invoice_number ON orders(invoice_number)",
     ];
 
     for sql in patches {

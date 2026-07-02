@@ -335,6 +335,10 @@ fn api_v1() -> Router<AppState> {
             get(admin_orders::order_invoice),
         )
         .route(
+            "/admin/orders/{id}/invoice/pdf",
+            get(admin_orders::order_invoice_pdf),
+        )
+        .route(
             "/admin/orders/email/{email}",
             get(admin_orders::orders_by_email),
         )

@@ -3,4 +3,4 @@
 pub mod client;
 pub mod templates;
 
-pub use client::EmailClient;
+pub use client::{Attachment, EmailClient};

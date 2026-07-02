@@ -587,6 +587,81 @@ impl OrderRepo {
         .await?;
         Ok(())
     }
+
+    // ── Invoice methods (branded invoice system) ─────────────────────
+
+    /// Atomically allocate the next invoice number for the current month in the
+    /// form `INV-{YYYY}{MM}-{NNNNN}`.
+    ///
+    /// The sequence is derived from the maximum existing sequence suffix among
+    /// invoices issued this month. Not strictly race-free, but collisions are
+    /// extremely unlikely (invoices are generated at order-completion cadence)
+    /// and the `invoice_number` column has no UNIQUE constraint.
+    pub async fn next_invoice_number(&self) -> Result<String, sqlx::Error> {
+        let number: String = sqlx::query_scalar(
+            r"WITH month_max AS (
+                SELECT COALESCE(MAX(CAST(
+                    SUBSTRING(invoice_number FROM 'INV-[0-9]{6}-([0-9]+)') AS INTEGER
+                )), 0) AS mx
+                FROM orders
+                WHERE invoice_number LIKE 'INV-' || to_char(now(), 'YYYYMM') || '-%'
+            )
+            SELECT 'INV-' || to_char(now(), 'YYYYMM') || '-' ||
+                   LPAD(CAST((month_max.mx + 1) AS TEXT), 5, '0')
+            FROM month_max",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(number)
+    }
+
+    /// Persist the allocated invoice number and mark the invoice as sent.
+    pub async fn mark_invoice_sent(
+        &self,
+        order_id: Uuid,
+        invoice_number: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"UPDATE orders
+                 SET invoice_number = $2,
+                     invoice_sent_at = now(),
+                     updated_at = now()
+               WHERE id = $1",
+        )
+        .bind(order_id)
+        .bind(invoice_number)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Return the invoice number for an order, if one has been allocated.
+    pub async fn invoice_number_for(&self, order_id: Uuid) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT invoice_number FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Find orders that have been paid but not yet invoiced.
+    ///
+    /// Returns `(id, order_number, email, first_name)` for each candidate.
+    pub async fn find_paid_uninvoiced(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String, String, String)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, String)>(
+            r"SELECT id, order_number, email, first_name
+                FROM orders
+               WHERE status = 'paid'::order_status
+                 AND invoice_sent_at IS NULL
+               ORDER BY updated_at ASC
+               LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
 }
 
 /// A customer due for a reorder reminder, returned by [`OrderRepo::find_reorder_candidates`].

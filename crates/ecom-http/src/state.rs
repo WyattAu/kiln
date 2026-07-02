@@ -6,7 +6,8 @@ use axum::extract::FromRef;
 use ecom_core::BrandConfig;
 use ecom_email::EmailClient;
 use ecom_wallet::HdWallet;
-use ecom_worker::{EmailSender, JobQueue, NotificationService};
+use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
+use rust_decimal::Decimal;
 use sqlx::PgPool;
 
 use crate::adapters::{
@@ -33,6 +34,7 @@ pub struct AppState {
     email_sender: Option<EmailSender>,
     job_queue: Option<Arc<JobQueue>>,
     notifications: Option<NotificationService>,
+    invoice_sender: Option<SharedInvoiceSender>,
     cache: CacheLayer,
     // Port trait objects
     catalog: Arc<dyn CatalogPort>,
@@ -88,6 +90,7 @@ impl AppState {
             email_sender: None,
             job_queue: None,
             notifications: None,
+            invoice_sender: None,
             cache,
         }
     }
@@ -137,6 +140,19 @@ impl AppState {
     pub fn with_notifications(mut self, notifications: NotificationService) -> Self {
         self.notifications = Some(notifications);
         self
+    }
+
+    /// Set the invoice sender (brand + email pipeline).
+    #[must_use]
+    pub fn with_invoice_sender(mut self, sender: SharedInvoiceSender) -> Self {
+        self.invoice_sender = Some(sender);
+        self
+    }
+
+    /// Get the invoice sender (if configured).
+    #[must_use]
+    pub const fn invoice_sender(&self) -> Option<&SharedInvoiceSender> {
+        self.invoice_sender.as_ref()
     }
 
     /// Get the database pool.
@@ -356,4 +372,61 @@ fn config_to_brand_config(config: &Config) -> BrandConfig {
     brand.email.from_email.clone_from(&config.admin_email);
 
     brand
+}
+
+/// Build the invoice-pipeline brand info ([`ecom_worker::BrandInfo`]) from the
+/// flat env-based [`Config`].
+///
+/// Kept as a free function (rather than on `AppState`) so callers outside the
+/// HTTP layer — e.g. the order-completion handler — can construct it without a
+/// full state object.
+#[must_use]
+pub fn config_to_brand_info(config: &Config) -> ecom_worker::BrandInfo {
+    let name = brand_display_name(config);
+    let legal_name = if config.company_number.is_empty() {
+        name.clone()
+    } else {
+        format!("{name} Ltd")
+    };
+    ecom_worker::BrandInfo {
+        name,
+        legal_name,
+        email: if config.admin_email.is_empty() {
+            config.public_base_url.clone()
+        } else {
+            config.admin_email.clone()
+        },
+        address: config.registered_office.clone(),
+        company_number: config.company_number.clone(),
+        vat_number: config.vat_number.clone(),
+        tax_rate: Decimal::from_str_exact(&format!("{}", config.tax_rate)).unwrap_or(Decimal::ZERO),
+        tax_display_name: config.tax_display_name.clone(),
+        currency: "GBP".to_string(),
+        disclaimer: "Goods sold are for research purposes only. Not for human consumption. E&OE."
+            .to_string(),
+        terms_url: format!("{}/terms", config.public_base_url),
+    }
+}
+
+/// Derive a human-readable brand name from the configured base URL.
+fn brand_display_name(config: &Config) -> String {
+    let domain = config
+        .public_base_url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let raw_name = domain.split(['/', ':']).next().unwrap_or("Brand");
+    raw_name
+        .split('.')
+        .next()
+        .unwrap_or("Brand")
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

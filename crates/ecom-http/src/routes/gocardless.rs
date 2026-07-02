@@ -866,6 +866,15 @@ async fn process_event(state: AppState, event: &GcEvent) -> Result<(), anyhow::E
 
             // Send confirmation email
             send_payment_email(&state, order_id, "confirmed").await;
+
+            // Deliver the branded invoice if it hasn't been sent yet (idempotent).
+            if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
+                tracing::warn!(
+                    error = %e,
+                    order_id = %order_id,
+                    "Failed to send invoice after GoCardless payment confirmation"
+                );
+            }
         }
         ("payments", "failed") => {
             let gc_payment_id = event.links.payment.as_deref().context("No payment link")?;

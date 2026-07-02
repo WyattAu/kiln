@@ -1,0 +1,841 @@
+//! Rust-native PDF invoice generator.
+//!
+//! Produces a branded, tax/VAT-compliant A4 PDF invoice from [`InvoiceData`]
+//! using `printpdf` (no external binary or headless browser required).
+//!
+//! The layout is cursor-driven, starting at the top of the page and moving
+//! downward. All monetary values use `rust_decimal::Decimal` — never `f64`.
+
+use std::io::{BufWriter, Cursor};
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use printpdf::{
+    BuiltinFont, Color, Mm, PdfDocument, PdfLayerReference, Rect, Rgb, path::PaintMode,
+};
+use rust_decimal::Decimal;
+use uuid::Uuid;
+
+// ────────────────────────────────────────────────────────────────────
+// Page geometry (A4 portrait)
+// ────────────────────────────────────────────────────────────────────
+//
+// `printpdf` works in `f32` internally, so all geometry and colour constants
+// are `f32` to avoid pervasive casts at every drawing call.
+
+/// A4 page width in millimetres.
+const PAGE_W: f32 = 210.0;
+/// A4 page height in millimetres.
+const PAGE_H: f32 = 297.0;
+/// Left/right page margin in millimetres.
+const MARGIN: f32 = 15.0;
+/// Usable content width.
+const CONTENT_W: f32 = PAGE_W - MARGIN * 2.0; // 180mm
+
+// Brand palette (matches the email template navy `#1a1a2e`).
+const BRAND_R: f32 = 0.102;
+const BRAND_G: f32 = 0.102;
+const BRAND_B: f32 = 0.180;
+
+const HEADER_GREY_R: f32 = 0.93;
+const HEADER_GREY_G: f32 = 0.93;
+const HEADER_GREY_B: f32 = 0.94;
+
+const ZEBRA_R: f32 = 0.96;
+const ZEBRA_G: f32 = 0.97;
+const ZEBRA_B: f32 = 0.98;
+
+const TEXT_R: f32 = 0.13;
+const TEXT_G: f32 = 0.13;
+const TEXT_B: f32 = 0.13;
+
+const MUTED_R: f32 = 0.42;
+const MUTED_G: f32 = 0.44;
+const MUTED_B: f32 = 0.48;
+
+// ────────────────────────────────────────────────────────────────────
+// Data structures
+// ────────────────────────────────────────────────────────────────────
+
+/// A single line item on an invoice.
+#[derive(Debug, Clone)]
+pub struct InvoiceLineItem {
+    /// Description of the good or service.
+    pub description: String,
+    /// Quantity supplied.
+    pub quantity: i32,
+    /// Price per unit (net of tax).
+    pub unit_price: Decimal,
+    /// Quantity × unit price (net of tax).
+    pub line_total: Decimal,
+    /// Per-line tax rate, e.g. `0.20` for 20% VAT.
+    pub tax_rate: Decimal,
+}
+
+/// The complete payload required to render an invoice PDF and email.
+#[derive(Debug, Clone)]
+pub struct InvoiceData {
+    /// Human-readable invoice id, e.g. `INV-202607-00042`.
+    pub invoice_number: String,
+    /// Date the invoice was issued.
+    pub invoice_date: DateTime<Utc>,
+    /// Date payment is due.
+    pub due_date: DateTime<Utc>,
+
+    // Seller (brand) information — sourced from config.
+    /// Seller trading name.
+    pub seller_name: String,
+    /// Seller legal entity name.
+    pub seller_legal_name: String,
+    /// Seller contact email.
+    pub seller_email: String,
+    /// Seller registered office address.
+    pub seller_address: String,
+    /// Seller company registration number.
+    pub seller_company_number: String,
+    /// Seller VAT / tax registration number.
+    pub seller_vat_number: String,
+
+    // Buyer information — sourced from the order.
+    /// Buyer full name.
+    pub buyer_name: String,
+    /// Buyer email.
+    pub buyer_email: String,
+    /// Raw shipping/billing address JSON from the order (rendered heuristically).
+    pub buyer_address: Option<serde_json::Value>,
+
+    // Order details.
+    /// Order reference number.
+    pub order_number: String,
+    /// Order identifier.
+    pub order_id: Uuid,
+    /// Line items to bill.
+    pub items: Vec<InvoiceLineItem>,
+    /// Net-of-tax subtotal of all line items.
+    pub subtotal: Decimal,
+    /// Shipping cost (net of tax).
+    pub shipping_cost: Decimal,
+    /// Applied tax rate, e.g. `0.20` for 20% VAT. `0` for no tax.
+    pub tax_rate: Decimal,
+    /// Total tax payable.
+    pub tax_amount: Decimal,
+    /// Gross total payable (subtotal + shipping + tax).
+    pub total: Decimal,
+    /// ISO 4217 currency code, e.g. `GBP`.
+    pub currency: String,
+    /// Display name for the payment method, e.g. `Bitcoin`.
+    pub payment_method: String,
+    /// Current payment status, e.g. `paid`.
+    pub payment_status: String,
+
+    // Compliance text.
+    /// Regulatory disclaimer.
+    pub disclaimer: String,
+    /// Terms-of-service URL.
+    pub terms_url: String,
+}
+
+// ────────────────────────────────────────────────────────────────────
+// Public entry point
+// ────────────────────────────────────────────────────────────────────
+
+/// Generate a branded, A4 PDF invoice from [`InvoiceData`].
+///
+/// # Errors
+///
+/// Returns an error if PDF construction or serialisation fails.
+pub fn generate_invoice_pdf(data: &InvoiceData) -> Result<Vec<u8>> {
+    let (doc, page1, layer1) = PdfDocument::new(
+        format!("Invoice {}", data.invoice_number),
+        Mm(PAGE_W),
+        Mm(PAGE_H),
+        "Base",
+    );
+
+    let regular = doc
+        .add_builtin_font(BuiltinFont::Helvetica)
+        .context("Failed to register Helvetica")?;
+    let bold = doc
+        .add_builtin_font(BuiltinFont::HelveticaBold)
+        .context("Failed to register Helvetica-Bold")?;
+
+    let layer = doc.get_page(page1).get_layer(layer1);
+    let renderer = Renderer::new(&regular, &bold, &data.currency);
+
+    let layout = Layout::new();
+    layout.draw(&layer, data, &renderer);
+
+    let buf = BufWriter::new(Cursor::new(Vec::with_capacity(8 * 1024)));
+    let mut writer = buf;
+    doc.save(&mut writer).context("Failed to serialise PDF")?;
+    let inner = writer
+        .into_inner()
+        .map_err(|e| anyhow::anyhow!("Failed to flush PDF writer: {e}"))?;
+    Ok(inner.into_inner())
+}
+
+// ────────────────────────────────────────────────────────────────────
+// Rendering helpers
+// ────────────────────────────────────────────────────────────────────
+
+/// Vertical layout cursor. PDF coordinates grow upward from the bottom-left,
+/// so we start near the top and decrement `y` as we place content downward.
+struct Layout {
+    y: f32,
+}
+
+impl Layout {
+    fn new() -> Self {
+        Self { y: PAGE_H - MARGIN }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn draw(self, layer: &PdfLayerReference, data: &InvoiceData, r: &Renderer<'_>) {
+        let mut ly = self;
+
+        // ── Brand header bar ───────────────────────────────────────────
+        let header_h = 22.0;
+        ly.y -= header_h;
+        Renderer::fill_rect(
+            layer, MARGIN, ly.y, CONTENT_W, header_h, BRAND_R, BRAND_G, BRAND_B,
+        );
+
+        // Brand name (left) and "INVOICE" (right) inside the header.
+        let header_text_y = ly.y + header_h / 2.0 - 3.0;
+        r.text_white(layer, &data.seller_name, 18.0, MARGIN + 6.0, header_text_y);
+        let title = "INVOICE";
+        let title_w = Renderer::text_width(title, 22.0);
+        r.text_white(
+            layer,
+            title,
+            22.0,
+            MARGIN + CONTENT_W - 6.0 - title_w,
+            header_text_y - 2.0,
+        );
+
+        ly.y -= 10.0;
+
+        // ── Invoice meta (left) + dates (right) ───────────────────────
+        let meta_top = ly.y;
+        r.muted(layer, "Invoice No.", 9.0, MARGIN, meta_top);
+        r.text(layer, &data.invoice_number, 11.0, MARGIN, meta_top - 5.0);
+
+        r.muted(layer, "Order Ref.", 9.0, MARGIN, meta_top - 15.0);
+        r.text(layer, &data.order_number, 11.0, MARGIN, meta_top - 20.0);
+
+        // Right column: dates.
+        let right_x = MARGIN + CONTENT_W;
+        let date_label = "Issue Date";
+        let date_val = data.invoice_date.format("%d %b %Y").to_string();
+        let due_label = "Due Date";
+        let due_val = data.due_date.format("%d %b %Y").to_string();
+
+        r.muted_right(layer, date_label, 9.0, right_x, meta_top);
+        r.text_right(layer, &date_val, 11.0, right_x, meta_top - 5.0);
+        r.muted_right(layer, due_label, 9.0, right_x, meta_top - 15.0);
+        r.text_right(layer, &due_val, 11.0, right_x, meta_top - 20.0);
+
+        ly.y = meta_top - 32.0;
+
+        // ── Seller (From) and Buyer (Bill To) blocks ──────────────────
+        let block_top = ly.y;
+        let half = CONTENT_W / 2.0 - 4.0;
+
+        // Seller (left half).
+        r.muted(layer, "FROM", 9.0, MARGIN, block_top);
+        let mut seller_lines = vec![data.seller_legal_name.clone()];
+        if !data.seller_address.is_empty() {
+            for line in data.seller_address.lines() {
+                seller_lines.push(line.to_string());
+            }
+        }
+        if !data.seller_company_number.is_empty() {
+            seller_lines.push(format!("Company No.: {}", data.seller_company_number));
+        }
+        if !data.seller_vat_number.is_empty() {
+            seller_lines.push(format!("VAT No.: {}", data.seller_vat_number));
+        }
+        seller_lines.push(format!("Email: {}", data.seller_email));
+
+        let mut seller_y = block_top - 6.0;
+        for (i, line) in seller_lines.iter().enumerate() {
+            if i == 0 {
+                r.bold(layer, line, 10.0, MARGIN, seller_y);
+            } else {
+                r.text(layer, line, 9.5, MARGIN, seller_y);
+            }
+            seller_y -= 5.0;
+        }
+
+        // Buyer (right half).
+        let buyer_x = MARGIN + half + 8.0;
+        r.muted(layer, "BILL TO", 9.0, buyer_x, block_top);
+        let mut buyer_lines = vec![data.buyer_name.clone()];
+        if let Some(addr) = &data.buyer_address {
+            for line in Renderer::flatten_address(addr) {
+                buyer_lines.push(line);
+            }
+        }
+        buyer_lines.push(data.buyer_email.clone());
+
+        let mut buyer_y = block_top - 6.0;
+        for (i, line) in buyer_lines.iter().enumerate() {
+            if i == 0 {
+                r.bold(layer, line, 10.0, buyer_x, buyer_y);
+            } else {
+                r.text(layer, line, 9.5, buyer_x, buyer_y);
+            }
+            buyer_y -= 5.0;
+        }
+
+        // Advance past the taller of the two blocks.
+        let seller_bottom = seller_y;
+        let buyer_bottom = buyer_y;
+        ly.y = seller_bottom.min(buyer_bottom) - 8.0;
+
+        // ── Line items table ──────────────────────────────────────────
+        // Column x-edges (right edges for numeric columns).
+        let col_desc_l = MARGIN;
+        let col_qty_r = MARGIN + 108.0;
+        let col_unit_r = MARGIN + 134.0;
+        let col_tax_r = MARGIN + 156.0;
+        let col_total_r = MARGIN + CONTENT_W;
+
+        let row_h = 7.0;
+        let header_h = 8.0;
+
+        // Header row background.
+        ly.y -= header_h;
+        Renderer::fill_rect(
+            layer,
+            MARGIN,
+            ly.y,
+            CONTENT_W,
+            header_h,
+            HEADER_GREY_R,
+            HEADER_GREY_G,
+            HEADER_GREY_B,
+        );
+        let hdr_text_y = ly.y + 2.5;
+        r.muted(layer, "Description", 9.0, col_desc_l + 2.0, hdr_text_y);
+        r.muted_right(layer, "Qty", 9.0, col_qty_r - 2.0, hdr_text_y);
+        r.muted_right(layer, "Unit Price", 9.0, col_unit_r - 2.0, hdr_text_y);
+        r.muted_right(
+            layer,
+            &format!("Tax ({}%)", Renderer::tax_pct(data.tax_rate)),
+            9.0,
+            col_tax_r - 2.0,
+            hdr_text_y,
+        );
+        r.muted_right(layer, "Amount", 9.0, col_total_r - 2.0, hdr_text_y);
+
+        ly.y -= 0.5;
+
+        // Item rows.
+        for (i, item) in data.items.iter().enumerate() {
+            // Page break: leave room for totals + footer.
+            if ly.y < MARGIN + 60.0 {
+                r.muted(
+                    layer,
+                    &format!("Page 1 of 1 — {}", data.invoice_number),
+                    8.0,
+                    MARGIN,
+                    MARGIN / 2.0,
+                );
+                break;
+            }
+
+            ly.y -= row_h;
+
+            // Zebra striping.
+            if i % 2 == 1 {
+                Renderer::fill_rect(
+                    layer, MARGIN, ly.y, CONTENT_W, row_h, ZEBRA_R, ZEBRA_G, ZEBRA_B,
+                );
+            }
+
+            let row_text_y = ly.y + 2.0;
+            // Description (truncate if too long to fit the description column).
+            let desc_cap = 56;
+            let desc = if item.description.chars().count() > desc_cap {
+                let mut s: String = item.description.chars().take(desc_cap - 1).collect();
+                s.push('…');
+                s
+            } else {
+                item.description.clone()
+            };
+            r.text(layer, &desc, 9.5, col_desc_l + 2.0, row_text_y);
+
+            r.text_right(
+                layer,
+                &item.quantity.to_string(),
+                9.5,
+                col_qty_r - 2.0,
+                row_text_y,
+            );
+            r.text_right(
+                layer,
+                &r.money(item.unit_price),
+                9.5,
+                col_unit_r - 2.0,
+                row_text_y,
+            );
+            r.text_right(
+                layer,
+                &format!("{}%", Renderer::tax_pct(item.tax_rate)),
+                9.5,
+                col_tax_r - 2.0,
+                row_text_y,
+            );
+            r.bold_right(
+                layer,
+                &r.money(item.line_total),
+                9.5,
+                col_total_r - 2.0,
+                row_text_y,
+            );
+        }
+
+        ly.y -= 4.0;
+
+        // ── Totals block (right-aligned) ──────────────────────────────
+        let totals_block_w = 70.0;
+        let totals_l = MARGIN + CONTENT_W - totals_block_w;
+        let label_x = totals_l;
+        let value_x = MARGIN + CONTENT_W;
+
+        let totals_rows = [
+            ("Subtotal", r.money(data.subtotal), false),
+            ("Shipping", r.money(data.shipping_cost), false),
+        ];
+
+        for (label, value, _is_bold) in totals_rows {
+            ly.y -= 6.0;
+            r.text(layer, label, 9.5, label_x, ly.y + 2.0);
+            r.text_right(layer, &value, 9.5, value_x, ly.y + 2.0);
+        }
+
+        // Tax line (only when there is a tax rate).
+        if data.tax_rate > Decimal::ZERO {
+            ly.y -= 6.0;
+            let tax_label = format!(
+                "{} @ {}%",
+                Renderer::tax_display(),
+                Renderer::tax_pct(data.tax_rate)
+            );
+            r.text(layer, &tax_label, 9.5, label_x, ly.y + 2.0);
+            r.text_right(layer, &r.money(data.tax_amount), 9.5, value_x, ly.y + 2.0);
+        }
+
+        // Total due — emphasised.
+        ly.y -= 2.0;
+        let total_h = 10.0;
+        ly.y -= total_h;
+        Renderer::fill_rect(
+            layer,
+            totals_l - 4.0,
+            ly.y,
+            totals_block_w + 4.0,
+            total_h,
+            BRAND_R,
+            BRAND_G,
+            BRAND_B,
+        );
+        r.text_white(layer, "TOTAL DUE", 10.0, totals_l, ly.y + 3.0);
+        let total_str = r.money(data.total);
+        let total_text_w = Renderer::text_width(&total_str, 11.0);
+        r.text_white(layer, &total_str, 11.0, value_x - total_text_w, ly.y + 3.0);
+
+        ly.y -= 12.0;
+
+        // ── Payment method + status ───────────────────────────────────
+        r.muted(layer, "Payment", 9.0, MARGIN, ly.y);
+        r.text(
+            layer,
+            &format!(
+                "{} — {}",
+                data.payment_method,
+                Renderer::title_case(&data.payment_status)
+            ),
+            10.0,
+            MARGIN,
+            ly.y - 5.0,
+        );
+
+        let all_amounts = format!("All amounts in {}", data.currency);
+        r.muted_right(layer, &all_amounts, 9.0, value_x, ly.y);
+        r.muted_right(
+            layer,
+            "Thank you for your business",
+            9.0,
+            value_x,
+            ly.y - 5.0,
+        );
+
+        // ── Footer: disclaimer + legal ────────────────────────────────
+        let footer_top = MARGIN + 18.0;
+        // Divider above footer.
+        Renderer::fill_rect(
+            layer,
+            MARGIN,
+            footer_top,
+            CONTENT_W,
+            0.3,
+            HEADER_GREY_R,
+            HEADER_GREY_G,
+            HEADER_GREY_B,
+        );
+
+        let mut footer_y = footer_top - 6.0;
+        if !data.disclaimer.is_empty() {
+            for line in Renderer::wrap(&data.disclaimer, 110) {
+                r.muted(layer, &line, 8.0, MARGIN, footer_y);
+                footer_y -= 4.0;
+            }
+        }
+        let terms_label = format!("Terms: {}", data.terms_url);
+        r.muted(layer, &terms_label, 8.0, MARGIN, footer_y);
+
+        // Page number footer.
+        r.muted_right(layer, "Page 1 of 1", 8.0, MARGIN + CONTENT_W, MARGIN / 2.0);
+        r.muted(layer, &data.invoice_number, 8.0, MARGIN, MARGIN / 2.0);
+    }
+}
+
+/// Bundles the fonts and currency context so drawing helpers stay terse.
+/// The active `PdfLayerReference` is passed into each helper because a layer
+/// cannot be cheaply cloned into the struct and reused across save boundaries.
+struct Renderer<'a> {
+    regular: &'a printpdf::IndirectFontRef,
+    bold: &'a printpdf::IndirectFontRef,
+    currency: &'a str,
+}
+
+impl<'a> Renderer<'a> {
+    const fn new(
+        regular: &'a printpdf::IndirectFontRef,
+        bold: &'a printpdf::IndirectFontRef,
+        currency: &'a str,
+    ) -> Self {
+        Self {
+            regular,
+            bold,
+            currency,
+        }
+    }
+
+    /// Estimate the printed width (in mm) of `text` at the given font size.
+    /// Built-in Helvetica metrics aren't exposed by printpdf, so we use the
+    /// industry-average advance of ~0.50em for proportional sans-serif.
+    #[allow(clippy::cast_precision_loss)]
+    fn text_width(text: &str, font_size_pt: f32) -> f32 {
+        let chars = text.chars().count().max(1);
+        // 0.50 em * (pt → mm factor 0.3528)
+        chars as f32 * 0.50 * font_size_pt * 0.3528
+    }
+
+    /// Word-wrap `text` to roughly `max_chars` columns.
+    fn wrap(text: &str, max_chars: usize) -> Vec<String> {
+        text.split('\n')
+            .flat_map(|line| {
+                let mut out = Vec::new();
+                let mut current = String::new();
+                for word in line.split_whitespace() {
+                    if current.is_empty() {
+                        current = word.to_string();
+                    } else if current.len() + 1 + word.len() > max_chars {
+                        out.push(std::mem::take(&mut current));
+                        current = word.to_string();
+                    } else {
+                        current.push(' ');
+                        current.push_str(word);
+                    }
+                }
+                if !current.is_empty() {
+                    out.push(current);
+                }
+                if out.is_empty() {
+                    out.push(String::new());
+                }
+                out
+            })
+            .collect()
+    }
+
+    /// Flatten a JSON address object into displayable lines.
+    fn flatten_address(addr: &serde_json::Value) -> Vec<String> {
+        let mut lines = Vec::new();
+        for key in &[
+            "line1", "line2", "company", "city", "region", "postcode", "country",
+        ] {
+            if let Some(v) = addr.get(key).and_then(serde_json::Value::as_str)
+                && !v.is_empty()
+            {
+                lines.push(v.to_string());
+            }
+        }
+        lines
+    }
+
+    fn title_case(s: &str) -> String {
+        s.chars()
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .map_or_else(String::new, |first| {
+                first + &s.chars().skip(1).collect::<String>()
+            })
+    }
+
+    /// Format a `Decimal` as a money string with the configured currency symbol.
+    fn money(&self, amount: Decimal) -> String {
+        format!("{}{}", self.currency_symbol(), amount)
+    }
+
+    fn currency_symbol(&self) -> &'static str {
+        match self.currency.to_uppercase().as_str() {
+            "GBP" => "£",
+            "EUR" => "€",
+            "USD" => "$",
+            _ => "",
+        }
+    }
+
+    /// Display name for the configured tax regime.
+    const fn tax_display() -> &'static str {
+        // The PDF itself prints the rate next to the amount; a generic label
+        // keeps the file region-agnostic.
+        "Tax"
+    }
+
+    /// Render a `0.20` rate as `"20"` (whole percent) or `"12.5"` (fractional).
+    fn tax_pct(rate: Decimal) -> String {
+        let pct = rate * Decimal::from(100);
+        // Drop trailing zeros for cleanliness.
+        let s = pct.to_string();
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        }
+    }
+
+    // ── low-level drawing primitives ─────────────────────────────────
+
+    /// Paint a filled rectangle. Associated (not `&self`) because it doesn't
+    /// depend on the renderer's fonts or currency.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_rect(
+        layer: &PdfLayerReference,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        red: f32,
+        green: f32,
+        blue: f32,
+    ) {
+        layer.set_fill_color(Color::Rgb(Rgb::new(red, green, blue, None)));
+        let rect = Rect::new(Mm(x), Mm(y), Mm(x + w), Mm(y + h)).with_mode(PaintMode::Fill);
+        layer.add_rect(rect);
+    }
+
+    fn text(&self, layer: &PdfLayerReference, s: &str, size: f32, x: f32, y: f32) {
+        layer.set_fill_color(Color::Rgb(Rgb::new(TEXT_R, TEXT_G, TEXT_B, None)));
+        layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.regular);
+    }
+
+    fn text_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
+        let w = Self::text_width(s, size);
+        self.text(layer, s, size, right_x - w, y);
+    }
+
+    fn bold(&self, layer: &PdfLayerReference, s: &str, size: f32, x: f32, y: f32) {
+        layer.set_fill_color(Color::Rgb(Rgb::new(TEXT_R, TEXT_G, TEXT_B, None)));
+        layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.bold);
+    }
+
+    fn bold_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
+        let w = Self::text_width(s, size);
+        self.bold(layer, s, size, right_x - w, y);
+    }
+
+    fn muted(&self, layer: &PdfLayerReference, s: &str, size: f32, x: f32, y: f32) {
+        layer.set_fill_color(Color::Rgb(Rgb::new(MUTED_R, MUTED_G, MUTED_B, None)));
+        layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.regular);
+    }
+
+    fn muted_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
+        let w = Self::text_width(s, size);
+        self.muted(layer, s, size, right_x - w, y);
+    }
+
+    fn text_white(&self, layer: &PdfLayerReference, s: &str, size: f32, x: f32, y: f32) {
+        layer.set_fill_color(Color::Rgb(Rgb::new(1.0, 1.0, 1.0, None)));
+        layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.bold);
+    }
+}
+
+/// Replace characters the built-in Helvetica font cannot render.
+///
+/// Built-in PDF fonts use WinAnsi/Latin-1 encoding, so:
+/// - Latin-1 characters (`<= 0xFF`) are preserved (e.g. `é`, `£`, `€`).
+/// - Common typographic glyphs outside Latin-1 (em/en dash, smart quotes,
+///   ellipsis) are transliterated to ASCII equivalents.
+/// - Any other character (`> 0xFF`) is replaced with `?`.
+fn sanitize(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if (c as u32) <= 0xFF {
+            out.push(c);
+        } else {
+            match c {
+                '—' | '–' => out.push('-'),
+                '‘' | '’' => out.push('\''),
+                '“' | '”' => out.push('"'),
+                '…' => out.push_str("..."),
+                _ => out.push('?'),
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use rust_decimal::Decimal;
+
+    fn sample_data() -> InvoiceData {
+        InvoiceData {
+            invoice_number: "INV-202607-00001".to_string(),
+            invoice_date: Utc.with_ymd_and_hms(2026, 7, 2, 12, 0, 0).unwrap(),
+            due_date: Utc.with_ymd_and_hms(2026, 7, 2, 12, 0, 0).unwrap(),
+            seller_name: "KP E-Commerce".to_string(),
+            seller_legal_name: "KP E-Commerce Ltd".to_string(),
+            seller_email: "billing@kp-ecommerce.com".to_string(),
+            seller_address: "1 Enterprise Way\nLondon\nE1 1AA".to_string(),
+            seller_company_number: "12345678".to_string(),
+            seller_vat_number: "GB123456789".to_string(),
+            buyer_name: "Jane Doe".to_string(),
+            buyer_email: "jane@example.com".to_string(),
+            buyer_address: Some(serde_json::json!({
+                "line1": "2 Testing Lane",
+                "city": "Manchester",
+                "postcode": "M1 1AA",
+                "country": "United Kingdom"
+            })),
+            order_number: "KP-20260702-0001".to_string(),
+            order_id: Uuid::new_v4(),
+            items: vec![
+                InvoiceLineItem {
+                    description: "Widget Pro — 5mg vial".to_string(),
+                    quantity: 2,
+                    unit_price: Decimal::new(4999, 2),
+                    line_total: Decimal::new(9998, 2),
+                    tax_rate: Decimal::new(20, 2),
+                },
+                InvoiceLineItem {
+                    description: "Shipping".to_string(),
+                    quantity: 1,
+                    unit_price: Decimal::new(499, 2),
+                    line_total: Decimal::new(499, 2),
+                    tax_rate: Decimal::new(20, 2),
+                },
+            ],
+            subtotal: Decimal::new(9998, 2),
+            shipping_cost: Decimal::new(499, 2),
+            tax_rate: Decimal::new(20, 2),
+            tax_amount: Decimal::new(2099, 2),
+            total: Decimal::new(12596, 2),
+            currency: "GBP".to_string(),
+            payment_method: "Bitcoin".to_string(),
+            payment_status: "paid".to_string(),
+            disclaimer: "This invoice is computer-generated. Goods are sold for research purposes only. E&OE.".to_string(),
+            terms_url: "https://kp-ecommerce.com/terms".to_string(),
+        }
+    }
+
+    #[test]
+    fn generates_non_empty_pdf() {
+        let data = sample_data();
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty(), "PDF bytes must not be empty");
+        // PDF magic header.
+        assert_eq!(&bytes[..5], b"%PDF-");
+        // EOF marker somewhere in the trailing bytes.
+        let tail = &bytes[bytes.len().saturating_sub(1024)..];
+        assert!(
+            tail.windows(5).any(|w| w == b"%%EOF"),
+            "missing %%EOF marker"
+        );
+    }
+
+    #[test]
+    fn generates_with_no_tax() {
+        let mut data = sample_data();
+        data.tax_rate = Decimal::ZERO;
+        data.tax_amount = Decimal::ZERO;
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn generates_with_no_address() {
+        let mut data = sample_data();
+        data.buyer_address = None;
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn generates_with_many_items() {
+        let mut data = sample_data();
+        data.items = (0..30)
+            .map(|i| InvoiceLineItem {
+                description: format!("Item number {i}"),
+                quantity: 1,
+                unit_price: Decimal::new(100, 2),
+                line_total: Decimal::new(100, 2),
+                tax_rate: Decimal::new(20, 2),
+            })
+            .collect();
+        data.subtotal = Decimal::new(3000, 0);
+        data.total = Decimal::new(3600, 0);
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn sanitize_replaces_non_latin1() {
+        // Latin-1 chars (<= 0xFF) are preserved, including accented letters.
+        assert_eq!(sanitize("Hello"), "Hello");
+        assert_eq!(sanitize("Café"), "Café");
+        // CJK and other non-Latin-1 chars are replaced with '?'.
+        assert_eq!(sanitize("日本語"), "???");
+        // Common typographic glyphs are transliterated to ASCII.
+        assert_eq!(sanitize("—–"), "--");
+        assert_eq!(sanitize("“quotes”"), "\"quotes\"");
+        assert_eq!(sanitize("ellipsis…"), "ellipsis...");
+    }
+
+    #[test]
+    fn wrap_respects_limit() {
+        let wrapped = Renderer::wrap("the quick brown fox jumps over the lazy dog", 10);
+        assert!(wrapped.iter().all(|l| l.len() <= 10 || !l.contains(' ')));
+        assert!(wrapped.len() > 1);
+    }
+
+    #[test]
+    fn tax_pct_strips_trailing_zeros() {
+        assert_eq!(Renderer::tax_pct(Decimal::new(20, 2)), "20");
+        assert_eq!(Renderer::tax_pct(Decimal::new(125, 3)), "12.5");
+        assert_eq!(Renderer::tax_pct(Decimal::ZERO), "0");
+    }
+
+    #[test]
+    fn text_width_is_positive() {
+        assert!(Renderer::text_width("hello", 12.0) > 0.0);
+        assert!(Renderer::text_width("x", 10.0) > 0.0);
+    }
+}

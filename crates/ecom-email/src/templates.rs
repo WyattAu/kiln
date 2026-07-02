@@ -28,6 +28,8 @@ pub mod template_names {
     pub const ABANDONED_CART: &str = "abandoned_cart";
     /// Reorder reminder for consumable products.
     pub const REORDER_REMINDER: &str = "reorder_reminder";
+    /// Branded invoice (with PDF attachment) sent on order/payment completion.
+    pub const INVOICE: &str = "invoice";
 }
 
 /// Data for the order confirmation email.
@@ -203,6 +205,82 @@ pub struct ReorderReminderData {
     pub base_url: String,
 }
 
+/// A single line item in the invoice email.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvoiceEmailItem {
+    /// Human-readable description (product / variant).
+    pub description: String,
+    /// Quantity supplied.
+    pub quantity: i32,
+    /// Unit price (net), pre-formatted with currency.
+    pub unit_price: String,
+    /// Line total (net), pre-formatted with currency.
+    pub line_total: String,
+}
+
+/// Data for the branded invoice email (sent with a PDF attachment).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvoiceEmailData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Invoice number (e.g. `INV-202607-00042`).
+    pub invoice_number: String,
+    /// Formatted issue date.
+    pub invoice_date: String,
+    /// Formatted due date.
+    pub due_date: String,
+    /// Order number.
+    pub order_number: String,
+    /// Secure token for order lookup URL.
+    pub order_token: String,
+    /// Seller trading name.
+    pub seller_name: String,
+    /// Seller legal entity name.
+    pub seller_legal_name: String,
+    /// Seller contact email.
+    pub seller_email: String,
+    /// Seller registered office address.
+    pub seller_address: String,
+    /// Seller company registration number.
+    pub seller_company_number: String,
+    /// Seller VAT / tax registration number.
+    pub seller_vat_number: String,
+    /// Buyer full name.
+    pub buyer_name: String,
+    /// Buyer email.
+    pub buyer_email: String,
+    /// Buyer address (multi-line).
+    pub buyer_address: String,
+    /// Line items billed.
+    pub items: Vec<InvoiceEmailItem>,
+    /// Net subtotal, pre-formatted.
+    pub subtotal: String,
+    /// Shipping cost, pre-formatted.
+    pub shipping: String,
+    /// Tax rate label (e.g. `20%`), or `"0"` when no tax.
+    pub tax_rate: String,
+    /// Total tax amount, pre-formatted.
+    pub tax_amount: String,
+    /// Gross total, pre-formatted.
+    pub total: String,
+    /// ISO 4217 currency code.
+    pub currency: String,
+    /// Display name for the tax regime (e.g. `VAT`, `Sales Tax`).
+    pub tax_display: String,
+    /// Payment method label.
+    pub payment_method: String,
+    /// Raw payment status key.
+    pub payment_status: String,
+    /// Human-readable payment-status label.
+    pub payment_status_label: String,
+    /// Regulatory disclaimer.
+    pub disclaimer: String,
+    /// Terms-of-service URL.
+    pub terms_url: String,
+    /// Base URL for links.
+    pub base_url: String,
+}
+
 /// Build a Tera instance with inline templates.
 ///
 /// # Errors
@@ -250,6 +328,10 @@ pub fn build_tera() -> Result<Tera> {
     tera.add_raw_template(
         template_names::REORDER_REMINDER,
         include_str!("../templates/reorder_reminder.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::INVOICE,
+        include_str!("../templates/invoice.html"),
     )?;
 
     Ok(tera)
