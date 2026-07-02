@@ -306,12 +306,10 @@ async fn create_order_inner(
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
-    // Generate and send the branded invoice (PDF + email) if configured.
-    // Fire-and-forget with error logging — order creation must not fail because
-    // the invoice email could not be enqueued.
-    if let Err(e) = crate::invoice::send_invoice_for_order(state, order_id).await {
-        tracing::warn!(error = %e, order_id = %order_id, "Failed to send invoice on order creation");
-    }
+    // NOTE: Invoice is NOT sent on order creation. It's only sent AFTER
+    // payment is confirmed (crypto poller or GoCardless webhook). This
+    // ensures the invoice reflects the actual payment status and includes
+    // the PDF attachment via the direct Resend API (not the queue).
 
     // Enqueue order confirmation email via the notification service or email queue
     if let Some(notifications) = state.notifications() {

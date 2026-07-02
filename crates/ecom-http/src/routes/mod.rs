@@ -26,6 +26,7 @@ mod gdpr;
 mod gocardless;
 mod health;
 pub mod metrics;
+mod notifications;
 mod og_image;
 mod orders;
 mod payments;
@@ -39,6 +40,7 @@ mod stock;
 mod subscriptions;
 mod tax;
 mod tenant_config;
+mod wishlist;
 
 /// Build the top-level router with all routes.
 pub fn routes() -> Router<AppState> {
@@ -187,6 +189,25 @@ fn api_v1() -> Router<AppState> {
         .route("/orders/{order_id}/refunds", get(refunds::list_my_refunds))
         // B2B Purchase Orders (auth required, customer role)
         .route("/orders/po", post(purchase_orders::submit_purchase_order))
+        // Customer Wishlist (auth required)
+        .route(
+            "/wishlist",
+            get(wishlist::list_wishlist).delete(wishlist::clear_wishlist),
+        )
+        .route("/wishlist/count", get(wishlist::wishlist_count))
+        .route(
+            "/wishlist/contains/{product_id}",
+            get(wishlist::wishlist_contains),
+        )
+        .route(
+            "/wishlist/{product_id}",
+            post(wishlist::add_to_wishlist).delete(wishlist::remove_from_wishlist),
+        )
+        // Notification Preferences (auth required)
+        .route(
+            "/notifications/preferences",
+            get(notifications::get_preferences).patch(notifications::update_preferences),
+        )
         // Public Payments
         .route("/payments", post(payments::create_payment))
         .route("/payments/coins", get(payments::list_coins))

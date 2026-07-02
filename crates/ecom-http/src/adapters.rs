@@ -12,15 +12,16 @@ use uuid::Uuid;
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    SubscriptionPort, TaxPort, UserPort,
+    NotificationPrefsPort, OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort,
+    ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort, WishlistPort,
 };
 use ecom_db::repositories::{
-    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo, OrderRepo,
-    PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
-    SubscriptionRepo, TaxRepo, UserRepo, address_repo, audit_repo, batch_repo, blog_repo,
-    fena_repo, gdpr_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo,
-    review_repo, shipping_repo, subscription_repo, tax_repo, user_repo,
+    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo,
+    NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo,
+    RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, TaxRepo, UserRepo, WishlistRepo,
+    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, notification_prefs_repo,
+    order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
+    shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1861,5 +1862,85 @@ impl TaxPort for TaxAdapter {
         input: tax_repo::UpsertTaxRate,
     ) -> Result<tax_repo::TaxRateRow, sqlx::Error> {
         self.repo.upsert(input).await
+    }
+}
+
+// ── Wishlist ───────────────────────────────────────────────────────
+
+pub struct WishlistAdapter {
+    repo: WishlistRepo,
+}
+
+impl WishlistAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: WishlistRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl WishlistPort for WishlistAdapter {
+    async fn add(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.add(user_id, product_id).await
+    }
+    async fn remove(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.remove(user_id, product_id).await
+    }
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<wishlist_repo::WishlistItemRow>, sqlx::Error> {
+        self.repo.list_by_user(user_id).await
+    }
+    async fn contains(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.contains(user_id, product_id).await
+    }
+    async fn count(&self, user_id: Uuid) -> Result<i64, sqlx::Error> {
+        self.repo.count(user_id).await
+    }
+    async fn clear(&self, user_id: Uuid) -> Result<u64, sqlx::Error> {
+        self.repo.clear(user_id).await
+    }
+    async fn remove_by_product(&self, product_id: Uuid) -> Result<u64, sqlx::Error> {
+        self.repo.remove_by_product(product_id).await
+    }
+}
+
+// ── Notification preferences ───────────────────────────────────────
+
+pub struct NotificationPrefsAdapter {
+    repo: NotificationPrefsRepo,
+}
+
+impl NotificationPrefsAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: NotificationPrefsRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl NotificationPrefsPort for NotificationPrefsAdapter {
+    async fn get_or_create(
+        &self,
+        user_id: Uuid,
+    ) -> Result<notification_prefs_repo::NotificationPrefsRow, sqlx::Error> {
+        self.repo.get_or_create(user_id).await
+    }
+    async fn update(
+        &self,
+        user_id: Uuid,
+        input: notification_prefs_repo::UpdateNotificationPrefs,
+    ) -> Result<notification_prefs_repo::NotificationPrefsRow, sqlx::Error> {
+        self.repo.update(user_id, input).await
+    }
+    async fn is_enabled(
+        &self,
+        user_id: Uuid,
+        channel: notification_prefs_repo::NotificationChannel,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.is_enabled(user_id, channel).await
     }
 }

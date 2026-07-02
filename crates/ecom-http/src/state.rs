@@ -12,15 +12,16 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter,
-    RefundAdapter, ReviewAdapter, ShippingAdapter, SubscriptionAdapter, TaxAdapter, UserAdapter,
+    FenaAdapter, GdprAdapter, NotificationPrefsAdapter, OrderAdapter, PaymentAdapter, PromoAdapter,
+    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, ShippingAdapter, SubscriptionAdapter,
+    TaxAdapter, UserAdapter, WishlistAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    SubscriptionPort, TaxPort, UserPort,
+    NotificationPrefsPort, OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort,
+    ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort, WishlistPort,
 };
 
 /// Shared application state.
@@ -55,6 +56,8 @@ pub struct AppState {
     purchase_orders: Arc<dyn PurchaseOrderPort>,
     promo_codes: Arc<dyn PromoPort>,
     tax_rates: Arc<dyn TaxPort>,
+    wishlist: Arc<dyn WishlistPort>,
+    notification_prefs: Arc<dyn NotificationPrefsPort>,
 }
 
 impl AppState {
@@ -86,6 +89,8 @@ impl AppState {
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
             tax_rates: Arc::new(TaxAdapter::new(pool.clone())),
+            wishlist: Arc::new(WishlistAdapter::new(pool.clone())),
+            notification_prefs: Arc::new(NotificationPrefsAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -307,6 +312,18 @@ impl AppState {
     #[must_use]
     pub fn tax_repo(&self) -> &Arc<dyn TaxPort> {
         &self.tax_rates
+    }
+
+    /// Get the wishlist port.
+    #[must_use]
+    pub fn wishlist_repo(&self) -> &Arc<dyn WishlistPort> {
+        &self.wishlist
+    }
+
+    /// Get the notification-preferences port.
+    #[must_use]
+    pub fn notification_prefs(&self) -> &Arc<dyn NotificationPrefsPort> {
+        &self.notification_prefs
     }
 }
 

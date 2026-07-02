@@ -10,9 +10,9 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ecom_db::repositories::{
-    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
-    payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo,
-    subscription_repo, tax_repo, user_repo,
+    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, notification_prefs_repo,
+    order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
+    shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1001,4 +1001,40 @@ pub trait TaxPort: Send + Sync {
         &self,
         input: tax_repo::UpsertTaxRate,
     ) -> Result<tax_repo::TaxRateRow, sqlx::Error>;
+}
+
+// ── Wishlist ───────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait WishlistPort: Send + Sync {
+    async fn add(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn remove(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn list_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<wishlist_repo::WishlistItemRow>, sqlx::Error>;
+    async fn contains(&self, user_id: Uuid, product_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn count(&self, user_id: Uuid) -> Result<i64, sqlx::Error>;
+    async fn clear(&self, user_id: Uuid) -> Result<u64, sqlx::Error>;
+    async fn remove_by_product(&self, product_id: Uuid) -> Result<u64, sqlx::Error>;
+}
+
+// ── Notification preferences ───────────────────────────────────────
+
+#[async_trait]
+pub trait NotificationPrefsPort: Send + Sync {
+    async fn get_or_create(
+        &self,
+        user_id: Uuid,
+    ) -> Result<notification_prefs_repo::NotificationPrefsRow, sqlx::Error>;
+    async fn update(
+        &self,
+        user_id: Uuid,
+        input: notification_prefs_repo::UpdateNotificationPrefs,
+    ) -> Result<notification_prefs_repo::NotificationPrefsRow, sqlx::Error>;
+    async fn is_enabled(
+        &self,
+        user_id: Uuid,
+        channel: notification_prefs_repo::NotificationChannel,
+    ) -> Result<bool, sqlx::Error>;
 }
