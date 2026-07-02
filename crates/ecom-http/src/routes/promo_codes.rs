@@ -1,0 +1,268 @@
+//! Promo-code / coupon routes.
+//!
+//! Public:
+//! - `POST /api/v1/orders/validate-promo` — validate a code against a cart.
+//!
+//! Admin (require admin/manager):
+//! - `GET    /api/v1/admin/promo-codes` — list (paginated, filter by active).
+//! - `POST   /api/v1/admin/promo-codes` — create.
+//! - `GET    /api/v1/admin/promo-codes/{id}` — detail with usage stats.
+//! - `PATCH  /api/v1/admin/promo-codes/{id}` — update.
+//! - `DELETE /api/v1/admin/promo-codes/{id}` — deactivate.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
+use ecom_db::repositories::promo_repo::{
+    CreatePromoCode, PromoCodeRow, PromoValidation, UpdatePromoCode, validate_promo,
+};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::middleware::auth::RequireAdminOrManager;
+use crate::state::AppState;
+
+/// Allowed discount types.
+const VALID_DISCOUNT_TYPES: &[&str] = &["percentage", "fixed_amount", "free_shipping"];
+
+// ── Public validation ───────────────────────────────────────────────
+
+/// Request body for `POST /api/v1/orders/validate-promo`.
+#[derive(Debug, Deserialize)]
+pub struct ValidatePromoRequest {
+    pub code: String,
+    pub subtotal: Decimal,
+    pub shipping_cost: Decimal,
+    pub email: String,
+}
+
+/// Response body for `POST /api/v1/orders/validate-promo`.
+#[derive(Debug, Serialize)]
+pub struct PromoValidationResponse {
+    pub valid: bool,
+    pub error: Option<String>,
+    pub discount_amount: Decimal,
+    pub free_shipping: bool,
+    pub new_total: Decimal,
+}
+
+/// POST /api/v1/orders/validate-promo — validate a promo code against a cart.
+pub async fn validate_promo_code(
+    State(state): State<AppState>,
+    Json(body): Json<ValidatePromoRequest>,
+) -> Result<Json<ApiResponse<PromoValidationResponse>>, CoreError> {
+    if body.code.trim().is_empty() {
+        return Err(CoreError::BadRequest("code is required".into()));
+    }
+    if body.subtotal < Decimal::ZERO || body.shipping_cost < Decimal::ZERO {
+        return Err(CoreError::BadRequest(
+            "subtotal and shipping_cost must be non-negative".into(),
+        ));
+    }
+
+    let repo = state.promo_repo();
+    let code = repo.find_by_code(&body.code).await?;
+
+    let Some(code_row) = code else {
+        return Ok(Json(ApiResponse::ok(PromoValidationResponse {
+            valid: false,
+            error: Some("Promo code not found".into()),
+            discount_amount: Decimal::ZERO,
+            free_shipping: false,
+            new_total: body.subtotal + body.shipping_cost,
+        })));
+    };
+
+    let total_uses = repo.count_uses(code_row.id).await?;
+    let customer_uses = repo.count_uses_by_email(code_row.id, &body.email).await?;
+
+    let result: PromoValidation = validate_promo(
+        &code_row,
+        body.subtotal,
+        body.shipping_cost,
+        total_uses,
+        customer_uses,
+        None,
+    );
+
+    let effective_shipping = if result.free_shipping {
+        Decimal::ZERO
+    } else {
+        body.shipping_cost
+    };
+    let new_total = (body.subtotal - result.discount_amount) + effective_shipping;
+
+    Ok(Json(ApiResponse::ok(PromoValidationResponse {
+        valid: result.valid,
+        error: result.error,
+        discount_amount: result.discount_amount,
+        free_shipping: result.free_shipping,
+        new_total,
+    })))
+}
+
+// ── Admin: list ─────────────────────────────────────────────────────
+
+/// Query params for the admin promo-code list.
+#[derive(Debug, Deserialize)]
+pub struct ListPromoParams {
+    pub active: Option<bool>,
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
+}
+
+/// GET /api/v1/admin/promo-codes — list promo codes.
+pub async fn list_promo_codes(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Query(params): Query<ListPromoParams>,
+) -> Result<Json<PaginatedResponse<PromoCodeRow>>, CoreError> {
+    let repo = state.promo_repo();
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let limit = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
+
+    let (rows, total) = if matches!(params.active, Some(true)) {
+        repo.list_active(page, limit).await?
+    } else {
+        repo.list_all(page, limit).await?
+    };
+
+    let pagination = PaginationParams {
+        page: Some(u32::try_from(page).unwrap_or(1)),
+        per_page: Some(u32::try_from(limit).unwrap_or(20)),
+    };
+    Ok(Json(PaginatedResponse::new(
+        rows,
+        u64::try_from(total).unwrap_or(0),
+        &pagination,
+    )))
+}
+
+// ── Admin: create ───────────────────────────────────────────────────
+
+/// POST /api/v1/admin/promo-codes — create a promo code.
+pub async fn create_promo_code(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(mut body): Json<CreatePromoCode>,
+) -> Result<Json<ApiResponse<PromoCodeRow>>, CoreError> {
+    body.code = body.code.trim().to_uppercase();
+    if body.code.is_empty() {
+        return Err(CoreError::BadRequest("code is required".into()));
+    }
+    if !VALID_DISCOUNT_TYPES.contains(&body.discount_type.as_str()) {
+        return Err(CoreError::BadRequest(format!(
+            "Invalid discount_type. Must be one of: {}",
+            VALID_DISCOUNT_TYPES.join(", ")
+        )));
+    }
+    if body.discount_value < Decimal::ZERO {
+        return Err(CoreError::BadRequest(
+            "discount_value cannot be negative".into(),
+        ));
+    }
+    if body.discount_type == "percentage" && body.discount_value > Decimal::new(100, 0) {
+        return Err(CoreError::BadRequest(
+            "percentage discount_value cannot exceed 100".into(),
+        ));
+    }
+
+    // Reject duplicate codes up front.
+    if state.promo_repo().find_by_code(&body.code).await?.is_some() {
+        return Err(CoreError::Conflict(format!(
+            "Promo code '{}' already exists",
+            body.code
+        )));
+    }
+
+    let row = state.promo_repo().create(body).await?;
+    tracing::info!(promo_id = %row.id, code = %row.code, "Promo code created");
+    Ok(Json(ApiResponse::ok(row)))
+}
+
+// ── Admin: detail ───────────────────────────────────────────────────
+
+/// Detail response including live usage statistics.
+#[derive(Debug, Serialize)]
+pub struct PromoCodeDetail {
+    #[serde(flatten)]
+    pub promo: PromoCodeRow,
+    pub total_uses: i64,
+}
+
+/// GET /api/v1/admin/promo-codes/{id} — detail with usage stats.
+pub async fn get_promo_code(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<PromoCodeDetail>>, CoreError> {
+    let repo = state.promo_repo();
+    let promo = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Promo code not found".into()))?;
+    let total_uses = repo.count_uses(id).await?;
+    Ok(Json(ApiResponse::ok(PromoCodeDetail { promo, total_uses })))
+}
+
+// ── Admin: update ───────────────────────────────────────────────────
+
+/// PATCH /api/v1/admin/promo-codes/{id} — update fields.
+pub async fn update_promo_code(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdatePromoCode>,
+) -> Result<Json<ApiResponse<PromoCodeRow>>, CoreError> {
+    if let Some(dtype) = body.discount_type.as_deref()
+        && !VALID_DISCOUNT_TYPES.contains(&dtype)
+    {
+        return Err(CoreError::BadRequest(format!(
+            "Invalid discount_type. Must be one of: {}",
+            VALID_DISCOUNT_TYPES.join(", ")
+        )));
+    }
+    if let Some(value) = body.discount_value
+        && value < Decimal::ZERO
+    {
+        return Err(CoreError::BadRequest(
+            "discount_value cannot be negative".into(),
+        ));
+    }
+
+    let row = state.promo_repo().update(id, body).await?;
+    tracing::info!(promo_id = %id, "Promo code updated");
+    Ok(Json(ApiResponse::ok(row)))
+}
+
+// ── Admin: deactivate (soft delete) ────────────────────────────────
+
+/// DELETE /api/v1/admin/promo-codes/{id} — deactivate.
+pub async fn delete_promo_code(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let deactivated = state.promo_repo().deactivate(id).await?;
+    if !deactivated {
+        return Err(CoreError::NotFound("Promo code not found".into()));
+    }
+    tracing::info!(promo_id = %id, "Promo code deactivated");
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "deactivated": true }),
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_discount_types_contains_expected() {
+        assert!(VALID_DISCOUNT_TYPES.contains(&"percentage"));
+        assert!(VALID_DISCOUNT_TYPES.contains(&"fixed_amount"));
+        assert!(VALID_DISCOUNT_TYPES.contains(&"free_shipping"));
+        assert_eq!(VALID_DISCOUNT_TYPES.len(), 3);
+    }
+}

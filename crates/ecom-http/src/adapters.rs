@@ -12,15 +12,15 @@ use uuid::Uuid;
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    SubscriptionPort, UserPort,
+    OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    SubscriptionPort, TaxPort, UserPort,
 };
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo, OrderRepo,
-    PaymentRepo, ProductRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
-    SubscriptionRepo, UserRepo, address_repo, audit_repo, batch_repo, blog_repo, fena_repo,
-    gdpr_repo, order_repo, payment_repo, po_repo, product_repo, refund_repo, review_repo,
-    shipping_repo, subscription_repo, user_repo,
+    PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
+    SubscriptionRepo, TaxRepo, UserRepo, address_repo, audit_repo, batch_repo, blog_repo,
+    fena_repo, gdpr_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo,
+    review_repo, shipping_repo, subscription_repo, tax_repo, user_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -218,6 +218,23 @@ impl CatalogPort for CatalogAdapter {
         slug: &str,
     ) -> Result<Vec<product_repo::VariantBatchRow>, sqlx::Error> {
         self.repo.find_full_by_slug(slug).await
+    }
+    async fn get_related_variants(
+        &self,
+        variant_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<product_repo::ProductSummary>, sqlx::Error> {
+        self.repo.get_related_variants(variant_id, limit).await
+    }
+    async fn get_popular_by_category(
+        &self,
+        category: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::ProductSummary>, sqlx::Error> {
+        self.repo.get_popular_by_category(category, limit).await
+    }
+    async fn refresh_co_purchase_view(&self) -> Result<(), sqlx::Error> {
+        self.repo.refresh_co_purchase_view().await
     }
 }
 
@@ -1732,5 +1749,117 @@ impl PurchaseOrderPort for PurchaseOrderAdapter {
     }
     async fn list_pending(&self) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error> {
         self.repo.list_pending().await
+    }
+}
+
+// ── Promo codes ────────────────────────────────────────────────────
+
+pub struct PromoAdapter {
+    repo: PromoRepo,
+}
+
+impl PromoAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: PromoRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl PromoPort for PromoAdapter {
+    async fn create(
+        &self,
+        input: promo_repo::CreatePromoCode,
+    ) -> Result<promo_repo::PromoCodeRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn find_by_code(
+        &self,
+        code: &str,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error> {
+        self.repo.find_by_code(code).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn list_active(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<promo_repo::PromoCodeRow>, i64), sqlx::Error> {
+        self.repo.list_active(page, limit).await
+    }
+    async fn list_all(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<promo_repo::PromoCodeRow>, i64), sqlx::Error> {
+        self.repo.list_all(page, limit).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: promo_repo::UpdatePromoCode,
+    ) -> Result<promo_repo::PromoCodeRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn deactivate(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.deactivate(id).await
+    }
+    async fn record_usage(
+        &self,
+        promo_code_id: Uuid,
+        order_id: Uuid,
+        user_email: &str,
+        discount_applied: Decimal,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .record_usage(promo_code_id, order_id, user_email, discount_applied)
+            .await
+    }
+    async fn count_uses(&self, promo_code_id: Uuid) -> Result<i64, sqlx::Error> {
+        self.repo.count_uses(promo_code_id).await
+    }
+    async fn count_uses_by_email(
+        &self,
+        promo_code_id: Uuid,
+        email: &str,
+    ) -> Result<i64, sqlx::Error> {
+        self.repo.count_uses_by_email(promo_code_id, email).await
+    }
+}
+
+// ── Tax rates ──────────────────────────────────────────────────────
+
+pub struct TaxAdapter {
+    repo: TaxRepo,
+}
+
+impl TaxAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: TaxRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl TaxPort for TaxAdapter {
+    async fn find_by_country(
+        &self,
+        country_code: &str,
+        region: Option<&str>,
+    ) -> Result<Option<tax_repo::TaxRateRow>, sqlx::Error> {
+        self.repo.find_by_country(country_code, region).await
+    }
+    async fn list_all(&self) -> Result<Vec<tax_repo::TaxRateRow>, sqlx::Error> {
+        self.repo.list_all().await
+    }
+    async fn upsert(
+        &self,
+        input: tax_repo::UpsertTaxRate,
+    ) -> Result<tax_repo::TaxRateRow, sqlx::Error> {
+        self.repo.upsert(input).await
     }
 }

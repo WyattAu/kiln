@@ -1105,11 +1105,100 @@ impl ProductRepo {
         .fetch_one(&self.pool)
         .await
     }
+
+    // ── Product recommendations engine ─────────────────────────────
+
+    /// Get products that are frequently co-purchased with the given variant.
+    ///
+    /// Uses the `mv_product_co_purchases` materialized view, matching the
+    /// supplied variant against either side of the `(variant_a, variant_b)`
+    /// pair. Returns distinct product summaries ordered by co-purchase
+    /// frequency.
+    pub async fn get_related_variants(
+        &self,
+        variant_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<ProductSummary>, sqlx::Error> {
+        sqlx::query_as::<_, ProductSummary>(
+            r"WITH related AS (
+                   SELECT CASE WHEN variant_a = $1 THEN variant_b ELSE variant_a END AS rel_variant,
+                          co_purchase_count
+                     FROM mv_product_co_purchases
+                    WHERE variant_a = $1 OR variant_b = $1
+                    ORDER BY co_purchase_count DESC
+                    LIMIT $2
+               )
+               SELECT DISTINCT ON (p.id)
+                      p.id, p.name, p.slug, p.category, p.is_active,
+                      p.popularity_rank, p.min_price,
+                      p.display_image, p.display_price
+                 FROM related r
+                 JOIN product_variants pv ON pv.id = r.rel_variant
+                 JOIN products p ON p.id = pv.product_id
+                WHERE p.is_active = true
+                ORDER BY p.id, r.co_purchase_count DESC",
+        )
+        .bind(variant_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Get popular active products within a category.
+    ///
+    /// Falls back to `popularity_rank` ordering when no co-purchase data
+    /// is available, so a freshly-seeded category still returns results.
+    pub async fn get_popular_by_category(
+        &self,
+        category: &str,
+        limit: i64,
+    ) -> Result<Vec<ProductSummary>, sqlx::Error> {
+        sqlx::query_as::<_, ProductSummary>(
+            r"SELECT p.id, p.name, p.slug, p.category, p.is_active,
+                     p.popularity_rank, p.min_price,
+                     p.display_image, p.display_price
+                FROM products p
+               WHERE p.is_active = true AND p.category = $1
+               ORDER BY p.popularity_rank ASC NULLS LAST, p.created_at DESC
+               LIMIT $2",
+        )
+        .bind(category)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Refresh the `mv_product_co_purchases` materialized view concurrently.
+    ///
+    /// Requires the unique index `idx_mv_co_purchases_ab` (created by the
+    /// schema patch in [`crate::apply_schema_patches`]). Safe to run while
+    /// reads are in progress.
+    pub async fn refresh_co_purchase_view(&self) -> Result<(), sqlx::Error> {
+        sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_product_co_purchases")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════
 // ADDITIONAL TYPES
 // ═══════════════════════════════════════════════════════════════
+
+/// Lightweight product summary used for recommendations and related-product
+/// listings. Omits the heavy `description`/`images`/`properties` JSON columns.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProductSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub category: String,
+    pub is_active: bool,
+    pub popularity_rank: Option<i32>,
+    pub min_price: Decimal,
+    pub display_image: Option<String>,
+    pub display_price: Option<Decimal>,
+}
 
 /// A variant with parent product name, for cart/order validation.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

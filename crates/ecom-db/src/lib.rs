@@ -302,6 +302,82 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         // Extended refund_status enum values for the full lifecycle
         "ALTER TYPE refund_status ADD VALUE IF NOT EXISTS 'approved'",
         "ALTER TYPE refund_status ADD VALUE IF NOT EXISTS 'rejected'",
+        // ── Coupons / promo codes system ──────────────────────────────
+        "CREATE TABLE IF NOT EXISTS promo_codes (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            code TEXT UNIQUE NOT NULL,
+            description TEXT,
+            discount_type TEXT NOT NULL,
+            discount_value DECIMAL(10,2) NOT NULL,
+            min_order_amount DECIMAL(10,2) DEFAULT 0,
+            max_discount_amount DECIMAL(10,2),
+            max_uses INTEGER,
+            max_uses_per_customer INTEGER DEFAULT 1,
+            valid_from TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            valid_until TIMESTAMPTZ,
+            is_active BOOLEAN NOT NULL DEFAULT true,
+            applicable_category TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_promo_codes_code ON promo_codes(code) WHERE is_active = true",
+        "CREATE INDEX IF NOT EXISTS idx_promo_codes_active ON promo_codes(is_active, valid_from, valid_until)",
+        "CREATE TABLE IF NOT EXISTS promo_code_usages (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            promo_code_id UUID NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+            order_id UUID NOT NULL REFERENCES orders(id),
+            user_email TEXT NOT NULL,
+            discount_applied DECIMAL(10,2) NOT NULL,
+            used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE(order_id)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_promo_usages_code ON promo_code_usages(promo_code_id)",
+        "CREATE INDEX IF NOT EXISTS idx_promo_usages_email ON promo_code_usages(user_email)",
+        // ── Product recommendations (co-purchase materialized view) ────
+        "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_product_co_purchases AS
+            SELECT
+                oi1.product_variant_id AS variant_a,
+                oi2.product_variant_id AS variant_b,
+                COUNT(DISTINCT oi1.order_id) AS co_purchase_count
+            FROM order_items oi1
+            JOIN order_items oi2
+                ON oi1.order_id = oi2.order_id
+                AND oi1.product_variant_id < oi2.product_variant_id
+            JOIN orders o ON o.id = oi1.order_id
+            WHERE o.status NOT IN ('cancelled', 'refunded')
+            GROUP BY oi1.product_variant_id, oi2.product_variant_id
+            HAVING COUNT(DISTINCT oi1.order_id) >= 2",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_co_purchases_ab
+            ON mv_product_co_purchases(variant_a, variant_b)",
+        // ── Tax rates table + seed defaults ────────────────────────────
+        "CREATE TABLE IF NOT EXISTS tax_rates (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            country_code TEXT NOT NULL,
+            region_code TEXT,
+            rate DECIMAL(5,4) NOT NULL,
+            tax_type TEXT NOT NULL DEFAULT 'vat',
+            display_name TEXT NOT NULL DEFAULT 'VAT',
+            threshold DECIMAL(10,2),
+            is_active BOOLEAN NOT NULL DEFAULT true,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE(country_code, region_code)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_tax_rates_country ON tax_rates(country_code) WHERE is_active = true",
+        "INSERT INTO tax_rates (country_code, rate, tax_type, display_name) VALUES
+            ('GB', 0.20, 'vat', 'VAT'),
+            ('DE', 0.19, 'vat', 'MwSt'),
+            ('FR', 0.20, 'vat', 'TVA'),
+            ('ES', 0.21, 'vat', 'IVA'),
+            ('IT', 0.22, 'vat', 'IVA'),
+            ('NL', 0.21, 'vat', 'BTW'),
+            ('IE', 0.23, 'vat', 'VAT'),
+            ('PT', 0.23, 'vat', 'IVA'),
+            ('US', 0.00, 'sales_tax', 'Sales Tax'),
+            ('AU', 0.10, 'gst', 'GST'),
+            ('NZ', 0.15, 'gst', 'GST')
+        ON CONFLICT (country_code) DO NOTHING",
+        // Refresh the co-purchase view (harmless first-run failure is tolerated below).
+        "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_product_co_purchases",
     ];
 
     for sql in patches {

@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use ecom_db::repositories::{
     address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, order_repo,
-    payment_repo, po_repo, product_repo, refund_repo, review_repo, shipping_repo,
-    subscription_repo, user_repo,
+    payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo,
+    subscription_repo, tax_repo, user_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -133,6 +133,17 @@ pub trait CatalogPort: Send + Sync {
         &self,
         slug: &str,
     ) -> Result<Vec<product_repo::VariantBatchRow>, sqlx::Error>;
+    async fn get_related_variants(
+        &self,
+        variant_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<product_repo::ProductSummary>, sqlx::Error>;
+    async fn get_popular_by_category(
+        &self,
+        category: &str,
+        limit: i64,
+    ) -> Result<Vec<product_repo::ProductSummary>, sqlx::Error>;
+    async fn refresh_co_purchase_view(&self) -> Result<(), sqlx::Error>;
 }
 
 // ── Orders ─────────────────────────────────────────────────────────
@@ -930,4 +941,64 @@ pub trait PurchaseOrderPort: Send + Sync {
         status: &str,
     ) -> Result<po_repo::PurchaseOrderRow, sqlx::Error>;
     async fn list_pending(&self) -> Result<Vec<po_repo::PurchaseOrderRow>, sqlx::Error>;
+}
+
+// ── Promo codes ────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait PromoPort: Send + Sync {
+    async fn create(
+        &self,
+        input: promo_repo::CreatePromoCode,
+    ) -> Result<promo_repo::PromoCodeRow, sqlx::Error>;
+    async fn find_by_code(
+        &self,
+        code: &str,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
+    async fn list_active(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<promo_repo::PromoCodeRow>, i64), sqlx::Error>;
+    async fn list_all(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<promo_repo::PromoCodeRow>, i64), sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: promo_repo::UpdatePromoCode,
+    ) -> Result<promo_repo::PromoCodeRow, sqlx::Error>;
+    async fn deactivate(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn record_usage(
+        &self,
+        promo_code_id: Uuid,
+        order_id: Uuid,
+        user_email: &str,
+        discount_applied: Decimal,
+    ) -> Result<(), sqlx::Error>;
+    async fn count_uses(&self, promo_code_id: Uuid) -> Result<i64, sqlx::Error>;
+    async fn count_uses_by_email(
+        &self,
+        promo_code_id: Uuid,
+        email: &str,
+    ) -> Result<i64, sqlx::Error>;
+}
+
+// ── Tax rates ──────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait TaxPort: Send + Sync {
+    async fn find_by_country(
+        &self,
+        country_code: &str,
+        region: Option<&str>,
+    ) -> Result<Option<tax_repo::TaxRateRow>, sqlx::Error>;
+    async fn list_all(&self) -> Result<Vec<tax_repo::TaxRateRow>, sqlx::Error>;
+    async fn upsert(
+        &self,
+        input: tax_repo::UpsertTaxRate,
+    ) -> Result<tax_repo::TaxRateRow, sqlx::Error>;
 }

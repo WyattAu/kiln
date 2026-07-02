@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
-    ProductRow, ProductWithVariants, SearchSuggestion, VariantRow,
+    ProductRow, ProductSummary, ProductWithVariants, SearchSuggestion, VariantRow,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -354,6 +354,87 @@ pub async fn get_product_by_slug_full(
         product,
         variants: variants_with_batches,
     })))
+}
+
+/// GET /api/v1/products/{slug}/related — co-purchase recommendations.
+///
+/// Resolves the slug to its primary variant (lowest-mass active variant),
+/// then queries the `mv_product_co_purchases` materialized view. Returns up
+/// to `limit` product summaries (default 8). The materialized view is
+/// refreshed daily by the data-retention worker.
+pub async fn related_products(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(params): Query<RelatedParams>,
+) -> Result<Json<ApiResponse<Vec<ProductSummary>>>, CoreError> {
+    let limit = i64::from(params.limit.unwrap_or(8).clamp(1, 24));
+    let cache = state.cache();
+    let cache_key = format!("products:related:{slug}:{limit}");
+
+    if let Some(cached) = cache.get::<Vec<ProductSummary>>(&cache_key).await {
+        return Ok(Json(ApiResponse::ok(cached)));
+    }
+
+    let repo = state.product_repo();
+    let product = repo
+        .find_by_slug(&slug)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    // Co-purchases are tracked at the variant level. Use the lowest-mass
+    // active variant as the representative variant. Falls back gracefully
+    // (empty list) when the product has no active variants or the
+    // materialized view has no co-purchase data yet.
+    let variant_id = product.variants.iter().min_by_key(|v| v.mass);
+    let summaries = match variant_id {
+        Some(v) => repo
+            .get_related_variants(v.id, limit)
+            .await
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    cache.set(&cache_key, &summaries, LIST_TTL).await;
+    Ok(Json(ApiResponse::ok(summaries)))
+}
+
+/// GET /api/v1/products/{slug}/similar — same-category products.
+pub async fn similar_products(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(params): Query<RelatedParams>,
+) -> Result<Json<ApiResponse<Vec<ProductSummary>>>, CoreError> {
+    let limit = i64::from(params.limit.unwrap_or(8).clamp(1, 24));
+    let cache = state.cache();
+    let cache_key = format!("products:similar:{slug}:{limit}");
+
+    if let Some(cached) = cache.get::<Vec<ProductSummary>>(&cache_key).await {
+        return Ok(Json(ApiResponse::ok(cached)));
+    }
+
+    let repo = state.product_repo();
+    let product = repo
+        .find_by_slug(&slug)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+
+    let summaries = repo
+        .get_popular_by_category(&product.product.category, limit + 1)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        // Exclude the product itself.
+        .filter(|s| s.id != product.product.id)
+        .take(usize::try_from(limit).unwrap_or(8))
+        .collect::<Vec<_>>();
+
+    cache.set(&cache_key, &summaries, LIST_TTL).await;
+    Ok(Json(ApiResponse::ok(summaries)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RelatedParams {
+    pub limit: Option<u32>,
 }
 
 /// GET /api/v1/config - public configuration (shipping, currencies)

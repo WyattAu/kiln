@@ -30,12 +30,14 @@ mod og_image;
 mod orders;
 mod payments;
 mod products;
+mod promo_codes;
 mod purchase_orders;
 mod refunds;
 mod reviews;
 mod shipping;
 mod stock;
 mod subscriptions;
+mod tax;
 mod tenant_config;
 
 /// Build the top-level router with all routes.
@@ -157,11 +159,17 @@ fn api_v1() -> Router<AppState> {
             "/products/{slug}/reviews",
             get(reviews::list_product_reviews),
         )
+        .route("/products/{slug}/related", get(products::related_products))
+        .route("/products/{slug}/similar", get(products::similar_products))
         .route("/config", get(products::get_config))
         // Public Orders
         .route("/orders", post(orders::create_order))
         .route("/orders/validate", post(orders::validate_cart))
         .route("/orders/validate-prices", post(orders::validate_prices))
+        .route(
+            "/orders/validate-promo",
+            post(promo_codes::validate_promo_code),
+        )
         .route("/orders/lookup", post(orders::lookup_order))
         .route("/orders/{token}", get(orders::get_order_by_token))
         // Customer Order History (requires auth)
@@ -219,6 +227,8 @@ fn api_v1() -> Router<AppState> {
             "/address/postcode/{postcode}",
             get(shipping::address_lookup),
         )
+        // Tax
+        .route("/tax/calculate", post(tax::calculate_tax_route))
         // Public Blog
         .route("/blog", get(blog_posts::list_blog_posts))
         .route("/blog/{slug}", get(blog_posts::get_blog_post))
@@ -507,4 +517,18 @@ fn api_v1() -> Router<AppState> {
             post(reviews::admin_respond_to_review),
         )
         .route("/admin/reviews/{id}", delete(reviews::delete_review))
+        // Admin Promo Codes
+        .route(
+            "/admin/promo-codes",
+            get(promo_codes::list_promo_codes).post(promo_codes::create_promo_code),
+        )
+        .route(
+            "/admin/promo-codes/{id}",
+            get(promo_codes::get_promo_code)
+                .patch(promo_codes::update_promo_code)
+                .delete(promo_codes::delete_promo_code),
+        )
+        // Admin Tax Rates
+        .route("/admin/tax-rates", get(tax::list_tax_rates))
+        .route("/admin/tax-rates/{country_code}", put(tax::upsert_tax_rate))
 }

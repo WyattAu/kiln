@@ -12,15 +12,15 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, PurchaseOrderAdapter, RefundAdapter,
-    ReviewAdapter, ShippingAdapter, SubscriptionAdapter, UserAdapter,
+    FenaAdapter, GdprAdapter, OrderAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter,
+    RefundAdapter, ReviewAdapter, ShippingAdapter, SubscriptionAdapter, TaxAdapter, UserAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    OrderPort, PaymentPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    SubscriptionPort, UserPort,
+    OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    SubscriptionPort, TaxPort, UserPort,
 };
 
 /// Shared application state.
@@ -53,6 +53,8 @@ pub struct AppState {
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
     purchase_orders: Arc<dyn PurchaseOrderPort>,
+    promo_codes: Arc<dyn PromoPort>,
+    tax_rates: Arc<dyn TaxPort>,
 }
 
 impl AppState {
@@ -82,6 +84,8 @@ impl AppState {
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
+            promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
+            tax_rates: Arc::new(TaxAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -291,6 +295,18 @@ impl AppState {
     #[must_use]
     pub fn purchase_order_repo(&self) -> &Arc<dyn PurchaseOrderPort> {
         &self.purchase_orders
+    }
+
+    /// Get the promo-code port.
+    #[must_use]
+    pub fn promo_repo(&self) -> &Arc<dyn PromoPort> {
+        &self.promo_codes
+    }
+
+    /// Get the tax-rate port.
+    #[must_use]
+    pub fn tax_repo(&self) -> &Arc<dyn TaxPort> {
+        &self.tax_rates
     }
 }
 

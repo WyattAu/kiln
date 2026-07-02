@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use ecom_db::repositories::audit_repo::AuditRepo;
 use ecom_db::repositories::gdpr_repo::GdprRepo;
 use ecom_db::repositories::order_repo::OrderRepo;
+use ecom_db::repositories::product_repo::ProductRepo;
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::time;
@@ -68,11 +69,13 @@ impl DataRetentionWorker {
         let anonymized = self.anonymize_old_orders().await?;
         let notifications_deleted = self.delete_old_notifications().await?;
         let audit_archived = self.archive_old_audit_logs().await?;
+        let co_purchases_refreshed = self.refresh_co_purchases().await?;
 
         tracing::info!(
             orders_anonymized = anonymized,
             notifications_deleted = notifications_deleted,
             audit_logs_archived = audit_archived,
+            co_purchases_refreshed,
             "Data retention cycle complete"
         );
 
@@ -129,6 +132,28 @@ impl DataRetentionWorker {
         }
 
         Ok(count)
+    }
+
+    /// Refresh the `mv_product_co_purchases` materialized view.
+    ///
+    /// Powers the product recommendations engine. Runs concurrently so
+    /// reads stay served during the refresh. Failures are tolerated
+    /// (e.g. the view or its unique index do not yet exist on a freshly
+    /// provisioned database) and surface as a non-fatal cycle warning.
+    async fn refresh_co_purchases(&self) -> Result<bool> {
+        match ProductRepo::new(self.pool.clone())
+            .refresh_co_purchase_view()
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "Co-purchase view refresh skipped (non-fatal; view may not exist yet)"
+                );
+                Ok(false)
+            }
+        }
     }
 }
 
