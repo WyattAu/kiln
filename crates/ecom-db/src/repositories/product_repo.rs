@@ -925,6 +925,85 @@ impl ProductRepo {
         .await
     }
 
+    // ── Dynamic pricing support ─────────────────────────────────────
+
+    /// List every active variant that currently has stock, together with the
+    /// lowest `cost_price` among its active batches (or `None` when no active
+    /// batch exists).
+    ///
+    /// Used by the dynamic-pricing worker to decide scarcity/clearance
+    /// adjustments. Variants with `stock <= 0` are excluded — they cannot be
+    /// sold and should not be repriced.
+    pub async fn list_active_variants_with_stock(
+        &self,
+    ) -> Result<Vec<(VariantRow, Option<Decimal>)>, sqlx::Error> {
+        let rows = sqlx::query_as::<_, VariantWithCostRow>(
+            r"SELECT pv.id, pv.product_id, pv.name, pv.sku, pv.price, pv.stock,
+                      pv.is_active, pv.created_at, pv.updated_at, pv.mass, pv.image_url,
+                      (SELECT MIN(b.cost_price)
+                         FROM batches b
+                        WHERE b.product_variant_id = pv.id AND b.status = 'active')
+                        AS lowest_cost_price
+                 FROM product_variants pv
+                WHERE pv.is_active = true AND pv.stock > 0",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let variant = VariantRow {
+                    id: r.id,
+                    product_id: r.product_id,
+                    name: r.name,
+                    sku: r.sku,
+                    price: r.price,
+                    stock: r.stock,
+                    is_active: r.is_active,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                    mass: r.mass,
+                    image_url: r.image_url,
+                };
+                (variant, r.lowest_cost_price)
+            })
+            .collect())
+    }
+
+    /// Update just the `price` column of a variant, then recalculate the
+    /// parent product's display fields.
+    ///
+    /// This is the single write-path used by the dynamic-pricing worker. It
+    /// intentionally does not touch any other column.
+    pub async fn update_variant_price(
+        &self,
+        id: Uuid,
+        new_price: Decimal,
+    ) -> Result<(), sqlx::Error> {
+        // Look up the parent product before writing so we can refresh
+        // `display_price` afterwards (mirrors `delete_variant`).
+        let product_id: Option<(Uuid,)> =
+            sqlx::query_as("SELECT product_id FROM product_variants WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        let Some((pid,)) = product_id else {
+            // Variant no longer exists — nothing to do.
+            return Ok(());
+        };
+
+        sqlx::query("UPDATE product_variants SET price = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(new_price)
+            .execute(&self.pool)
+            .await?;
+
+        self.recalculate_display_fields(pid).await?;
+        Ok(())
+    }
+
     // ── Stock alert operations ──────────────────────────────────────
 
     /// List variants below a stock threshold, with product names.
@@ -1093,6 +1172,25 @@ pub struct RegulatoryFlagRow {
     pub region: String,
     pub status: String,
     pub scanned_at: DateTime<Utc>,
+}
+
+/// Internal helper: a [`VariantRow`] plus the lowest active-batch
+/// `cost_price`. Only used to decode the dynamic-pricing query; the public
+/// API splits it into `(VariantRow, Option<Decimal>)`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct VariantWithCostRow {
+    id: Uuid,
+    product_id: Uuid,
+    name: String,
+    sku: String,
+    price: Decimal,
+    stock: i32,
+    is_active: bool,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    mass: Option<i16>,
+    image_url: Option<String>,
+    lowest_cost_price: Option<Decimal>,
 }
 
 /// Flat row from the product + variants + batches JOIN.

@@ -182,4 +182,53 @@ pub struct Config {
     /// Enable B2B purchase order submission. Default: false.
     #[arg(long, env = "B2B_ENABLED", default_value_t = false)]
     pub b2b_enabled: bool,
+
+    // ── Dynamic Pricing Engine ────────────────────────────────────
+    /// Master switch for the dynamic pricing worker. Default: false.
+    #[arg(long, env = "DYNAMIC_PRICING_ENABLED", default_value_t = false)]
+    pub dynamic_pricing_enabled: bool,
+
+    /// How often the dynamic pricing worker runs (seconds). Default: 3600 (1h).
+    #[arg(long, env = "DYNAMIC_PRICING_INTERVAL_SECS", default_value_t = 3600)]
+    pub dynamic_pricing_interval_secs: u64,
+
+    /// Stock level below which a variant is considered LOW (scarcity). Default: 10.
+    #[arg(
+        long,
+        env = "DYNAMIC_PRICING_LOW_STOCK_THRESHOLD",
+        default_value_t = 10
+    )]
+    pub dynamic_pricing_low_stock_threshold: i32,
+
+    /// Stock level above which a variant is considered EXCESS (clearance). Default: 200.
+    #[arg(
+        long,
+        env = "DYNAMIC_PRICING_EXCESS_STOCK_THRESHOLD",
+        default_value_t = 200
+    )]
+    pub dynamic_pricing_excess_stock_threshold: i32,
+
+    /// Maximum price adjustment per cycle (percent). Default: 2.0.
+    #[arg(
+        long,
+        env = "DYNAMIC_PRICING_MAX_ADJUSTMENT_PCT",
+        default_value_t = 2.0
+    )]
+    pub dynamic_pricing_max_adjustment_pct: f64,
+
+    /// Scarcity premium applied to low-stock variants (percent). Default: 10.0.
+    #[arg(
+        long,
+        env = "DYNAMIC_PRICING_SCARCITY_PREMIUM_PCT",
+        default_value_t = 10.0
+    )]
+    pub dynamic_pricing_scarcity_premium_pct: f64,
+
+    /// Clearance discount applied to excess-stock variants (percent). Default: 5.0.
+    #[arg(
+        long,
+        env = "DYNAMIC_PRICING_CLEARANCE_DISCOUNT_PCT",
+        default_value_t = 5.0
+    )]
+    pub dynamic_pricing_clearance_discount_pct: f64,
 }
