@@ -306,6 +306,13 @@ async fn create_order_inner(
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
+    // Generate and send the branded invoice (PDF + email) if configured.
+    // Fire-and-forget with error logging — order creation must not fail because
+    // the invoice email could not be enqueued.
+    if let Err(e) = crate::invoice::send_invoice_for_order(state, order_id).await {
+        tracing::warn!(error = %e, order_id = %order_id, "Failed to send invoice on order creation");
+    }
+
     // Enqueue order confirmation email via the notification service or email queue
     if let Some(notifications) = state.notifications() {
         let items_email: Vec<ecom_email::templates::OrderItemData> = order_items_data

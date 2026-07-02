@@ -231,4 +231,25 @@ pub struct Config {
         default_value_t = 5.0
     )]
     pub dynamic_pricing_clearance_discount_pct: f64,
+
+    // ── Invoice / Tax (VAT) configuration ────────────────────────────
+    /// Tax rate applied to invoices, e.g. `0.20` for 20% UK VAT. Default: 0 (no tax).
+    #[arg(long, env = "TAX_RATE", default_value_t = 0.0)]
+    pub tax_rate: f64,
+
+    /// Display name for the tax regime on invoices (`VAT`, `Sales Tax`, `MwSt`).
+    #[arg(long, env = "TAX_DISPLAY_NAME", default_value = "VAT")]
+    pub tax_display_name: String,
+
+    /// Registered company number (Companies House or equivalent). Shown on invoices.
+    #[arg(long, env = "COMPANY_NUMBER", default_value = "")]
+    pub company_number: String,
+
+    /// VAT / tax registration number. Shown on invoices when non-empty.
+    #[arg(long, env = "VAT_NUMBER", default_value = "")]
+    pub vat_number: String,
+
+    /// Registered office address (single line; use `\n` for multiple lines).
+    #[arg(long, env = "REGISTERED_OFFICE", default_value = "")]
+    pub registered_office: String,
 }

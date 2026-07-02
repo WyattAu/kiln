@@ -179,6 +179,8 @@ pub struct PaymentPoller {
     config: PollerConfig,
     http: reqwest::Client,
     notifications: Option<Arc<NotificationService>>,
+    invoice_sender: Option<Arc<crate::InvoiceSender>>,
+    base_url: String,
 }
 
 impl PaymentPoller {
@@ -189,6 +191,8 @@ impl PaymentPoller {
             config,
             http: reqwest::Client::new(),
             notifications: None,
+            invoice_sender: None,
+            base_url: String::new(),
         }
     }
 
@@ -203,7 +207,22 @@ impl PaymentPoller {
             config,
             http: reqwest::Client::new(),
             notifications: Some(notifications),
+            invoice_sender: None,
+            base_url: String::new(),
         }
+    }
+
+    /// Attach the branded invoice sender so confirmed crypto payments trigger
+    /// an invoice email.
+    #[must_use]
+    pub fn with_invoice_sender(
+        mut self,
+        invoice_sender: Arc<crate::InvoiceSender>,
+        base_url: String,
+    ) -> Self {
+        self.invoice_sender = Some(invoice_sender);
+        self.base_url = base_url;
+        self
     }
 
     pub async fn run(&self) -> Result<()> {
@@ -416,6 +435,27 @@ impl PaymentPoller {
                         *confirmations,
                     )
                     .await;
+            }
+
+            // Deliver the branded invoice if configured (idempotent).
+            if let Some(invoice_sender) = &self.invoice_sender
+                && let Some((order_id, ..)) = order_info.as_ref()
+            {
+                let order_id = *order_id;
+                let pool = self.pool.clone();
+                let invoice_sender = Arc::clone(invoice_sender);
+                let base_url = self.base_url.clone();
+                tokio::spawn(async move {
+                    if let Err(e) =
+                        send_invoice_async(&invoice_sender, order_id, &pool, &base_url).await
+                    {
+                        tracing::warn!(
+                            error = %e,
+                            order_id = %order_id,
+                            "Failed to send invoice after crypto payment confirmation"
+                        );
+                    }
+                });
             }
         }
         Ok(())
@@ -945,6 +985,55 @@ impl PaymentPoller {
 
         Ok(None)
     }
+}
+
+/// Idempotently generate and send the branded invoice for an order.
+///
+/// Stand-alone (lives in the worker crate because the poller cannot depend on
+/// the HTTP layer's `AppState`). The HTTP-layer invoice helper delegates the
+/// same logic; this duplicate is kept minimal and shares `InvoiceSender`.
+async fn send_invoice_async(
+    invoice_sender: &Arc<crate::InvoiceSender>,
+    order_id: Uuid,
+    pool: &sqlx::PgPool,
+    base_url: &str,
+) -> Result<()> {
+    let repo = OrderRepo::new(pool.clone());
+
+    if repo.invoice_number_for(order_id).await?.is_some() {
+        tracing::debug!(order_id = %order_id, "Order already invoiced — skipping (poller)");
+        return Ok(());
+    }
+
+    let order = repo
+        .find_by_id(order_id)
+        .await?
+        .context("Order not found while sending invoice")?;
+    let items = repo.get_items(order_id).await?;
+    let invoice_number = repo.next_invoice_number().await?;
+
+    let invoice_data = invoice_sender.build_from_order(&invoice_number, &order, &items);
+    let pdf_bytes = invoice_sender.generate_pdf(&invoice_data)?;
+    let token_str = order.secure_token.to_string();
+    invoice_sender
+        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str, base_url)
+        .await?;
+
+    if let Err(e) = repo.mark_invoice_sent(order_id, &invoice_number).await {
+        tracing::warn!(
+            error = %e,
+            order_id = %order_id,
+            invoice_number = %invoice_number,
+            "Invoice email sent (poller) but failed to persist invoice_number"
+        );
+    }
+
+    tracing::info!(
+        order_id = %order_id,
+        invoice_number = %invoice_number,
+        "Invoice generated and delivered (poller)"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
