@@ -296,6 +296,7 @@ async fn create_order_inner(
             body.shipping_address.as_ref(),
             body.billing_address.as_ref(),
             user_id,
+            &body.payment_method,
             &items_for_repo,
         )
         .await
@@ -408,6 +409,7 @@ async fn create_order_inner(
         subtotal,
         shipping,
         total,
+        payment_method: body.payment_method.clone(),
     })))
 }
 
@@ -494,6 +496,15 @@ pub struct CreateOrderRequest {
     pub items: Vec<CartItem>,
     pub shipping_address: Option<serde_json::Value>,
     pub billing_address: Option<serde_json::Value>,
+    /// Payment method selected at checkout: `crypto`, `gocardless`, or `gocardless_ibp`.
+    /// Defaults to `crypto` if omitted for backward compatibility.
+    #[serde(default = "default_payment_method")]
+    pub payment_method: String,
+}
+
+/// Default payment method for backward compatibility with older clients.
+fn default_payment_method() -> String {
+    "crypto".to_string()
 }
 
 #[derive(Debug, Deserialize)]
@@ -529,6 +540,7 @@ pub struct OrderCreated {
     pub subtotal: Decimal,
     pub shipping: Decimal,
     pub total: Decimal,
+    pub payment_method: String,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]

@@ -339,6 +339,7 @@ impl OrderPort for OrderAdapter {
         shipping_address: Option<&serde_json::Value>,
         billing_address: Option<&serde_json::Value>,
         user_id: Option<Uuid>,
+        payment_method: &str,
         items: &[(Uuid, &str, &str, Decimal, i32)],
     ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
         self.repo
@@ -356,6 +357,7 @@ impl OrderPort for OrderAdapter {
                 shipping_address,
                 billing_address,
                 user_id,
+                payment_method,
                 items,
             )
             .await

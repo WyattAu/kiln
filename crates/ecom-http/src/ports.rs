@@ -204,6 +204,7 @@ pub trait OrderPort: Send + Sync {
         shipping_address: Option<&serde_json::Value>,
         billing_address: Option<&serde_json::Value>,
         user_id: Option<Uuid>,
+        payment_method: &str,
         items: &[(Uuid, &str, &str, Decimal, i32)],
     ) -> Result<(Uuid, String, Uuid), sqlx::Error>;
     async fn find_brief_by_payment_id(

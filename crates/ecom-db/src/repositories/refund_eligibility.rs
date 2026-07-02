@@ -194,6 +194,7 @@ mod tests {
             secure_token: Uuid::new_v4(),
             shipping_address: None,
             billing_address: None,
+            payment_method: "crypto".into(),
             created_at: Utc::now() - Duration::try_days(age_days).unwrap(),
             updated_at: Utc::now(),
         }

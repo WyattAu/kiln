@@ -20,6 +20,7 @@ pub struct OrderRow {
     pub secure_token: Uuid,
     pub shipping_address: Option<serde_json::Value>,
     pub billing_address: Option<serde_json::Value>,
+    pub payment_method: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -64,7 +65,7 @@ impl OrderRepo {
         let rows = sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -82,7 +83,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -104,7 +105,7 @@ impl OrderRepo {
             r"UPDATE orders SET status = $2::order_status, updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
-                         shipping_address, billing_address, created_at, updated_at",
+                         shipping_address, billing_address, payment_method, created_at, updated_at",
         )
         .bind(id)
         .bind(status)
@@ -116,7 +117,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -138,7 +139,7 @@ impl OrderRepo {
         let rows = sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -163,7 +164,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -181,7 +182,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -195,7 +196,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -212,7 +213,7 @@ impl OrderRepo {
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
         let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, status::text, secure_token,
-                     shipping_address, billing_address, created_at, updated_at
+                     shipping_address, billing_address, payment_method, created_at, updated_at
               FROM orders";
         let orders = match (status, from_date, to_date) {
             (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
@@ -233,7 +234,7 @@ impl OrderRepo {
             r"UPDATE orders SET status = 'cancelled', updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
-                         shipping_address, billing_address, created_at, updated_at",
+                         shipping_address, billing_address, payment_method, created_at, updated_at",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -257,14 +258,15 @@ impl OrderRepo {
         shipping_address: Option<&serde_json::Value>,
         billing_address: Option<&serde_json::Value>,
         user_id: Option<Uuid>,
+        payment_method: &str,
         items: &[(Uuid, &str, &str, Decimal, i32)],
     ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         let order_id: Uuid = sqlx::query_scalar(
             r"INSERT INTO orders (order_number, email, first_name, last_name, phone, notes,
                                   subtotal, shipping_cost, total, secure_token,
-                                  shipping_address, billing_address, user_id)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                  shipping_address, billing_address, user_id, payment_method)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                RETURNING id",
         )
         .bind(order_number)
@@ -280,6 +282,7 @@ impl OrderRepo {
         .bind(shipping_address)
         .bind(billing_address)
         .bind(user_id)
+        .bind(payment_method)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -478,7 +481,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
-                      shipping_address, billing_address, created_at, updated_at
+                      shipping_address, billing_address, payment_method, created_at, updated_at
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL
