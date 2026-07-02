@@ -261,6 +261,8 @@ pub async fn get_product_by_slug_full(
         properties: first.properties.clone(),
         min_price: first.min_price,
         purity_label: first.purity_label.clone(),
+        hs_code: first.hs_code.clone(),
+        country_of_origin: first.country_of_origin.clone(),
         display_image: first.display_image.clone(),
         display_price: first.display_price,
     };

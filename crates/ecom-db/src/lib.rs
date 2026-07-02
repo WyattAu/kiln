@@ -242,8 +242,12 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_email_variant ON reorder_reminders (email, product_variant_id)",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_created_at ON reorder_reminders (created_at)",
-        // cas_number column on products -- regulatory compliance (Feature 1)
+        // cas_number column on products -- regulatory compliance
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS cas_number TEXT",
+        // hs_code column on products -- customs/international shipping
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS hs_code TEXT",
+        // country_of_origin column on products -- customs compliance
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS country_of_origin TEXT",
         // regulatory_flags table -- stores ECHA SVHC / ANNEX XVII scan results
         "CREATE TABLE IF NOT EXISTS regulatory_flags (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
