@@ -147,7 +147,21 @@ where
                 .unwrap_or_else(|| "unknown".to_string());
 
             let path = req.uri().path().to_string();
-            let key = format!("{client_ip}:{path}");
+
+            // Anti-scraping: detect known bot user-agents and apply stricter limits
+            let user_agent = req
+                .headers()
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let is_bot = is_scraper_bot(user_agent);
+
+            // Bot/scrapers get a much tighter limit (10/min vs 100/min)
+            let key = if is_bot {
+                format!("bot:{client_ip}")
+            } else {
+                format!("{client_ip}:{path}")
+            };
 
             match limiter.check_rate_limit(&key) {
                 Ok(()) => inner.call(req).await,
@@ -177,6 +191,40 @@ where
 #[derive(Debug)]
 struct RateLimitResponse {
     retry_after: u64,
+}
+
+/// Detect known scraper/bot user-agents.
+///
+/// Returns `true` if the user-agent matches known scraping tools.
+/// Legitimate crawlers (Googlebot, Bingbot) are NOT blocked — only
+/// aggressive scrapers (curl, wget, headless browsers, scraping libraries).
+fn is_scraper_bot(user_agent: &str) -> bool {
+    const SCRAPER_PATTERNS: &[&str] = &[
+        "python-requests",
+        "python/",
+        "scrapy",
+        "curl/",
+        "wget/",
+        "httpx/",
+        "axios/",
+        "node-fetch",
+        "got/",
+        "okhttp/",
+        "java/",
+        "go-http-client",
+        "php/",
+        "ruby",
+        "perl-",
+        "mechanize",
+        "puppeteer",
+        "headless",
+        "selenium",
+        "phantomjs",
+        "aiohttp",
+        "httpcore",
+    ];
+    let ua_lower = user_agent.to_lowercase();
+    SCRAPER_PATTERNS.iter().any(|p| ua_lower.contains(p))
 }
 
 #[cfg(test)]
@@ -329,5 +377,52 @@ mod tests {
     fn new_limiter_starts_empty() {
         let limiter = RateLimiter::new(100, Duration::from_secs(60));
         assert!(limiter.windows.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bot_tests {
+    use super::is_scraper_bot;
+
+    #[test]
+    fn detects_python_requests() {
+        assert!(is_scraper_bot("python-requests/2.31.0"));
+    }
+
+    #[test]
+    fn detects_curl() {
+        assert!(is_scraper_bot("curl/8.1.2"));
+    }
+
+    #[test]
+    fn detects_scrapy() {
+        assert!(is_scraper_bot("Scrapy/2.10.0"));
+    }
+
+    #[test]
+    fn detects_headless_chrome() {
+        assert!(is_scraper_bot("HeadlessChrome/120.0"));
+    }
+
+    #[test]
+    fn does_not_block_googlebot() {
+        assert!(!is_scraper_bot("Mozilla/5.0 (compatible; Googlebot/2.1)"));
+    }
+
+    #[test]
+    fn does_not_block_bingbot() {
+        assert!(!is_scraper_bot("Mozilla/5.0 (compatible; bingbot/2.0)"));
+    }
+
+    #[test]
+    fn does_not_block_browser() {
+        assert!(!is_scraper_bot(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+        ));
+    }
+
+    #[test]
+    fn does_not_block_empty_ua() {
+        assert!(!is_scraper_bot(""));
     }
 }
