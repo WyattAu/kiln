@@ -30,6 +30,14 @@ pub mod template_names {
     pub const REORDER_REMINDER: &str = "reorder_reminder";
     /// Branded invoice (with PDF attachment) sent on order/payment completion.
     pub const INVOICE: &str = "invoice";
+    /// Refund approved notification (to customer).
+    pub const REFUND_APPROVED: &str = "refund_approved";
+    /// Refund processed / completed notification (to customer).
+    pub const REFUND_PROCESSED: &str = "refund_processed";
+    /// Refund rejected notification (to customer).
+    pub const REFUND_REJECTED: &str = "refund_rejected";
+    /// Refund requested notification (to admin).
+    pub const REFUND_REQUESTED: &str = "refund_requested";
 }
 
 /// Data for the order confirmation email.
@@ -281,7 +289,73 @@ pub struct InvoiceEmailData {
     pub base_url: String,
 }
 
-/// Build a Tera instance with inline templates.
+/// Data for the refund approved email (sent to the customer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefundApprovedData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Order number.
+    pub order_number: String,
+    /// Refund amount, pre-formatted with currency.
+    pub amount: String,
+    /// Refund disbursement method label.
+    pub refund_method: String,
+    /// Return shipping instructions (HTML-safe).
+    pub return_instructions: String,
+    /// Timeline label for receiving funds (e.g. "5-7 working days").
+    pub timeline: String,
+    /// Base URL for links.
+    pub base_url: String,
+}
+
+/// Data for the refund processed email (sent to the customer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefundProcessedData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Order number.
+    pub order_number: String,
+    /// Refund amount, pre-formatted with currency.
+    pub amount: String,
+    /// Refund disbursement method label.
+    pub refund_method: String,
+    /// Transaction / reference number.
+    pub transaction_reference: String,
+    /// Base URL for links.
+    pub base_url: String,
+}
+
+/// Data for the refund rejected email (sent to the customer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefundRejectedData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Order number.
+    pub order_number: String,
+    /// Refund amount, pre-formatted with currency.
+    pub amount: String,
+    /// Admin-provided rejection reason.
+    pub reason: String,
+    /// Base URL for links.
+    pub base_url: String,
+}
+
+/// Data for the refund requested email (sent to admin).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefundRequestedData {
+    /// Order number.
+    pub order_number: String,
+    /// Customer email.
+    pub customer_email: String,
+    /// Refund amount, pre-formatted with currency.
+    pub amount: String,
+    /// Categorised reason.
+    pub reason_category: String,
+    /// Customer's free-form message.
+    pub customer_message: String,
+    /// Base URL for the admin panel.
+    pub base_url: String,
+}
 ///
 /// # Errors
 ///
@@ -332,6 +406,22 @@ pub fn build_tera() -> Result<Tera> {
     tera.add_raw_template(
         template_names::INVOICE,
         include_str!("../templates/invoice.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::REFUND_APPROVED,
+        include_str!("../templates/refund_approved.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::REFUND_PROCESSED,
+        include_str!("../templates/refund_processed.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::REFUND_REJECTED,
+        include_str!("../templates/refund_rejected.html"),
+    )?;
+    tera.add_raw_template(
+        template_names::REFUND_REQUESTED,
+        include_str!("../templates/refund_requested.html"),
     )?;
 
     Ok(tera)

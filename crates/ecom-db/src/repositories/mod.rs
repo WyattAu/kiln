@@ -9,6 +9,7 @@ pub mod order_repo;
 pub mod payment_repo;
 pub mod po_repo;
 pub mod product_repo;
+pub mod refund_eligibility;
 pub mod refund_repo;
 pub mod review_repo;
 pub mod shipping_repo;

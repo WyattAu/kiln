@@ -261,6 +261,8 @@ impl fmt::Display for ShipmentStatus {
 #[non_exhaustive]
 pub enum RefundStatus {
     Pending,
+    Approved,
+    Rejected,
     Processing,
     Completed,
     Failed,
@@ -270,11 +272,26 @@ impl fmt::Display for RefundStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
             Self::Processing => "processing",
             Self::Completed => "completed",
             Self::Failed => "failed",
         };
         write!(f, "{s}")
+    }
+}
+
+impl RefundStatus {
+    /// Returns true when this status represents a refund that is "active" and
+    /// counts toward the already-refunded total for an order (i.e. not rejected
+    /// or failed).
+    #[must_use]
+    pub const fn counts_against_total(&self) -> bool {
+        matches!(
+            self,
+            Self::Pending | Self::Approved | Self::Processing | Self::Completed
+        )
     }
 }
 
@@ -544,6 +561,8 @@ mod tests {
     #[test]
     fn refund_status_display_all_variants() {
         assert_eq!(RefundStatus::Pending.to_string(), "pending");
+        assert_eq!(RefundStatus::Approved.to_string(), "approved");
+        assert_eq!(RefundStatus::Rejected.to_string(), "rejected");
         assert_eq!(RefundStatus::Processing.to_string(), "processing");
         assert_eq!(RefundStatus::Completed.to_string(), "completed");
         assert_eq!(RefundStatus::Failed.to_string(), "failed");
@@ -553,6 +572,8 @@ mod tests {
     fn refund_status_serde_roundtrip() {
         let statuses = [
             RefundStatus::Pending,
+            RefundStatus::Approved,
+            RefundStatus::Rejected,
             RefundStatus::Processing,
             RefundStatus::Completed,
             RefundStatus::Failed,
@@ -562,6 +583,16 @@ mod tests {
             let parsed: RefundStatus = serde_json::from_str(&json).unwrap();
             assert_eq!(status, parsed);
         }
+    }
+
+    #[test]
+    fn refund_status_counts_against_total() {
+        assert!(RefundStatus::Pending.counts_against_total());
+        assert!(RefundStatus::Approved.counts_against_total());
+        assert!(RefundStatus::Processing.counts_against_total());
+        assert!(RefundStatus::Completed.counts_against_total());
+        assert!(!RefundStatus::Rejected.counts_against_total());
+        assert!(!RefundStatus::Failed.counts_against_total());
     }
 
     // ── Equality & Copy ────────────────────────────────────────────────

@@ -14,6 +14,7 @@ use clap::Parser;
 /// at startup if missing.
 #[derive(Debug, Clone, Parser)]
 #[command(name = "kp-api", about = "KP E-Commerce API Server")]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Config {
     // ── Required ──────────────────────────────────────────────────────
     /// `PostgreSQL` connection string.
@@ -252,4 +253,22 @@ pub struct Config {
     /// Registered office address (single line; use `\n` for multiple lines).
     #[arg(long, env = "REGISTERED_OFFICE", default_value = "")]
     pub registered_office: String,
+
+    // ── Refund Policy ──────────────────────────────────────────────────
+    /// Days after which a "changed mind" refund is no longer eligible. Default: 30.
+    #[arg(long, env = "REFUND_CHANGED_MIND_DAYS", default_value_t = 30)]
+    pub refund_changed_mind_days: i64,
+
+    /// Days after which a "quality"/"damaged" refund is no longer eligible. Default: 60.
+    #[arg(long, env = "REFUND_QUALITY_DAYS", default_value_t = 60)]
+    pub refund_quality_days: i64,
+
+    /// Whether returned goods must be received before a refund is processed. Default: true.
+    #[arg(long, env = "REFUND_REQUIRE_RETURN", default_value_t = true)]
+    pub refund_require_return: bool,
+
+    /// Refund amounts (GBP) at or below this threshold are auto-approved.
+    /// `0` disables auto-approval (manual review for all). Default: 0.0.
+    #[arg(long, env = "REFUND_AUTO_APPROVE_THRESHOLD", default_value_t = 0.0)]
+    pub refund_auto_approve_threshold: f64,
 }

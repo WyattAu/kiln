@@ -473,4 +473,151 @@ impl NotificationService {
 
         Ok(())
     }
+
+    /// Send a refund-requested notification to the admin.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_refund_requested(
+        &self,
+        admin_email: &str,
+        order_number: &str,
+        customer_email: &str,
+        amount: &str,
+        reason_category: &str,
+        customer_message: &str,
+    ) -> Result<()> {
+        let mut ctx = HashMap::new();
+        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
+        ctx.insert(
+            "customer_email".to_string(),
+            serde_json::json!(customer_email),
+        );
+        ctx.insert("amount".to_string(), serde_json::json!(amount));
+        ctx.insert(
+            "reason_category".to_string(),
+            serde_json::json!(reason_category),
+        );
+        ctx.insert(
+            "customer_message".to_string(),
+            serde_json::json!(customer_message),
+        );
+        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+
+        let html = templates::render(templates::template_names::REFUND_REQUESTED, &ctx)
+            .context("Failed to render refund_requested template")?;
+
+        self.sender
+            .send(
+                admin_email,
+                &format!("New refund request — {order_number}"),
+                &html,
+            )
+            .await?;
+
+        tracing::info!(order_number = %order_number, "Refund requested email enqueued to admin");
+        Ok(())
+    }
+
+    /// Send a refund-approved notification to the customer.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_refund_approved(
+        &self,
+        email: &str,
+        first_name: &str,
+        order_number: &str,
+        amount: &str,
+        refund_method: &str,
+        return_instructions: &str,
+        timeline: &str,
+    ) -> Result<()> {
+        let mut ctx = HashMap::new();
+        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
+        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
+        ctx.insert("amount".to_string(), serde_json::json!(amount));
+        ctx.insert(
+            "refund_method".to_string(),
+            serde_json::json!(refund_method),
+        );
+        ctx.insert(
+            "return_instructions".to_string(),
+            serde_json::json!(return_instructions),
+        );
+        ctx.insert("timeline".to_string(), serde_json::json!(timeline));
+        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+
+        let html = templates::render(templates::template_names::REFUND_APPROVED, &ctx)
+            .context("Failed to render refund_approved template")?;
+
+        self.sender
+            .send(email, &format!("Refund Approved — {order_number}"), &html)
+            .await?;
+
+        tracing::info!(email = %email, order_number = %order_number, "Refund approved email enqueued");
+        Ok(())
+    }
+
+    /// Send a refund-processed (completed) notification to the customer.
+    pub async fn send_refund_processed(
+        &self,
+        email: &str,
+        first_name: &str,
+        order_number: &str,
+        amount: &str,
+        refund_method: &str,
+        transaction_reference: &str,
+    ) -> Result<()> {
+        let mut ctx = HashMap::new();
+        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
+        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
+        ctx.insert("amount".to_string(), serde_json::json!(amount));
+        ctx.insert(
+            "refund_method".to_string(),
+            serde_json::json!(refund_method),
+        );
+        ctx.insert(
+            "transaction_reference".to_string(),
+            serde_json::json!(transaction_reference),
+        );
+        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+
+        let html = templates::render(templates::template_names::REFUND_PROCESSED, &ctx)
+            .context("Failed to render refund_processed template")?;
+
+        self.sender
+            .send(email, &format!("Refund Processed — {order_number}"), &html)
+            .await?;
+
+        tracing::info!(email = %email, order_number = %order_number, "Refund processed email enqueued");
+        Ok(())
+    }
+
+    /// Send a refund-rejected notification to the customer.
+    pub async fn send_refund_rejected(
+        &self,
+        email: &str,
+        first_name: &str,
+        order_number: &str,
+        amount: &str,
+        reason: &str,
+    ) -> Result<()> {
+        let mut ctx = HashMap::new();
+        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
+        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
+        ctx.insert("amount".to_string(), serde_json::json!(amount));
+        ctx.insert("reason".to_string(), serde_json::json!(reason));
+        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+
+        let html = templates::render(templates::template_names::REFUND_REJECTED, &ctx)
+            .context("Failed to render refund_rejected template")?;
+
+        self.sender
+            .send(
+                email,
+                &format!("Update on your refund — {order_number}"),
+                &html,
+            )
+            .await?;
+
+        tracing::info!(email = %email, order_number = %order_number, "Refund rejected email enqueued");
+        Ok(())
+    }
 }

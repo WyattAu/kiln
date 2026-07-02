@@ -741,6 +741,47 @@ pub trait RefundPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error>;
+    async fn request_refund(
+        &self,
+        order_id: Uuid,
+        payment_id: Option<Uuid>,
+        amount: Decimal,
+        reason_category: &str,
+        reason: &str,
+        customer_message: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+    async fn approve_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+        refund_method: &str,
+        admin_notes: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+    async fn reject_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+        admin_notes: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+    async fn mark_return_received(
+        &self,
+        id: Uuid,
+        tracking_number: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+    async fn process_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<refund_repo::RefundRow>, sqlx::Error>;
+    async fn list_pending(&self) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error>;
+    async fn list_with_filters(
+        &self,
+        status: Option<&str>,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<refund_repo::RefundRow>, i64), sqlx::Error>;
+    async fn sum_refundable_by_order(&self, order_id: Uuid) -> Result<Decimal, sqlx::Error>;
 }
 
 // ── Addresses ──────────────────────────────────────────────────────

@@ -286,6 +286,22 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_number TEXT",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_sent_at TIMESTAMPTZ",
         "CREATE INDEX IF NOT EXISTS idx_orders_invoice_number ON orders(invoice_number)",
+        // Refund lifecycle columns -- enhanced refund management
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS notes TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reason_category TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS customer_requested BOOLEAN DEFAULT false",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS refund_method TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS customer_message TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS admin_notes TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS tracking_number TEXT",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS return_received BOOLEAN DEFAULT false",
+        "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS return_received_at TIMESTAMPTZ",
+        "CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds (status)",
+        "CREATE INDEX IF NOT EXISTS idx_refunds_created_at ON refunds (created_at DESC)",
+        // Extended refund_status enum values for the full lifecycle
+        "ALTER TYPE refund_status ADD VALUE IF NOT EXISTS 'approved'",
+        "ALTER TYPE refund_status ADD VALUE IF NOT EXISTS 'rejected'",
     ];
 
     for sql in patches {

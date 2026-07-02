@@ -171,6 +171,12 @@ fn api_v1() -> Router<AppState> {
             get(orders::order_history_detail),
         )
         .route("/orders/{id}/review", post(reviews::submit_review))
+        // Customer Refunds (auth required)
+        .route(
+            "/orders/{order_id}/refund/request",
+            post(refunds::request_refund),
+        )
+        .route("/orders/{order_id}/refunds", get(refunds::list_my_refunds))
         // B2B Purchase Orders (auth required, customer role)
         .route("/orders/po", post(purchase_orders::submit_purchase_order))
         // Public Payments
@@ -450,8 +456,24 @@ fn api_v1() -> Router<AppState> {
             "/admin/refunds/order/{order_id}",
             get(refunds::refunds_by_order),
         )
-        .route("/admin/refunds", post(refunds::create_refund))
-        .route("/admin/refunds/{id}/process", post(refunds::process_refund))
+        .route(
+            "/admin/refunds",
+            get(refunds::list_refunds).post(refunds::create_refund),
+        )
+        .route("/admin/refunds/{id}", get(refunds::get_refund))
+        .route(
+            "/admin/refunds/{id}/approve",
+            patch(refunds::approve_refund),
+        )
+        .route("/admin/refunds/{id}/reject", patch(refunds::reject_refund))
+        .route(
+            "/admin/refunds/{id}/return-received",
+            patch(refunds::mark_return_received),
+        )
+        .route(
+            "/admin/refunds/{id}/process",
+            post(refunds::process_refund).patch(refunds::process_refund_admin),
+        )
         // Admin Audit
         .route("/admin/audit", get(audit::list_audit))
         // Admin Blog

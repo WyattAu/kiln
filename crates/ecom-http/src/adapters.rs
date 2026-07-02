@@ -1373,6 +1373,77 @@ impl RefundPort for RefundAdapter {
     ) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error> {
         self.repo.list_by_order(order_id).await
     }
+    #[allow(clippy::too_many_arguments)]
+    async fn request_refund(
+        &self,
+        order_id: Uuid,
+        payment_id: Option<Uuid>,
+        amount: Decimal,
+        reason_category: &str,
+        reason: &str,
+        customer_message: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        self.repo
+            .request_refund(
+                order_id,
+                payment_id,
+                amount,
+                reason_category,
+                reason,
+                customer_message,
+            )
+            .await
+    }
+    async fn approve_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+        refund_method: &str,
+        admin_notes: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        self.repo
+            .approve_refund(id, processed_by, refund_method, admin_notes)
+            .await
+    }
+    async fn reject_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+        admin_notes: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        self.repo.reject_refund(id, processed_by, admin_notes).await
+    }
+    async fn mark_return_received(
+        &self,
+        id: Uuid,
+        tracking_number: Option<&str>,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        self.repo.mark_return_received(id, tracking_number).await
+    }
+    async fn process_refund(
+        &self,
+        id: Uuid,
+        processed_by: Uuid,
+    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        self.repo.process_refund(id, processed_by).await
+    }
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<refund_repo::RefundRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn list_pending(&self) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error> {
+        self.repo.list_pending().await
+    }
+    async fn list_with_filters(
+        &self,
+        status: Option<&str>,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<refund_repo::RefundRow>, i64), sqlx::Error> {
+        self.repo.list_with_filters(status, page, limit).await
+    }
+    async fn sum_refundable_by_order(&self, order_id: Uuid) -> Result<Decimal, sqlx::Error> {
+        self.repo.sum_refundable_by_order(order_id).await
+    }
 }
 
 // ── Addresses ──────────────────────────────────────────────────────
