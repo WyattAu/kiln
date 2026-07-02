@@ -366,16 +366,18 @@ fn default_pwa_icon() -> String {
 // ═══════════════════════════════════════════════════════════════
 
 /// Platform capability toggles.
+///
+/// These represent the *compiled defaults*. An admin can override any of
+/// these at runtime via the feature-management panel (stored in the
+/// `feature_overrides` table). See [`FeatureFlagEntry`] for the catalog
+/// metadata (category, description) used by the admin UI.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeatureFlags {
+    // ── Core commerce ──────────────────────────────────────────────
     /// Customer accounts (login, order history, saved addresses).
     #[serde(default = "default_true")]
     pub customer_accounts: bool,
-
-    /// Blog / content marketing system.
-    #[serde(default = "default_true")]
-    pub blog: bool,
 
     /// Product reviews and ratings.
     #[serde(default = "default_true")]
@@ -393,36 +395,114 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub analytics: bool,
 
-    /// `GoCardless` Direct Debit payments.
+    /// Blog / content marketing system.
+    #[serde(default = "default_true")]
+    pub blog: bool,
+
+    /// Customer wishlist (save products for later).
+    #[serde(default = "default_true")]
+    pub wishlist: bool,
+
+    /// Side-by-side product comparison table.
+    #[serde(default = "default_true")]
+    pub product_comparison: bool,
+
+    /// Customer-initiated refund requests with SLA tracking.
+    #[serde(default = "default_true")]
+    pub refunds: bool,
+
+    /// B2B purchase orders and invoicing.
+    #[serde(default = "default_true")]
+    pub b2b_orders: bool,
+
+    // ── Payments ───────────────────────────────────────────────────
+    /// Cryptocurrency payments (BTC, ETH, SOL, etc.).
+    #[serde(default = "default_true")]
+    pub crypto_payments: bool,
+
+    /// `GoCardless` Instant Bank Pay (open banking).
+    #[serde(default = "default_true")]
+    pub gocardless_ibp: bool,
+
+    /// `GoCardless` Direct Debit.
     #[serde(default)]
     pub gocardless: bool,
 
-    /// FENA bank transfer payments.
+    /// Stripe credit/debit card payments.
     #[serde(default)]
-    pub fena: bool,
+    pub stripe_payments: bool,
+
+    // ── Marketing & growth ────────────────────────────────────────
+    /// Loyalty / points program (earn on purchases, redeem for discounts).
+    #[serde(default)]
+    pub loyalty_program: bool,
 
     /// Abandoned cart recovery emails.
     #[serde(default = "default_true")]
     pub abandoned_cart: bool,
 
+    /// Predictive reorder reminder emails.
+    #[serde(default = "default_true")]
+    pub reorder_reminders: bool,
+
+    /// Server-side conversion API tracking (Meta/TikTok/Google CAPI).
+    #[serde(default)]
+    pub capi_tracking: bool,
+
+    // ── Operations & compliance ───────────────────────────────────
+    /// Automated order fraud detection and screening.
+    #[serde(default)]
+    pub fraud_detection: bool,
+
+    /// Stock-based dynamic pricing engine.
+    #[serde(default = "default_true")]
+    pub dynamic_pricing: bool,
+
+    /// Regulatory compliance scanning (ECHA API for CAS numbers).
+    #[serde(default = "default_true")]
+    pub regulatory_scanner: bool,
+
     /// GDPR data export and erasure endpoints.
     #[serde(default = "default_true")]
     pub gdpr_tools: bool,
+
+    // ── Deprecated (retained for backward compat) ────────────────
+    /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
+    #[serde(default)]
+    pub fena: bool,
 }
 
 impl Default for FeatureFlags {
     fn default() -> Self {
         Self {
+            // Core commerce
             customer_accounts: true,
-            blog: true,
             reviews: true,
             subscriptions: true,
             batch_tracking: true,
             analytics: true,
+            blog: true,
+            wishlist: true,
+            product_comparison: true,
+            refunds: true,
+            b2b_orders: true,
+            // Payments
+            crypto_payments: true,
+            gocardless_ibp: true,
             gocardless: false,
-            fena: false,
+            stripe_payments: false,
+            // Marketing & growth
+            loyalty_program: false,
             abandoned_cart: true,
+            reorder_reminders: true,
+            capi_tracking: false,
+            // Operations & compliance
+            fraud_detection: false,
+            dynamic_pricing: true,
+            regulatory_scanner: true,
             gdpr_tools: true,
+            // Deprecated
+            fena: false,
         }
     }
 }
@@ -431,6 +511,206 @@ impl Default for FeatureFlags {
 const fn default_true() -> bool {
     true
 }
+
+// ═══════════════════════════════════════════════════════════════
+// FEATURE CATALOG (for admin panel)
+// ═══════════════════════════════════════════════════════════════
+
+/// Categories for organizing features in the admin panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureCategory {
+    /// Core store functionality.
+    Commerce,
+    /// Payment processing options.
+    Payments,
+    /// Customer acquisition and retention.
+    Marketing,
+    /// Back-office automation and compliance.
+    Operations,
+}
+
+/// Metadata for a single feature flag, used by the admin panel to render
+/// the feature management UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureCatalogEntry {
+    /// The field name in `FeatureFlags` (e.g., `"stripe_payments"`).
+    pub key: &'static str,
+    /// Human-readable label for the toggle.
+    pub label: &'static str,
+    /// Short description of what the feature does.
+    pub description: &'static str,
+    /// Category for grouping in the admin UI.
+    pub category: FeatureCategory,
+    /// Whether this feature requires additional configuration (API keys, etc.)
+    /// before it can be enabled.
+    pub requires_config: bool,
+}
+
+/// The complete catalog of all platform features.
+///
+/// This is the single source of truth for feature metadata. The admin panel
+/// iterates over this to render toggle switches.
+pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
+    // ── Commerce ──────────────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "customer_accounts",
+        label: "Customer Accounts",
+        description: "Login, order history, saved addresses",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "reviews",
+        label: "Product Reviews",
+        description: "Customer reviews and ratings with admin moderation",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "subscriptions",
+        label: "Subscriptions",
+        description: "Recurring billing with GoCardless Direct Debit",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "batch_tracking",
+        label: "Batch Tracking & COA",
+        description: "Lot/batch tracking with certificate of analysis uploads",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "analytics",
+        label: "Analytics Dashboard",
+        description: "Revenue charts, conversion funnel, forecasting",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "blog",
+        label: "Blog / Content",
+        description: "Content marketing with SEO-optimised blog posts",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "wishlist",
+        label: "Wishlist",
+        description: "Customers can save products for later",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "product_comparison",
+        label: "Product Comparison",
+        description: "Side-by-side specification comparison table",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "refunds",
+        label: "Customer Refunds",
+        description: "Self-service refund requests with SLA tracking",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "b2b_orders",
+        label: "B2B Purchase Orders",
+        description: "Business purchase orders with invoicing",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    // ── Payments ──────────────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "crypto_payments",
+        label: "Cryptocurrency",
+        description: "BTC, ETH, SOL and 4+ coins across 20+ networks",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "gocardless_ibp",
+        label: "Instant Bank Pay",
+        description: "Open banking instant bank transfer via GoCardless",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "gocardless",
+        label: "Direct Debit",
+        description: "UK Direct Debit via GoCardless (for subscriptions)",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "stripe_payments",
+        label: "Credit / Debit Cards",
+        description: "Card payments via Stripe (Visa, Mastercard, Amex)",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    // ── Marketing ─────────────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "loyalty_program",
+        label: "Loyalty Program",
+        description: "Earn points on purchases, redeem for discounts",
+        category: FeatureCategory::Marketing,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "abandoned_cart",
+        label: "Abandoned Cart Recovery",
+        description: "Automated recovery emails for incomplete checkouts",
+        category: FeatureCategory::Marketing,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "reorder_reminders",
+        label: "Reorder Reminders",
+        description: "Predictive reorder emails based on purchase cycle",
+        category: FeatureCategory::Marketing,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "capi_tracking",
+        label: "CAPI Conversion Tracking",
+        description: "Server-side events to Meta, TikTok, Google",
+        category: FeatureCategory::Marketing,
+        requires_config: true,
+    },
+    // ── Operations ────────────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "fraud_detection",
+        label: "Fraud Detection",
+        description: "Automated order scoring with admin review queue",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "dynamic_pricing",
+        label: "Dynamic Pricing",
+        description: "Stock-based price adjustments (low-stock premium, clearance)",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "regulatory_scanner",
+        label: "Regulatory Scanner",
+        description: "Daily ECHA compliance check for product CAS numbers",
+        category: FeatureCategory::Operations,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "gdpr_tools",
+        label: "GDPR Tools",
+        description: "Self-service data export and account erasure",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+];
 
 // ═══════════════════════════════════════════════════════════════
 // LOCALIZATION

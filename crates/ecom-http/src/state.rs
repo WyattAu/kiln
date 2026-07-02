@@ -12,16 +12,17 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FenaAdapter, GdprAdapter, NotificationPrefsAdapter, OrderAdapter, PaymentAdapter, PromoAdapter,
-    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, ShippingAdapter, SubscriptionAdapter,
-    TaxAdapter, UserAdapter, WishlistAdapter,
+    FeatureFlagAdapter, FenaAdapter, GdprAdapter, NotificationPrefsAdapter, OrderAdapter,
+    PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter,
+    ShippingAdapter, SubscriptionAdapter, TaxAdapter, UserAdapter, WishlistAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    NotificationPrefsPort, OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort,
-    ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort, WishlistPort,
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
+    FenaPort, GdprPort, NotificationPrefsPort, OrderPort, PaymentPort, PromoPort,
+    PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort,
+    WishlistPort,
 };
 
 /// Shared application state.
@@ -58,6 +59,7 @@ pub struct AppState {
     tax_rates: Arc<dyn TaxPort>,
     wishlist: Arc<dyn WishlistPort>,
     notification_prefs: Arc<dyn NotificationPrefsPort>,
+    feature_flags: Arc<dyn FeatureFlagPort>,
 }
 
 impl AppState {
@@ -91,6 +93,7 @@ impl AppState {
             tax_rates: Arc::new(TaxAdapter::new(pool.clone())),
             wishlist: Arc::new(WishlistAdapter::new(pool.clone())),
             notification_prefs: Arc::new(NotificationPrefsAdapter::new(pool.clone())),
+            feature_flags: Arc::new(FeatureFlagAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -324,6 +327,12 @@ impl AppState {
     #[must_use]
     pub fn notification_prefs(&self) -> &Arc<dyn NotificationPrefsPort> {
         &self.notification_prefs
+    }
+
+    /// Get the feature-flag port.
+    #[must_use]
+    pub fn feature_flags(&self) -> &Arc<dyn FeatureFlagPort> {
+        &self.feature_flags
     }
 }
 

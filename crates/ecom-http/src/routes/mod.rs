@@ -11,6 +11,7 @@ use axum::{
 
 mod admin_batches;
 mod admin_blog_posts;
+mod admin_features;
 mod admin_orders;
 mod admin_payments;
 mod admin_products;
@@ -552,4 +553,10 @@ fn api_v1() -> Router<AppState> {
         // Admin Tax Rates
         .route("/admin/tax-rates", get(tax::list_tax_rates))
         .route("/admin/tax-rates/{country_code}", put(tax::upsert_tax_rate))
+        // Admin Feature Management
+        .route("/admin/features", get(admin_features::list_features))
+        .route(
+            "/admin/features/{key}",
+            put(admin_features::update_feature).delete(admin_features::reset_feature),
+        )
 }

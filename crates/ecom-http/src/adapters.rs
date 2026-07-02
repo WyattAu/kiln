@@ -11,17 +11,19 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FenaPort, GdprPort,
-    NotificationPrefsPort, OrderPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort,
-    ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort, WishlistPort,
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
+    FenaPort, GdprPort, NotificationPrefsPort, OrderPort, PaymentPort, PromoPort,
+    PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, SubscriptionPort, TaxPort, UserPort,
+    WishlistPort,
 };
 use ecom_db::repositories::{
-    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FenaRepo, GdprRepo,
-    NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo,
-    RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, TaxRepo, UserRepo, WishlistRepo,
-    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, notification_prefs_repo,
-    order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
-    shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
+    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FeatureFlagRepo, FenaRepo,
+    GdprRepo, NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo, PromoRepo,
+    PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, SubscriptionRepo, TaxRepo, UserRepo,
+    WishlistRepo, address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo,
+    gdpr_repo, notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, shipping_repo, subscription_repo, tax_repo, user_repo,
+    wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1944,5 +1946,43 @@ impl NotificationPrefsPort for NotificationPrefsAdapter {
         channel: notification_prefs_repo::NotificationChannel,
     ) -> Result<bool, sqlx::Error> {
         self.repo.is_enabled(user_id, channel).await
+    }
+}
+
+// ── Feature flags ──────────────────────────────────────────────────
+
+pub struct FeatureFlagAdapter {
+    repo: FeatureFlagRepo,
+}
+
+impl FeatureFlagAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: FeatureFlagRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl FeatureFlagPort for FeatureFlagAdapter {
+    async fn list_all(&self) -> Result<Vec<feature_flag_repo::FeatureOverrideRow>, sqlx::Error> {
+        self.repo.list_all().await
+    }
+    async fn find_by_key(
+        &self,
+        feature_key: &str,
+    ) -> Result<Option<feature_flag_repo::FeatureOverrideRow>, sqlx::Error> {
+        self.repo.find_by_key(feature_key).await
+    }
+    async fn upsert(
+        &self,
+        feature_key: &str,
+        is_enabled: bool,
+        updated_by: Uuid,
+    ) -> Result<feature_flag_repo::FeatureOverrideRow, sqlx::Error> {
+        self.repo.upsert(feature_key, is_enabled, updated_by).await
+    }
+    async fn delete(&self, feature_key: &str) -> Result<bool, sqlx::Error> {
+        self.repo.delete(feature_key).await
     }
 }

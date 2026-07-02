@@ -10,9 +10,9 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ecom_db::repositories::{
-    address_repo, audit_repo, batch_repo, blog_repo, fena_repo, gdpr_repo, notification_prefs_repo,
-    order_repo, payment_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
-    shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
+    address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo, gdpr_repo,
+    notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo,
+    refund_repo, review_repo, shipping_repo, subscription_repo, tax_repo, user_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1038,4 +1038,22 @@ pub trait NotificationPrefsPort: Send + Sync {
         user_id: Uuid,
         channel: notification_prefs_repo::NotificationChannel,
     ) -> Result<bool, sqlx::Error>;
+}
+
+// ── Feature flags ──────────────────────────────────────────────────
+
+#[async_trait]
+pub trait FeatureFlagPort: Send + Sync {
+    async fn list_all(&self) -> Result<Vec<feature_flag_repo::FeatureOverrideRow>, sqlx::Error>;
+    async fn find_by_key(
+        &self,
+        feature_key: &str,
+    ) -> Result<Option<feature_flag_repo::FeatureOverrideRow>, sqlx::Error>;
+    async fn upsert(
+        &self,
+        feature_key: &str,
+        is_enabled: bool,
+        updated_by: Uuid,
+    ) -> Result<feature_flag_repo::FeatureOverrideRow, sqlx::Error>;
+    async fn delete(&self, feature_key: &str) -> Result<bool, sqlx::Error>;
 }
