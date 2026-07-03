@@ -33,6 +33,7 @@ mod notifications;
 mod og_image;
 mod orders;
 mod payments;
+mod paypal;
 mod products;
 mod promo_codes;
 mod purchase_orders;
@@ -585,4 +586,7 @@ fn api_v1() -> Router<AppState> {
             "/payments/stripe/status/{order_id}",
             get(stripe::payment_status),
         )
+        // PayPal Payments (public — feature-gated by config)
+        .route("/payments/paypal/create-order", post(paypal::create_order))
+        .route("/payments/paypal/capture", post(paypal::capture_order))
 }

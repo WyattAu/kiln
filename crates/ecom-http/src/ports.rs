@@ -10,10 +10,11 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ecom_db::repositories::{
-    address_repo, audit_repo, batch_repo, blog_repo, feature_flag_repo, fena_repo, fraud_repo,
-    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo,
-    subscription_repo, tax_repo, user_repo, wishlist_repo,
+    address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo, feature_flag_repo,
+    fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
+    payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
+    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
+    wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1137,4 +1138,79 @@ pub trait LoyaltyPort: Send + Sync {
         limit: i64,
     ) -> Result<Vec<loyalty_repo::LoyaltyTxRow>, sqlx::Error>;
     async fn expire_old_points(&self) -> Result<u64, sqlx::Error>;
+}
+
+// ── PayPal payments ────────────────────────────────────────────────
+
+#[async_trait]
+pub trait PayPalPort: Send + Sync {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        paypal_order_id: &str,
+        amount: i64,
+        currency: &str,
+    ) -> Result<paypal_repo::PayPalPaymentRow, sqlx::Error>;
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<paypal_repo::PayPalPaymentRow>, sqlx::Error>;
+    async fn find_by_paypal_id(
+        &self,
+        paypal_order_id: &str,
+    ) -> Result<Option<paypal_repo::PayPalPaymentRow>, sqlx::Error>;
+    async fn mark_captured(
+        &self,
+        paypal_order_id: &str,
+        capture_id: &str,
+        payer_email: Option<&str>,
+        payer_name: Option<&str>,
+    ) -> Result<bool, sqlx::Error>;
+}
+
+// ── Tier pricing (bulk quantity breaks) ────────────────────────────
+
+#[async_trait]
+pub trait TierPricingPort: Send + Sync {
+    async fn list_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<tier_pricing_repo::TierPricingRow>, sqlx::Error>;
+    async fn find_best_tier(
+        &self,
+        product_id: Uuid,
+        quantity: i32,
+    ) -> Result<Option<tier_pricing_repo::TierPricingRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        input: tier_pricing_repo::CreateTierPricing,
+    ) -> Result<tier_pricing_repo::TierPricingRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+}
+
+// ── Customer groups ────────────────────────────────────────────────
+
+#[async_trait]
+pub trait CustomerGroupPort: Send + Sync {
+    async fn list_all(&self) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        input: customer_group_repo::CreateGroup,
+    ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn get_user_group(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<customer_group_repo::CustomerGroupRow>, sqlx::Error>;
+    async fn assign_user(
+        &self,
+        user_id: Uuid,
+        group_id: Uuid,
+        assigned_by: Uuid,
+    ) -> Result<(), sqlx::Error>;
+    async fn unassign_user(&self, user_id: Uuid, group_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn list_user_assignments(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error>;
 }

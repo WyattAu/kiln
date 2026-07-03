@@ -466,6 +466,32 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub gdpr_tools: bool,
 
+    // ── Payment expansion ──────────────────────────────────────────
+    /// PayPal Smart Buttons payment.
+    #[serde(default)]
+    pub paypal_payments: bool,
+
+    /// Apple Pay / Google Pay via Stripe Payment Request.
+    #[serde(default)]
+    pub apple_google_pay: bool,
+
+    // ── Growth & operations ───────────────────────────────────────
+    /// Bulk quantity-based pricing tiers.
+    #[serde(default)]
+    pub bulk_pricing: bool,
+
+    /// Customer groups (retail, wholesale, VIP) with group-specific pricing.
+    #[serde(default)]
+    pub customer_groups: bool,
+
+    /// Email marketing platform sync (Resend Audiences / Klaviyo).
+    #[serde(default)]
+    pub email_marketing: bool,
+
+    /// RAG technical support copilot (pgvector + embeddings).
+    #[serde(default)]
+    pub rag_copilot: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -501,6 +527,14 @@ impl Default for FeatureFlags {
             dynamic_pricing: true,
             regulatory_scanner: true,
             gdpr_tools: true,
+            // Payment expansion (all OFF)
+            paypal_payments: false,
+            apple_google_pay: false,
+            // Growth & operations (all OFF)
+            bulk_pricing: false,
+            customer_groups: false,
+            email_marketing: false,
+            rag_copilot: false,
             // Deprecated
             fena: false,
         }

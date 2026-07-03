@@ -140,6 +140,22 @@ pub struct Config {
     #[arg(long, env = "STRIPE_WEBHOOK_SECRET", default_value = "")]
     pub stripe_webhook_secret: String,
 
+    /// `PayPal` client ID for Smart Buttons.
+    #[arg(long, env = "PAYPAL_CLIENT_ID", default_value = "")]
+    pub paypal_client_id: String,
+
+    /// `PayPal` client secret for server-side API calls.
+    #[arg(long, env = "PAYPAL_CLIENT_SECRET", default_value = "")]
+    pub paypal_client_secret: String,
+
+    /// `PayPal` environment: `sandbox` or `live`.
+    #[arg(long, env = "PAYPAL_ENVIRONMENT", default_value = "live")]
+    pub paypal_environment: String,
+
+    /// `OpenAI` API key for RAG support copilot embeddings.
+    #[arg(long, env = "OPENAI_API_KEY", default_value = "")]
+    pub openai_api_key: String,
+
     /// Interval in seconds for the abandoned cart worker. Default: 3600 (1 hour).
     #[arg(long, env = "ABANDONED_CART_INTERVAL_SECS", default_value_t = 3600)]
     pub abandoned_cart_interval_secs: u64,

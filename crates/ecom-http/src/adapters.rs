@@ -11,20 +11,20 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
-    FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PaymentPort,
-    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, StripePort,
-    SubscriptionPort, TaxPort, UserPort, WishlistPort,
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
+    FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
+    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WishlistPort,
 };
 use ecom_db::repositories::{
-    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, FeatureFlagRepo, FenaRepo,
-    FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PaymentRepo, ProductRepo,
-    PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, StripeRepo,
-    SubscriptionRepo, TaxRepo, UserRepo, WishlistRepo, address_repo, audit_repo, batch_repo,
-    blog_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, po_repo, product_repo, promo_repo,
-    refund_repo, review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, user_repo,
-    wishlist_repo,
+    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CustomerGroupRepo, FeatureFlagRepo,
+    FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo,
+    PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
+    StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WishlistRepo, address_repo,
+    audit_repo, batch_repo, blog_repo, customer_group_repo, feature_flag_repo, fena_repo,
+    fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo,
+    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo,
+    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -2137,5 +2137,150 @@ impl LoyaltyPort for LoyaltyAdapter {
     }
     async fn expire_old_points(&self) -> Result<u64, sqlx::Error> {
         self.repo.expire_old_points().await
+    }
+}
+
+// ── PayPal payments ────────────────────────────────────────────────
+
+pub struct PayPalAdapter {
+    repo: PayPalRepo,
+}
+
+impl PayPalAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: PayPalRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl PayPalPort for PayPalAdapter {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        paypal_order_id: &str,
+        amount: i64,
+        currency: &str,
+    ) -> Result<paypal_repo::PayPalPaymentRow, sqlx::Error> {
+        self.repo
+            .create(order_id, paypal_order_id, amount, currency)
+            .await
+    }
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<paypal_repo::PayPalPaymentRow>, sqlx::Error> {
+        self.repo.find_by_order_id(order_id).await
+    }
+    async fn find_by_paypal_id(
+        &self,
+        paypal_order_id: &str,
+    ) -> Result<Option<paypal_repo::PayPalPaymentRow>, sqlx::Error> {
+        self.repo.find_by_paypal_id(paypal_order_id).await
+    }
+    async fn mark_captured(
+        &self,
+        paypal_order_id: &str,
+        capture_id: &str,
+        payer_email: Option<&str>,
+        payer_name: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .mark_captured(paypal_order_id, capture_id, payer_email, payer_name)
+            .await
+    }
+}
+
+// ── Tier pricing ───────────────────────────────────────────────────
+
+pub struct TierPricingAdapter {
+    repo: TierPricingRepo,
+}
+
+impl TierPricingAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: TierPricingRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl TierPricingPort for TierPricingAdapter {
+    async fn list_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<tier_pricing_repo::TierPricingRow>, sqlx::Error> {
+        self.repo.list_for_product(product_id).await
+    }
+    async fn find_best_tier(
+        &self,
+        product_id: Uuid,
+        quantity: i32,
+    ) -> Result<Option<tier_pricing_repo::TierPricingRow>, sqlx::Error> {
+        self.repo.find_best_tier(product_id, quantity).await
+    }
+    async fn create(
+        &self,
+        input: tier_pricing_repo::CreateTierPricing,
+    ) -> Result<tier_pricing_repo::TierPricingRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+}
+
+// ── Customer groups ────────────────────────────────────────────────
+
+pub struct CustomerGroupAdapter {
+    repo: CustomerGroupRepo,
+}
+
+impl CustomerGroupAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: CustomerGroupRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl CustomerGroupPort for CustomerGroupAdapter {
+    async fn list_all(&self) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error> {
+        self.repo.list_all().await
+    }
+    async fn create(
+        &self,
+        input: customer_group_repo::CreateGroup,
+    ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error> {
+        self.repo.create(input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn get_user_group(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<customer_group_repo::CustomerGroupRow>, sqlx::Error> {
+        self.repo.get_user_group(user_id).await
+    }
+    async fn assign_user(
+        &self,
+        user_id: Uuid,
+        group_id: Uuid,
+        assigned_by: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        self.repo.assign_user(user_id, group_id, assigned_by).await
+    }
+    async fn unassign_user(&self, user_id: Uuid, group_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.unassign_user(user_id, group_id).await
+    }
+    async fn list_user_assignments(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error> {
+        self.repo.list_user_assignments(user_id).await
     }
 }

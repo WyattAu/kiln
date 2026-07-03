@@ -12,18 +12,19 @@ use sqlx::PgPool;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter,
-    NotificationPrefsAdapter, OrderAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter,
-    RefundAdapter, ReviewAdapter, ShippingAdapter, StripeAdapter, SubscriptionAdapter, TaxAdapter,
-    UserAdapter, WishlistAdapter,
+    CustomerGroupAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter,
+    LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter,
+    PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, ShippingAdapter,
+    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter,
+    WishlistAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, FeatureFlagPort,
-    FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PaymentPort,
-    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort, StripePort,
-    SubscriptionPort, TaxPort, UserPort, WishlistPort,
+    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
+    FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
+    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WishlistPort,
 };
 
 /// Shared application state.
@@ -64,6 +65,9 @@ pub struct AppState {
     stripe: Arc<dyn StripePort>,
     fraud: Arc<dyn FraudPort>,
     loyalty: Arc<dyn LoyaltyPort>,
+    paypal: Arc<dyn PayPalPort>,
+    tier_pricing: Arc<dyn TierPricingPort>,
+    customer_groups: Arc<dyn CustomerGroupPort>,
 }
 
 impl AppState {
@@ -101,6 +105,9 @@ impl AppState {
             stripe: Arc::new(StripeAdapter::new(pool.clone())),
             fraud: Arc::new(FraudAdapter::new(pool.clone())),
             loyalty: Arc::new(LoyaltyAdapter::new(pool.clone())),
+            paypal: Arc::new(PayPalAdapter::new(pool.clone())),
+            tier_pricing: Arc::new(TierPricingAdapter::new(pool.clone())),
+            customer_groups: Arc::new(CustomerGroupAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -358,6 +365,24 @@ impl AppState {
     #[must_use]
     pub fn loyalty_repo(&self) -> &Arc<dyn LoyaltyPort> {
         &self.loyalty
+    }
+
+    /// Get the `PayPal` port.
+    #[must_use]
+    pub fn paypal_repo(&self) -> &Arc<dyn PayPalPort> {
+        &self.paypal
+    }
+
+    /// Get the tier-pricing port.
+    #[must_use]
+    pub fn tier_pricing(&self) -> &Arc<dyn TierPricingPort> {
+        &self.tier_pricing
+    }
+
+    /// Get the customer-group port.
+    #[must_use]
+    pub fn customer_groups(&self) -> &Arc<dyn CustomerGroupPort> {
+        &self.customer_groups
     }
 }
 
