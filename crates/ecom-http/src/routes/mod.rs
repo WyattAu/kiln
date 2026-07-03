@@ -15,6 +15,7 @@ mod admin_features;
 mod admin_fraud;
 mod admin_orders;
 mod admin_payments;
+mod admin_pricing;
 mod admin_products;
 mod admin_subscriptions;
 mod analytics;
@@ -554,6 +555,21 @@ fn api_v1() -> Router<AppState> {
                 .patch(promo_codes::update_promo_code)
                 .delete(promo_codes::delete_promo_code),
         )
+        // Admin Customer Groups + Tier Pricing
+        .route(
+            "/admin/groups",
+            get(admin_pricing::list_groups).post(admin_pricing::create_group),
+        )
+        .route("/admin/groups/{id}", delete(admin_pricing::delete_group))
+        .route(
+            "/admin/groups/{id}/assign",
+            post(admin_pricing::assign_to_group),
+        )
+        .route(
+            "/admin/products/{id}/tiers",
+            get(admin_pricing::list_tiers).post(admin_pricing::create_tier),
+        )
+        .route("/admin/tiers/{id}", delete(admin_pricing::delete_tier))
         // Admin Tax Rates
         .route("/admin/tax-rates", get(tax::list_tax_rates))
         .route("/admin/tax-rates/{country_code}", put(tax::upsert_tax_rate))
