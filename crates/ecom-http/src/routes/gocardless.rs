@@ -335,29 +335,19 @@ pub async fn complete_redirect_flow(
     let config = state.config();
     let repo = state.subscription_repo();
 
-    // --- Subscription mandate setup (no order/payment) ---
+    // ── Branch 1: Subscription mandate setup (no order/payment) ────
     if let Some(sub_id) = query.subscription_id {
-        let mandate_id = complete_gc_flow_get_mandate(
+        return complete_subscription_mandate(
+            repo,
             &config.gocardless_access_token,
             &config.gocardless_environment,
+            sub_id,
             &query.flow_id,
         )
-        .await?;
-
-        if let Err(e) = repo.set_mandate_id(sub_id, mandate_id.clone()).await {
-            tracing::warn!(subscription_id = %sub_id, error = %e, "Failed to store mandate on subscription");
-        } else {
-            tracing::info!(subscription_id = %sub_id, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription via mandate setup");
-        }
-
-        return Ok(Json(ApiResponse::ok(serde_json::json!({
-            "mandate_id": mandate_id,
-            "subscription_id": sub_id,
-            "status": "mandate_established",
-        }))));
+        .await;
     }
 
-    // --- Order-based flow (original path) ---
+    // ── Branch 2: Order-based flow ────────────────────────────────
     let order_id_param = query
         .order_id
         .context("order_id or subscription_id is required")?;
@@ -370,20 +360,97 @@ pub async fn complete_redirect_flow(
 
     let (order_id, order_number, total) = (order.id, order.order_number, order.total);
 
-    // Complete the redirect flow
+    // Complete the redirect flow with GoCardless
+    let mandate_id = gc_complete_flow(
+        &config.gocardless_access_token,
+        &config.gocardless_environment,
+        &query.flow_id,
+    )
+    .await?;
+
+    // Create payment against the mandate
+    let charge_date = chrono::Utc::now().date_naive() + chrono::Duration::days(5);
+    let (gc_payment_id, gc_status) = gc_create_payment(
+        &config.gocardless_access_token,
+        &config.gocardless_environment,
+        &mandate_id,
+        &order_number,
+        total,
+        charge_date,
+    )
+    .await?;
+
+    // Store the payment record
+    let _id: Uuid = repo
+        .insert_gocardless_payment(
+            order_id,
+            &gc_payment_id,
+            &mandate_id,
+            &query.flow_id,
+            total,
+            &gc_status,
+            charge_date,
+        )
+        .await?;
+
+    tracing::info!(
+        gc_payment_id = %gc_payment_id,
+        mandate_id = %mandate_id,
+        order_id = %order_id,
+        status = %gc_status,
+        "GoCardless payment created"
+    );
+
+    // Link subscription if this order belongs to one
+    link_subscription_mandate_if_applicable(repo, order_id, &mandate_id).await;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "gc_payment_id": gc_payment_id,
+        "mandate_id": mandate_id,
+        "status": gc_status,
+        "charge_date": charge_date,
+    }))))
+}
+
+/// Complete a subscription mandate-only flow (no payment).
+async fn complete_subscription_mandate(
+    repo: &std::sync::Arc<dyn crate::ports::SubscriptionPort>,
+    access_token: &str,
+    environment: &str,
+    sub_id: Uuid,
+    flow_id: &str,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let mandate_id = complete_gc_flow_get_mandate(access_token, environment, flow_id).await?;
+
+    if let Err(e) = repo.set_mandate_id(sub_id, mandate_id.clone()).await {
+        tracing::warn!(subscription_id = %sub_id, error = %e, "Failed to store mandate on subscription");
+    } else {
+        tracing::info!(subscription_id = %sub_id, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription");
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "mandate_id": mandate_id,
+        "subscription_id": sub_id,
+        "status": "mandate_established",
+    }))))
+}
+
+/// Complete a GoCardless redirect flow and return the mandate ID.
+async fn gc_complete_flow(
+    access_token: &str,
+    environment: &str,
+    flow_id: &str,
+) -> Result<String, CoreError> {
     let client = reqwest::Client::new();
     let api_url = format!(
         "{}/redirect_flows/{}/actions/complete",
-        gc_api_base(&config.gocardless_environment),
-        query.flow_id
+        gc_api_base(environment),
+        flow_id
     );
 
     let resp = client
         .post(&api_url)
-        .header(
-            "Authorization",
-            format!("Bearer {}", config.gocardless_access_token),
-        )
+        .header("Authorization", format!("Bearer {access_token}"))
         .header("GoCardless-Version", GC_VERSION)
         .header("Accept", "application/json")
         .json(&serde_json::json!({"data": {}}))
@@ -405,25 +472,29 @@ pub async fn complete_redirect_flow(
     })?;
 
     let mandate_id = gc_resp.redirect_flows.links.mandate.unwrap_or_default();
-
     if mandate_id.is_empty() {
         return Err(CoreError::Internal(anyhow::anyhow!(
             "GoCardless returned no mandate ID after redirect flow completion"
         )));
     }
 
-    tracing::info!(
-        flow_id = %query.flow_id,
-        mandate_id = %mandate_id,
-        "GoCardless mandate established"
-    );
+    tracing::info!(flow_id = %flow_id, mandate_id = %mandate_id, "GoCardless mandate established");
+    Ok(mandate_id)
+}
 
-    // Create payment against mandate
-    let charge_date = chrono::Utc::now().date_naive() + chrono::Duration::days(5);
-    let payment_api_url = format!("{}/payments", gc_api_base(&config.gocardless_environment));
-
-    // GoCardless expects amount in minor units (pence for GBP)
+/// Create a GoCardless payment against a mandate.
+/// Returns `(payment_id, status)`.
+async fn gc_create_payment(
+    access_token: &str,
+    environment: &str,
+    mandate_id: &str,
+    order_number: &str,
+    total: Decimal,
+    charge_date: chrono::NaiveDate,
+) -> Result<(String, String), CoreError> {
     let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
+    let client = reqwest::Client::new();
+    let payment_api_url = format!("{}/payments", gc_api_base(environment));
 
     let payment_body = serde_json::json!({
         "payments": {
@@ -431,18 +502,13 @@ pub async fn complete_redirect_flow(
             "currency": "GBP",
             "charge_date": charge_date.format("%Y-%m-%d").to_string(),
             "reference": order_number,
-            "links": {
-                "mandate": mandate_id
-            }
+            "links": { "mandate": mandate_id }
         }
     });
 
     let pay_resp = client
         .post(&payment_api_url)
-        .header(
-            "Authorization",
-            format!("Bearer {}", config.gocardless_access_token),
-        )
+        .header("Authorization", format!("Bearer {access_token}"))
         .header("GoCardless-Version", GC_VERSION)
         .header("Accept", "application/json")
         .json(&payment_body)
@@ -467,52 +533,22 @@ pub async fn complete_redirect_flow(
         ))
     })?;
 
-    let gc_payment_id = gc_payment.payments.id.clone();
-    let gc_status = gc_payment.payments.status.clone();
+    Ok((gc_payment.payments.id, gc_payment.payments.status))
+}
 
-    // Store the payment record
-    let _id: Uuid = repo
-        .insert_gocardless_payment(
-            order_id,
-            &gc_payment_id,
-            &mandate_id,
-            &query.flow_id,
-            total,
-            &gc_status,
-            charge_date,
-        )
-        .await?;
-
-    tracing::info!(
-        gc_payment_id = %gc_payment_id,
-        mandate_id = %mandate_id,
-        order_id = %order_id,
-        status = %gc_status,
-        "GoCardless payment created"
-    );
-
-    // Check if this order belongs to a subscription cycle.
-    // If so, store the mandate_id on the subscription for recurring billing.
-    let sub_id: Option<Uuid> = repo
-        .find_subscription_id_by_order(order_id)
-        .await
-        .ok()
-        .flatten();
-
-    if let Some(sid) = sub_id {
-        if let Err(e) = repo.set_mandate_id(sid, mandate_id.clone()).await {
-            tracing::warn!(subscription_id = %sid, error = %e, "Failed to store mandate on subscription");
+/// If the order belongs to a subscription, store the mandate for recurring billing.
+async fn link_subscription_mandate_if_applicable(
+    repo: &std::sync::Arc<dyn crate::ports::SubscriptionPort>,
+    order_id: Uuid,
+    mandate_id: &str,
+) {
+    if let Ok(Some(sub_id)) = repo.find_subscription_id_by_order(order_id).await {
+        if let Err(e) = repo.set_mandate_id(sub_id, mandate_id.to_string()).await {
+            tracing::warn!(subscription_id = %sub_id, error = %e, "Failed to store mandate on subscription");
         } else {
-            tracing::info!(subscription_id = %sid, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription for recurring billing");
+            tracing::info!(subscription_id = %sub_id, mandate_id = %mandate_id, "Stored GoCardless mandate on subscription for recurring billing");
         }
     }
-
-    Ok(Json(ApiResponse::ok(serde_json::json!({
-        "gc_payment_id": gc_payment_id,
-        "mandate_id": mandate_id,
-        "status": gc_status,
-        "charge_date": charge_date,
-    }))))
 }
 
 // ── Instant Bank Pay (Open Banking) ────────────────────────────────
