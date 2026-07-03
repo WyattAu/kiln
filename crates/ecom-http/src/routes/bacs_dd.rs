@@ -1,0 +1,177 @@
+//! Bacs Direct Debit routes — provider-agnostic UK DD bureau integration.
+//!
+//! Supports any Bacs-approved DD provider (SmartDebit, London & Zurich, etc.)
+//! via configurable API base URL and key.
+//!
+//! - `GET  /api/v1/bacs-dd/status/{order_id}` — payment status.
+//! - `POST /api/v1/bacs-dd/webhook` — provider webhook handler.
+
+#![allow(clippy::doc_markdown)]
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use ecom_core::{ApiResponse, CoreError};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Serialize)]
+pub struct BacsDdStatusResponse {
+    pub status: String,
+    pub charge_date: Option<chrono::NaiveDate>,
+    pub cleared_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// GET /api/v1/bacs-dd/status/{order_id}
+pub async fn payment_status(
+    State(state): State<AppState>,
+    Path(order_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<BacsDdStatusResponse>>, CoreError> {
+    let pool = state.pool();
+    let repo = ecom_db::repositories::BacsDdRepo::new(pool.clone());
+
+    let payment = repo
+        .find_by_order_id(order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("No Bacs DD payment for this order".into()))?;
+
+    Ok(Json(ApiResponse::ok(BacsDdStatusResponse {
+        status: payment.status,
+        charge_date: payment.charge_date,
+        cleared_at: payment.cleared_at,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BacsDdWebhookPayload {
+    pub provider_payment_id: String,
+    pub status: String,
+    pub failure_reason: Option<String>,
+}
+
+/// POST /api/v1/bacs-dd/webhook — provider webhook handler.
+///
+/// Accepts webhooks from any Bacs DD provider. The payload must contain:
+/// - `provider_payment_id`: the provider's transaction reference
+/// - `status`: "cleared" | "failed" | "submitted"
+/// - `failure_reason`: optional reason for failure
+///
+/// HMAC-SHA256 signature verification via BACS_DD_WEBHOOK_SECRET.
+pub async fn webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, CoreError> {
+    let config = state.config();
+
+    // Verify webhook signature if secret is configured
+    if !config.bacs_dd_webhook_secret.is_empty() {
+        let sig = headers
+            .get("x-bacs-signature")
+            .or_else(|| headers.get("x-signature"))
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| CoreError::BadRequest("Missing signature header".into()))?;
+
+        let payload_str = std::str::from_utf8(&body)
+            .map_err(|_| CoreError::BadRequest("Invalid UTF-8".into()))?;
+
+        verify_hmac(&config.bacs_dd_webhook_secret, payload_str, sig)?;
+    }
+
+    let payload: BacsDdWebhookPayload = serde_json::from_slice(&body)
+        .map_err(|e| CoreError::BadRequest(format!("Invalid JSON: {e}")))?;
+
+    let pool = state.pool();
+    let repo = ecom_db::repositories::BacsDdRepo::new(pool.clone());
+
+    tracing::info!(
+        provider_payment_id = %payload.provider_payment_id,
+        status = %payload.status,
+        "Bacs DD webhook received"
+    );
+
+    match payload.status.as_str() {
+        "cleared" | "paid" | "success" => {
+            let updated = repo.mark_cleared(&payload.provider_payment_id).await?;
+
+            if updated {
+                // Find the order and mark as paid
+                if let Some(payment) = repo
+                    .find_by_provider_id(&payload.provider_payment_id)
+                    .await?
+                {
+                    state
+                        .order_repo()
+                        .update_status(payment.order_id, "paid")
+                        .await?;
+
+                    tracing::info!(order_id = %payment.order_id, "Bacs DD payment cleared — order marked paid");
+
+                    // Send branded invoice (idempotent)
+                    if let Err(e) =
+                        crate::invoice::send_invoice_for_order(&state, payment.order_id).await
+                    {
+                        tracing::warn!(error = %e, "Failed to send invoice after Bacs DD clearance");
+                    }
+                }
+            }
+        }
+        "failed" | "bounced" | "rejected" => {
+            let _ = repo
+                .mark_failed(
+                    &payload.provider_payment_id,
+                    payload.failure_reason.as_deref(),
+                )
+                .await;
+
+            tracing::warn!(
+                provider_payment_id = %payload.provider_payment_id,
+                reason = ?payload.failure_reason,
+                "Bacs DD payment failed"
+            );
+        }
+        "submitted" => {
+            let _ = repo.mark_submitted(&payload.provider_payment_id).await;
+        }
+        _ => {
+            tracing::debug!(status = %payload.status, "Unknown Bacs DD webhook status — ignoring");
+        }
+    }
+
+    Ok(StatusCode::OK)
+}
+
+fn verify_hmac(secret: &str, payload: &str, signature: &str) -> Result<(), CoreError> {
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid HMAC key")))?;
+    mac.update(payload.as_bytes());
+
+    let expected: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .fold(String::new(), |mut acc, b| {
+            let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("{b:02x}"));
+            acc
+        });
+
+    if expected.len() == signature.len()
+        && expected
+            .as_bytes()
+            .iter()
+            .zip(signature.as_bytes().iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+    {
+        Ok(())
+    } else {
+        Err(CoreError::BadRequest("Invalid Bacs DD signature".into()))
+    }
+}

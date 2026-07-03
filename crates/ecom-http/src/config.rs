@@ -156,6 +156,30 @@ pub struct Config {
     #[arg(long, env = "OPENAI_API_KEY", default_value = "")]
     pub openai_api_key: String,
 
+    /// `FENA` API key for payment creation (open banking).
+    #[arg(long, env = "FENA_API_KEY", default_value = "")]
+    pub fena_api_key: String,
+
+    /// `FENA` API base URL for payment creation.
+    #[arg(long, env = "FENA_API_BASE", default_value = "https://api.fena.co.uk")]
+    pub fena_api_base: String,
+
+    /// Bacs DD provider API base URL (e.g., `SmartDebit`, London & Zurich).
+    #[arg(long, env = "BACS_DD_API_BASE", default_value = "")]
+    pub bacs_dd_api_base: String,
+
+    /// Bacs DD provider API key.
+    #[arg(long, env = "BACS_DD_API_KEY", default_value = "")]
+    pub bacs_dd_api_key: String,
+
+    /// Bacs DD provider webhook secret for HMAC verification.
+    #[arg(long, env = "BACS_DD_WEBHOOK_SECRET", default_value = "")]
+    pub bacs_dd_webhook_secret: String,
+
+    /// Bacs DD provider display name (e.g., "`SmartDebit`", "London & Zurich").
+    #[arg(long, env = "BACS_DD_PROVIDER_NAME", default_value = "Direct Debit")]
+    pub bacs_dd_provider_name: String,
+
     /// Interval in seconds for the abandoned cart worker. Default: 3600 (1 hour).
     #[arg(long, env = "ABANDONED_CART_INTERVAL_SECS", default_value_t = 3600)]
     pub abandoned_cart_interval_secs: u64,

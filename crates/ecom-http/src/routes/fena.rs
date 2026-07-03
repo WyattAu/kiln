@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -39,18 +37,65 @@ pub async fn create_payment(
     Json(body): Json<CreateFenaPaymentRequest>,
 ) -> Result<Json<ApiResponse<FenaPaymentResponse>>, CoreError> {
     let repo = state.fena_repo();
+    let config = state.config();
 
     let (order_id, order_number, total) = repo
         .find_pending_payment_order(body.order_id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
 
-    let random_id = Uuid::new_v4().to_string().replace('-', "");
-    let fena_checkout_base = &state.config().fena_checkout_url;
-    let checkout_url =
-        format!("{fena_checkout_base}/pay/{random_id}?amount={total}&reference={order_number}");
+    let (fena_payment_id, checkout_url) = if config.fena_api_key.is_empty() {
+        // Fallback: synthesise checkout URL when no API key is configured.
+        // This preserves backward compatibility for the hosted-checkout pattern.
+        let random_id = Uuid::new_v4().to_string().replace('-', "");
+        let base = &config.fena_checkout_url;
+        let url = format!("{base}/pay/{random_id}?amount={total}&reference={order_number}");
+        let id = format!("fena_{}", Uuid::new_v4().to_string().replace('-', ""));
+        (id, url)
+    } else {
+        // Real FENA API call
+        let client = reqwest::Client::new();
+        let api_url = format!("{}/payments", config.fena_api_base);
 
-    let fena_payment_id = format!("fena_{}", Uuid::new_v4().to_string().replace('-', ""));
+        let resp = client
+            .post(&api_url)
+            .bearer_auth(&config.fena_api_key)
+            .json(&serde_json::json!({
+                "amount": format!("{total}"),
+                "currency": "GBP",
+                "reference": order_number,
+                "redirect_url": format!("{}/payment/fena/complete", config.public_base_url),
+                "webhook_url": format!("{}/api/v1/fena/webhook", config.public_base_url),
+            }))
+            .send()
+            .await
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("FENA API error: {e}")))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body_text = resp.text().await.unwrap_or_default();
+            tracing::error!(status = %status, body = %body_text, "FENA API error");
+            return Err(CoreError::Internal(anyhow::anyhow!(
+                "FENA returned {status}"
+            )));
+        }
+
+        let fena_resp: serde_json::Value = resp.json().await.map_err(|e| {
+            CoreError::Internal(anyhow::anyhow!("Failed to parse FENA response: {e}"))
+        })?;
+
+        let pid = fena_resp["payment_id"]
+            .as_str()
+            .or_else(|| fena_resp["id"].as_str())
+            .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing FENA payment ID")))?
+            .to_string();
+        let url = fena_resp["checkout_url"]
+            .as_str()
+            .or_else(|| fena_resp["redirect_url"].as_str())
+            .unwrap_or("")
+            .to_string();
+        (pid, url)
+    };
 
     let _id: Uuid = repo
         .create_payment(order_id, &fena_payment_id, total, &checkout_url)
@@ -60,7 +105,7 @@ pub async fn create_payment(
         fena_payment_id = %fena_payment_id,
         order_id = %order_id,
         amount = %total,
-        "Fena payment created"
+        "FENA payment created"
     );
 
     Ok(Json(ApiResponse::ok(FenaPaymentResponse {
@@ -119,7 +164,7 @@ pub async fn webhook(
     let body: WebhookPayload = serde_json::from_slice(&body_bytes)
         .map_err(|_| CoreError::BadRequest("Invalid webhook payload".into()))?;
 
-    process_webhook(state, body).await
+    Box::pin(process_webhook(state, body)).await
 }
 
 async fn process_webhook(
@@ -142,7 +187,7 @@ async fn process_webhook(
         tracing::info!(
             order_id = %order_id,
             fena_payment_id = %body.fena_payment_id,
-            "Fena webhook: order marked as paid"
+            "FENA webhook: order marked as paid"
         );
 
         // Enqueue payment received email
@@ -188,6 +233,11 @@ async fn process_webhook(
                     }
                 }
             }
+        }
+
+        // Deliver branded invoice (idempotent — guarded by invoice_sent_at)
+        if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
+            tracing::warn!(error = %e, "Failed to send invoice after FENA payment");
         }
     }
 

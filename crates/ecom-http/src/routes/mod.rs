@@ -21,6 +21,7 @@ mod admin_subscriptions;
 mod analytics;
 mod audit;
 mod auth;
+mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
 mod contact;
@@ -220,21 +221,24 @@ fn api_v1() -> Router<AppState> {
         .route("/payments/rates", get(payments::get_rates))
         .route("/payments/{id}", get(payments::get_payment))
         .route("/payments/{id}/stream", get(payments::payment_stream))
-        // Fena Bank Transfer (deprecated — replaced by GoCardless Instant Bank Pay)
-        // Code retained in fena.rs for reference; routes disabled.
-        // .route("/fena/payment/create", post(fena::create_payment))
-        // .route("/fena/status/{order_id}", get(fena::get_status))
-        // .route("/fena/webhook", post(fena::webhook))
-        // GoCardless Direct Debit
+        // FENA Bank Transfer (ENABLED — open banking payments)
+        .route("/fena/payment/create", post(fena::create_payment))
+        .route("/fena/status/{order_id}", get(fena::get_status))
+        .route("/fena/webhook", post(fena::webhook))
+        // Bacs Direct Debit (provider-agnostic DD bureau integration)
+        .route("/bacs-dd/status/{order_id}", get(bacs_dd::payment_status))
+        .route("/bacs-dd/webhook", post(bacs_dd::webhook))
+        // GoCardless Direct Debit (ACTIVE — kept for subscription billing)
         .route("/gocardless/create", post(gocardless::create_redirect_flow))
         .route(
             "/gocardless/complete",
             get(gocardless::complete_redirect_flow),
         )
         .route("/gocardless/diagnostic", get(gocardless::diagnostic))
-        // GoCardless Instant Bank Pay
-        .route("/gocardless/ibp/create", post(gocardless::create_ibp))
-        .route("/gocardless/ibp-complete", get(gocardless::complete_ibp))
+        // GoCardless Instant Bank Pay (DISABLED — replaced by FENA)
+        // Code preserved. Re-enable by uncommenting:
+        // .route("/gocardless/ibp/create", post(gocardless::create_ibp))
+        // .route("/gocardless/ibp-complete", get(gocardless::complete_ibp))
         .route("/gocardless/status/{order_id}", get(gocardless::get_status))
         .route("/gocardless/webhook", post(gocardless::webhook))
         // Public Stock

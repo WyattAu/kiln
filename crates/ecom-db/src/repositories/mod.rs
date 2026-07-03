@@ -1,6 +1,7 @@
 pub mod address_repo;
 pub mod analytics_repo;
 pub mod audit_repo;
+pub mod bacs_dd_repo;
 pub mod batch_repo;
 pub mod blog_repo;
 pub mod customer_group_repo;
@@ -30,6 +31,7 @@ pub mod wishlist_repo;
 pub use address_repo::AddressRepo;
 pub use analytics_repo::AnalyticsRepo;
 pub use audit_repo::AuditRepo;
+pub use bacs_dd_repo::BacsDdRepo;
 pub use batch_repo::BatchRepo;
 pub use blog_repo::BlogRepo;
 pub use customer_group_repo::CustomerGroupRepo;

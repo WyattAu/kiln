@@ -552,12 +552,16 @@ async fn link_subscription_mandate_if_applicable(
 }
 
 // ── Instant Bank Pay (Open Banking) ────────────────────────────────
+// DISABLED: Replaced by FENA. Code preserved for re-enablement.
+// To re-enable, uncomment the routes in routes/mod.rs.
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub struct CreateIbpRequest {
     pub order_id: Uuid,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Serialize)]
 pub struct IbpResponse {
     pub authorisation_url: String,
@@ -570,6 +574,7 @@ pub struct IbpResponse {
 /// Creates a GoCardless Instant Bank Pay billing request for instant
 /// bank transfer via Open Banking. Customer is redirected to their
 /// banking app to approve the payment.
+#[allow(dead_code)]
 pub async fn create_ibp(
     State(state): State<AppState>,
     _headers: HeaderMap,
@@ -714,6 +719,7 @@ pub async fn create_ibp(
 ///
 /// Called after the customer completes Instant Bank Pay.
 /// Checks the billing request status and creates a payment if confirmed.
+#[allow(dead_code)]
 pub async fn complete_ibp(
     State(state): State<AppState>,
     Query(query): Query<CompleteRedirectFlowQuery>,
