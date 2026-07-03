@@ -15,6 +15,7 @@ use crate::state::AppState;
 ///
 /// Feature flags are merged at runtime: compiled `BrandConfig` defaults
 /// are overlaid with any database overrides set via the admin panel.
+/// Payment provider `enabled` status is synced from feature flags.
 pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandConfig> {
     let mut config = state.brand_config().public();
 
@@ -25,7 +26,34 @@ pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandCon
         config.features = apply_feature_overrides(&config.features, &overrides);
     }
 
+    // Sync payment provider enabled status from feature flags
+    sync_payment_providers(&mut config.payments, &config.features);
+
     Json(config)
+}
+
+/// Map feature flags to payment provider enabled status.
+///
+/// This ensures the admin dashboard feature-flag toggles control which
+/// payment methods appear in the checkout, without requiring engine code
+/// changes or route commenting.
+fn sync_payment_providers(
+    payments: &mut ecom_core::brand_config::PublicPaymentConfig,
+    flags: &FeatureFlags,
+) {
+    for provider in &mut payments.providers {
+        let enabled = match provider.key.as_str() {
+            "fena" => flags.fena,
+            "crypto" => flags.crypto_payments,
+            "gocardless" => flags.gocardless,
+            "gocardless_ibp" => flags.gocardless_ibp,
+            "stripe" => flags.stripe_payments,
+            "paypal" => flags.paypal_payments,
+            "bacs_dd" => false, // No dedicated flag yet — controlled by config only
+            _ => provider.enabled, // Unknown providers keep their config default
+        };
+        provider.enabled = enabled;
+    }
 }
 
 /// Overlay database overrides onto the compiled feature defaults.

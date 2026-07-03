@@ -872,7 +872,7 @@ pub async fn webhook(
         .map_err(|e| CoreError::BadRequest(format!("Invalid webhook payload: {e}")))?;
 
     for event in &payload.events {
-        if let Err(e) = process_event(state.clone(), event).await {
+        if let Err(e) = Box::pin(process_event(state.clone(), event)).await {
             tracing::warn!(
                 event_type = %event.event_type,
                 action = %event.action,

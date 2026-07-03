@@ -883,6 +883,45 @@ pub struct PaymentConfig {
     /// `GoCardless` creditor scheme (e.g., `"sepa_core"`, `"bacs"`).
     #[serde(default)]
     pub gocardless_scheme: String,
+
+    /// Default payment provider selected at checkout (e.g., `"fena"`, `"crypto"`).
+    #[serde(default = "default_payment_provider")]
+    pub default_provider: String,
+
+    /// Per-provider configuration keyed by provider name.
+    #[serde(default)]
+    pub providers: std::collections::HashMap<String, PaymentProviderEntry>,
+}
+
+/// Configuration for a single payment provider as shown in the checkout UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PaymentProviderEntry {
+    /// Display label for the tab (e.g., "Bank Transfer").
+    pub label: String,
+    /// Whether this provider is enabled for this brand.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether to show a "Recommended" badge on this tab.
+    #[serde(default)]
+    pub recommended: bool,
+    /// Display order (lower = first tab).
+    #[serde(default = "default_tab_order")]
+    pub tab_order: i32,
+    /// Whether this provider is only for subscription setup (not one-off checkout).
+    #[serde(default)]
+    pub subscription_only: bool,
+    /// Whether additional configuration (API keys) is required before enabling.
+    #[serde(default)]
+    pub requires_config: bool,
+}
+
+fn default_payment_provider() -> String {
+    "fena".to_string()
+}
+
+const fn default_tab_order() -> i32 {
+    99
 }
 
 impl Default for PaymentConfig {
@@ -893,6 +932,8 @@ impl Default for PaymentConfig {
             solana_rpc_url: String::new(),
             etherscan_api_key: String::new(),
             gocardless_scheme: String::new(),
+            default_provider: default_payment_provider(),
+            providers: default_providers(),
         }
     }
 }
@@ -900,8 +941,24 @@ impl Default for PaymentConfig {
 impl PaymentConfig {
     /// Extract the public-safe subset (no API keys).
     fn public(&self) -> PublicPaymentConfig {
+        let providers: Vec<PublicPaymentProviderEntry> = self
+            .providers
+            .iter()
+            .map(|(key, entry)| PublicPaymentProviderEntry {
+                key: key.clone(),
+                label: entry.label.clone(),
+                enabled: entry.enabled,
+                recommended: entry.recommended,
+                tab_order: entry.tab_order,
+                subscription_only: entry.subscription_only,
+                requires_config: entry.requires_config,
+            })
+            .collect();
+
         PublicPaymentConfig {
             crypto_coins: self.crypto_coins.clone(),
+            default_provider: self.default_provider.clone(),
+            providers,
         }
     }
 }
@@ -911,6 +968,113 @@ impl PaymentConfig {
 pub struct PublicPaymentConfig {
     /// Accepted cryptocurrency coin IDs.
     pub crypto_coins: Vec<String>,
+    /// Default payment provider selected at checkout.
+    pub default_provider: String,
+    /// Payment providers with display configuration.
+    pub providers: Vec<PublicPaymentProviderEntry>,
+}
+
+/// Public payment provider entry (served to frontend).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PublicPaymentProviderEntry {
+    /// Provider key (e.g., "fena", "crypto", "stripe").
+    pub key: String,
+    /// Display label for the tab.
+    pub label: String,
+    /// Whether this provider is enabled.
+    pub enabled: bool,
+    /// Whether to show a "Recommended" badge.
+    pub recommended: bool,
+    /// Display order (lower = first tab).
+    pub tab_order: i32,
+    /// Whether this provider is only for subscription setup.
+    pub subscription_only: bool,
+    /// Whether additional configuration (API keys) is required.
+    pub requires_config: bool,
+}
+
+/// Default payment provider configuration (sensible defaults for KP-style brands).
+fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry> {
+    let mut m = std::collections::HashMap::new();
+    m.insert(
+        "fena".to_string(),
+        PaymentProviderEntry {
+            label: "Bank Transfer".to_string(),
+            enabled: true,
+            recommended: true,
+            tab_order: 1,
+            subscription_only: false,
+            requires_config: false,
+        },
+    );
+    m.insert(
+        "crypto".to_string(),
+        PaymentProviderEntry {
+            label: "Cryptocurrency".to_string(),
+            enabled: true,
+            recommended: false,
+            tab_order: 2,
+            subscription_only: false,
+            requires_config: false,
+        },
+    );
+    m.insert(
+        "gocardless".to_string(),
+        PaymentProviderEntry {
+            label: "Direct Debit".to_string(),
+            enabled: true,
+            recommended: false,
+            tab_order: 3,
+            subscription_only: true,
+            requires_config: false,
+        },
+    );
+    m.insert(
+        "gocardless_ibp".to_string(),
+        PaymentProviderEntry {
+            label: "Instant Bank Pay".to_string(),
+            enabled: false,
+            recommended: false,
+            tab_order: 4,
+            subscription_only: false,
+            requires_config: false,
+        },
+    );
+    m.insert(
+        "stripe".to_string(),
+        PaymentProviderEntry {
+            label: "Credit / Debit Card".to_string(),
+            enabled: false,
+            recommended: false,
+            tab_order: 5,
+            subscription_only: false,
+            requires_config: true,
+        },
+    );
+    m.insert(
+        "paypal".to_string(),
+        PaymentProviderEntry {
+            label: "PayPal".to_string(),
+            enabled: false,
+            recommended: false,
+            tab_order: 6,
+            subscription_only: false,
+            requires_config: true,
+        },
+    );
+    m.insert(
+        "bacs_dd".to_string(),
+        PaymentProviderEntry {
+            label: "Direct Debit".to_string(),
+            enabled: false,
+            recommended: false,
+            tab_order: 7,
+            subscription_only: true,
+            requires_config: true,
+        },
+    );
+    m
 }
 
 fn default_crypto_coins() -> Vec<String> {
