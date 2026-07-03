@@ -467,7 +467,7 @@ pub struct FeatureFlags {
     pub gdpr_tools: bool,
 
     // ── Payment expansion ──────────────────────────────────────────
-    /// PayPal Smart Buttons payment.
+    /// `PayPal` Smart Buttons payment.
     #[serde(default)]
     pub paypal_payments: bool,
 

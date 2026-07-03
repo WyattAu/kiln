@@ -172,70 +172,17 @@ async fn create_order_inner(
     headers: &HeaderMap,
     body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
-    if body.items.is_empty() {
-        return Err(CoreError::BadRequest(
-            "Order must contain at least one item".into(),
-        ));
-    }
+    // ── Phase 1: Validate request ────────────────────────────────
+    validate_order_request(&body)?;
 
-    // Validate shipping country against prohibited list.
-    // Keep prohibited country list in sync with apps/web/src/data/prohibited-countries.json.
-    if let Some(addr) = &body.shipping_address
-        && let Some(country) = addr.get("country").and_then(|c| c.as_str())
-    {
-        let prohibited = matches!(country.to_uppercase().as_str(), "AU" | "NZ" | "JP");
-        if prohibited {
-            return Err(CoreError::BadRequest(
-                "We are unable to ship to this country due to import restrictions. Please contact us for alternatives.".into(),
-            ));
-        }
-    }
+    // ── Phase 2: Fetch & validate variants, compute subtotal ─────
+    let (order_items_data, subtotal) = fetch_and_validate_variants(state, &body).await?;
 
-    let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
-    tracing::info!(
-        item_count = body.items.len(),
-        "create_order: fetching variants"
-    );
-
-    let db_variants = state
-        .product_repo()
-        .fetch_variants_active_by_ids(&variant_ids)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "create_order: failed to query variants");
-            CoreError::Internal(e.into())
-        })?;
-
-    let variant_map: std::collections::HashMap<Uuid, VariantForOrder> =
-        db_variants.into_iter().map(|v| (v.id, v)).collect();
-
-    let mut subtotal = Decimal::ZERO;
-    let mut order_items_data = Vec::new();
-
-    for item in &body.items {
-        let variant = variant_map.get(&item.variant_id).ok_or_else(|| {
-            let err = format!("Variant {} not found", item.variant_id);
-            tracing::error!(variant_id = %item.variant_id, "create_order: {}", err);
-            CoreError::NotFound(err)
-        })?;
-
-        if variant.stock < item.quantity {
-            return Err(CoreError::BadRequest(format!(
-                "Insufficient stock for {}",
-                variant.name
-            )));
-        }
-        subtotal += variant.price * Decimal::from(item.quantity);
-        order_items_data.push((variant, item.quantity));
-    }
-
-    let shipping = if subtotal >= free_shipping_threshold() {
-        Decimal::ZERO
-    } else {
-        standard_shipping_cost()
-    };
+    // ── Phase 3: Calculate shipping + total ──────────────────────
+    let shipping = calculate_shipping(subtotal);
     let total = subtotal + shipping;
 
+    // ── Phase 4: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
         "KP-{}-{:04}",
@@ -244,18 +191,8 @@ async fn create_order_inner(
     );
     let token = Uuid::new_v4();
 
-    // Try to extract user_id from JWT cookie if present
-    let user_id: Option<Uuid> = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|cookie_header| {
-            cookie_header.split(';').find_map(|c| {
-                let c = c.trim();
-                c.strip_prefix("access_token=")
-            })
-        })
-        .and_then(|token| validate_token(token, &state.config().jwt_secret).ok())
-        .and_then(|claims| claims.sub.parse::<Uuid>().ok());
+    // ── Phase 5: Extract user_id from JWT if present ─────────────
+    let user_id = extract_user_id(headers, state);
 
     tracing::info!(
         order_number = %order_number,
@@ -267,6 +204,7 @@ async fn create_order_inner(
         "create_order: inserting order"
     );
 
+    // ── Phase 6: Persist order + items ───────────────────────────
     let items_for_repo: Vec<(Uuid, &str, &str, Decimal, i32)> = order_items_data
         .iter()
         .map(|(v, qty)| {
@@ -308,29 +246,148 @@ async fn create_order_inner(
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
     // NOTE: Invoice is NOT sent on order creation. It's only sent AFTER
-    // payment is confirmed (crypto poller or GoCardless webhook). This
-    // ensures the invoice reflects the actual payment status and includes
-    // the PDF attachment via the direct Resend API (not the queue).
+    // payment is confirmed (crypto poller or GoCardless webhook).
 
-    // Enqueue order confirmation email via the notification service or email queue
-    if let Some(notifications) = state.notifications() {
-        let items_email: Vec<ecom_email::templates::OrderItemData> = order_items_data
-            .iter()
-            .map(|(v, qty)| ecom_email::templates::OrderItemData {
-                product_name: v.product_name.clone(),
-                variant_name: v.name.clone(),
-                price: format!("{}", v.price),
-                quantity: *qty,
-                line_total: format!("{}", v.price * Decimal::from(*qty)),
+    // ── Phase 7: Send order confirmation email ───────────────────
+    send_order_confirmation_email(
+        state,
+        &body,
+        &order_items_data,
+        order_id,
+        &order_number,
+        token,
+        subtotal,
+    )
+    .await;
+
+    Ok(Json(ApiResponse::ok(OrderCreated {
+        order_id: order_id.to_string(),
+        order_number,
+        token: token.to_string(),
+        subtotal,
+        shipping,
+        total,
+        payment_method: body.payment_method.clone(),
+    })))
+}
+
+/// Validate order request: non-empty items, prohibited countries.
+fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
+    if body.items.is_empty() {
+        return Err(CoreError::BadRequest(
+            "Order must contain at least one item".into(),
+        ));
+    }
+
+    if let Some(addr) = &body.shipping_address
+        && let Some(country) = addr.get("country").and_then(|c| c.as_str())
+    {
+        let prohibited = matches!(country.to_uppercase().as_str(), "AU" | "NZ" | "JP");
+        if prohibited {
+            return Err(CoreError::BadRequest(
+                "We are unable to ship to this country due to import restrictions. Please contact us for alternatives.".into(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Fetch variants from DB, validate stock, compute subtotal.
+async fn fetch_and_validate_variants(
+    state: &AppState,
+    body: &CreateOrderRequest,
+) -> Result<(Vec<(VariantForOrder, i32)>, Decimal), CoreError> {
+    let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
+
+    let db_variants = state
+        .product_repo()
+        .fetch_variants_active_by_ids(&variant_ids)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "create_order: failed to query variants");
+            CoreError::Internal(e.into())
+        })?;
+
+    let variant_map: std::collections::HashMap<Uuid, VariantForOrder> =
+        db_variants.into_iter().map(|v| (v.id, v)).collect();
+
+    let mut subtotal = Decimal::ZERO;
+    let mut order_items_data = Vec::new();
+
+    for item in &body.items {
+        let variant = variant_map.get(&item.variant_id).ok_or_else(|| {
+            let err = format!("Variant {} not found", item.variant_id);
+            tracing::error!(variant_id = %item.variant_id, "create_order: {}", err);
+            CoreError::NotFound(err)
+        })?;
+
+        if variant.stock < item.quantity {
+            return Err(CoreError::BadRequest(format!(
+                "Insufficient stock for {}",
+                variant.name
+            )));
+        }
+        subtotal += variant.price * Decimal::from(item.quantity);
+        order_items_data.push((variant.clone(), item.quantity));
+    }
+
+    Ok((order_items_data, subtotal))
+}
+
+/// Calculate shipping cost based on subtotal threshold.
+fn calculate_shipping(subtotal: Decimal) -> Decimal {
+    if subtotal >= free_shipping_threshold() {
+        Decimal::ZERO
+    } else {
+        standard_shipping_cost()
+    }
+}
+
+/// Extract `user_id` from JWT cookie if present.
+fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
+    headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookie_header| {
+            cookie_header.split(';').find_map(|c| {
+                let c = c.trim();
+                c.strip_prefix("access_token=")
             })
-            .collect();
+        })
+        .and_then(|token| validate_token(token, &state.config().jwt_secret).ok())
+        .and_then(|claims| claims.sub.parse::<Uuid>().ok())
+}
+
+/// Send order confirmation email via notification service or email queue.
+async fn send_order_confirmation_email(
+    state: &AppState,
+    body: &CreateOrderRequest,
+    order_items_data: &[(VariantForOrder, i32)],
+    order_id: Uuid,
+    order_number: &str,
+    token: Uuid,
+    subtotal: Decimal,
+) {
+    let items_email: Vec<OrderItemData> = order_items_data
+        .iter()
+        .map(|(v, qty)| OrderItemData {
+            product_name: v.product_name.clone(),
+            variant_name: v.name.clone(),
+            price: format!("{}", v.price),
+            quantity: *qty,
+            line_total: format!("{}", v.price * Decimal::from(*qty)),
+        })
+        .collect();
+
+    if let Some(notifications) = state.notifications() {
         let token_str = token.to_string();
         if let Err(e) = notifications
             .send_order_confirmation(
                 order_id,
                 &body.email,
                 &body.first_name,
-                &order_number,
+                order_number,
                 &format!("{subtotal}"),
                 items_email.len(),
                 items_email,
@@ -341,29 +398,14 @@ async fn create_order_inner(
             tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
         }
     } else if let Some(sender) = state.email_sender() {
-        let first_name = body.first_name.clone();
-        let email = body.email.clone();
-        let order_number_clone = order_number.clone();
         let token_str = token.to_string();
-        let items_email: Vec<OrderItemData> = order_items_data
-            .iter()
-            .map(|(v, qty)| OrderItemData {
-                product_name: v.product_name.clone(),
-                variant_name: v.name.clone(),
-                price: format!("{}", v.price),
-                quantity: *qty,
-                line_total: format!("{}", v.price * Decimal::from(*qty)),
-            })
-            .collect();
-        let item_count = items_email.len();
-        let subtotal_str = format!("{subtotal}");
         let base_url = state.config().public_base_url.clone();
 
         let data = OrderConfirmationData {
-            first_name,
-            order_number: order_number_clone.clone(),
-            total: subtotal_str,
-            item_count,
+            first_name: body.first_name.clone(),
+            order_number: order_number.to_string(),
+            total: format!("{subtotal}"),
+            item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
             base_url,
@@ -387,8 +429,8 @@ async fn create_order_inner(
             Ok(html) => {
                 if let Err(e) = sender
                     .send(
-                        &email,
-                        &format!("Order Confirmation - {order_number_clone}"),
+                        &body.email,
+                        &format!("Order Confirmation - {order_number}"),
                         &html,
                     )
                     .await
@@ -401,16 +443,6 @@ async fn create_order_inner(
             }
         }
     }
-
-    Ok(Json(ApiResponse::ok(OrderCreated {
-        order_id: order_id.to_string(),
-        order_number,
-        token: token.to_string(),
-        subtotal,
-        shipping,
-        total,
-        payment_method: body.payment_method.clone(),
-    })))
 }
 
 /// POST /api/v1/orders/lookup - find order by email + order number
