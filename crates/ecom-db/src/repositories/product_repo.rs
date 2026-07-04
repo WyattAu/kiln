@@ -788,7 +788,8 @@ impl ProductRepo {
         .bind(product_id)
         .fetch_optional(&self.pool)
         .await?;
-        let masses: Option<String> = masses_row.and_then(|(s,)| if s.is_empty() { None } else { Some(s) });
+        let masses: Option<String> =
+            masses_row.and_then(|(s,)| if s.is_empty() { None } else { Some(s) });
 
         sqlx::query(
             "UPDATE products SET display_image = $1, display_price = $2, masses = $3, updated_at = now() WHERE id = $4",

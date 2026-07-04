@@ -195,6 +195,9 @@ pub async fn create_redirect_flow(
     _headers: HeaderMap,
     Json(body): Json<CreateRedirectFlowRequest>,
 ) -> Result<Json<ApiResponse<RedirectFlowResponse>>, CoreError> {
+    // Feature-flag guard — 404 if GoCardless DD is disabled
+    crate::payment_guard::require_provider(&state, "gocardless")?;
+
     let config = state.config();
 
     if config.gocardless_access_token.is_empty() {
@@ -899,23 +902,29 @@ async fn process_event(state: AppState, event: &GcEvent) -> Result<(), anyhow::E
             repo.mark_payment_confirmed(gc_payment_id).await?;
 
             // Mark order as paid
-            let order_id: Uuid = repo
-                .mark_order_paid_by_payment(gc_payment_id)
-                .await?
-                .context("Order not found for GoCardless payment")?;
+            // Idempotent: mark_order_paid_by_payment only updates pending_payment orders.
+            // Returns None if already paid (webhook replay).
+            match repo.mark_order_paid_by_payment(gc_payment_id).await? {
+                Some(order_id) => {
+                    tracing::info!(order_id = %order_id, gc_payment_id = %gc_payment_id, "GoCardless: order marked as paid");
 
-            tracing::info!(order_id = %order_id, gc_payment_id = %gc_payment_id, "GoCardless: order marked as paid");
+                    // Send confirmation email
+                    send_payment_email(&state, order_id, "confirmed").await;
 
-            // Send confirmation email
-            send_payment_email(&state, order_id, "confirmed").await;
-
-            // Deliver the branded invoice if it hasn't been sent yet (idempotent).
-            if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
-                tracing::warn!(
-                    error = %e,
-                    order_id = %order_id,
-                    "Failed to send invoice after GoCardless payment confirmation"
-                );
+                    // Deliver the branded invoice if it hasn't been sent yet (idempotent).
+                    if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
+                        tracing::warn!(
+                            error = %e,
+                            order_id = %order_id,
+                            "Failed to send invoice after GoCardless payment confirmation"
+                        );
+                    }
+                }
+                None => {
+                    // Webhook replay — order already paid. Acknowledge successfully
+                    // to prevent GoCardless retry loops.
+                    tracing::debug!(gc_payment_id = %gc_payment_id, "GoCardless webhook replay — order already paid");
+                }
             }
         }
         ("payments", "failed") => {

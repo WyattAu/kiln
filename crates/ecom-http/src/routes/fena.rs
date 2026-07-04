@@ -36,6 +36,9 @@ pub async fn create_payment(
     State(state): State<AppState>,
     Json(body): Json<CreateFenaPaymentRequest>,
 ) -> Result<Json<ApiResponse<FenaPaymentResponse>>, CoreError> {
+    // Feature-flag guard — 404 if FENA is disabled
+    crate::payment_guard::require_provider(&state, "fena")?;
+
     let repo = state.fena_repo();
     let config = state.config();
 
@@ -173,7 +176,7 @@ async fn process_webhook(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.fena_repo();
 
-    let (payment_id, order_id, _current_status) = repo
+    let (payment_id, order_id, current_status) = repo
         .find_by_fena_payment_id(&body.fena_payment_id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Fena payment not found".into()))?;
@@ -182,6 +185,14 @@ async fn process_webhook(
         .await?;
 
     if body.status == "paid" {
+        // Idempotency: skip if order is already paid (webhook replay)
+        if current_status == "paid" {
+            tracing::debug!(order_id = %order_id, "FENA webhook replay — order already paid");
+            return Ok(Json(ApiResponse::ok(
+                serde_json::json!({"ok": true, "replay": true}),
+            )));
+        }
+
         repo.mark_order_paid(order_id).await?;
 
         tracing::info!(
