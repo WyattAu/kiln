@@ -29,6 +29,8 @@ pub struct ProductRow {
     pub display_image: Option<String>,
     /// Auto-computed: price of the lowest-mass variant (or NULL).
     pub display_price: Option<Decimal>,
+    /// Auto-computed: comma-separated distinct mass values sorted ascending (or NULL).
+    pub masses: Option<String>,
 }
 
 /// A product search result with a relevance score.
@@ -54,6 +56,7 @@ pub struct SearchResult {
     pub country_of_origin: Option<String>,
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
+    pub masses: Option<String>,
     pub relevance_score: f64,
 }
 
@@ -164,7 +167,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products WHERE is_active = true
                ORDER BY popularity_rank DESC, created_at DESC
                LIMIT $1 OFFSET $2",
@@ -190,7 +193,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products
                ORDER BY is_active DESC, name ASC
                LIMIT $1 OFFSET $2",
@@ -214,7 +217,7 @@ impl ProductRepo {
     ) -> Result<Option<ProductWithVariants>, sqlx::Error> {
         let product = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products WHERE slug = $1",
         )
         .bind(slug)
@@ -252,7 +255,7 @@ impl ProductRepo {
 
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products
                WHERE is_active = true AND search_vector @@ to_tsquery('english', $1)
                ORDER BY ts_rank(search_vector, to_tsquery('english', $1)) DESC
@@ -316,7 +319,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                       created_at, updated_at, long_description, category, other_names, hidden_names,
-                      properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                      properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -363,7 +366,7 @@ impl ProductRepo {
             r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses",
         )
         .bind(input.name)
         .bind(input.slug)
@@ -399,7 +402,7 @@ impl ProductRepo {
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses",
         )
         .bind(id)
         .bind(input.name)
@@ -442,7 +445,7 @@ impl ProductRepo {
         let rows = sqlx::query_as::<_, SearchResult>(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price,
+                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses,
                       ts_rank_cd(search_vector, to_tsquery('english', $1))::float8 AS relevance_score
                FROM products
                WHERE is_active = true
@@ -573,7 +576,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -624,7 +627,7 @@ impl ProductRepo {
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products WHERE id = $1",
         )
         .bind(id)
@@ -742,13 +745,14 @@ impl ProductRepo {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Recalculate `display_image` and `display_price` for a product from its active variants.
+    /// Recalculate `display_image`, `display_price`, and `masses` for a product from its active variants.
     ///
     /// - `display_image`: `image_url` of the variant with the highest `mass` (that has an image)
     /// - `display_price`: `price` of the variant with the lowest `mass`
+    /// - `masses`: comma-separated distinct variant names sorted by mass ascending (e.g. `"5mg,10mg,15mg"`)
     ///
     /// Called automatically after every variant create/update/delete.
-    /// If no active variants with mass exist, both fields are set to NULL.
+    /// If no active variants with mass exist, all three fields are set to NULL.
     pub async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error> {
         // display_image: image of the highest-mass variant that has an image
         let display_image: Option<String> = sqlx::query_scalar(
@@ -773,11 +777,23 @@ impl ProductRepo {
         .await?
         .flatten();
 
+        // masses: comma-separated distinct variant names sorted by mass ascending
+        let masses_row: Option<(String,)> = sqlx::query_as(
+            r"SELECT COALESCE(string_agg(DISTINCT name, ',' ORDER BY mass), '')
+               FROM product_variants
+               WHERE product_id = $1 AND is_active = true AND name IS NOT NULL AND name <> '' AND mass IS NOT NULL",
+        )
+        .bind(product_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let masses: Option<String> = masses_row.and_then(|(s,)| if s.is_empty() { None } else { Some(s) });
+
         sqlx::query(
-            "UPDATE products SET display_image = $1, display_price = $2, updated_at = now() WHERE id = $3",
+            "UPDATE products SET display_image = $1, display_price = $2, masses = $3, updated_at = now() WHERE id = $4",
         )
         .bind(&display_image)
         .bind(display_price)
+        .bind(&masses)
         .bind(product_id)
         .execute(&self.pool)
         .await?;
@@ -914,7 +930,7 @@ impl ProductRepo {
     pub async fn list_popular(&self, limit: i64) -> Result<Vec<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products
                WHERE is_active = true AND popularity_rank > 0
                ORDER BY popularity_rank ASC NULLS LAST
