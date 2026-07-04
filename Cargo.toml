@@ -28,6 +28,9 @@ tower-http = { version = "0.6", features = [
 hyper = { version = "1.6", features = ["full"] }
 http = "1.3"
 http-body-util = "0.1"
+# Pin time to 0.3.49 permanently — cookie 0.18.1 (via axum-extra) breaks
+# with time 0.3.50+. Remove this pin when cookie/axum-extra is updated.
+time = { version = "=0.3.49", features = ["serde", "formatting", "parsing", "macros"] }
 
 # Async runtime
 tokio = { version = "1.44", features = ["full"] }

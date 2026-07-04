@@ -72,8 +72,29 @@ pub struct AppState {
 
 impl AppState {
     /// Create a new application state.
+    ///
+    /// If `brand.toml` exists at the configured path, it should be loaded
+    /// by the binary and passed via `new_with_brand_config`. This constructor
+    /// falls back to env-var-based config.
     pub async fn new(pool: PgPool, config: Config) -> Self {
         let brand_config = config_to_brand_config(&config);
+        Self::build_state(pool, config, brand_config).await
+    }
+
+    /// Create application state with an explicitly-provided `BrandConfig`.
+    ///
+    /// The binary should read `brand.toml`, parse it into a `BrandConfig`,
+    /// override secrets from env vars, then call this constructor.
+    pub async fn new_with_brand_config(
+        pool: PgPool,
+        config: Config,
+        brand_config: BrandConfig,
+    ) -> Self {
+        Self::build_state(pool, config, brand_config).await
+    }
+
+    /// Build the full `AppState` from a pool, `config`, and `brand_config`.
+    async fn build_state(pool: PgPool, config: Config, brand_config: BrandConfig) -> Self {
         let cache = CacheLayer::new(if config.redis_url.is_empty() {
             None
         } else {

@@ -180,6 +180,12 @@ pub struct Config {
     #[arg(long, env = "BACS_DD_PROVIDER_NAME", default_value = "Direct Debit")]
     pub bacs_dd_provider_name: String,
 
+    /// Path to `brand.toml` for brand-specific configuration.
+    /// If the file exists, it's parsed and overrides compiled defaults.
+    /// Secrets (database URL, JWT, mnemonic) are always taken from env vars.
+    #[arg(long, env = "BRAND_TOML_PATH", default_value = "brand.toml")]
+    pub brand_toml_path: String,
+
     /// Interval in seconds for the abandoned cart worker. Default: 3600 (1 hour).
     #[arg(long, env = "ABANDONED_CART_INTERVAL_SECS", default_value_t = 3600)]
     pub abandoned_cart_interval_secs: u64,
