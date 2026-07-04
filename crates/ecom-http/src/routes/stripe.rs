@@ -47,6 +47,9 @@ pub async fn create_intent(
     State(state): State<AppState>,
     Json(body): Json<CreateIntentRequest>,
 ) -> Result<Json<ApiResponse<CreateIntentResponse>>, CoreError> {
+    // Feature-flag guard — 404 if Stripe is disabled
+    crate::payment_guard::require_provider(&state, "stripe")?;
+
     let secret_key = require_stripe_key(&state)?;
 
     // Look up the order
@@ -224,6 +227,12 @@ pub async fn webhook(
                 .find_by_intent_id(payment_intent_id)
                 .await?
             {
+                // Idempotency: skip if already succeeded
+                if payment.status == "succeeded" {
+                    tracing::debug!(payment_intent_id = %payment_intent_id, "Stripe webhook replay — already succeeded");
+                    return Ok(StatusCode::OK);
+                }
+
                 state
                     .order_repo()
                     .update_status(payment.order_id, "paid")

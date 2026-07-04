@@ -25,6 +25,7 @@ pub mod config;
 pub mod exchange_rates;
 pub mod invoice;
 pub mod middleware;
+pub mod payment_guard;
 pub mod ports;
 pub mod routes;
 pub mod services;

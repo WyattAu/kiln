@@ -42,6 +42,9 @@ pub async fn create_order(
     State(state): State<AppState>,
     Json(body): Json<CreatePayPalOrderRequest>,
 ) -> Result<Json<ApiResponse<CreatePayPalOrderResponse>>, CoreError> {
+    // Feature-flag guard — 404 if PayPal is disabled
+    crate::payment_guard::require_provider(&state, "paypal")?;
+
     let config = state.config();
     if config.paypal_client_id.is_empty() {
         return Err(CoreError::BadRequest(
