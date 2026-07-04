@@ -265,6 +265,7 @@ pub async fn get_product_by_slug_full(
         country_of_origin: first.country_of_origin.clone(),
         display_image: first.display_image.clone(),
         display_price: first.display_price,
+        masses: None,
     };
 
     let mut variants_map: std::collections::HashMap<Uuid, (VariantRow, Vec<BatchInfo>)> =
