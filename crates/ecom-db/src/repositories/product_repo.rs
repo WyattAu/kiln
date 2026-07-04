@@ -779,9 +779,11 @@ impl ProductRepo {
 
         // masses: comma-separated distinct variant names sorted by mass ascending
         let masses_row: Option<(String,)> = sqlx::query_as(
-            r"SELECT COALESCE(string_agg(DISTINCT name, ',' ORDER BY mass), '')
-               FROM product_variants
-               WHERE product_id = $1 AND is_active = true AND name IS NOT NULL AND name <> '' AND mass IS NOT NULL",
+            r"SELECT COALESCE(string_agg(name, ',' ORDER BY mass), '')
+               FROM (SELECT DISTINCT name, mass
+                     FROM product_variants
+                     WHERE product_id = $1 AND is_active = true
+                       AND name IS NOT NULL AND name <> '' AND mass IS NOT NULL) v",
         )
         .bind(product_id)
         .fetch_optional(&self.pool)
