@@ -71,6 +71,7 @@ tera = "1.20"
 
 # HTTP client (for Resend API)
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+regex = "1"
 
 # Crypto
 bitcoin = { version = "0.32", features = ["serde", "rand-std"] }
