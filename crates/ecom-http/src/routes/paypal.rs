@@ -81,7 +81,7 @@ pub async fn create_order(
     .await?;
 
     // Create PayPal order
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let resp = client
         .post(format!("{api_base}/v2/checkout/orders"))
         .bearer_auth(&access_token)
@@ -164,7 +164,7 @@ pub async fn capture_order(
     .await?;
 
     // Capture the payment
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let resp = client
         .post(format!(
             "{api_base}/v2/checkout/orders/{}/capture",
@@ -246,7 +246,7 @@ async fn get_access_token(
     client_id: &str,
     client_secret: &str,
 ) -> Result<String, CoreError> {
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let resp = client
         .post(format!("{api_base}/v1/oauth2/token"))
         .basic_auth(client_id, Some(client_secret))

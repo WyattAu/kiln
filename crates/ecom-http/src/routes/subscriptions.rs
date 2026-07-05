@@ -393,7 +393,7 @@ pub async fn setup_mandate(
     let success_url =
         format!("{base}/payment/gocardless/complete?flow_id={{FLOW_ID}}&subscription_id={id}");
 
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let resp = client
         .post(format!("{api_base}/redirect_flows"))
         .header(

@@ -57,7 +57,7 @@ pub async fn create_payment(
         (id, url)
     } else {
         // Real FENA API call
-        let client = reqwest::Client::new();
+        let client = crate::http_client::build_http_client();
         let api_url = format!("{}/payments", config.fena_api_base);
 
         let resp = client

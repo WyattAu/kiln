@@ -28,6 +28,7 @@ pub mod invoice;
 pub mod middleware;
 pub mod payment_guard;
 pub mod ports;
+pub mod retry;
 pub mod routes;
 pub mod services;
 pub mod state;

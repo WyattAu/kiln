@@ -72,7 +72,13 @@ impl RegulatoryScanner {
             .timeout(StdDuration::from_secs(15))
             .user_agent("kp-ecom-regulatory-scanner/1.0")
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_else(|_| {
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .connect_timeout(std::time::Duration::from_secs(3))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            });
         Self { pool, config, http }
     }
 

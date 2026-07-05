@@ -140,7 +140,7 @@ pub async fn diagnostic(
     _headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let config = state.config();
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_url = format!(
         "{}/redirect_flows",
         gc_api_base(&config.gocardless_environment)
@@ -214,7 +214,7 @@ pub async fn create_redirect_flow(
     let (order_id, order_number, _total) = (order.id, order.order_number, order.total);
 
     // Call GoCardless API to create a redirect flow
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_url = format!(
         "{}/redirect_flows",
         gc_api_base(&config.gocardless_environment)
@@ -284,7 +284,7 @@ async fn complete_gc_flow_get_mandate(
     environment: &str,
     flow_id: &str,
 ) -> Result<String, CoreError> {
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_url = format!(
         "{}/redirect_flows/{}/actions/complete",
         gc_api_base(environment),
@@ -444,7 +444,7 @@ async fn gc_complete_flow(
     environment: &str,
     flow_id: &str,
 ) -> Result<String, CoreError> {
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_url = format!(
         "{}/redirect_flows/{}/actions/complete",
         gc_api_base(environment),
@@ -496,7 +496,7 @@ async fn gc_create_payment(
     charge_date: chrono::NaiveDate,
 ) -> Result<(String, String), CoreError> {
     let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let payment_api_url = format!("{}/payments", gc_api_base(environment));
 
     let payment_body = serde_json::json!({
@@ -599,7 +599,7 @@ pub async fn create_ibp(
     let (order_id, order_number, total) = (order.id, order.order_number, order.total);
     let frontend_url = &config.public_base_url;
     let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_base = gc_api_base(&config.gocardless_environment);
 
     // Step 1: Create a billing request with payment request
@@ -742,7 +742,7 @@ pub async fn complete_ibp(
     let (order_id, order_number, total) = (order.id, order.order_number, order.total);
 
     // Fetch billing request status from GoCardless
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let api_base = gc_api_base(&config.gocardless_environment);
 
     let resp = client

@@ -85,7 +85,7 @@ pub async fn create_intent(
         .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Failed to convert amount")))?;
 
     // Create PaymentIntent via Stripe API
-    let client = reqwest::Client::new();
+    let client = crate::http_client::build_http_client();
     let params = [
         ("amount".to_string(), amount_pence.to_string()),
         ("currency".to_string(), "gbp".to_string()),

@@ -409,7 +409,11 @@ impl SubscriptionWorker {
             .try_into()
             .unwrap_or(0);
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(3))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         // Idempotency key prevents double-charges if the worker retries after a
         // network blip. GoCardless deduplicates on this key within a 24h window.
         let idempotency_key = format!("sub-{}-cycle-{}", sub.id, chrono::Utc::now().timestamp());

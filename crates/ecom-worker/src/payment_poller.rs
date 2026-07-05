@@ -189,7 +189,11 @@ impl PaymentPoller {
         Self {
             pool,
             config,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: None,
             invoice_sender: None,
             base_url: String::new(),
@@ -205,7 +209,11 @@ impl PaymentPoller {
         Self {
             pool,
             config,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: Some(notifications),
             invoice_sender: None,
             base_url: String::new(),

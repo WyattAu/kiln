@@ -104,7 +104,13 @@ impl CapiWorker {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .build()
-                .unwrap_or_else(|_| reqwest::Client::new()),
+                .unwrap_or_else(|_| {
+                    reqwest::Client::builder()
+                        .timeout(std::time::Duration::from_secs(10))
+                        .connect_timeout(std::time::Duration::from_secs(3))
+                        .build()
+                        .unwrap_or_else(|_| reqwest::Client::new())
+                }),
         }
     }
 
