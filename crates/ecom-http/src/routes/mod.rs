@@ -18,6 +18,7 @@ mod admin_payments;
 mod admin_pricing;
 mod admin_products;
 mod admin_subscriptions;
+mod affiliates;
 mod analytics;
 mod audit;
 mod auth;
@@ -614,4 +615,17 @@ fn api_v1() -> Router<AppState> {
         .route("/wallid/create-payment", post(wallid::create_payment))
         .route("/wallid/webhook", post(wallid::webhook))
         .route("/wallid/status/{order_id}", get(wallid::payment_status))
+        // Affiliate Program (auth + admin)
+        .route(
+            "/affiliates/dashboard",
+            get(affiliates::affiliate_dashboard),
+        )
+        .route(
+            "/admin/affiliates",
+            get(affiliates::list_affiliates).post(affiliates::create_affiliate),
+        )
+        .route(
+            "/admin/affiliates/{id}/referrals/{referral_id}",
+            patch(affiliates::update_referral_status),
+        )
 }

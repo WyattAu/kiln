@@ -496,6 +496,10 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub rag_copilot: bool,
 
+    /// Affiliate / referral program (?ref= attribution + commissions).
+    #[serde(default)]
+    pub affiliate_program: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -540,6 +544,7 @@ impl Default for FeatureFlags {
             customer_groups: false,
             email_marketing: false,
             rag_copilot: false,
+            affiliate_program: false,
             // Deprecated
             fena: false,
         }

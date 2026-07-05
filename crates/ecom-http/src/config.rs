@@ -192,6 +192,18 @@ pub struct Config {
     #[arg(long, env = "WALLID_WEBHOOK_SECRET", default_value = "")]
     pub wallid_webhook_secret: String,
 
+    /// Email marketing sync webhook URL (e.g., Resend Audiences import endpoint).
+    #[arg(long, env = "EMAIL_MARKETING_WEBHOOK_URL", default_value = "")]
+    pub email_marketing_webhook_url: String,
+
+    /// Email marketing sync API key (bearer token for webhook).
+    #[arg(long, env = "EMAIL_MARKETING_API_KEY", default_value = "")]
+    pub email_marketing_api_key: String,
+
+    /// Email marketing sync interval in seconds. Default: 86400 (24 hours).
+    #[arg(long, env = "EMAIL_MARKETING_INTERVAL_SECS", default_value_t = 86400)]
+    pub email_marketing_interval_secs: u64,
+
     /// Path to `brand.toml` for brand-specific configuration.
     /// If the file exists, it's parsed and overrides compiled defaults.
     /// Secrets (database URL, JWT, mnemonic) are always taken from env vars.
