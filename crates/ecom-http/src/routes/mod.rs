@@ -49,6 +49,7 @@ mod stripe;
 mod subscriptions;
 mod tax;
 mod tenant_config;
+mod tier_pricing_calc;
 mod wallid;
 mod wishlist;
 
@@ -178,6 +179,10 @@ fn api_v1() -> Router<AppState> {
         .route("/orders", post(orders::create_order))
         .route("/orders/validate", post(orders::validate_cart))
         .route("/orders/validate-prices", post(orders::validate_prices))
+        .route(
+            "/orders/calculate-tier-pricing",
+            post(tier_pricing_calc::calculate_tier_pricing),
+        )
         .route(
             "/orders/validate-promo",
             post(promo_codes::validate_promo_code),
