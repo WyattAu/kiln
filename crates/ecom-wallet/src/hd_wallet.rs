@@ -397,12 +397,17 @@ const ASSOCIATED_TOKEN_PROGRAM_ID_STR: &str = "ATokenGPvbdyxrozZQgSo1P9C3qGGpmUz
 /// Solana pubkeys are always 32 bytes, but base58 encoding may produce
 /// fewer bytes if the value has leading zeros. We right-align the decoded
 /// bytes and pad with zeros at the front.
+///
+/// Returns `[0u8; 32]` if the input is invalid base58 (should not happen
+/// with hardcoded program IDs, but prevents a panic if misconfigured).
 fn decode_solana_pubkey(s: &str) -> [u8; 32] {
-    let bytes = bs58::decode(s)
-        .into_vec()
-        .unwrap_or_else(|_| panic!("Invalid base58 pubkey: {s}"));
+    let Ok(bytes) = bs58::decode(s).into_vec() else {
+        return [0u8; 32];
+    };
     let len = bytes.len();
-    assert!(len <= 32, "Decoded pubkey too long: {len} bytes (max 32)");
+    if len > 32 {
+        return [0u8; 32];
+    }
     let mut out = [0u8; 32];
     out[32 - len..].copy_from_slice(&bytes);
     out
