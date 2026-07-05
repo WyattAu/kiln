@@ -23,6 +23,7 @@ pub mod adapters;
 pub mod cache;
 pub mod config;
 pub mod exchange_rates;
+pub mod http_client;
 pub mod invoice;
 pub mod middleware;
 pub mod payment_guard;
