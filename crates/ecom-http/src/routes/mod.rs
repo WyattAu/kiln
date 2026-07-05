@@ -31,6 +31,7 @@ mod gdpr;
 mod gocardless;
 mod health;
 mod loyalty;
+mod loyalty_redeem;
 pub mod metrics;
 mod notifications;
 mod og_image;
@@ -598,6 +599,7 @@ fn api_v1() -> Router<AppState> {
         // Customer Loyalty (auth required)
         .route("/loyalty/balance", get(loyalty::get_balance))
         .route("/loyalty/history", get(loyalty::get_history))
+        .route("/loyalty/redeem", post(loyalty_redeem::redeem_points))
         // Stripe Payments (public — feature-gated by config)
         .route(
             "/payments/stripe/create-intent",
