@@ -180,6 +180,18 @@ pub struct Config {
     #[arg(long, env = "BACS_DD_PROVIDER_NAME", default_value = "Direct Debit")]
     pub bacs_dd_provider_name: String,
 
+    /// `Wallid` API key for open banking payments.
+    #[arg(long, env = "WALLID_API_KEY", default_value = "")]
+    pub wallid_api_key: String,
+
+    /// `Wallid` API base URL.
+    #[arg(long, env = "WALLID_API_BASE", default_value = "https://api.wallid.io")]
+    pub wallid_api_base: String,
+
+    /// `Wallid` webhook secret for signature verification.
+    #[arg(long, env = "WALLID_WEBHOOK_SECRET", default_value = "")]
+    pub wallid_webhook_secret: String,
+
     /// Path to `brand.toml` for brand-specific configuration.
     /// If the file exists, it's parsed and overrides compiled defaults.
     /// Secrets (database URL, JWT, mnemonic) are always taken from env vars.

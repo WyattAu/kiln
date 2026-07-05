@@ -4,29 +4,28 @@
 //! call, so the HTTP layer can be coded against the trait while the brand
 //! binary wires the real repository.
 
-use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
-use sqlx::PgPool;
-use uuid::Uuid;
-
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
     PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WishlistPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
 };
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CustomerGroupRepo, FeatureFlagRepo,
     FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo,
     PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo,
-    StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WishlistRepo, address_repo,
-    audit_repo, batch_repo, blog_repo, customer_group_repo, feature_flag_repo, fena_repo,
-    fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo,
-    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo,
-    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, wishlist_repo,
+    StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo,
+    address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo, feature_flag_repo,
+    fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
+    payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
+    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
+    wallid_repo, wishlist_repo,
 };
-
+use rust_decimal::Decimal;
+use sqlx::PgPool;
+use uuid::Uuid;
 // ── Product / catalog ──────────────────────────────────────────────
 
 pub struct CatalogAdapter {
@@ -2282,5 +2281,58 @@ impl CustomerGroupPort for CustomerGroupAdapter {
         user_id: Uuid,
     ) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error> {
         self.repo.list_user_assignments(user_id).await
+    }
+}
+
+// ── Wallid payments ────────────────────────────────────────────────
+
+pub struct WallidAdapter {
+    repo: WallidRepo,
+}
+
+impl WallidAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: WallidRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl WallidPort for WallidAdapter {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        wallid_payment_id: Option<&str>,
+        amount: i64,
+        checkout_url: Option<&str>,
+    ) -> Result<wallid_repo::WallidPaymentRow, sqlx::Error> {
+        self.repo
+            .create(order_id, wallid_payment_id, amount, checkout_url)
+            .await
+    }
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<wallid_repo::WallidPaymentRow>, sqlx::Error> {
+        self.repo.find_by_order_id(order_id).await
+    }
+    async fn find_by_wallid_id(
+        &self,
+        wallid_payment_id: &str,
+    ) -> Result<Option<wallid_repo::WallidPaymentRow>, sqlx::Error> {
+        self.repo.find_by_wallid_id(wallid_payment_id).await
+    }
+    async fn mark_completed(
+        &self,
+        wallid_payment_id: &str,
+        payer_name: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .mark_completed(wallid_payment_id, payer_name)
+            .await
+    }
+    async fn mark_failed(&self, wallid_payment_id: &str) -> Result<bool, sqlx::Error> {
+        self.repo.mark_failed(wallid_payment_id).await
     }
 }

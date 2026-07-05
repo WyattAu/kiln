@@ -2,20 +2,12 @@
 
 use std::sync::Arc;
 
-use axum::extract::FromRef;
-use ecom_core::BrandConfig;
-use ecom_email::EmailClient;
-use ecom_wallet::HdWallet;
-use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
-use rust_decimal::Decimal;
-use sqlx::PgPool;
-
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
     CustomerGroupAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter,
     LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter,
     PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, ShippingAdapter,
-    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter,
+    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
     WishlistAdapter,
 };
 use crate::cache::CacheLayer;
@@ -24,8 +16,15 @@ use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
     PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WishlistPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
 };
+use axum::extract::FromRef;
+use ecom_core::BrandConfig;
+use ecom_email::EmailClient;
+use ecom_wallet::HdWallet;
+use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
+use rust_decimal::Decimal;
+use sqlx::PgPool;
 
 /// Shared application state.
 #[derive(Clone)]
@@ -68,6 +67,7 @@ pub struct AppState {
     paypal: Arc<dyn PayPalPort>,
     tier_pricing: Arc<dyn TierPricingPort>,
     customer_groups: Arc<dyn CustomerGroupPort>,
+    wallid: Arc<dyn WallidPort>,
 }
 
 impl AppState {
@@ -129,6 +129,7 @@ impl AppState {
             paypal: Arc::new(PayPalAdapter::new(pool.clone())),
             tier_pricing: Arc::new(TierPricingAdapter::new(pool.clone())),
             customer_groups: Arc::new(CustomerGroupAdapter::new(pool.clone())),
+            wallid: Arc::new(WallidAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -404,6 +405,12 @@ impl AppState {
     #[must_use]
     pub fn customer_groups(&self) -> &Arc<dyn CustomerGroupPort> {
         &self.customer_groups
+    }
+
+    /// Get the Wallid payment port.
+    #[must_use]
+    pub fn wallid_repo(&self) -> &Arc<dyn WallidPort> {
+        &self.wallid
     }
 }
 

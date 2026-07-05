@@ -14,7 +14,7 @@ use ecom_db::repositories::{
     fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
     payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
     shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
-    wishlist_repo,
+    wallid_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1213,4 +1213,31 @@ pub trait CustomerGroupPort: Send + Sync {
         &self,
         user_id: Uuid,
     ) -> Result<Vec<customer_group_repo::CustomerGroupRow>, sqlx::Error>;
+}
+
+// ── Wallid payments ────────────────────────────────────────────────
+
+#[async_trait]
+pub trait WallidPort: Send + Sync {
+    async fn create(
+        &self,
+        order_id: Uuid,
+        wallid_payment_id: Option<&str>,
+        amount: i64,
+        checkout_url: Option<&str>,
+    ) -> Result<wallid_repo::WallidPaymentRow, sqlx::Error>;
+    async fn find_by_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<wallid_repo::WallidPaymentRow>, sqlx::Error>;
+    async fn find_by_wallid_id(
+        &self,
+        wallid_payment_id: &str,
+    ) -> Result<Option<wallid_repo::WallidPaymentRow>, sqlx::Error>;
+    async fn mark_completed(
+        &self,
+        wallid_payment_id: &str,
+        payer_name: Option<&str>,
+    ) -> Result<bool, sqlx::Error>;
+    async fn mark_failed(&self, wallid_payment_id: &str) -> Result<bool, sqlx::Error>;
 }

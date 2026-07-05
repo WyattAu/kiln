@@ -471,6 +471,10 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub paypal_payments: bool,
 
+    /// `Wallid` open banking payments.
+    #[serde(default)]
+    pub wallid_payments: bool,
+
     /// Apple Pay / Google Pay via Stripe Payment Request.
     #[serde(default)]
     pub apple_google_pay: bool,
@@ -529,6 +533,7 @@ impl Default for FeatureFlags {
             gdpr_tools: true,
             // Payment expansion (all OFF)
             paypal_payments: false,
+            wallid_payments: false,
             apple_google_pay: false,
             // Growth & operations (all OFF)
             bulk_pricing: false,

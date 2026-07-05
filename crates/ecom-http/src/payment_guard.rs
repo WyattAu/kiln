@@ -25,6 +25,7 @@ pub fn require_provider(state: &AppState, provider: &str) -> Result<(), CoreErro
         "gocardless_ibp" => flags.gocardless_ibp,
         "stripe" => flags.stripe_payments,
         "paypal" => flags.paypal_payments,
+        "wallid" => flags.wallid_payments,
         "bacs_dd" => false, // No dedicated flag yet
         _ => {
             tracing::warn!(provider = %provider, "Unknown payment provider in guard check");

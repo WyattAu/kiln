@@ -26,6 +26,7 @@ pub mod subscription_repo;
 pub mod tax_repo;
 pub mod tier_pricing_repo;
 pub mod user_repo;
+pub mod wallid_repo;
 pub mod wishlist_repo;
 
 pub use address_repo::AddressRepo;
@@ -55,4 +56,5 @@ pub use subscription_repo::SubscriptionRepo;
 pub use tax_repo::TaxRepo;
 pub use tier_pricing_repo::TierPricingRepo;
 pub use user_repo::UserRepo;
+pub use wallid_repo::WallidRepo;
 pub use wishlist_repo::WishlistRepo;

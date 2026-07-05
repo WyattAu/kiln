@@ -49,6 +49,7 @@ fn sync_payment_providers(
             "gocardless_ibp" => flags.gocardless_ibp,
             "stripe" => flags.stripe_payments,
             "paypal" => flags.paypal_payments,
+            "wallid" => flags.wallid_payments,
             "bacs_dd" => false, // No dedicated flag yet — controlled by config only
             _ => provider.enabled, // Unknown providers keep their config default
         };

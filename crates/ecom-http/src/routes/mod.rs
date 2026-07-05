@@ -47,6 +47,7 @@ mod stripe;
 mod subscriptions;
 mod tax;
 mod tenant_config;
+mod wallid;
 mod wishlist;
 
 /// Build the top-level router with all routes.
@@ -609,4 +610,8 @@ fn api_v1() -> Router<AppState> {
         // PayPal Payments (public — feature-gated by config)
         .route("/payments/paypal/create-order", post(paypal::create_order))
         .route("/payments/paypal/capture", post(paypal::capture_order))
+        // Wallid Open Banking (public — feature-gated by config)
+        .route("/wallid/create-payment", post(wallid::create_payment))
+        .route("/wallid/webhook", post(wallid::webhook))
+        .route("/wallid/status/{order_id}", get(wallid::payment_status))
 }
