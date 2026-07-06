@@ -500,3 +500,20 @@ pub async fn set_rankings(
         "ranked_count": body.ranked_ids.len(),
     }))))
 }
+
+pub async fn delete_variant_image(
+    State(state): State<AppState>,
+    Path(variant_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {
+    let repo = state.product_repo();
+    let result = repo.clear_variant_image(variant_id).await?;
+
+    let row = result.ok_or_else(|| CoreError::NotFound("Variant not found".into()))?;
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+
+    Ok(Json(ApiResponse::ok(row)))
+}

@@ -12,6 +12,7 @@ use crate::ports::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CustomerGroupRepo, FeatureFlagRepo,
     FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo,
@@ -194,6 +195,13 @@ impl CatalogPort for CatalogAdapter {
         images: &serde_json::Value,
     ) -> Result<bool, sqlx::Error> {
         self.repo.update_images(id, images).await
+    }
+
+    async fn clear_variant_image(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Option<VariantRow>, sqlx::Error> {
+        self.repo.clear_variant_image(variant_id).await
     }
     async fn update_rankings(
         &self,

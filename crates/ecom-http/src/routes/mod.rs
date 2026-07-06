@@ -334,6 +334,10 @@ fn api_v1() -> Router<AppState> {
             "/admin/products/{product_id}/variants/{variant_id}/image",
             post(admin_products::upload_variant_image),
         )
+        .route(
+            "/admin/variants/{id}/image",
+            delete(admin_products::delete_variant_image),
+        )
         // Admin Batches
         .route(
             "/admin/batches",

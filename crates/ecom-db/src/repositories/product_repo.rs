@@ -1198,6 +1198,37 @@ impl ProductRepo {
             .await?;
         Ok(())
     }
+
+    pub async fn clear_variant_image(&self, id: Uuid) -> Result<Option<VariantRow>, sqlx::Error> {
+        let current: Option<Option<String>> =
+            sqlx::query_as("SELECT image_url FROM product_variants WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?
+                .map(|row: (Option<String>,)| row.0);
+
+        if let Some(Some(url)) = &current {
+            tracing::info!("Removing variant image (potential R2 orphan): {}", url);
+        }
+
+        let variant = sqlx::query_as::<_, VariantRow>(
+            "UPDATE product_variants              SET image_url = NULL, updated_at = NOW()              WHERE id = $1 RETURNING *",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if let Some(v) = &variant {
+            sqlx::query(
+                "UPDATE products SET                  display_image = (                      SELECT image_url FROM product_variants                      WHERE product_id = $1 AND image_url IS NOT NULL                      ORDER BY mass DESC NULLS LAST, created_at ASC                      LIMIT 1                  ),                  updated_at = NOW()                  WHERE id = $1",
+            )
+            .bind(v.product_id)
+            .execute(&self.pool)
+            .await?;
+        }
+
+        Ok(variant)
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════

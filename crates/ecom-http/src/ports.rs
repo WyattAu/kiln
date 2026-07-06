@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ecom_db::repositories::product_repo::VariantRow;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -120,6 +121,11 @@ pub trait CatalogPort: Send + Sync {
         id: Uuid,
         images: &serde_json::Value,
     ) -> Result<bool, sqlx::Error>;
+
+    async fn clear_variant_image(
+        &self,
+        variant_id: Uuid,
+    ) -> Result<Option<VariantRow>, sqlx::Error>;
     async fn update_rankings(
         &self,
         updates: &[product_repo::RankingUpdate],
