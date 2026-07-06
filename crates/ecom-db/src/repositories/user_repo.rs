@@ -145,3 +145,13 @@ impl UserRepo {
         Ok(())
     }
 }
+
+use ecom_core::ids::UserId;
+
+impl UserRow {
+    /// Type-safe user ID accessor.
+    #[must_use]
+    pub const fn typed_id(&self) -> UserId {
+        UserId::from_uuid(self.id)
+    }
+}

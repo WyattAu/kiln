@@ -687,3 +687,25 @@ pub struct ReorderCandidate {
     /// Median days between this customer's orders of this variant.
     pub median_cycle_days: f64,
 }
+
+// ── Typed accessor methods (Phase 1 of newtype migration) ─────────
+// These provide type-safe access to entity IDs without changing
+// the struct fields (which would cascade through 28+ files).
+// New code should use these instead of raw .id access.
+
+use ecom_core::ids::{OrderId, UserId};
+
+impl OrderRow {
+    /// Type-safe order ID accessor.
+    #[must_use]
+    pub const fn typed_id(&self) -> OrderId {
+        OrderId::from_uuid(self.id)
+    }
+
+    /// Type-safe user ID accessor (if order belongs to a user).
+    #[must_use]
+    pub const fn typed_user_id(&self) -> Option<UserId> {
+        // user_id field doesn't exist on OrderRow yet — would need migration
+        None
+    }
+}

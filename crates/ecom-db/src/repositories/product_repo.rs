@@ -1350,3 +1350,21 @@ pub struct VariantBatchRow {
     pub endotoxin_coa_url: Option<String>,
     pub constituent_label: Option<String>,
 }
+
+use ecom_core::ids::{ProductId, VariantId};
+
+impl ProductRow {
+    /// Type-safe product ID accessor.
+    #[must_use]
+    pub const fn typed_id(&self) -> ProductId {
+        ProductId::from_uuid(self.id)
+    }
+}
+
+impl VariantRow {
+    /// Type-safe variant ID accessor.
+    #[must_use]
+    pub const fn typed_id(&self) -> VariantId {
+        VariantId::from_uuid(self.id)
+    }
+}
