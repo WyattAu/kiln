@@ -1,4 +1,4 @@
-//! Property-based tests for financial calculations.
+//! Property-based tests for financial calculations and domain invariants.
 
 use ecom_core::OrderStatus;
 use ecom_core::money::Money;
@@ -7,6 +7,8 @@ use proptest::sample::select;
 use rust_decimal::Decimal;
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
     #[test]
     fn money_addition_commutative(a in 0i64..1_000_000, b in 0i64..1_000_000) {
         let ma = Money::from_pence(a);
@@ -44,6 +46,27 @@ proptest! {
     }
 
     #[test]
+    fn promo_discount_never_negative(
+        subtotal_pence in 0u64..1_000_000,
+        percent in 0u8..=100,
+    ) {
+        let subtotal = Money::from_pence(subtotal_pence as i64);
+        let discount = subtotal.percentage_of(Decimal::from(percent));
+        prop_assert!(!discount.is_negative());
+    }
+
+    #[test]
+    fn total_always_exceeds_subtotal(
+        subtotal_pence in 0u64..100_000,
+        shipping_pence in 0u64..1000,
+    ) {
+        let subtotal = Money::from_pence(subtotal_pence as i64);
+        let shipping = Money::from_pence(shipping_pence as i64);
+        let total = subtotal + shipping;
+        prop_assert!(total >= subtotal);
+    }
+
+    #[test]
     fn final_states_block_transitions(
         status in select(vec![OrderStatus::Cancelled, OrderStatus::Refunded]),
         target in select(vec![
@@ -52,6 +75,32 @@ proptest! {
         ]),
     ) {
         let result: Result<OrderStatus, _> = status.transition_to(target);
+        prop_assert!(result.is_err());
+    }
+
+    #[test]
+    fn cancelled_blocks_all(
+        target in select(vec![
+            OrderStatus::PendingPayment, OrderStatus::Paid,
+            OrderStatus::Processing, OrderStatus::Shipped,
+            OrderStatus::Delivered, OrderStatus::Refunded,
+            OrderStatus::UnderReview,
+        ]),
+    ) {
+        let result: Result<OrderStatus, _> = OrderStatus::Cancelled.transition_to(target);
+        prop_assert!(result.is_err());
+    }
+
+    #[test]
+    fn refunded_blocks_all(
+        target in select(vec![
+            OrderStatus::PendingPayment, OrderStatus::Paid,
+            OrderStatus::Processing, OrderStatus::Shipped,
+            OrderStatus::Delivered, OrderStatus::Cancelled,
+            OrderStatus::UnderReview,
+        ]),
+    ) {
+        let result: Result<OrderStatus, _> = OrderStatus::Refunded.transition_to(target);
         prop_assert!(result.is_err());
     }
 }
