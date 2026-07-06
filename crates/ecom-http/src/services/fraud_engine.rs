@@ -53,7 +53,7 @@ pub struct FraudContext<'a> {
 /// - 30-59: medium (flag for review)
 /// - 60+: high (flag for review, notify admin)
 pub fn assess(ctx: &FraudContext) -> FraudAssessment {
-    let mut rules = Vec::new();
+    let mut rules = Vec::with_capacity(5);
 
     // Rule 1: High-value first order (new user + high value)
     if ctx.is_new_user && ctx.order.total > Decimal::new(15000, 2) {

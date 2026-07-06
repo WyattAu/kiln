@@ -44,7 +44,7 @@ pub async fn validate_cart(
     let variant_map: std::collections::HashMap<Uuid, VariantForOrder> =
         variants.into_iter().map(|v| (v.id, v)).collect();
 
-    let mut validated_items = Vec::new();
+    let mut validated_items = Vec::with_capacity(body.items.len());
     let mut subtotal = Decimal::ZERO;
 
     for item in &body.items {
@@ -113,7 +113,7 @@ pub async fn validate_prices(
         .map(|v| (v.id, (v.price, v.is_active, v.product_active)))
         .collect();
 
-    let mut errors = Vec::new();
+    let mut errors = Vec::with_capacity(body.items.len());
     let mut all_valid = true;
 
     for item in &body.items {
@@ -313,7 +313,7 @@ async fn fetch_and_validate_variants(
         db_variants.into_iter().map(|v| (v.id, v)).collect();
 
     let mut subtotal = Decimal::ZERO;
-    let mut order_items_data = Vec::new();
+    let mut order_items_data = Vec::with_capacity(body.items.len());
 
     for item in &body.items {
         let variant = variant_map.get(&item.variant_id).ok_or_else(|| {

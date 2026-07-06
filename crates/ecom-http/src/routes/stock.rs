@@ -29,7 +29,7 @@ pub async fn bulk_stock(
     Json(body): Json<BulkStockRequest>,
 ) -> Result<Json<ApiResponse<Vec<serde_json::Value>>>, CoreError> {
     let repo = state.product_repo();
-    let mut results = Vec::new();
+    let mut results = Vec::with_capacity(body.variant_ids.len());
     for id in &body.variant_ids {
         let row = repo.get_variant_stock(*id).await;
         let (stock, found) = match row {

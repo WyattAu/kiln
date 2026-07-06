@@ -50,7 +50,7 @@ pub async fn calculate_tier_pricing(
     State(state): State<AppState>,
     Json(body): Json<TierPricingRequest>,
 ) -> Result<Json<ApiResponse<TierPricingResponse>>, CoreError> {
-    let mut priced_items = Vec::new();
+    let mut priced_items = Vec::with_capacity(body.items.len());
     let mut original_subtotal = Decimal::ZERO;
     let mut discounted_subtotal = Decimal::ZERO;
 
