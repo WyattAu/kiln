@@ -696,6 +696,27 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         category: FeatureCategory::Payments,
         requires_config: true,
     },
+    FeatureCatalogEntry {
+        key: "wallid_payments",
+        label: "Pay by Bank (Wallid)",
+        description: "Open banking instant bank transfer via Wallid",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "paypal_payments",
+        label: "PayPal",
+        description: "PayPal wallet payments",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "fena",
+        label: "Pay by Bank (FENA)",
+        description: "Open banking via FENA (deprecated; use Wallid)",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
     // ── Marketing ─────────────────────────────────────────────────
     FeatureCatalogEntry {
         key: "loyalty_program",
