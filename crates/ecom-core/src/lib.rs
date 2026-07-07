@@ -17,6 +17,7 @@ pub mod api;
 pub mod brand_config;
 pub mod enums;
 pub mod errors;
+pub mod filter;
 pub mod ids;
 pub mod money;
 pub mod order_status;
