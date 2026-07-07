@@ -101,7 +101,7 @@ impl EmailClient {
         let from_email =
             std::env::var("EMAIL_FROM").unwrap_or_else(|_| "noreply@kp-peptides.com".to_string());
         let from_name =
-            std::env::var("EMAIL_FROM_NAME").unwrap_or_else(|_| "KP E-Commerce".to_string());
+            std::env::var("EMAIL_FROM_NAME").unwrap_or_else(|_| "Kingston Peptides".to_string());
         let api_url = std::env::var("RESEND_API_URL")
             .unwrap_or_else(|_| "https://api.resend.com".to_string());
         let mut client = Self::new(api_key, from_email, from_name);
