@@ -11,11 +11,11 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ecom_db::repositories::{
-    address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo, feature_flag_repo,
-    fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
-    payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
-    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
-    wallid_repo, wishlist_repo,
+    CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
+    feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
+    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
+    review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo,
+    user_repo, wallid_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -196,24 +196,11 @@ pub trait OrderPort: Send + Sync {
         to_date: Option<&str>,
     ) -> Result<Vec<order_repo::OrderRow>, sqlx::Error>;
     async fn cancel(&self, id: Uuid) -> Result<order_repo::OrderRow, sqlx::Error>;
-    #[allow(clippy::too_many_arguments)]
+    /// Atomically insert an order, its line items, optional promo usage,
+    /// and optional affiliate referral in a single transaction.
     async fn create_order_with_items(
         &self,
-        order_number: &str,
-        email: &str,
-        first_name: &str,
-        last_name: &str,
-        phone: Option<&str>,
-        notes: Option<&str>,
-        subtotal: Decimal,
-        shipping_cost: Decimal,
-        total: Decimal,
-        secure_token: Uuid,
-        shipping_address: Option<&serde_json::Value>,
-        billing_address: Option<&serde_json::Value>,
-        user_id: Option<Uuid>,
-        payment_method: &str,
-        items: &[(Uuid, &str, &str, Decimal, i32)],
+        input: &CreateOrderInput<'_>,
     ) -> Result<(Uuid, String, Uuid), sqlx::Error>;
     async fn find_brief_by_payment_id(
         &self,

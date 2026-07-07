@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
 
+use super::create_order_input::CreateOrderInput;
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct OrderRow {
     pub id: Uuid,
@@ -241,58 +243,129 @@ impl OrderRepo {
         .await
     }
 
-    /// Create a full order with items in a single transaction.
-    #[allow(clippy::too_many_arguments)]
+    /// Create a full order with items (and optional promo usage + affiliate
+    /// referral) in a single atomic transaction.
+    ///
+    /// All side effects — line items, `promo_code_usages` row, and
+    /// `affiliate_referrals` row — are committed together with the order
+    /// header, or rolled back together on any failure. There is no path
+    /// that can leave a promo usage recorded against a non-existent order,
+    /// or vice versa.
+    ///
+    /// See [`CreateOrderInput`] for the full parameter contract.
     pub async fn create_order_with_items(
         &self,
-        order_number: &str,
-        email: &str,
-        first_name: &str,
-        last_name: &str,
-        phone: Option<&str>,
-        notes: Option<&str>,
-        subtotal: Decimal,
-        shipping_cost: Decimal,
-        total: Decimal,
-        secure_token: Uuid,
-        shipping_address: Option<&serde_json::Value>,
-        billing_address: Option<&serde_json::Value>,
-        user_id: Option<Uuid>,
-        payment_method: &str,
-        items: &[(Uuid, &str, &str, Decimal, i32)],
+        input: &CreateOrderInput<'_>,
     ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
+
+        let (promo_code_id, discount_amount, free_shipping) = input
+            .applied_promo
+            .map_or((None, Decimal::ZERO, false), |p| {
+                (Some(p.promo_code_id), p.discount_amount, p.free_shipping)
+            });
+
         let order_id: Uuid = sqlx::query_scalar(
             r"INSERT INTO orders (order_number, email, first_name, last_name, phone, notes,
                                   subtotal, shipping_cost, total, secure_token,
-                                  shipping_address, billing_address, user_id, payment_method)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                  shipping_address, billing_address, user_id, payment_method,
+                                  promo_code_id, discount_amount, free_shipping, referral_code)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                       $15, $16, $17, $18)
                RETURNING id",
         )
-        .bind(order_number)
-        .bind(email)
-        .bind(first_name)
-        .bind(last_name)
-        .bind(phone)
-        .bind(notes)
-        .bind(subtotal)
-        .bind(shipping_cost)
-        .bind(total)
-        .bind(secure_token)
-        .bind(shipping_address)
-        .bind(billing_address)
-        .bind(user_id)
-        .bind(payment_method)
+        .bind(input.order_number)
+        .bind(input.email)
+        .bind(input.first_name)
+        .bind(input.last_name)
+        .bind(input.phone)
+        .bind(input.notes)
+        .bind(input.subtotal)
+        .bind(input.shipping_cost)
+        .bind(input.total)
+        .bind(input.secure_token)
+        .bind(input.shipping_address)
+        .bind(input.billing_address)
+        .bind(input.user_id)
+        .bind(input.payment_method)
+        .bind(promo_code_id)
+        .bind(discount_amount)
+        .bind(free_shipping)
+        .bind(input.referral_code)
         .fetch_one(&mut *tx)
         .await?;
 
-        for (vid, pn, vn, price, qty) in items {
-            sqlx::query("INSERT INTO order_items (order_id, product_variant_id, product_name, variant_name, price, quantity) VALUES ($1, $2, $3, $4, $5, $6)")
-                .bind(order_id).bind(vid).bind(*pn).bind(*vn).bind(*price).bind(*qty)
-                .execute(&mut *tx).await?;
+        // Line items.
+        for (vid, pn, vn, price, qty) in input.items {
+            sqlx::query(
+                r"INSERT INTO order_items
+                       (order_id, product_variant_id, product_name, variant_name, price, quantity)
+                   VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(order_id)
+            .bind(vid)
+            .bind(*pn)
+            .bind(*vn)
+            .bind(*price)
+            .bind(*qty)
+            .execute(&mut *tx)
+            .await?;
         }
+
+        // Promo usage (same tx → cannot leak if order insert rolls back).
+        if let Some(promo) = input.applied_promo {
+            sqlx::query(
+                r"INSERT INTO promo_code_usages
+                       (promo_code_id, order_id, user_email, discount_applied)
+                   VALUES ($1, $2, $3, $4)",
+            )
+            .bind(promo.promo_code_id)
+            .bind(order_id)
+            .bind(input.email)
+            .bind(promo.discount_amount)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Affiliate referral (same tx). Look up active affiliate by code;
+        // silently no-op if the code is unknown or the affiliate is inactive,
+        // so checkout never fails on a stale cookie.
+        if let Some(ref_code) = input.referral_code.filter(|s| !s.trim().is_empty()) {
+            let affiliate: Option<(Uuid, Decimal)> = sqlx::query_as(
+                r"SELECT id, commission_percent FROM affiliates
+                    WHERE code = UPPER($1) AND is_active = true",
+            )
+            .bind(ref_code.trim())
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some((affiliate_id, commission_percent)) = affiliate {
+                let commission = input.total * commission_percent / Decimal::from(100);
+                // UNIQUE(order_id) means a re-insert becomes a no-op.
+                sqlx::query(
+                    r"INSERT INTO affiliate_referrals
+                           (affiliate_id, order_id, order_total, commission_amount)
+                       VALUES ($1, $2, $3, $4)
+                       ON CONFLICT (order_id) DO NOTHING",
+                )
+                .bind(affiliate_id)
+                .bind(order_id)
+                .bind(input.total)
+                .bind(commission)
+                .execute(&mut *tx)
+                .await?;
+
+                tracing::info!(
+                    affiliate_id = %affiliate_id,
+                    order_id = %order_id,
+                    commission = %commission,
+                    "Affiliate referral recorded atomically with order"
+                );
+            }
+        }
+
         tx.commit().await?;
-        Ok((order_id, order_number.to_string(), secure_token))
+        Ok((order_id, input.order_number.to_string(), input.secure_token))
     }
 
     // ── Worker methods (called by payment_poller) ────────────────────

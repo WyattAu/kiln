@@ -88,6 +88,14 @@ fn apply_feature_overrides(
             "regulatory_scanner" => result.regulatory_scanner = row.is_enabled,
             "gdpr_tools" => result.gdpr_tools = row.is_enabled,
             "fena" => result.fena = row.is_enabled,
+            "wallid_payments" => result.wallid_payments = row.is_enabled,
+            "paypal_payments" => result.paypal_payments = row.is_enabled,
+            "apple_google_pay" => result.apple_google_pay = row.is_enabled,
+            "bulk_pricing" => result.bulk_pricing = row.is_enabled,
+            "customer_groups" => result.customer_groups = row.is_enabled,
+            "email_marketing" => result.email_marketing = row.is_enabled,
+            "rag_copilot" => result.rag_copilot = row.is_enabled,
+            "affiliate_program" => result.affiliate_program = row.is_enabled,
             _ => {
                 tracing::warn!(
                     key = %row.feature_key,
