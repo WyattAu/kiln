@@ -129,57 +129,71 @@ pub struct UpdateStatusRequest {
 }
 
 /// PATCH /api/v1/admin/affiliates/{id}/referrals/{referral_id}
-/// Approve, reject, or pay a referral commission.
+/// Approve, reject, or pay a **single** referral commission (identified by
+/// `referral_id`). The path also binds the referral to `affiliate_id` for
+/// defence-in-depth — a referral belonging to a different affiliate cannot
+/// be mutated through this route.
 pub async fn update_referral_status(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
-    Path((affiliate_id, _referral_id)): Path<(Uuid, Uuid)>,
+    Path((affiliate_id, referral_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdateStatusRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let pool = state.pool();
 
-    match body.status.as_str() {
-        "approve" => {
-            sqlx::query(
-                r"UPDATE affiliate_referrals SET status = 'approved', approved_at = NOW()
-                 WHERE affiliate_id = $1 AND status = 'pending'",
-            )
-            .bind(affiliate_id)
-            .execute(pool)
-            .await
-            .map_err(|e| CoreError::Internal(e.into()))?;
-        }
-        "pay" => {
-            sqlx::query(
-                r"UPDATE affiliate_referrals SET status = 'paid', paid_at = NOW()
-                 WHERE affiliate_id = $1 AND status = 'approved'",
-            )
-            .bind(affiliate_id)
-            .execute(pool)
-            .await
-            .map_err(|e| CoreError::Internal(e.into()))?;
-        }
-        "reject" => {
-            sqlx::query(
-                r"UPDATE affiliate_referrals SET status = 'rejected'
-                 WHERE affiliate_id = $1 AND status = 'pending'",
-            )
-            .bind(affiliate_id)
-            .execute(pool)
-            .await
-            .map_err(|e| CoreError::Internal(e.into()))?;
-        }
+    // Single-row update scoped by BOTH (affiliate_id, referral_id). Previous
+    // implementation ignored `referral_id` and bulk-updated every referral
+    // for the affiliate, which silently over-approved/un-paid unrelated
+    // commissions on any admin click.
+    let rows_affected = match body.status.as_str() {
+        "approve" => sqlx::query(
+            r"UPDATE affiliate_referrals SET status = 'approved', approved_at = NOW()
+                  WHERE id = $1 AND affiliate_id = $2 AND status = 'pending'",
+        ),
+        "pay" => sqlx::query(
+            r"UPDATE affiliate_referrals SET status = 'paid', paid_at = NOW()
+                  WHERE id = $1 AND affiliate_id = $2 AND status = 'approved'",
+        ),
+        "reject" => sqlx::query(
+            r"UPDATE affiliate_referrals SET status = 'rejected'
+                  WHERE id = $1 AND affiliate_id = $2 AND status = 'pending'",
+        ),
         _ => {
             return Err(CoreError::BadRequest(
                 "Invalid status. Use: approve, reject, pay".into(),
             ));
         }
     }
+    .bind(referral_id)
+    .bind(affiliate_id)
+    .execute(pool)
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?
+    .rows_affected();
 
-    Ok(Json(ApiResponse::ok(serde_json::json!({"updated": true}))))
+    if rows_affected == 0 {
+        return Err(CoreError::NotFound(
+            "Referral not found, does not belong to this affiliate, or is not in a state \
+             that allows this transition"
+                .into(),
+        ));
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "updated": true,
+        "referral_id": referral_id,
+        "rows_affected": rows_affected,
+    }))))
 }
 
 /// Record a referral when an order is placed with `ref` parameter.
+///
+/// **DEPRECATED.** This standalone helper is retained for tests and any
+/// out-of-band tooling that needs to back-fill a referral outside the
+/// order-creation transaction. Production code paths must record the
+/// referral inside [`OrderRepo::create_order_with_items`], which atomically
+/// inserts the `affiliate_referrals` row in the same transaction as the
+/// order — see [`ecom_db::repositories::CreateOrderInput::referral_code`].
 #[allow(dead_code)]
 pub async fn record_referral(
     pool: &PgPool,
@@ -213,7 +227,7 @@ pub async fn record_referral(
             affiliate_id = %affiliate_id,
             order_id = %order_id,
             commission = %commission,
-            "Affiliate referral recorded"
+            "Affiliate referral recorded (standalone helper)"
         );
     }
 

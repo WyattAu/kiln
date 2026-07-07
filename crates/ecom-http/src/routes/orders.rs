@@ -3,7 +3,10 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
+use ecom_db::repositories::CreateOrderInput;
+use ecom_db::repositories::create_order_input::AppliedPromo;
 use ecom_db::repositories::product_repo::VariantForOrder;
+use ecom_db::repositories::promo_repo::{PromoCodeRow, validate_promo};
 use ecom_email::templates::{OrderConfirmationData, OrderItemData};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -178,11 +181,20 @@ async fn create_order_inner(
     // ── Phase 2: Fetch & validate variants, compute subtotal ─────
     let (order_items_data, subtotal) = fetch_and_validate_variants(state, &body).await?;
 
-    // ── Phase 3: Calculate shipping + total ──────────────────────
-    let shipping = calculate_shipping(subtotal);
-    let total = subtotal + shipping;
+    // ── Phase 3: Validate promo code (if supplied) ───────────────
+    // We re-run validation against current DB usage counts so a promo
+    // exhausted by another customer mid-checkout cannot be applied.
+    // Failure here is a 400 (BadRequest) — distinct from internal errors.
+    let applied_promo = validate_and_apply_promo(state, &body, subtotal).await?;
 
-    // ── Phase 4: Generate order number + token ───────────────────
+    // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
+    let shipping = calculate_shipping(subtotal, applied_promo.map(|p| p.free_shipping));
+    let discount_amount = applied_promo.map_or(Decimal::ZERO, |p| p.discount_amount);
+    let total = (subtotal + shipping)
+        .saturating_sub(discount_amount)
+        .max(Decimal::ZERO);
+
+    // ── Phase 5: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
         "KP-{}-{:04}",
@@ -191,7 +203,7 @@ async fn create_order_inner(
     );
     let token = Uuid::new_v4();
 
-    // ── Phase 5: Extract user_id from JWT if present ─────────────
+    // ── Phase 6: Extract user_id from JWT if present ─────────────
     let user_id = extract_user_id(headers, state);
 
     tracing::info!(
@@ -199,12 +211,15 @@ async fn create_order_inner(
         email = %body.email,
         subtotal = %subtotal,
         shipping = %shipping,
+        discount = %discount_amount,
         total = %total,
         user_id = ?user_id,
+        promo_applied = applied_promo.is_some(),
+        ref_code_present = body.ref_code.is_some(),
         "create_order: inserting order"
     );
 
-    // ── Phase 6: Persist order + items ───────────────────────────
+    // ── Phase 7: Build input & persist atomically ────────────────
     let items_for_repo: Vec<(Uuid, &str, &str, Decimal, i32)> = order_items_data
         .iter()
         .map(|(v, qty)| {
@@ -218,25 +233,33 @@ async fn create_order_inner(
         })
         .collect();
 
+    let input = CreateOrderInput {
+        order_number: &order_number,
+        email: &body.email,
+        first_name: &body.first_name,
+        last_name: &body.last_name,
+        phone: body.phone.as_deref(),
+        notes: body.notes.as_deref(),
+        subtotal,
+        shipping_cost: shipping,
+        total,
+        secure_token: token,
+        shipping_address: body.shipping_address.as_ref(),
+        billing_address: body.billing_address.as_ref(),
+        user_id,
+        payment_method: &body.payment_method,
+        items: &items_for_repo,
+        applied_promo: applied_promo.map(|p| AppliedPromo {
+            promo_code_id: p.promo_code_id,
+            discount_amount: p.discount_amount,
+            free_shipping: p.free_shipping,
+        }),
+        referral_code: body.ref_code.as_deref(),
+    };
+
     let (order_id, _, _) = state
         .order_repo()
-        .create_order_with_items(
-            &order_number,
-            &body.email,
-            &body.first_name,
-            &body.last_name,
-            body.phone.as_deref(),
-            body.notes.as_deref(),
-            subtotal,
-            shipping,
-            total,
-            token,
-            body.shipping_address.as_ref(),
-            body.billing_address.as_ref(),
-            user_id,
-            &body.payment_method,
-            &items_for_repo,
-        )
+        .create_order_with_items(&input)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "create_order: FAILED to insert order with items");
@@ -247,8 +270,9 @@ async fn create_order_inner(
 
     // NOTE: Invoice is NOT sent on order creation. It's only sent AFTER
     // payment is confirmed (crypto poller or GoCardless webhook).
+    // Promo usage + affiliate referral were recorded inside the same tx.
 
-    // ── Phase 7: Send order confirmation email ───────────────────
+    // ── Phase 8: Send order confirmation email ───────────────────
     send_order_confirmation_email(
         state,
         &body,
@@ -266,6 +290,7 @@ async fn create_order_inner(
         token: token.to_string(),
         subtotal,
         shipping,
+        discount: discount_amount,
         total,
         payment_method: body.payment_method.clone(),
     })))
@@ -335,13 +360,98 @@ async fn fetch_and_validate_variants(
     Ok((order_items_data, subtotal))
 }
 
-/// Calculate shipping cost based on subtotal threshold.
-fn calculate_shipping(subtotal: Decimal) -> Decimal {
+/// Calculate shipping cost based on subtotal threshold or promo free-shipping grant.
+///
+/// Returns zero when either:
+///   1. The subtotal meets the free-shipping threshold (£50), OR
+///   2. The applied promo code grants free shipping.
+fn calculate_shipping(subtotal: Decimal, promo_free_shipping: Option<bool>) -> Decimal {
+    if promo_free_shipping.unwrap_or(false) {
+        return Decimal::ZERO;
+    }
     if subtotal >= free_shipping_threshold() {
         Decimal::ZERO
     } else {
         standard_shipping_cost()
     }
+}
+
+/// Validate a promo code (if supplied) against the current cart and DB usage.
+///
+/// Returns:
+/// - `Ok(None)` when no code was supplied.
+/// - `Ok(Some(PromoApplication))` when the code is valid.
+/// - `Err(BadRequest)` when the code is invalid or exhausted — caller sees 400.
+async fn validate_and_apply_promo(
+    state: &AppState,
+    body: &CreateOrderRequest,
+    subtotal: Decimal,
+) -> Result<Option<PromoApplication>, CoreError> {
+    let Some(code) = body
+        .promo_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let promo_repo = state.promo_repo();
+    let code_row: PromoCodeRow = promo_repo
+        .find_by_code(code)
+        .await?
+        .ok_or_else(|| CoreError::BadRequest(format!("Promo code '{code}' not found")))?;
+
+    let total_uses = promo_repo.count_uses(code_row.id).await?;
+    let customer_uses = promo_repo
+        .count_uses_by_email(code_row.id, &body.email)
+        .await?;
+
+    // Initial shipping estimate (without promo free_shipping) — only used
+    // for the discount math in `validate_promo`.
+    let est_shipping = if subtotal >= free_shipping_threshold() {
+        Decimal::ZERO
+    } else {
+        standard_shipping_cost()
+    };
+
+    let validation = validate_promo(
+        &code_row,
+        subtotal,
+        est_shipping,
+        total_uses,
+        customer_uses,
+        None, // category not yet captured in cart; future work
+    );
+
+    if !validation.valid {
+        return Err(CoreError::BadRequest(
+            validation
+                .error
+                .unwrap_or_else(|| "Promo code is not valid".to_string()),
+        ));
+    }
+
+    tracing::info!(
+        code = %code_row.code,
+        discount = %validation.discount_amount,
+        free_shipping = validation.free_shipping,
+        "Promo code applied"
+    );
+
+    Ok(Some(PromoApplication {
+        promo_code_id: code_row.id,
+        discount_amount: validation.discount_amount,
+        free_shipping: validation.free_shipping,
+    }))
+}
+
+/// Internal representation of a validated promo to be persisted with the order.
+#[derive(Debug, Clone, Copy)]
+struct PromoApplication {
+    promo_code_id: Uuid,
+    discount_amount: Decimal,
+    free_shipping: bool,
 }
 
 /// Extract `user_id` from JWT cookie if present.
@@ -532,6 +642,17 @@ pub struct CreateOrderRequest {
     /// Defaults to `crypto` if omitted for backward compatibility.
     #[serde(default = "default_payment_method")]
     pub payment_method: String,
+    /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
+    /// Validated against the DB; on success the discount is applied and a
+    /// usage row recorded in the same transaction as the order.
+    #[serde(default)]
+    pub promo_code: Option<String>,
+    /// Optional affiliate referral code (typically captured from `?ref=CODE`
+    /// cookie). When the code matches an active affiliate, a commission row
+    /// is recorded in the same transaction as the order. Unknown codes are
+    /// silently ignored so checkout never fails on a stale cookie.
+    #[serde(default)]
+    pub ref_code: Option<String>,
 }
 
 /// Default payment method for backward compatibility with older clients.
@@ -571,6 +692,8 @@ pub struct OrderCreated {
     pub token: String,
     pub subtotal: Decimal,
     pub shipping: Decimal,
+    /// Discount applied from a promo code (zero when none was used).
+    pub discount: Decimal,
     pub total: Decimal,
     pub payment_method: String,
 }
@@ -649,4 +772,136 @@ pub async fn order_history_detail(
         "order": order,
         "items": items,
     }))))
+}
+
+// ── Unit tests ───────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calculate_shipping_zero_when_promo_grants_free_shipping() {
+        // Even below the £50 threshold, promo-driven free shipping wins.
+        let shipping = calculate_shipping(Decimal::new(1000, 2), Some(true));
+        assert_eq!(shipping, Decimal::ZERO);
+    }
+
+    #[test]
+    fn calculate_shipping_zero_above_threshold_without_promo() {
+        let shipping = calculate_shipping(Decimal::new(5000, 2), None);
+        assert_eq!(shipping, Decimal::ZERO);
+    }
+
+    #[test]
+    fn calculate_shipping_standard_below_threshold_without_promo() {
+        let shipping = calculate_shipping(Decimal::new(4999, 2), None);
+        assert_eq!(shipping, standard_shipping_cost());
+    }
+
+    #[test]
+    fn calculate_shipping_standard_below_threshold_with_no_free_shipping_promo() {
+        // A percentage/fixed promo does NOT zero the shipping.
+        let shipping = calculate_shipping(Decimal::new(1000, 2), Some(false));
+        assert_eq!(shipping, standard_shipping_cost());
+    }
+
+    #[test]
+    fn calculate_shipping_threshold_is_50_gbp() {
+        assert_eq!(free_shipping_threshold(), Decimal::new(5000, 2));
+    }
+
+    #[test]
+    fn order_created_serializes_with_discount_field() {
+        let oc = OrderCreated {
+            order_id: "00000000-0000-0000-0000-000000000000".into(),
+            order_number: "KP-20260706-0001".into(),
+            token: "11111111-1111-1111-1111-111111111111".into(),
+            subtotal: Decimal::new(1000, 2),
+            shipping: Decimal::new(499, 2),
+            discount: Decimal::new(1000, 2), // 1000/100 = 10.00
+            total: Decimal::new(499, 2),     // 1000+499-1000 = 499 pence representation
+            payment_method: "crypto".into(),
+        };
+        let json = serde_json::to_value(&oc).expect("serialize");
+        assert_eq!(json["discount"], "10.00");
+        assert_eq!(json["subtotal"], "10.00");
+        assert_eq!(json["shipping"], "4.99");
+        assert_eq!(json["total"], "4.99");
+    }
+
+    #[test]
+    fn create_order_request_accepts_promo_and_ref_code() {
+        // Backward compatibility: clients that omit both fields still parse.
+        let no_extras = r#"{
+            "email": "a@b.com",
+            "first_name": "A",
+            "last_name": "B",
+            "items": []
+        }"#;
+        let parsed: CreateOrderRequest = serde_json::from_str(no_extras).expect("parse minimal");
+        assert_eq!(parsed.payment_method, "crypto");
+        assert!(parsed.promo_code.is_none());
+        assert!(parsed.ref_code.is_none());
+
+        let with_extras = r#"{
+            "email": "a@b.com",
+            "first_name": "A",
+            "last_name": "B",
+            "items": [],
+            "promo_code": "SAVE10",
+            "ref_code": "WYATT10"
+        }"#;
+        let parsed: CreateOrderRequest = serde_json::from_str(with_extras).expect("parse extras");
+        assert_eq!(parsed.promo_code.as_deref(), Some("SAVE10"));
+        assert_eq!(parsed.ref_code.as_deref(), Some("WYATT10"));
+    }
+
+    #[test]
+    fn validate_order_request_rejects_prohibited_countries() {
+        let mk = |country: &str| CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+            }],
+            shipping_address: Some(serde_json::json!({"country": country})),
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+        };
+
+        assert!(validate_order_request(&mk("AU")).is_err());
+        assert!(validate_order_request(&mk("NZ")).is_err());
+        assert!(validate_order_request(&mk("JP")).is_err());
+        // Case-insensitive
+        assert!(validate_order_request(&mk("au")).is_err());
+        // UK / US / EU OK
+        assert!(validate_order_request(&mk("GB")).is_ok());
+        assert!(validate_order_request(&mk("US")).is_ok());
+        assert!(validate_order_request(&mk("DE")).is_ok());
+    }
+
+    #[test]
+    fn validate_order_request_rejects_empty_items() {
+        let body = CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![],
+            shipping_address: None,
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+        };
+        assert!(validate_order_request(&body).is_err());
+    }
 }

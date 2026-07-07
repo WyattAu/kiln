@@ -2,13 +2,34 @@
 //!
 //! Replaces the 15-argument `create_order_with_items` signature with
 //! a single structured input, improving readability and maintainability.
+//!
+//! All promo-code and affiliate-referral side effects (validated discount,
+//! `promo_code_usages` row, `affiliate_referrals` row) are recorded in the
+//! **same transaction** as the order insert — atomic by construction.
 
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-/// All data needed to create an order with items in a single transaction.
+/// Outcome of a successful promo validation pass.
+///
+/// Captured in [`CreateOrderInput`] so the repository layer can persist
+/// the snapshot (`promo_code_id`, `discount_amount`, `free_shipping`) without
+/// re-running validation logic.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppliedPromo {
+    /// FK into `promo_codes.id`.
+    pub promo_code_id: Uuid,
+    /// Discount to subtract from (subtotal + shipping).
+    pub discount_amount: Decimal,
+    /// Whether the promo grants free shipping.
+    pub free_shipping: bool,
+}
+
+/// All data needed to create an order with items, optional promo, and
+/// optional affiliate referral in a single transaction.
 #[derive(Debug, Clone)]
 pub struct CreateOrderInput<'a> {
+    // ── Customer & order header ─────────────────────────────────────
     /// Human-readable order number (e.g., "KP-20260706-1234").
     pub order_number: &'a str,
     /// Customer email address.
@@ -21,22 +42,85 @@ pub struct CreateOrderInput<'a> {
     pub phone: Option<&'a str>,
     /// Order notes (optional).
     pub notes: Option<&'a str>,
-    /// Sum of item prices before shipping.
+
+    // ── Money ───────────────────────────────────────────────────────
+    /// Sum of item prices before shipping and before promo discount.
     pub subtotal: Decimal,
-    /// Shipping cost.
+    /// Shipping cost (already zero if `applied_promo.free_shipping`).
     pub shipping_cost: Decimal,
-    /// Total order value (subtotal + shipping).
+    /// Total order value (subtotal + shipping − discount).
     pub total: Decimal,
+
+    // ── Security & addresses ────────────────────────────────────────
     /// Secure token for order access (used in URLs).
     pub secure_token: Uuid,
     /// Shipping address as JSON.
     pub shipping_address: Option<&'a serde_json::Value>,
     /// Billing address as JSON.
     pub billing_address: Option<&'a serde_json::Value>,
+
+    // ── Identity & payment ──────────────────────────────────────────
     /// Authenticated user ID (if logged in).
     pub user_id: Option<Uuid>,
     /// Payment method selected at checkout.
     pub payment_method: &'a str,
+
+    // ── Line items ──────────────────────────────────────────────────
     /// Order line items: `(variant_id, product_name, variant_name, price, quantity)`.
     pub items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
+
+    // ── Promo (optional) ────────────────────────────────────────────
+    /// Validated promo to apply. When set, a `promo_code_usages` row is
+    /// inserted in the same transaction as the order.
+    pub applied_promo: Option<AppliedPromo>,
+
+    // ── Affiliate referral (optional) ───────────────────────────────
+    /// Referral code captured at checkout (typically `?ref=CODE` cookie).
+    /// When the code matches an active affiliate, a `affiliate_referrals`
+    /// row is inserted in the same transaction as the order.
+    pub referral_code: Option<&'a str>,
+}
+
+impl<'a> CreateOrderInput<'a> {
+    /// Build a [`CreateOrderInput`] from a legacy 15-arg call site,
+    /// defaulting promo and referral to `None`. Useful while migrating
+    /// older call sites incrementally.
+    #[allow(clippy::too_many_arguments)]
+    pub const fn from_legacy(
+        order_number: &'a str,
+        email: &'a str,
+        first_name: &'a str,
+        last_name: &'a str,
+        phone: Option<&'a str>,
+        notes: Option<&'a str>,
+        subtotal: Decimal,
+        shipping_cost: Decimal,
+        total: Decimal,
+        secure_token: Uuid,
+        shipping_address: Option<&'a serde_json::Value>,
+        billing_address: Option<&'a serde_json::Value>,
+        user_id: Option<Uuid>,
+        payment_method: &'a str,
+        items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
+    ) -> Self {
+        Self {
+            order_number,
+            email,
+            first_name,
+            last_name,
+            phone,
+            notes,
+            subtotal,
+            shipping_cost,
+            total,
+            secure_token,
+            shipping_address,
+            billing_address,
+            user_id,
+            payment_method,
+            items,
+            applied_promo: None,
+            referral_code: None,
+        }
+    }
 }
