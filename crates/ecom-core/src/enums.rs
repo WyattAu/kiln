@@ -189,16 +189,20 @@ impl UserRole {
 #[non_exhaustive]
 pub enum BatchStatus {
     Active,
+    Quarantined,
     Expired,
     Recalled,
+    Consumed,
 }
 
 impl fmt::Display for BatchStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             Self::Active => "active",
+            Self::Quarantined => "quarantined",
             Self::Expired => "expired",
             Self::Recalled => "recalled",
+            Self::Consumed => "consumed",
         };
         write!(f, "{s}")
     }
@@ -494,8 +498,10 @@ mod tests {
     fn batch_status_serde_roundtrip() {
         let statuses = [
             BatchStatus::Active,
+            BatchStatus::Quarantined,
             BatchStatus::Expired,
             BatchStatus::Recalled,
+            BatchStatus::Consumed,
         ];
         for status in statuses {
             let json = serde_json::to_string(&status).unwrap();
