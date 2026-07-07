@@ -46,9 +46,13 @@ pub struct Config {
     #[arg(long, env = "REDIS_URL", default_value = "")]
     pub redis_url: String,
 
-    /// Admin email for contact form notifications.
+    /// Admin email used as from-address and invoice brand email.
     #[arg(long, env = "ADMIN_EMAIL", default_value = "")]
     pub admin_email: String,
+
+    /// Contact form notification recipient (falls back to ADMIN_EMAIL if empty).
+    #[arg(long, env = "CONTACT_EMAIL", default_value = "")]
+    pub contact_email: String,
 
     /// Base URL for links in emails.
     #[arg(long, env = "PUBLIC_BASE_URL", default_value = "http://localhost:4000")]

@@ -34,7 +34,12 @@ pub async fn send_contact(
             subject: body.subject.clone(),
             message: body.message,
         };
-        let admin_email = state.config().admin_email.clone();
+        let config = state.config();
+        let recipient = if config.contact_email.is_empty() {
+            config.admin_email.clone()
+        } else {
+            config.contact_email.clone()
+        };
 
         let mut ctx = std::collections::HashMap::new();
         ctx.insert("name".to_string(), serde_json::json!(data.name));
@@ -45,7 +50,7 @@ pub async fn send_contact(
         match ecom_email::templates::render("contact_notification", &ctx) {
             Ok(html) => {
                 if let Err(e) = sender
-                    .send(&admin_email, &format!("Contact: {}", data.subject), &html)
+                    .send(&recipient, &format!("Contact: {}", data.subject), &html)
                     .await
                 {
                     tracing::warn!(error = %e, "Failed to enqueue contact notification email");
