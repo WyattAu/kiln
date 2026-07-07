@@ -1084,6 +1084,17 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             requires_config: true,
         },
     );
+    m.insert(
+        "wallid".to_string(),
+        PaymentProviderEntry {
+            label: "Bank Transfer".to_string(),
+            enabled: false,
+            recommended: false,
+            tab_order: 8,
+            subscription_only: false,
+            requires_config: true,
+        },
+    );
     m
 }
 
