@@ -121,8 +121,8 @@ mod tests {
         let payment = PaymentId::new();
 
         // This would not compile if they were the same type:
-        let _order_check: OrderId = order;
-        let _payment_check: PaymentId = payment;
+        let _: OrderId = order;
+        let _: PaymentId = payment;
 
         // But they both contain a Uuid:
         assert_eq!(order.as_uuid(), Uuid::from(order));
