@@ -909,11 +909,16 @@ impl BatchPort for BatchAdapter {
         &self,
         page: i64,
         limit: i64,
+        include_deleted: bool,
     ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error> {
-        self.repo.list(page, limit).await
+        self.repo.list(page, limit, include_deleted).await
     }
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<batch_repo::BatchRow>, sqlx::Error> {
-        self.repo.find_by_id(id).await
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+        include_deleted: bool,
+    ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error> {
+        self.repo.find_by_id(id, include_deleted).await
     }
     async fn list_expiring(&self, days: i32) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error> {
         self.repo.list_expiring(days).await
@@ -943,8 +948,11 @@ impl BatchPort for BatchAdapter {
     async fn get_batch_with_certificates(
         &self,
         batch_id: Uuid,
+        include_deleted: bool,
     ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error> {
-        self.repo.get_batch_with_certificates(batch_id).await
+        self.repo
+            .get_batch_with_certificates(batch_id, include_deleted)
+            .await
     }
     async fn update_batch_status_with_history(
         &self,

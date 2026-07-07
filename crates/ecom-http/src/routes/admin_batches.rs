@@ -8,30 +8,56 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 
+/// Query params for `GET /admin/batches` — flattened `PaginationParams` plus
+/// `include_deleted` (the show-deleted toggle).
+#[derive(serde::Deserialize)]
+pub struct ListBatchesQuery {
+    #[serde(flatten)]
+    pub pagination: PaginationParams,
+    #[serde(default)]
+    pub include_deleted: Option<bool>,
+}
+
 pub async fn list_batches(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
-    Query(params): Query<PaginationParams>,
+    Query(q): Query<ListBatchesQuery>,
 ) -> Result<Json<PaginatedResponse<BatchRow>>, CoreError> {
+    let include_deleted = q.include_deleted.unwrap_or(false);
     let repo = state.batch_repo();
+    let pagination = &q.pagination;
     let (batches, total) = repo
-        .list(i64::from(params.page()), i64::from(params.per_page()))
+        .list(
+            i64::from(pagination.page()),
+            i64::from(pagination.per_page()),
+            include_deleted,
+        )
         .await?;
     Ok(Json(PaginatedResponse::new(
         batches,
         total.cast_unsigned(),
-        &params,
+        pagination,
     )))
+}
+
+/// Query params for `GET /admin/batches/{id}` — `include_deleted` lets the
+/// admin page view a soft-deleted batch detail without reviving it.
+#[derive(serde::Deserialize, Default)]
+pub struct GetBatchQuery {
+    #[serde(default)]
+    pub include_deleted: Option<bool>,
 }
 
 pub async fn get_batch(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(q): Query<GetBatchQuery>,
 ) -> Result<Json<ApiResponse<BatchRow>>, CoreError> {
+    let include_deleted = q.include_deleted.unwrap_or(false);
     let repo = state.batch_repo();
     let batch = repo
-        .find_by_id(id)
+        .find_by_id(id, include_deleted)
         .await?
         .ok_or_else(|| CoreError::NotFound("Batch not found".into()))?;
     Ok(Json(ApiResponse::ok(batch)))
@@ -259,13 +285,18 @@ pub async fn get_batch_certificates(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(q): Query<GetBatchQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let include_deleted = q.include_deleted.unwrap_or(false);
     let repo = state.batch_repo();
     let batch = repo
-        .get_batch_with_certificates(id)
+        .get_batch_with_certificates(id, include_deleted)
         .await?
         .ok_or_else(|| CoreError::NotFound("Batch not found".into()))?;
-
+    // Preserve the original envelope shape — frontend consumers depend on
+    // the `{"certificates": ..., "test_methods": ...}` contract. Two-key
+    // surface is the minimum; status / batch metadata is already available
+    // via `GET /admin/batches/{id}`.
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "certificates": batch.certificates.unwrap_or(serde_json::json!([])),
         "test_methods": batch.test_methods.unwrap_or(serde_json::json!([])),

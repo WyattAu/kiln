@@ -502,8 +502,13 @@ pub trait BatchPort: Send + Sync {
         &self,
         page: i64,
         limit: i64,
+        include_deleted: bool,
     ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error>;
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<batch_repo::BatchRow>, sqlx::Error>;
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+        include_deleted: bool,
+    ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error>;
     async fn list_expiring(&self, days: i32) -> Result<Vec<batch_repo::BatchRow>, sqlx::Error>;
     async fn create(
         &self,
@@ -522,6 +527,7 @@ pub trait BatchPort: Send + Sync {
     async fn get_batch_with_certificates(
         &self,
         batch_id: Uuid,
+        include_deleted: bool,
     ) -> Result<Option<batch_repo::BatchRow>, sqlx::Error>;
     async fn update_batch_status_with_history(
         &self,

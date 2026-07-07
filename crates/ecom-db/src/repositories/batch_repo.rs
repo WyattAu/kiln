@@ -27,6 +27,7 @@ pub struct BatchRow {
     pub test_methods: Option<serde_json::Value>,
     pub certificates: Option<serde_json::Value>,
     pub status_history: Option<serde_json::Value>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,36 +118,70 @@ impl BatchRepo {
         Self { pool }
     }
 
-    pub async fn list(&self, page: i64, limit: i64) -> Result<(Vec<BatchRow>, i64), sqlx::Error> {
+    /// Paginated list of batches. `include_deleted=false` (the default) hides
+    /// soft-deleted batches and excludes them from the count.
+    pub async fn list(
+        &self,
+        page: i64,
+        limit: i64,
+        include_deleted: bool,
+    ) -> Result<(Vec<BatchRow>, i64), sqlx::Error> {
+        // Two `const` SQL literals (one filtering soft-deleted, one not) so the
+        // `SQLX_OFFLINE` cache in `.sqlx/` covers both branches at build time.
+        // `format!()` here would defeat the offline cache because the runtime
+        // strings are different from anything sqlx pre-cached, causing compile
+        // failure when `SQLX_OFFLINE=true` in CI.
+        const LIST_ACTIVE: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
+                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+               FROM batches WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2";
+        const LIST_ALL: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
+                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+               FROM batches ORDER BY created_at DESC LIMIT $1 OFFSET $2";
+        const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches WHERE deleted_at IS NULL";
+        const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches";
         let offset = (page - 1) * limit;
-        let rows = sqlx::query_as::<_, BatchRow>(
-            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
-                      cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
-               FROM batches ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-        )
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
-        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM batches")
-            .fetch_one(&self.pool)
+        let (rows_sql, count_sql) = if include_deleted {
+            (LIST_ALL, COUNT_ALL)
+        } else {
+            (LIST_ACTIVE, COUNT_ACTIVE)
+        };
+        let rows = sqlx::query_as::<_, BatchRow>(rows_sql)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
             .await?;
+        let count: (i64,) = sqlx::query_as(count_sql).fetch_one(&self.pool).await?;
         Ok((rows, count.0))
     }
 
-    pub async fn find_by_id(&self, id: Uuid) -> Result<Option<BatchRow>, sqlx::Error> {
-        sqlx::query_as::<_, BatchRow>(
-            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
-                      cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
-               FROM batches WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
+    /// Single-batch lookup. `include_deleted=false` (the default) returns
+    /// `None` for soft-deleted batches — admin path passes `true` for the
+    /// show-deleted toggle.
+    pub async fn find_by_id(
+        &self,
+        id: Uuid,
+        include_deleted: bool,
+    ) -> Result<Option<BatchRow>, sqlx::Error> {
+        let filter = if include_deleted {
+            ""
+        } else {
+            "AND deleted_at IS NULL"
+        };
+        let sql = format!(
+            "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
+                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+               FROM batches WHERE id = $1 {filter}"
+        );
+        sqlx::query_as::<_, BatchRow>(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub async fn list_expiring(&self, days: i32) -> Result<Vec<BatchRow>, sqlx::Error> {
@@ -154,9 +189,10 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
+                 AND deleted_at IS NULL
                  AND expiry_date IS NOT NULL
                  AND expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
                ORDER BY expiry_date ASC",
@@ -181,7 +217,7 @@ impl BatchRepo {
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
                          created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at",
         )
         .bind(&input.batch_number)
         .bind(input.product_variant_id)
@@ -219,11 +255,11 @@ impl BatchRepo {
                heavy_metals_coa_url = COALESCE($13, heavy_metals_coa_url),
                endotoxin_coa_url = COALESCE($14, endotoxin_coa_url),
                updated_at = now()
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
                          created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at",
         )
         .bind(id)
         .bind(&input.batch_number)
@@ -243,11 +279,18 @@ impl BatchRepo {
         .await
     }
 
+    /// Soft-delete a batch by setting `deleted_at = COALESCE(deleted_at, now())`.
+    ///
+    /// Idempotent: re-calling on the same id preserves the FIRST delete timestamp
+    /// (so audit history is unambiguous). Returns `false` only when the id does
+    /// not exist at all — the HTTP layer maps that to 404.
     pub async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
-        let r = sqlx::query("DELETE FROM batches WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        let r = sqlx::query(
+            "UPDATE batches SET deleted_at = COALESCE(deleted_at, now()), updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(r.rows_affected() > 0)
     }
 
@@ -263,20 +306,29 @@ impl BatchRepo {
         .await
     }
 
+    /// Single-batch lookup including certificate columns. Same semantics as
+    /// [`find_by_id`] re: `include_deleted`.
     pub async fn get_batch_with_certificates(
         &self,
         batch_id: Uuid,
+        include_deleted: bool,
     ) -> Result<Option<BatchRow>, sqlx::Error> {
-        sqlx::query_as::<_, BatchRow>(
-            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
-                      cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
-               FROM batches WHERE id = $1",
-        )
-        .bind(batch_id)
-        .fetch_optional(&self.pool)
-        .await
+        let filter = if include_deleted {
+            ""
+        } else {
+            "AND deleted_at IS NULL"
+        };
+        let sql = format!(
+            "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
+                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+               FROM batches WHERE id = $1 {filter}"
+        );
+        sqlx::query_as::<_, BatchRow>(&sql)
+            .bind(batch_id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub async fn update_batch_status_with_history(
@@ -296,11 +348,11 @@ impl BatchRepo {
                    )
                ),
                updated_at = now()
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
                          created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                         manufacturer, manufacturing_facility, test_methods, certificates, status_history",
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at",
         )
         .bind(batch_id)
         .bind(new_status)
@@ -324,6 +376,7 @@ impl BatchRepo {
             r"SELECT purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url
                FROM batches
                WHERE product_variant_id = $1
+                 AND deleted_at IS NULL
                  AND (purity_coa_url IS NOT NULL
                       OR heavy_metals_coa_url IS NOT NULL
                       OR endotoxin_coa_url IS NOT NULL)
@@ -346,7 +399,7 @@ impl BatchRepo {
                 SELECT COALESCE(SUM(bvs.quantity_remaining), 0)
                 FROM batch_variant_stocks bvs
                 JOIN batches b ON b.id = bvs.batch_id
-                WHERE bvs.product_variant_id = pv.id AND b.status = 'active'
+                WHERE bvs.product_variant_id = pv.id AND b.status = 'active' AND b.deleted_at IS NULL
             ), updated_at = now()",
         )
         .execute(&self.pool)
@@ -363,8 +416,8 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
-               FROM batches WHERE product_variant_id = $1 ORDER BY created_at DESC",
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
+               FROM batches WHERE product_variant_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC",
         )
         .bind(product_variant_id)
         .fetch_all(&self.pool)
@@ -377,9 +430,10 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
+                 AND deleted_at IS NULL
                  AND expiry_date IS NOT NULL
                  AND expiry_date <= CURRENT_DATE + INTERVAL '30 days'
                ORDER BY expiry_date ASC",
@@ -394,9 +448,10 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
+                 AND deleted_at IS NULL
                  AND expiry_date IS NOT NULL
                  AND expiry_date > CURRENT_DATE + INTERVAL '30 days'
                  AND expiry_date <= CURRENT_DATE + INTERVAL '60 days'
@@ -412,9 +467,10 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
+                 AND deleted_at IS NULL
                  AND expiry_date IS NOT NULL
                  AND expiry_date > CURRENT_DATE + INTERVAL '60 days'
                  AND expiry_date <= CURRENT_DATE + INTERVAL '90 days'
@@ -427,7 +483,7 @@ impl BatchRepo {
     /// Record a COA document URL on a batch (sets `coa_upload_date` to now).
     pub async fn update_coa_document(&self, batch_id: Uuid, url: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE batches SET coa_document_url = $2, coa_upload_date = now(), updated_at = now() WHERE id = $1",
+            "UPDATE batches SET coa_document_url = $2, coa_upload_date = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
         )
         .bind(batch_id)
         .bind(url)
@@ -464,6 +520,7 @@ impl BatchRepo {
                      (b.expiry_date - CURRENT_DATE) as days_until_expiry
                FROM batches b
                WHERE b.status = 'active'
+                 AND b.deleted_at IS NULL
                  AND b.expiry_date IS NOT NULL
                  AND b.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
                ORDER BY b.expiry_date ASC",
@@ -484,11 +541,11 @@ impl BatchRepo {
         url: &str,
     ) -> Result<BatchRow, sqlx::Error> {
         let sql = format!(
-            r"UPDATE batches SET {column} = $1, updated_at = now() WHERE id = $2
+            r"UPDATE batches SET {column} = $1, updated_at = now() WHERE id = $2 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
                          created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                         manufacturer, manufacturing_facility, test_methods, certificates, status_history"
+                         manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at"
         );
         sqlx::query_as::<_, BatchRow>(&sql)
             .bind(url)
@@ -505,9 +562,10 @@ impl BatchRepo {
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
                       created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
+                 AND deleted_at IS NULL
                  AND expiry_date IS NOT NULL
                  AND expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
                ORDER BY expiry_date ASC",
@@ -572,7 +630,7 @@ impl BatchRepo {
                FROM batches b
                JOIN product_variants pv ON pv.id = b.product_variant_id
                JOIN products p ON p.id = pv.product_id
-               WHERE b.batch_number = $1",
+               WHERE b.batch_number = $1 AND b.deleted_at IS NULL",
         )
         .bind(batch_number)
         .fetch_optional(&self.pool)
