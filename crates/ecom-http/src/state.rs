@@ -489,6 +489,9 @@ fn config_to_brand_config(config: &Config) -> BrandConfig {
         .clone_from(&config.etherscan_api_key);
     brand.features.gocardless = !config.gocardless_access_token.is_empty();
     brand.features.fena = !config.fena_webhook_secret.is_empty();
+    brand.features.wallid_payments = !config.wallid_api_key.is_empty();
+    brand.features.stripe_payments = !config.stripe_secret_key.is_empty();
+    brand.features.paypal_payments = !config.paypal_client_id.is_empty();
     brand.email.from_email.clone_from(&config.admin_email);
 
     brand
