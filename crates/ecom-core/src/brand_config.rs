@@ -927,7 +927,7 @@ pub struct PaymentProviderEntry {
 }
 
 fn default_payment_provider() -> String {
-    "fena".to_string()
+    "wallid".to_string()
 }
 
 const fn default_tab_order() -> i32 {
@@ -1008,7 +1008,7 @@ pub struct PublicPaymentProviderEntry {
 fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry> {
     let mut m = std::collections::HashMap::new();
     m.insert(
-        "fena".to_string(),
+        "wallid".to_string(),
         PaymentProviderEntry {
             label: "Bank Transfer".to_string(),
             enabled: true,
