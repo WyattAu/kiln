@@ -3,6 +3,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct BatchRow {
@@ -120,41 +122,75 @@ impl BatchRepo {
 
     /// Paginated list of batches. `include_deleted=false` (the default) hides
     /// soft-deleted batches and excludes them from the count.
-    pub async fn list(
+pub async fn list(
         &self,
-        page: i64,
-        limit: i64,
+        filter: &ListBatchesFilter,
+        pag: &PaginationParams,
         include_deleted: bool,
     ) -> Result<(Vec<BatchRow>, i64), sqlx::Error> {
-        // Two `const` SQL literals (one filtering soft-deleted, one not) so the
-        // `SQLX_OFFLINE` cache in `.sqlx/` covers both branches at build time.
-        // `format!()` here would defeat the offline cache because the runtime
-        // strings are different from anything sqlx pre-cached, causing compile
-        // failure when `SQLX_OFFLINE=true` in CI.
+        // Two `const` SQL literals per branch (active vs all) so the `SQLX_OFFLINE`
+        // cache in `.sqlx/` covers all 4 query variants at build time. Optional
+        // filter clauses use the `($N::TYPE IS NULL OR ...)` pattern so a single
+        // static SQL handles every filter combination without runtime string
+        // interpolation. `format!()` here would defeat the offline cache.
         const LIST_ACTIVE: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
-                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
-               FROM batches WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2";
+                    cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                    created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                    manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+             FROM batches \
+             WHERE deleted_at IS NULL \
+               AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
+               AND ($2::text IS NULL OR status::text = $2) \
+               AND ($3::uuid IS NULL OR product_variant_id = $3) \
+             ORDER BY created_at DESC \
+             LIMIT $4 OFFSET $5";
         const LIST_ALL: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
-                      cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
-                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
-               FROM batches ORDER BY created_at DESC LIMIT $1 OFFSET $2";
-        const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches WHERE deleted_at IS NULL";
-        const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches";
-        let offset = (page - 1) * limit;
+                    cost_price, manufacturing_date, expiry_date, status::text, notes, \
+                    created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                    manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
+             FROM batches \
+             WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
+               AND ($2::text IS NULL OR status::text = $2) \
+               AND ($3::uuid IS NULL OR product_variant_id = $3) \
+             ORDER BY created_at DESC \
+             LIMIT $4 OFFSET $5";
+        const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches \
+                                WHERE deleted_at IS NULL \
+                                  AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
+                                  AND ($2::text IS NULL OR status::text = $2) \
+                                  AND ($3::uuid IS NULL OR product_variant_id = $3)";
+        const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches \
+                              WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
+                                AND ($2::text IS NULL OR status::text = $2) \
+                                AND ($3::uuid IS NULL OR product_variant_id = $3)";
+
+        let limit = i64::from(pag.per_page());
+        let offset = (i64::from(pag.page()) - 1) * limit;
+        let search = filter.search.as_deref();
+        let status: Option<String> = filter
+            .status
+            .as_ref()
+            .map(std::string::ToString::to_string);
+        let variant = filter.product_variant_id.as_ref();
         let (rows_sql, count_sql) = if include_deleted {
             (LIST_ALL, COUNT_ALL)
         } else {
             (LIST_ACTIVE, COUNT_ACTIVE)
         };
         let rows = sqlx::query_as::<_, BatchRow>(rows_sql)
+            .bind(search)
+            .bind(status.as_deref())
+            .bind(variant)
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
             .await?;
-        let count: (i64,) = sqlx::query_as(count_sql).fetch_one(&self.pool).await?;
+        let count: (i64,) = sqlx::query_as(count_sql)
+            .bind(search)
+            .bind(status.as_deref())
+            .bind(variant)
+            .fetch_one(&self.pool)
+            .await?;
         Ok((rows, count.0))
     }
 

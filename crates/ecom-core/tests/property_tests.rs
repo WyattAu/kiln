@@ -33,14 +33,14 @@ proptest! {
         subtotal_pence in 0u64..1_000_000,
         discount_percent in 0u8..=100,
     ) {
-        let subtotal = Money::from_pence(subtotal_pence as i64);
+        let subtotal = Money::from_pence(subtotal_pence.cast_signed());
         let discount = subtotal.percentage_of(Decimal::from(discount_percent));
         prop_assert!(discount <= subtotal);
     }
 
     #[test]
     fn hundred_percent_discount_equals_subtotal(subtotal_pence in 1u64..1_000_000) {
-        let subtotal = Money::from_pence(subtotal_pence as i64);
+        let subtotal = Money::from_pence(subtotal_pence.cast_signed());
         let discount = subtotal.percentage_of(Decimal::from(100));
         prop_assert_eq!(discount, subtotal);
     }
@@ -50,7 +50,7 @@ proptest! {
         subtotal_pence in 0u64..1_000_000,
         percent in 0u8..=100,
     ) {
-        let subtotal = Money::from_pence(subtotal_pence as i64);
+        let subtotal = Money::from_pence(subtotal_pence.cast_signed());
         let discount = subtotal.percentage_of(Decimal::from(percent));
         prop_assert!(!discount.is_negative());
     }
@@ -60,8 +60,8 @@ proptest! {
         subtotal_pence in 0u64..100_000,
         shipping_pence in 0u64..1000,
     ) {
-        let subtotal = Money::from_pence(subtotal_pence as i64);
-        let shipping = Money::from_pence(shipping_pence as i64);
+        let subtotal = Money::from_pence(subtotal_pence.cast_signed());
+        let shipping = Money::from_pence(shipping_pence.cast_signed());
         let total = subtotal + shipping;
         prop_assert!(total >= subtotal);
     }

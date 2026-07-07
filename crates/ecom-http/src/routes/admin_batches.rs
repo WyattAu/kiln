@@ -1,5 +1,7 @@
 use axum::Json;
 use axum::extract::{Multipart, Path, Query, State};
+use ecom_core::enums::BatchStatus;
+use ecom_core::filter::{BatchesSortColumn, ListBatchesFilter, SortOrder};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::batch_repo::{BatchRow, BatchVariantStockRow, CreateBatch, UpdateBatch};
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,66 @@ pub struct ListBatchesQuery {
     pub pagination: PaginationParams,
     #[serde(default)]
     pub include_deleted: Option<bool>,
+    /// Free-text substring filter on `batch_number` (case-insensitive).
+    #[serde(default)]
+    pub search: Option<String>,
+    /// Restrict to a specific batch status. One of: `active`, `quarantined`,
+    /// `recalled`, `expired`, `consumed`. Invalid values return 400.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Restrict to a specific product variant UUID.
+    #[serde(default)]
+    pub product_variant_id: Option<Uuid>,
+    /// Column to sort by. One of: `created_at`, `batch_number`, `expiry_date`.
+    /// Defaults to `created_at` if omitted.
+    #[serde(default)]
+    pub sort_by: Option<String>,
+    /// Sort direction. One of: `asc`, `desc`. Defaults to `desc` if omitted.
+    #[serde(default)]
+    pub sort_order: Option<String>,
+}
+
+
+impl ListBatchesQuery {
+    /// Parse the query string fields into a typed [`ListBatchesFilter`]
+    /// and return the pagination alongside it.
+    ///
+    /// Returns [`CoreError::BadRequest`] if any enum field contains an
+    /// invalid value (e.g. `?status=foo` or `?sort_by=bar`).
+    ///
+    /// Takes `self` by value (Rust `into_*` convention) so the caller
+    /// doesn't need to clone the query before consuming it.
+    pub fn into_filter(self) -> Result<(ListBatchesFilter, PaginationParams), CoreError> {
+        let status = match self.status.as_deref() {
+            Some(s) => Some(
+                s.parse::<BatchStatus>()
+                    .map_err(|e| CoreError::BadRequest(format!("invalid `status` value: {e}")))?,
+            ),
+            None => None,
+        };
+        let sort_by = match self.sort_by.as_deref() {
+            Some(s) => Some(
+                s.parse::<BatchesSortColumn>()
+                    .map_err(|e| CoreError::BadRequest(format!("invalid `sort_by` value: {e}")))?,
+            ),
+            None => None,
+        };
+        let sort_order = match self.sort_order.as_deref() {
+            Some(s) => Some(
+                s.parse::<SortOrder>()
+                    .map_err(|e| CoreError::BadRequest(format!("invalid `sort_order` value: {e}")))?,
+            ),
+            None => None,
+        };
+        let filter = ListBatchesFilter {
+            search: self.search,
+            status,
+            product_variant_id: self.product_variant_id,
+            sort_by: sort_by.unwrap_or_default(),
+            sort_order: sort_order.unwrap_or_default(),
+        };
+        Ok((filter, self.pagination))
+    }
 }
 
 pub async fn list_batches(
@@ -24,19 +86,13 @@ pub async fn list_batches(
     Query(q): Query<ListBatchesQuery>,
 ) -> Result<Json<PaginatedResponse<BatchRow>>, CoreError> {
     let include_deleted = q.include_deleted.unwrap_or(false);
+    let (filter, pagination) = q.into_filter()?;
     let repo = state.batch_repo();
-    let pagination = &q.pagination;
-    let (batches, total) = repo
-        .list(
-            i64::from(pagination.page()),
-            i64::from(pagination.per_page()),
-            include_deleted,
-        )
-        .await?;
+    let (batches, total) = repo.list(&filter, &pagination, include_deleted).await?;
     Ok(Json(PaginatedResponse::new(
         batches,
         total.cast_unsigned(),
-        pagination,
+        &pagination,
     )))
 }
 

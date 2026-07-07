@@ -17,6 +17,8 @@ use ecom_db::repositories::{
     review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo,
     user_repo, wallid_repo, wishlist_repo,
 };
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 
 // ── Product / catalog ──────────────────────────────────────────────
 
@@ -487,8 +489,8 @@ pub trait SubscriptionPort: Send + Sync {
 pub trait BatchPort: Send + Sync {
     async fn list(
         &self,
-        page: i64,
-        limit: i64,
+        filter: &ListBatchesFilter,
+        pag: &PaginationParams,
         include_deleted: bool,
     ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error>;
     async fn find_by_id(

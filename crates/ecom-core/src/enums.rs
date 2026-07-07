@@ -631,3 +631,21 @@ mod tests {
         assert_eq!(all.len(), 6);
     }
 }
+
+impl FromStr for BatchStatus {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "active" => Ok(Self::Active),
+            "quarantined" => Ok(Self::Quarantined),
+            "expired" => Ok(Self::Expired),
+            "recalled" => Ok(Self::Recalled),
+            "consumed" => Ok(Self::Consumed),
+            other => Err(format!(
+                "`{other}` is not a valid BatchStatus. Expected one of \
+                 `active`, `quarantined`, `recalled`, `expired`, `consumed`."
+            )),
+        }
+    }
+}

@@ -27,6 +27,8 @@ use ecom_db::repositories::{
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use uuid::Uuid;
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 // ── Product / catalog ──────────────────────────────────────────────
 
 pub struct CatalogAdapter {
@@ -874,11 +876,11 @@ impl BatchAdapter {
 impl BatchPort for BatchAdapter {
     async fn list(
         &self,
-        page: i64,
-        limit: i64,
+        filter: &ListBatchesFilter,
+        pag: &PaginationParams,
         include_deleted: bool,
     ) -> Result<(Vec<batch_repo::BatchRow>, i64), sqlx::Error> {
-        self.repo.list(page, limit, include_deleted).await
+        self.repo.list(filter, pag, include_deleted).await
     }
     async fn find_by_id(
         &self,
