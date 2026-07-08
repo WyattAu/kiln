@@ -37,7 +37,6 @@ pub struct ListBatchesQuery {
     pub sort_order: Option<String>,
 }
 
-
 impl ListBatchesQuery {
     /// Parse the query string fields into a typed [`ListBatchesFilter`]
     /// and return the pagination alongside it.
@@ -62,13 +61,13 @@ impl ListBatchesQuery {
             ),
             None => None,
         };
-        let sort_order = match self.sort_order.as_deref() {
-            Some(s) => Some(
-                s.parse::<SortOrder>()
-                    .map_err(|e| CoreError::BadRequest(format!("invalid `sort_order` value: {e}")))?,
-            ),
-            None => None,
-        };
+        let sort_order =
+            match self.sort_order.as_deref() {
+                Some(s) => Some(s.parse::<SortOrder>().map_err(|e| {
+                    CoreError::BadRequest(format!("invalid `sort_order` value: {e}"))
+                })?),
+                None => None,
+            };
         let filter = ListBatchesFilter {
             search: self.search,
             status,

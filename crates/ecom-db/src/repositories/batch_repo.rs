@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
-use ecom_core::filter::ListBatchesFilter;
-use ecom_core::pagination::PaginationParams;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct BatchRow {
@@ -122,7 +122,7 @@ impl BatchRepo {
 
     /// Paginated list of batches. `include_deleted=false` (the default) hides
     /// soft-deleted batches and excludes them from the count.
-pub async fn list(
+    pub async fn list(
         &self,
         filter: &ListBatchesFilter,
         pag: &PaginationParams,
@@ -167,10 +167,7 @@ pub async fn list(
         let limit = i64::from(pag.per_page());
         let offset = (i64::from(pag.page()) - 1) * limit;
         let search = filter.search.as_deref();
-        let status: Option<String> = filter
-            .status
-            .as_ref()
-            .map(std::string::ToString::to_string);
+        let status: Option<String> = filter.status.as_ref().map(std::string::ToString::to_string);
         let variant = filter.product_variant_id.as_ref();
         let (rows_sql, count_sql) = if include_deleted {
             (LIST_ALL, COUNT_ALL)
