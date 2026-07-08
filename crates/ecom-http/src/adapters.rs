@@ -1535,8 +1535,10 @@ impl AuditPort for AuditAdapter {
         &self,
         limit: i64,
         offset: i64,
+        entity_type: Option<&str>,
+        entity_id: Option<&str>,
     ) -> Result<Vec<audit_repo::AuditRow>, sqlx::Error> {
-        self.repo.list(limit, offset).await
+        self.repo.list(limit, offset, entity_type, entity_id).await
     }
     async fn insert(
         &self,

@@ -30,12 +30,22 @@ impl AuditRepo {
     }
 
     /// List audit log entries, newest first, paginated by `LIMIT`/`OFFSET`.
-    pub async fn list(&self, limit: i64, offset: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
+    /// Optional `entity_type` and `entity_id` filters narrow results to a
+    /// specific entity (e.g. one batch's audit trail).
+    pub async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        entity_type: Option<&str>,
+        entity_id: Option<&str>,
+    ) -> Result<Vec<AuditRow>, sqlx::Error> {
         sqlx::query_as::<_, AuditRow>(
-            "SELECT id, user_id, action, entity_type, entity_id::text, changes, ip_address::text, created_at FROM audit_logs ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+            "SELECT id, user_id, action, entity_type, entity_id::text, changes, ip_address::text, created_at FROM audit_logs WHERE ($3::text IS NULL OR entity_type = $3) AND ($4::text IS NULL OR entity_id::text = $4) ORDER BY created_at DESC LIMIT $1 OFFSET $2",
         )
         .bind(limit)
         .bind(offset)
+        .bind(entity_type)
+        .bind(entity_id)
         .fetch_all(&self.pool)
         .await
     }

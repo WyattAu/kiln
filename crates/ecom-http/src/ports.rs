@@ -838,8 +838,13 @@ pub trait AddressPort: Send + Sync {
 
 #[async_trait]
 pub trait AuditPort: Send + Sync {
-    async fn list(&self, limit: i64, offset: i64)
-    -> Result<Vec<audit_repo::AuditRow>, sqlx::Error>;
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        entity_type: Option<&str>,
+        entity_id: Option<&str>,
+    ) -> Result<Vec<audit_repo::AuditRow>, sqlx::Error>;
     async fn insert(
         &self,
         user_id: Option<Uuid>,

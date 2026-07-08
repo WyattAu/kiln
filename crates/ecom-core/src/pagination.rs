@@ -18,6 +18,15 @@ pub struct PaginationParams {
     pub per_page: Option<u32>,
 }
 
+impl Default for PaginationParams {
+    fn default() -> Self {
+        Self {
+            page: None,
+            per_page: None,
+        }
+    }
+}
+
 impl PaginationParams {
     /// Current page (1-based, minimum 1).
     #[must_use]
