@@ -12,6 +12,8 @@ use crate::ports::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
@@ -27,8 +29,6 @@ use ecom_db::repositories::{
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use uuid::Uuid;
-use ecom_core::filter::ListBatchesFilter;
-use ecom_core::pagination::PaginationParams;
 // ── Product / catalog ──────────────────────────────────────────────
 
 pub struct CatalogAdapter {
@@ -137,6 +137,12 @@ impl CatalogPort for CatalogAdapter {
         product_id: Uuid,
     ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error> {
         self.repo.list_variants_by_product(product_id).await
+    }
+    async fn list_variants_by_product_ids(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error> {
+        self.repo.list_variants_by_product_ids(product_ids).await
     }
     async fn create_variant(
         &self,

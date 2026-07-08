@@ -358,6 +358,36 @@ pub async fn update_variant(
     Ok(Json(ApiResponse::ok(variant)))
 }
 
+/// `GET /api/v1/admin/variants/batch?ids=...`
+///
+/// Batch-fetch variants for multiple product IDs in a single request.
+/// Replaces the frontend 1+N fan-out that previously called
+/// `GET /admin/products/{id}` once per product.
+pub async fn batch_variants(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<BatchVariantsQuery>,
+) -> Result<Json<ApiResponse<Vec<VariantRow>>>, CoreError> {
+    let ids: Vec<Uuid> = params
+        .ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Uuid::parse_str)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| CoreError::BadRequest(format!("Invalid UUID in `ids`: {e}")))?;
+
+    let repo = state.product_repo();
+    let variants = repo.list_variants_by_product_ids(&ids).await?;
+    Ok(Json(ApiResponse::ok(variants)))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct BatchVariantsQuery {
+    /// Comma-separated product UUIDs.
+    pub ids: String,
+}
+
 pub async fn delete_variant(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,

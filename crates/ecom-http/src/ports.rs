@@ -10,6 +10,8 @@ use ecom_db::repositories::product_repo::VariantRow;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
+use ecom_core::filter::ListBatchesFilter;
+use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
     feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
@@ -17,8 +19,6 @@ use ecom_db::repositories::{
     review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo,
     user_repo, wallid_repo, wishlist_repo,
 };
-use ecom_core::filter::ListBatchesFilter;
-use ecom_core::pagination::PaginationParams;
 
 // ── Product / catalog ──────────────────────────────────────────────
 
@@ -84,6 +84,10 @@ pub trait CatalogPort: Send + Sync {
     async fn list_variants_by_product(
         &self,
         product_id: Uuid,
+    ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error>;
+    async fn list_variants_by_product_ids(
+        &self,
+        product_ids: &[Uuid],
     ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error>;
     async fn create_variant(
         &self,

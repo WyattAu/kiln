@@ -658,6 +658,27 @@ impl ProductRepo {
         .await
     }
 
+    /// Batch-fetch variants for multiple product IDs.
+    ///
+    /// Single round-trip replacement for the 1+N fan-out where the
+    /// frontend previously called `GET /admin/products/{id}` once per
+    /// product. Returns `VariantRow` directly so callers group by
+    /// `product_id` on their side; no intermediate summary struct needed.
+    pub async fn list_variants_by_product_ids(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<VariantRow>, sqlx::Error> {
+        sqlx::query_as::<_, VariantRow>(
+            r"SELECT id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url
+               FROM product_variants
+              WHERE product_id = ANY($1)
+              ORDER BY product_id, position",
+        )
+        .bind(product_ids)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// Create a new product variant.
     pub async fn create_variant(
         &self,

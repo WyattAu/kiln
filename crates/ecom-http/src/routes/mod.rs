@@ -326,6 +326,7 @@ fn api_v1() -> Router<AppState> {
             "/admin/products/{id}/variants",
             post(admin_products::create_variant),
         )
+        .route("/admin/variants/batch", get(admin_products::batch_variants))
         .route(
             "/admin/variants/{id}",
             patch(admin_products::update_variant).delete(admin_products::delete_variant),
