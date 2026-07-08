@@ -140,6 +140,8 @@ impl BatchRepo {
         // filter clauses use the `($N::TYPE IS NULL OR ...)` pattern so a single
         // static SQL handles every filter combination without runtime string
         // interpolation. `format!()` here would defeat the offline cache.
+        // $1=search, $2=status, $3=variant, $4=sort_by, $5=sort_order,
+        // $6=limit, $7=offset.
         const LIST_ACTIVE: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                     cost_price, manufacturing_date, expiry_date, status::text, notes, \
                     created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
@@ -149,8 +151,17 @@ impl BatchRepo {
                AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                AND ($2::text IS NULL OR status::text = $2) \
                AND ($3::uuid IS NULL OR product_variant_id = $3) \
-             ORDER BY created_at DESC \
-             LIMIT $4 OFFSET $5";
+             ORDER BY \
+               CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
+               CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
+               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN expiry_date   END ASC, \
+               CASE WHEN $4='expiry_date'   AND $5='desc' THEN expiry_date   END DESC, \
+               CASE WHEN $4='created_at'    AND $5='asc'  THEN created_at    END ASC, \
+               CASE WHEN $4='created_at'    AND $5='desc' THEN created_at    END DESC, \
+               CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
+               CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
+               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
+             LIMIT $6 OFFSET $7";
         const LIST_ALL: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                     cost_price, manufacturing_date, expiry_date, status::text, notes, \
                     created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
@@ -159,8 +170,17 @@ impl BatchRepo {
              WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                AND ($2::text IS NULL OR status::text = $2) \
                AND ($3::uuid IS NULL OR product_variant_id = $3) \
-             ORDER BY created_at DESC \
-             LIMIT $4 OFFSET $5";
+             ORDER BY \
+               CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
+               CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
+               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN expiry_date   END ASC, \
+               CASE WHEN $4='expiry_date'   AND $5='desc' THEN expiry_date   END DESC, \
+               CASE WHEN $4='created_at'    AND $5='asc'  THEN created_at    END ASC, \
+               CASE WHEN $4='created_at'    AND $5='desc' THEN created_at    END DESC, \
+               CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
+               CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
+               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
+             LIMIT $6 OFFSET $7";
         const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches \
                                 WHERE deleted_at IS NULL \
                                   AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
@@ -185,6 +205,8 @@ impl BatchRepo {
             .bind(search)
             .bind(status.as_deref())
             .bind(variant)
+            .bind(filter.sort_by.as_str())
+            .bind(filter.sort_order.as_str())
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
@@ -317,6 +339,28 @@ impl BatchRepo {
         .bind(&input.endotoxin_coa_url)
         .fetch_one(&self.pool)
         .await
+    }
+
+    /// Append a status-change entry to the batch's `status_history` JSONB
+    /// array without altering any other column. Mirrors the
+    /// `jsonb_build_object` pattern used by
+    /// [`update_batch_status_with_history`] so both code paths produce
+    /// identical history rows.
+    pub async fn append_status_history(
+        &self,
+        batch_id: Uuid,
+        status: &str,
+        user_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE batches SET status_history = status_history || jsonb_build_array(jsonb_build_object('status', $1::text, 'changed_at', now()::text, 'changed_by', $2::text)), updated_at = now() WHERE id = $3 AND deleted_at IS NULL",
+        )
+        .bind(status)
+        .bind(user_id)
+        .bind(batch_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Soft-delete a batch by setting `deleted_at = COALESCE(deleted_at, now())`.

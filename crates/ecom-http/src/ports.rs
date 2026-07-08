@@ -561,6 +561,12 @@ pub trait BatchPort: Send + Sync {
         &self,
         batch_number: &str,
     ) -> Result<Option<batch_repo::BatchLookupRow>, sqlx::Error>;
+    async fn append_status_history(
+        &self,
+        batch_id: Uuid,
+        status: &str,
+        user_id: &str,
+    ) -> Result<(), sqlx::Error>;
 }
 
 // ── Reviews ────────────────────────────────────────────────────────

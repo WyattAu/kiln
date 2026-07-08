@@ -146,6 +146,14 @@ pub async fn update_batch(
 ) -> Result<Json<ApiResponse<BatchRow>>, CoreError> {
     let repo = state.batch_repo();
 
+    // Fetch current state once — serves both OCC check AND status-change
+    // detection so the PATCH-through-edit path appends to status_history.
+    let previous = repo
+        .find_by_id(id, false)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Batch not found".into()))?;
+    let previous_status = previous.status.clone();
+
     // Optimistic concurrency: if the client sends If-Unmodified-Since,
     // compare it against the current `updated_at` and reject stale writes
     // with 409 Conflict. Zero DB-layer changes — pure HTTP concern.
@@ -153,17 +161,13 @@ pub async fn update_batch(
         .get("if-unmodified-since")
         .and_then(|v| v.to_str().ok())
     {
-        let current = repo
-            .find_by_id(id, false)
-            .await?
-            .ok_or_else(|| CoreError::NotFound("Batch not found".into()))?;
         let client_time = chrono::DateTime::parse_from_rfc2822(header_val).map_err(|_| {
             CoreError::BadRequest(
                 "Invalid If-Unmodified-Since header. Use RFC 2822 format (e.g. 'Mon, 07 Jul 2025 12:00:00 GMT').".into(),
             )
         })?;
         let client_time_utc = client_time.with_timezone(&chrono::Utc);
-        if current.updated_at > client_time_utc {
+        if previous.updated_at > client_time_utc {
             return Err(CoreError::Conflict(
                 "Batch was modified since your last fetch. Reload and retry.".into(),
             ));
@@ -171,6 +175,15 @@ pub async fn update_batch(
     }
 
     let batch = repo.update(id, body).await?;
+
+    // When status changes via the generic PATCH endpoint, mirror the
+    // dedicated `POST /batches/{id}/status` endpoint by appending to
+    // `status_history` so both code paths produce identical audit rows.
+    if batch.status != previous_status {
+        repo.append_status_history(id, &batch.status, "admin")
+            .await?;
+    }
+
     Ok(Json(ApiResponse::ok(batch)))
 }
 

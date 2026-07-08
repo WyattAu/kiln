@@ -1000,6 +1000,14 @@ impl BatchPort for BatchAdapter {
     ) -> Result<Option<batch_repo::BatchLookupRow>, sqlx::Error> {
         self.repo.find_by_batch_number(batch_number).await
     }
+    async fn append_status_history(
+        &self,
+        batch_id: Uuid,
+        status: &str,
+        user_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo.append_status_history(batch_id, status, user_id).await
+    }
 }
 
 // ── Reviews ────────────────────────────────────────────────────────
