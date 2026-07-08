@@ -1,3 +1,4 @@
 //! Service-layer modules (business logic shared across routes).
 
+pub mod batch_service;
 pub mod fraud_engine;

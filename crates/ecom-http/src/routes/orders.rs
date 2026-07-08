@@ -184,7 +184,12 @@ async fn create_order_inner(
 
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
     let shipping_config = &state.brand_config().shipping;
-    let shipping = calculate_shipping(country, subtotal, applied_promo.map(|p| p.free_shipping), shipping_config);
+    let shipping = calculate_shipping(
+        country,
+        subtotal,
+        applied_promo.map(|p| p.free_shipping),
+        shipping_config,
+    );
     let discount_amount = applied_promo.map_or(Decimal::ZERO, |p| p.discount_amount);
     let total = (subtotal + shipping)
         .saturating_sub(discount_amount)
