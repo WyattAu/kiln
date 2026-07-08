@@ -49,6 +49,8 @@ pub struct OrderConfirmationData {
     pub order_number: String,
     /// Order total in GBP.
     pub total: String,
+    /// Shipping cost in GBP.
+    pub shipping: String,
     /// Number of items in the order.
     pub item_count: usize,
     /// List of item descriptions.
@@ -87,6 +89,8 @@ pub struct PaymentReceivedData {
     pub amount: String,
     /// Order total in GBP.
     pub gbp_total: String,
+    /// Shipping cost in GBP.
+    pub shipping: String,
     /// Number of confirmations received.
     pub confirmations: i32,
     /// Base URL for links.

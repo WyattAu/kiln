@@ -58,6 +58,7 @@ impl NotificationService {
         first_name: &str,
         order_number: &str,
         total: &str,
+        shipping: &str,
         item_count: usize,
         items: Vec<templates::OrderItemData>,
         order_token: &str,
@@ -66,6 +67,7 @@ impl NotificationService {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
             total: total.to_string(),
+            shipping: shipping.to_string(),
             item_count,
             items,
             order_token: order_token.to_string(),
@@ -79,6 +81,7 @@ impl NotificationService {
             serde_json::json!(data.order_number),
         );
         ctx.insert("total".to_string(), serde_json::json!(data.total));
+        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
         ctx.insert("item_count".to_string(), serde_json::json!(data.item_count));
         ctx.insert("items".to_string(), serde_json::json!(data.items));
         ctx.insert(
@@ -221,6 +224,7 @@ impl NotificationService {
         coin: &str,
         amount: &str,
         gbp_total: &str,
+        shipping: &str,
         confirmations: i32,
     ) -> Result<()> {
         let data = templates::PaymentReceivedData {
@@ -229,6 +233,7 @@ impl NotificationService {
             coin: coin.to_string(),
             amount: amount.to_string(),
             gbp_total: gbp_total.to_string(),
+            shipping: shipping.to_string(),
             confirmations,
             base_url: self.base_url.clone(),
         };
@@ -242,6 +247,7 @@ impl NotificationService {
         ctx.insert("coin".to_string(), serde_json::json!(data.coin));
         ctx.insert("amount".to_string(), serde_json::json!(data.amount));
         ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
+        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
         ctx.insert(
             "confirmations".to_string(),
             serde_json::json!(data.confirmations),

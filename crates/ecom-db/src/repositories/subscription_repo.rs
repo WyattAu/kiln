@@ -76,6 +76,8 @@ pub struct OrderEmailInfo {
     pub first_name: String,
     /// Order total.
     pub total: Decimal,
+    /// Shipping cost.
+    pub shipping_cost: Decimal,
 }
 
 #[derive(Clone)]
@@ -732,7 +734,7 @@ impl SubscriptionRepo {
         order_id: Uuid,
     ) -> Result<Option<OrderEmailInfo>, sqlx::Error> {
         sqlx::query_as::<_, OrderEmailInfo>(
-            "SELECT order_number, email, first_name, total FROM orders WHERE id = $1",
+            "SELECT order_number, email, first_name, total, shipping_cost FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

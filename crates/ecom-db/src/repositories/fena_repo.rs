@@ -148,14 +148,14 @@ impl FenaRepo {
 
     /// Fetch email recipient details for an order.
     ///
-    /// Returns `(order_number, email, first_name, total)` for the
+    /// Returns `(order_number, email, first_name, total, shipping_cost)` for the
     /// payment-received email, or `None` if the order does not exist.
     pub async fn get_order_email_details(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error> {
-        sqlx::query_as::<_, (String, String, String, Decimal)>(
-            "SELECT order_number, email, first_name, total FROM orders WHERE id = $1",
+    ) -> Result<Option<(String, String, String, Decimal, Decimal)>, sqlx::Error> {
+        sqlx::query_as::<_, (String, String, String, Decimal, Decimal)>(
+            "SELECT order_number, email, first_name, total, shipping_cost FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

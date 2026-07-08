@@ -370,13 +370,13 @@ impl OrderRepo {
 
     // ── Worker methods (called by payment_poller) ────────────────────
 
-    /// Find order info `(id, order_number, email, first_name)` by a crypto payment id.
+    /// Find order info `(id, order_number, email, first_name, shipping_cost)` by a crypto payment id.
     pub async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String, String)>(
-            r"SELECT o.id, o.order_number, o.email, o.first_name
+    ) -> Result<Option<(Uuid, String, String, String, Decimal)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, String, Decimal)>(
+            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost
                FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.id = $1",
         )
         .bind(payment_id)

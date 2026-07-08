@@ -281,6 +281,7 @@ async fn create_order_inner(
         &order_number,
         token,
         subtotal,
+        shipping,
     )
     .await;
 
@@ -478,6 +479,7 @@ async fn send_order_confirmation_email(
     order_number: &str,
     token: Uuid,
     subtotal: Decimal,
+    shipping: Decimal,
 ) {
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
@@ -499,6 +501,7 @@ async fn send_order_confirmation_email(
                 &body.first_name,
                 order_number,
                 &format!("{subtotal}"),
+                &format!("{shipping}"),
                 items_email.len(),
                 items_email,
                 &token_str,
@@ -515,6 +518,7 @@ async fn send_order_confirmation_email(
             first_name: body.first_name.clone(),
             order_number: order_number.to_string(),
             total: format!("{subtotal}"),
+            shipping: format!("{shipping}"),
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
@@ -527,6 +531,7 @@ async fn send_order_confirmation_email(
             serde_json::json!(data.order_number),
         );
         ctx.insert("total".to_string(), serde_json::json!(data.total));
+        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
         ctx.insert("item_count".to_string(), serde_json::json!(data.item_count));
         ctx.insert("items".to_string(), serde_json::json!(data.items));
         ctx.insert(

@@ -205,13 +205,15 @@ async fn process_webhook(
         if let Some(sender) = state.email_sender() {
             let order_details = repo.get_order_email_details(order_id).await;
 
-            if let Ok(Some((order_number, email, first_name, total))) = order_details {
+            if let Ok(Some((order_number, email, first_name, total, shipping_cost))) = order_details
+            {
                 let data = ecom_email::templates::PaymentReceivedData {
                     first_name,
                     order_number: order_number.clone(),
                     coin: "Fena".to_string(),
                     amount: format!("{total}"),
                     gbp_total: format!("{total}"),
+                    shipping: format!("{shipping_cost}"),
                     confirmations: 1,
                     base_url: state.config().public_base_url.clone(),
                 };
@@ -224,6 +226,7 @@ async fn process_webhook(
                 ctx.insert("coin".to_string(), serde_json::json!(data.coin));
                 ctx.insert("amount".to_string(), serde_json::json!(data.amount));
                 ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
+                ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
                 ctx.insert(
                     "confirmations".to_string(),
                     serde_json::json!(data.confirmations),

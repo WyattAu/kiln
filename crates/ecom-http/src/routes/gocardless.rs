@@ -1022,6 +1022,7 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         coin: "Direct Debit".to_string(),
         amount: format!("{}", info.total),
         gbp_total: format!("{}", info.total),
+        shipping: format!("{}", info.shipping_cost),
         confirmations: 1,
         base_url: state.config().public_base_url.clone(),
     };
@@ -1034,6 +1035,7 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
     ctx.insert("coin".to_string(), serde_json::json!(data.coin));
     ctx.insert("amount".to_string(), serde_json::json!(data.amount));
     ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
+    ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
     ctx.insert(
         "confirmations".to_string(),
         serde_json::json!(data.confirmations),
