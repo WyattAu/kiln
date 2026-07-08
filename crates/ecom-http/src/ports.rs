@@ -712,21 +712,6 @@ pub trait AnalyticsPort: Send + Sync {
 
 #[async_trait]
 pub trait ShippingPort: Send + Sync {
-    async fn find_zone_for_country(
-        &self,
-        country: &str,
-    ) -> Result<Option<(Uuid, String, Decimal, Decimal, i32, i32)>, sqlx::Error>;
-    async fn list_zone_methods_with_id(
-        &self,
-        zone_id: Uuid,
-    ) -> Result<Vec<(Uuid, String, String, Decimal, Option<String>)>, sqlx::Error>;
-    async fn list_zone_methods(
-        &self,
-        zone_id: Uuid,
-    ) -> Result<Vec<(String, String, Decimal, Option<String>)>, sqlx::Error>;
-    async fn list_active_zones(
-        &self,
-    ) -> Result<Vec<(Uuid, String, serde_json::Value, Decimal, Decimal, i32, i32)>, sqlx::Error>;
     async fn create_shipment(
         &self,
         order_id: Uuid,

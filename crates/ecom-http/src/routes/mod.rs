@@ -258,10 +258,6 @@ fn api_v1() -> Router<AppState> {
             "/batches/lookup/{batch_number}",
             get(batch_lookup::lookup_batch),
         )
-        // Shipping
-        .route("/shipping/estimate", get(shipping::shipping_estimate))
-        .route("/shipping/rates", get(shipping::shipping_rates))
-        .route("/shipping/zones", get(shipping::list_shipping_zones))
         .route(
             "/address/postcode/{postcode}",
             get(shipping::address_lookup),

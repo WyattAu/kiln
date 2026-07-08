@@ -13,6 +13,9 @@
 //! 4. **Typed** — no `serde_json::Value` blobs; every field is a concrete type
 //!    so the compiler catches config errors at build time.
 
+use std::collections::HashMap;
+
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 // ═══════════════════════════════════════════════════════════════
@@ -1134,52 +1137,84 @@ fn default_crypto_coins() -> Vec<String> {
 // SHIPPING
 // ═══════════════════════════════════════════════════════════════
 
+/// A shipping zone with an explicit country list or catch-all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoneConfig {
+    /// ISO 3166-1 alpha-2 country codes.
+    /// `None` marks this zone as the catch-all/default.
+    #[serde(default)]
+    pub countries: Option<Vec<String>>,
+    /// Flat shipping cost for this zone (major currency units).
+    pub cost: f64,
+}
+
 /// Shipping zones and thresholds.
+///
+/// Zones are a named map. The zone with `countries: None` is the
+/// catch-all fallback when no explicit country list matches.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShippingConfig {
     /// Orders at or above this amount ship free (in major currency units).
     #[serde(default = "default_free_threshold")]
     pub free_threshold: f64,
-
-    /// Standard shipping cost.
-    #[serde(default = "default_standard_cost")]
-    pub standard_cost: f64,
-
-    /// Express shipping cost.
-    #[serde(default = "default_express_cost")]
-    pub express_cost: f64,
-
-    /// ISO country codes this brand ships to (empty = no restriction).
-    #[serde(default)]
-    pub ship_to_countries: Vec<String>,
-
     /// ISO country codes this brand explicitly does NOT ship to.
     #[serde(default = "default_prohibited_countries")]
     pub prohibited_countries: Vec<String>,
+    /// Named shipping zones. One should be a catch-all (`countries: None`).
+    pub zones: HashMap<String, ZoneConfig>,
+}
+
+impl ShippingConfig {
+    /// Look up the flat shipping cost for a country.
+    ///
+    /// 1. Iterates zones with explicit country lists — first match wins.
+    /// 2. Falls back to the catch-all zone (the one with `countries: None`).
+    /// 3. If no catch-all exists, returns `Decimal::ZERO`.
+    pub fn shipping_cost_for_country(&self, country: &str) -> Decimal {
+        let upper = country.to_uppercase();
+        for zone in self.zones.values() {
+            if let Some(countries) = &zone.countries {
+                if countries.iter().any(|c| c.eq_ignore_ascii_case(&upper)) {
+                    return Decimal::from_f64_retain(zone.cost).unwrap_or_default();
+                }
+            }
+        }
+        for zone in self.zones.values() {
+            if zone.countries.is_none() {
+                return Decimal::from_f64_retain(zone.cost).unwrap_or_default();
+            }
+        }
+        Decimal::ZERO
+    }
 }
 
 impl Default for ShippingConfig {
     fn default() -> Self {
+        let mut zones = HashMap::new();
+        zones.insert(
+            "uk".to_string(),
+            ZoneConfig {
+                countries: Some(vec!["GB".to_string()]),
+                cost: 3.00,
+            },
+        );
+        zones.insert(
+            "world".to_string(),
+            ZoneConfig {
+                countries: None,
+                cost: 10.00,
+            },
+        );
         Self {
             free_threshold: default_free_threshold(),
-            standard_cost: default_standard_cost(),
-            express_cost: default_express_cost(),
-            ship_to_countries: Vec::new(),
             prohibited_countries: default_prohibited_countries(),
+            zones,
         }
     }
 }
 
 const fn default_free_threshold() -> f64 {
     50.0
-}
-
-const fn default_standard_cost() -> f64 {
-    4.99
-}
-
-const fn default_express_cost() -> f64 {
-    7.99
 }
 
 fn default_prohibited_countries() -> Vec<String> {
@@ -1628,7 +1663,9 @@ mod tests {
     fn shipping_defaults_match_kp_values() {
         let shipping = ShippingConfig::default();
         assert!((shipping.free_threshold - 50.0).abs() < f64::EPSILON);
-        assert!((shipping.standard_cost - 4.99).abs() < 0.001);
+        assert!((shipping.zones["uk"].cost - 3.00).abs() < 0.001);
+        assert!((shipping.zones["world"].cost - 10.00).abs() < 0.001);
+        assert!((shipping.zones["world"].countries.is_none()));
         assert!(shipping.prohibited_countries.contains(&"AU".to_string()));
     }
 

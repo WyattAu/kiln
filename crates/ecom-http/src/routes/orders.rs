@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
+use ecom_core::brand_config::ShippingConfig;
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::AppliedPromo;
@@ -14,16 +15,6 @@ use uuid::Uuid;
 
 use crate::middleware::auth::{AuthUser, validate_token};
 use crate::state::AppState;
-
-/// Free shipping threshold in GBP. Orders at or above this value ship free.
-fn free_shipping_threshold() -> Decimal {
-    Decimal::new(5000, 2)
-}
-
-/// Standard shipping cost in GBP.
-fn standard_shipping_cost() -> Decimal {
-    Decimal::new(499, 2)
-}
 
 /// POST /api/v1/orders/validate - validate cart items against DB
 ///
@@ -73,10 +64,13 @@ pub async fn validate_cart(
         });
     }
 
-    let shipping = if subtotal >= free_shipping_threshold() {
-        Decimal::ZERO
-    } else {
-        standard_shipping_cost()
+    let shipping = {
+        let cfg = &state.brand_config().shipping;
+        if subtotal >= Decimal::from_f64_retain(cfg.free_threshold).unwrap_or_default() {
+            Decimal::ZERO
+        } else {
+            cfg.shipping_cost_for_country("GB")
+        }
     };
     let total = subtotal + shipping;
 
@@ -185,10 +179,12 @@ async fn create_order_inner(
     // We re-run validation against current DB usage counts so a promo
     // exhausted by another customer mid-checkout cannot be applied.
     // Failure here is a 400 (BadRequest) — distinct from internal errors.
-    let applied_promo = validate_and_apply_promo(state, &body, subtotal).await?;
+    let country = extract_country(&body);
+    let applied_promo = validate_and_apply_promo(state, &body, subtotal, country).await?;
 
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
-    let shipping = calculate_shipping(subtotal, applied_promo.map(|p| p.free_shipping));
+    let shipping_config = &state.brand_config().shipping;
+    let shipping = calculate_shipping(country, subtotal, applied_promo.map(|p| p.free_shipping), shipping_config);
     let discount_amount = applied_promo.map_or(Decimal::ZERO, |p| p.discount_amount);
     let total = (subtotal + shipping)
         .saturating_sub(discount_amount)
@@ -361,20 +357,35 @@ async fn fetch_and_validate_variants(
     Ok((order_items_data, subtotal))
 }
 
-/// Calculate shipping cost based on subtotal threshold or promo free-shipping grant.
+/// Calculate shipping cost based on country zone, subtotal threshold, or promo.
 ///
 /// Returns zero when either:
-///   1. The subtotal meets the free-shipping threshold (£50), OR
-///   2. The applied promo code grants free shipping.
-fn calculate_shipping(subtotal: Decimal, promo_free_shipping: Option<bool>) -> Decimal {
+///   1. The applied promo code grants free shipping, OR
+///   2. The subtotal meets or exceeds the free-shipping threshold.
+/// Otherwise returns the zone cost for `country`.
+fn calculate_shipping(
+    country: &str,
+    subtotal: Decimal,
+    promo_free_shipping: Option<bool>,
+    shipping_config: &ShippingConfig,
+) -> Decimal {
     if promo_free_shipping.unwrap_or(false) {
         return Decimal::ZERO;
     }
-    if subtotal >= free_shipping_threshold() {
+    let threshold = Decimal::from_f64_retain(shipping_config.free_threshold).unwrap_or_default();
+    if subtotal >= threshold {
         Decimal::ZERO
     } else {
-        standard_shipping_cost()
+        shipping_config.shipping_cost_for_country(country)
     }
+}
+
+/// Extract the ISO country code from a create-order request.
+fn extract_country(body: &CreateOrderRequest) -> &str {
+    body.shipping_address
+        .as_ref()
+        .and_then(|a| a.get("country").and_then(|c| c.as_str()))
+        .unwrap_or("GB")
 }
 
 /// Validate a promo code (if supplied) against the current cart and DB usage.
@@ -387,6 +398,7 @@ async fn validate_and_apply_promo(
     state: &AppState,
     body: &CreateOrderRequest,
     subtotal: Decimal,
+    country: &str,
 ) -> Result<Option<PromoApplication>, CoreError> {
     let Some(code) = body
         .promo_code
@@ -410,10 +422,12 @@ async fn validate_and_apply_promo(
 
     // Initial shipping estimate (without promo free_shipping) — only used
     // for the discount math in `validate_promo`.
-    let est_shipping = if subtotal >= free_shipping_threshold() {
+    let shipping_config = &state.brand_config().shipping;
+    let threshold = Decimal::from_f64_retain(shipping_config.free_threshold).unwrap_or_default();
+    let est_shipping = if subtotal >= threshold {
         Decimal::ZERO
     } else {
-        standard_shipping_cost()
+        shipping_config.shipping_cost_for_country(country)
     };
 
     let validation = validate_promo(
@@ -785,35 +799,66 @@ pub async fn order_history_detail(
 mod tests {
     use super::*;
 
+    /// A shipping config matching brand.toml defaults for testing.
+    fn test_shipping_config() -> ShippingConfig {
+        ShippingConfig::default()
+    }
+
     #[test]
     fn calculate_shipping_zero_when_promo_grants_free_shipping() {
-        // Even below the £50 threshold, promo-driven free shipping wins.
-        let shipping = calculate_shipping(Decimal::new(1000, 2), Some(true));
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("GB", Decimal::new(1000, 2), Some(true), &cfg);
         assert_eq!(shipping, Decimal::ZERO);
     }
 
     #[test]
     fn calculate_shipping_zero_above_threshold_without_promo() {
-        let shipping = calculate_shipping(Decimal::new(5000, 2), None);
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("GB", Decimal::new(5000, 2), None, &cfg);
         assert_eq!(shipping, Decimal::ZERO);
     }
 
     #[test]
-    fn calculate_shipping_standard_below_threshold_without_promo() {
-        let shipping = calculate_shipping(Decimal::new(4999, 2), None);
-        assert_eq!(shipping, standard_shipping_cost());
+    fn calculate_shipping_uk_below_threshold() {
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("GB", Decimal::new(4999, 2), None, &cfg);
+        assert_eq!(shipping, Decimal::new(300, 2)); // £3.00
     }
 
     #[test]
-    fn calculate_shipping_standard_below_threshold_with_no_free_shipping_promo() {
+    fn calculate_shipping_eu_below_threshold() {
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("DE", Decimal::new(4999, 2), None, &cfg);
+        assert_eq!(shipping, Decimal::new(700, 2)); // £7.00
+    }
+
+    #[test]
+    fn calculate_shipping_world_below_threshold() {
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("US", Decimal::new(4999, 2), None, &cfg);
+        assert_eq!(shipping, Decimal::new(1000, 2)); // £10.00
+    }
+
+    #[test]
+    fn calculate_shipping_zero_with_no_free_shipping_promo() {
+        let cfg = test_shipping_config();
         // A percentage/fixed promo does NOT zero the shipping.
-        let shipping = calculate_shipping(Decimal::new(1000, 2), Some(false));
-        assert_eq!(shipping, standard_shipping_cost());
+        let shipping = calculate_shipping("GB", Decimal::new(1000, 2), Some(false), &cfg);
+        assert_eq!(shipping, Decimal::new(300, 2));
     }
 
     #[test]
-    fn calculate_shipping_threshold_is_50_gbp() {
-        assert_eq!(free_shipping_threshold(), Decimal::new(5000, 2));
+    fn calculate_shipping_case_insensitive_country() {
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("gb", Decimal::new(1000, 2), None, &cfg);
+        assert_eq!(shipping, Decimal::new(300, 2));
+    }
+
+    #[test]
+    fn calculate_shipping_unknown_country_falls_to_catch_all() {
+        let cfg = test_shipping_config();
+        let shipping = calculate_shipping("AU", Decimal::new(1000, 2), None, &cfg);
+        assert_eq!(shipping, Decimal::new(1000, 2)); // £10.00
     }
 
     #[test]
@@ -823,16 +868,16 @@ mod tests {
             order_number: "KP-20260706-0001".into(),
             token: "11111111-1111-1111-1111-111111111111".into(),
             subtotal: Decimal::new(1000, 2),
-            shipping: Decimal::new(499, 2),
-            discount: Decimal::new(1000, 2), // 1000/100 = 10.00
-            total: Decimal::new(499, 2),     // 1000+499-1000 = 499 pence representation
+            shipping: Decimal::new(300, 2),
+            discount: Decimal::new(1000, 2),
+            total: Decimal::new(300, 2),
             payment_method: "crypto".into(),
         };
         let json = serde_json::to_value(&oc).expect("serialize");
         assert_eq!(json["discount"], "10.00");
         assert_eq!(json["subtotal"], "10.00");
-        assert_eq!(json["shipping"], "4.99");
-        assert_eq!(json["total"], "4.99");
+        assert_eq!(json["shipping"], "3.00");
+        assert_eq!(json["total"], "3.00");
     }
 
     #[test]

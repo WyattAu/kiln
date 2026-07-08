@@ -1,5 +1,4 @@
 use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
@@ -31,76 +30,6 @@ impl ShippingRepo {
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
         Self { pool }
-    }
-
-    /// Find the active shipping zone for a country code.
-    ///
-    /// Returns `(id, name, base_rate, per_kg_rate, estimated_days_min, estimated_days_max)`.
-    pub async fn find_zone_for_country(
-        &self,
-        country: &str,
-    ) -> Result<Option<(Uuid, String, Decimal, Decimal, i32, i32)>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT id, name, base_rate, per_kg_rate, estimated_days_min, estimated_days_max
-             FROM shipping_zones
-             WHERE is_active = true AND countries ? $1",
-        )
-        .bind(country)
-        .fetch_optional(&self.pool)
-        .await
-    }
-
-    /// List active shipping methods for a zone (including method id).
-    ///
-    /// Returns `(id, name, carrier, rate_multiplier, tracking_url_template)` tuples.
-    pub async fn list_zone_methods_with_id(
-        &self,
-        zone_id: Uuid,
-    ) -> Result<Vec<(Uuid, String, String, Decimal, Option<String>)>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT id, name, carrier, rate_multiplier, tracking_url_template
-             FROM shipping_methods
-             WHERE zone_id = $1 AND is_active = true
-             ORDER BY name",
-        )
-        .bind(zone_id)
-        .fetch_all(&self.pool)
-        .await
-    }
-
-    /// List active shipping methods for a zone (name/carrier only).
-    ///
-    /// Returns `(name, carrier, rate_multiplier, tracking_url_template)` tuples.
-    pub async fn list_zone_methods(
-        &self,
-        zone_id: Uuid,
-    ) -> Result<Vec<(String, String, Decimal, Option<String>)>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT name, carrier, rate_multiplier, tracking_url_template
-             FROM shipping_methods
-             WHERE zone_id = $1 AND is_active = true
-             ORDER BY name",
-        )
-        .bind(zone_id)
-        .fetch_all(&self.pool)
-        .await
-    }
-
-    /// List all active shipping zones.
-    ///
-    /// Returns `(id, name, countries, base_rate, per_kg_rate, estimated_days_min, estimated_days_max)`.
-    pub async fn list_active_zones(
-        &self,
-    ) -> Result<Vec<(Uuid, String, serde_json::Value, Decimal, Decimal, i32, i32)>, sqlx::Error>
-    {
-        sqlx::query_as(
-            "SELECT id, name, countries, base_rate, per_kg_rate, estimated_days_min, estimated_days_max
-                 FROM shipping_zones
-                 WHERE is_active = true
-                 ORDER BY name",
-        )
-        .fetch_all(&self.pool)
-        .await
     }
 
     /// Create a shipment record with `label_created` status.
