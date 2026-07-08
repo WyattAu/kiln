@@ -90,9 +90,19 @@ pub async fn create_payment(
             let status = resp.status();
             let body_text = resp.text().await.unwrap_or_default();
             tracing::error!(status = %status, body = %body_text, "Wallid API error");
-            return Err(CoreError::Internal(anyhow::anyhow!(
-                "Wallid returned {status}"
-            )));
+
+            // Map upstream errors to appropriate client responses
+            return match status.as_u16() {
+                401 | 403 => Err(CoreError::Internal(anyhow::anyhow!(
+                    "Wallid authentication failed — check WALLID_API_KEY"
+                ))),
+                502..=504 => Err(CoreError::BadRequest(
+                    "Payment provider is temporarily unavailable. Please try again in a moment or choose a different payment method.".into(),
+                )),
+                status_code => Err(CoreError::Internal(anyhow::anyhow!(
+                    "Wallid returned {status_code}"
+                ))),
+            };
         }
 
         let wallid_resp: serde_json::Value = resp.json().await.map_err(|e| {
