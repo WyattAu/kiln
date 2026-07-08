@@ -141,14 +141,17 @@ pub async fn create_payment(
             tracing::error!(status = %status, body = %body_text, "Wallid API error");
 
             return match status.as_u16() {
-                401 | 403 => Err(CoreError::Internal(anyhow::anyhow!(
-                    "Wallid authentication failed — check WALLID_API_KEY / WALLID_WEBHOOK_SECRET"
-                ))),
+                401 | 403 => {
+                    tracing::error!("Wallid API rejected credentials — account may not be activated yet");
+                    Err(CoreError::BadRequest(
+                        "Pay by Bank is being set up. Please use Cryptocurrency or Direct Debit for now.".into(),
+                    ))
+                }
                 502..=504 => Err(CoreError::BadRequest(
                     "Payment provider is temporarily unavailable. Please try again in a moment or choose a different payment method.".into(),
                 )),
-                _ => Err(CoreError::Internal(anyhow::anyhow!(
-                    "Wallid returned {status}: {body_text}"
+                status_code => Err(CoreError::Internal(anyhow::anyhow!(
+                    "Wallid returned {status_code}: {body_text}"
                 ))),
             };
         }
