@@ -17,7 +17,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::{
-    customer_group_repo::{CreateGroup, UpdateGroup}, tier_pricing_repo::CreateTierPricing,
+    customer_group_repo::{CreateGroup, UpdateGroup},
+    tier_pricing_repo::CreateTierPricing,
 };
 use serde::Deserialize;
 use uuid::Uuid;

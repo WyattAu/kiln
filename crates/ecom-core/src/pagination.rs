@@ -13,18 +13,10 @@ use serde::{Deserialize, Serialize};
 /// Query parameters for paginated endpoints.
 #[derive(Debug, Clone, Deserialize)]
 #[allow(missing_docs)]
+#[derive(Default)]
 pub struct PaginationParams {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
-}
-
-impl Default for PaginationParams {
-    fn default() -> Self {
-        Self {
-            page: None,
-            per_page: None,
-        }
-    }
 }
 
 impl PaginationParams {

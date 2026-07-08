@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::ports::BatchPort;
 
 /// Thin service wrapper around the batch port for operations that need
-/// coordination across multiple repo calls (OCC check + status_history append).
+/// coordination across multiple repo calls (`OCC` check + `status_history` append).
 pub struct BatchService<'a> {
     repo: &'a dyn BatchPort,
 }

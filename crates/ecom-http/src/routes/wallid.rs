@@ -106,22 +106,20 @@ pub async fn create_payment(
         let client = crate::http_client::build_http_client();
         let api_url = format!("{base_url}/create");
 
-        // The wallid_api_key stores the KeyId, and wallid_webhook_secret
-        // stores the KeySecret. In the .env they are:
-        //   WALLID_API_KEY=3230ce6d-...  (KeyId)
-        //   WALLID_WEBHOOK_SECRET=4nVXCm...  (KeySecret)
-        //
-        // For Basic Auth we combine them as key_id:key_secret.
-        let key_secret = if config.wallid_webhook_secret.is_empty() {
-            // If webhook secret is empty, try the API key as both (some setups)
-            config.wallid_api_key.clone()
+        // Basic Auth: username = WALLID_API_KEY (KeyId),
+        //             password = WALLID_API_SECRET (KeySecret).
+        // If WALLID_API_SECRET is empty, fall back to the legacy behaviour
+        // of using WALLID_WEBHOOK_SECRET (some early setups stored the
+        // KeySecret there before the dedicated field existed).
+        let key_secret = if config.wallid_api_secret.is_empty() {
+            &config.wallid_webhook_secret
         } else {
-            config.wallid_webhook_secret.clone()
+            &config.wallid_api_secret
         };
 
         let resp = client
             .post(&api_url)
-            .basic_auth(&config.wallid_api_key, Some(&key_secret))
+            .basic_auth(&config.wallid_api_key, Some(key_secret))
             .json(&serde_json::json!({
                 "order_id": order.order_number,
                 "amount": amount_minor,

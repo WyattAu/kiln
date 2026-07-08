@@ -188,15 +188,25 @@ pub struct Config {
     #[arg(long, env = "BACS_DD_PROVIDER_NAME", default_value = "Direct Debit")]
     pub bacs_dd_provider_name: String,
 
-    /// `Wallid` API key for open banking payments.
+    /// `Wallid` API Key ID for open banking payments (Basic Auth username).
     #[arg(long, env = "WALLID_API_KEY", default_value = "")]
     pub wallid_api_key: String,
 
+    /// `Wallid` API Key Secret (Basic Auth password). Paired with the Key ID.
+    #[arg(long, env = "WALLID_API_SECRET", default_value = "")]
+    pub wallid_api_secret: String,
+
     /// `Wallid` API base URL.
-    #[arg(long, env = "WALLID_API_BASE", default_value = "https://api.wallid.io")]
+    #[arg(
+        long,
+        env = "WALLID_API_BASE",
+        default_value = "https://payment-api.wallid.co/api/payment-gw/v1"
+    )]
     pub wallid_api_base: String,
 
-    /// `Wallid` webhook secret for signature verification.
+    /// `Wallid` webhook secret for HMAC signature verification (separate
+    /// from the API Key Secret). Provided to Wallid when registering the
+    /// webhook URL.
     #[arg(long, env = "WALLID_WEBHOOK_SECRET", default_value = "")]
     pub wallid_webhook_secret: String,
 
