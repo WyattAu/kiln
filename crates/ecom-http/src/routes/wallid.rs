@@ -1,8 +1,13 @@
-//! Wallid open banking payment routes.
+//! Wallid Pay-by-Bank payment routes.
 //!
-//! - `POST /api/v1/wallid/create-payment` — create a Wallid payment session.
-//! - `POST /api/v1/wallid/webhook` — Wallid webhook handler.
+//! API reference: `https://payment-api.wallid.co/api/payment-gw/v1`
+//!
+//! - `POST /api/v1/wallid/create-payment` — create a Wallid hosted payment session.
+//! - `POST /api/v1/wallid/webhook` — Wallid webhook handler (HMAC-signed).
 //! - `GET  /api/v1/wallid/status/{order_id}` — payment status.
+//!
+//! Authentication: HTTP Basic Auth with `KeyId:KeySecret`.
+//! Amounts are in minor units (pence for GBP).
 
 #![allow(clippy::doc_markdown)]
 
@@ -11,11 +16,15 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use ecom_core::{ApiResponse, CoreError};
+use hmac::{Hmac, Mac};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::state::AppState;
+
+type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Deserialize)]
 pub struct CreatePaymentRequest {
@@ -31,6 +40,7 @@ pub struct CreatePaymentResponse {
 }
 
 /// POST /api/v1/wallid/create-payment
+#[allow(clippy::too_many_lines)]
 pub async fn create_payment(
     State(state): State<AppState>,
     Json(body): Json<CreatePaymentRequest>,
@@ -40,7 +50,7 @@ pub async fn create_payment(
 
     let config = state.config();
 
-    // Look up the order
+    // Look up the order + items
     let order = state
         .order_repo()
         .find_by_id(body.order_id)
@@ -53,34 +63,73 @@ pub async fn create_payment(
         ));
     }
 
-    let amount_pence: i64 = (order.total * rust_decimal::Decimal::from(100))
+    let amount_minor: i64 = (order.total * rust_decimal::Decimal::from(100))
         .to_i64()
         .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Failed to convert amount")))?;
 
+    // Fetch order items for the Wallid `items[]` array (required by API).
+    let items = state.order_repo().get_items(order.id).await?;
+
+    let wallid_items: Vec<serde_json::Value> = items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "name": &item.product_name,
+                "category": "Peptides",
+                "price_minor": (item.price * rust_decimal::Decimal::from(item.quantity) * rust_decimal::Decimal::from(100))
+                    .to_i64()
+                    .unwrap_or(0),
+                "image_url": format!("{}/logo-icon.svg", config.public_base_url),
+                "product_url": format!("{}/products", config.public_base_url),
+            })
+        })
+        .collect();
+
+    let base_url = if config.wallid_api_base.is_empty() {
+        "https://payment-api.wallid.co/api/payment-gw/v1".to_string()
+    } else {
+        config.wallid_api_base.clone()
+    };
+
     let (wallid_payment_id, checkout_url) = if config.wallid_api_key.is_empty() {
-        // Fallback: no API key configured
+        // Fallback: no API key configured — return placeholder for testing
         tracing::warn!("Wallid API key not set — returning placeholder checkout URL");
         (
             None,
             format!(
-                "{}/pay?amount={amount_pence}&ref={}",
+                "{}/pay?amount={amount_minor}&ref={}",
                 config.public_base_url, order.order_number
             ),
         )
     } else {
-        // Real Wallid API call
+        // Real Wallid API call using HTTP Basic Auth (KeyId:KeySecret)
         let client = crate::http_client::build_http_client();
-        let api_url = format!("{}/payments", config.wallid_api_base);
+        let api_url = format!("{base_url}/create");
+
+        // The wallid_api_key stores the KeyId, and wallid_webhook_secret
+        // stores the KeySecret. In the .env they are:
+        //   WALLID_API_KEY=3230ce6d-...  (KeyId)
+        //   WALLID_WEBHOOK_SECRET=4nVXCm...  (KeySecret)
+        //
+        // For Basic Auth we combine them as key_id:key_secret.
+        let key_secret = if config.wallid_webhook_secret.is_empty() {
+            // If webhook secret is empty, try the API key as both (some setups)
+            config.wallid_api_key.clone()
+        } else {
+            config.wallid_webhook_secret.clone()
+        };
 
         let resp = client
             .post(&api_url)
-            .bearer_auth(&config.wallid_api_key)
+            .basic_auth(&config.wallid_api_key, Some(&key_secret))
             .json(&serde_json::json!({
-                "amount": amount_pence,
+                "order_id": order.order_number,
+                "amount": amount_minor,
                 "currency": "GBP",
-                "reference": order.order_number,
-                "redirect_url": format!("{}/payment/wallid/complete", config.public_base_url),
-                "webhook_url": format!("{}/api/v1/wallid/webhook", config.public_base_url),
+                "success_url": format!("{}/payment/wallid/complete", config.public_base_url),
+                "fail_url": format!("{}/payment/wallid/failed", config.public_base_url),
+                "customer_email": order.email,
+                "items": wallid_items,
             }))
             .send()
             .await
@@ -91,16 +140,15 @@ pub async fn create_payment(
             let body_text = resp.text().await.unwrap_or_default();
             tracing::error!(status = %status, body = %body_text, "Wallid API error");
 
-            // Map upstream errors to appropriate client responses
             return match status.as_u16() {
                 401 | 403 => Err(CoreError::Internal(anyhow::anyhow!(
-                    "Wallid authentication failed — check WALLID_API_KEY"
+                    "Wallid authentication failed — check WALLID_API_KEY / WALLID_WEBHOOK_SECRET"
                 ))),
                 502..=504 => Err(CoreError::BadRequest(
                     "Payment provider is temporarily unavailable. Please try again in a moment or choose a different payment method.".into(),
                 )),
-                status_code => Err(CoreError::Internal(anyhow::anyhow!(
-                    "Wallid returned {status_code}"
+                _ => Err(CoreError::Internal(anyhow::anyhow!(
+                    "Wallid returned {status}: {body_text}"
                 ))),
             };
         }
@@ -109,14 +157,9 @@ pub async fn create_payment(
             CoreError::Internal(anyhow::anyhow!("Failed to parse Wallid response: {e}"))
         })?;
 
-        let pid = wallid_resp["payment_id"]
+        let pid = wallid_resp["api_payment_id"].as_str().map(str::to_string);
+        let url = wallid_resp["payment_link"]
             .as_str()
-            .or_else(|| wallid_resp["id"].as_str())
-            .map(str::to_string);
-        let url = wallid_resp["checkout_url"]
-            .as_str()
-            .or_else(|| wallid_resp["authorisation_url"].as_str())
-            .or_else(|| wallid_resp["redirect_url"].as_str())
             .unwrap_or("")
             .to_string();
         (pid, url)
@@ -128,7 +171,7 @@ pub async fn create_payment(
         .create(
             body.order_id,
             wallid_payment_id.as_deref(),
-            amount_pence,
+            amount_minor,
             Some(&checkout_url),
         )
         .await?;
@@ -136,86 +179,155 @@ pub async fn create_payment(
     tracing::info!(
         order_id = %body.order_id,
         wallid_payment_id = ?wallid_payment_id,
-        amount_pence,
-        "Wallid payment created"
+        amount_minor,
+        "Wallid payment session created"
     );
 
     Ok(Json(ApiResponse::ok(CreatePaymentResponse {
         checkout_url,
         wallid_payment_id,
-        amount: amount_pence,
+        amount: amount_minor,
         status: "pending".into(),
     })))
 }
 
+// ── Webhook ─────────────────────────────────────────────────────────
+
 #[derive(Debug, Deserialize)]
-pub struct WallidWebhookPayload {
-    pub wallid_payment_id: Option<String>,
-    pub payment_id: Option<String>,
-    pub status: String,
-    pub payer_name: Option<String>,
+struct WallidWebhookEvent {
+    event_id: String,
+    api_payment_id: String,
+    order_id: String,
+    status: String,
+    #[serde(default)]
+    status_error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WallidWebhookPayload {
+    events: Vec<WallidWebhookEvent>,
 }
 
 /// POST /api/v1/wallid/webhook
+///
+/// Wallid sends HMAC-signed webhook events. The payload is a JSON array
+/// wrapper: `{"events": [...]}`. Each event has a `status` of
+/// `SUCCESS`, `FAILED`, or `EXPIRED`.
 pub async fn webhook(
     State(state): State<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, CoreError> {
+    // Verify HMAC signature if webhook secret is configured
+    let config = state.config();
+    if !config.wallid_webhook_secret.is_empty()
+        && let Err(e) = verify_wallid_signature(&headers, &body, &config.wallid_webhook_secret)
+    {
+        tracing::warn!(error = %e, "Wallid webhook signature verification failed");
+        return Err(CoreError::BadRequest("Invalid signature".into()));
+    }
+
     let payload: WallidWebhookPayload = serde_json::from_slice(&body)
         .map_err(|e| CoreError::BadRequest(format!("Invalid JSON: {e}")))?;
 
-    // Extract payment ID from either field
-    let payment_id = payload
-        .wallid_payment_id
-        .as_deref()
-        .or(payload.payment_id.as_deref())
-        .ok_or_else(|| CoreError::BadRequest("Missing payment_id in webhook".into()))?;
+    for event in &payload.events {
+        tracing::info!(
+            event_id = %event.event_id,
+            payment_id = %event.api_payment_id,
+            order_id = %event.order_id,
+            status = %event.status,
+            "Wallid webhook event received"
+        );
 
-    tracing::info!(
-        payment_id = %payment_id,
-        status = %payload.status,
-        "Wallid webhook received"
-    );
+        match event.status.as_str() {
+            "SUCCESS" => {
+                let updated = state
+                    .wallid_repo()
+                    .mark_completed(&event.api_payment_id, None)
+                    .await?;
 
-    match payload.status.as_str() {
-        "completed" | "paid" | "success" | "settled" => {
-            let updated = state
-                .wallid_repo()
-                .mark_completed(payment_id, payload.payer_name.as_deref())
-                .await?;
+                if updated
+                    && let Some(payment) = state
+                        .wallid_repo()
+                        .find_by_wallid_id(&event.api_payment_id)
+                        .await?
+                {
+                    // Idempotency: only process if order is pending
+                    if order_is_pending(&state, payment.order_id).await? {
+                        state
+                            .order_repo()
+                            .update_status(payment.order_id, "paid")
+                            .await?;
 
-            if updated
-                && let Some(payment) = state.wallid_repo().find_by_wallid_id(payment_id).await?
-            {
-                // Idempotency: only process if order is pending
-                if order_is_pending(&state, payment.order_id).await? {
-                    state
-                        .order_repo()
-                        .update_status(payment.order_id, "paid")
-                        .await?;
+                        tracing::info!(order_id = %payment.order_id, "Wallid payment completed — order marked paid");
 
-                    tracing::info!(order_id = %payment.order_id, "Wallid payment completed — order marked paid");
-
-                    // Send branded invoice (idempotent)
-                    if let Err(e) =
-                        crate::invoice::send_invoice_for_order(&state, payment.order_id).await
-                    {
-                        tracing::warn!(error = %e, "Failed to send invoice after Wallid payment");
+                        // Send branded invoice (idempotent)
+                        if let Err(e) =
+                            crate::invoice::send_invoice_for_order(&state, payment.order_id).await
+                        {
+                            tracing::warn!(error = %e, "Failed to send invoice after Wallid payment");
+                        }
                     }
                 }
             }
-        }
-        "failed" | "cancelled" | "expired" => {
-            let _ = state.wallid_repo().mark_failed(payment_id).await;
-            tracing::warn!(payment_id = %payment_id, status = %payload.status, "Wallid payment failed");
-        }
-        _ => {
-            tracing::debug!(status = %payload.status, "Unhandled Wallid webhook status — ignoring");
+            "FAILED" | "EXPIRED" => {
+                let _ = state.wallid_repo().mark_failed(&event.api_payment_id).await;
+                tracing::warn!(
+                    payment_id = %event.api_payment_id,
+                    status = %event.status,
+                    error = ?event.status_error,
+                    "Wallid payment failed/expired"
+                );
+            }
+            other => {
+                tracing::debug!(status = other, "Non-final Wallid webhook status — ignoring");
+            }
         }
     }
 
     Ok(StatusCode::OK)
+}
+
+/// Verify the Wallid webhook HMAC-SHA256 signature.
+///
+/// Signature format: `sha256=<lowercase hex of HMAC-SHA256(secret, "{timestamp}.{body}")>`
+fn verify_wallid_signature(headers: &HeaderMap, body: &[u8], secret: &str) -> Result<(), String> {
+    let ts = headers
+        .get("X-Webhook-Timestamp")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing X-Webhook-Timestamp header")?;
+
+    let provided_sig = headers
+        .get("X-Webhook-Signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing X-Webhook-Signature header")?;
+
+    // Replay protection: reject timestamps older than 5 minutes
+    let ts_int: i64 = ts
+        .parse()
+        .map_err(|_| "Invalid timestamp format".to_string())?;
+    let now = chrono::Utc::now().timestamp();
+    if (now - ts_int).abs() > 300 {
+        return Err("Webhook timestamp too old (replay protection)".into());
+    }
+
+    // Build the signed message: "{timestamp}.{raw_body}"
+    let mut msg = Vec::with_capacity(ts.len() + 1 + body.len());
+    msg.extend_from_slice(ts.as_bytes());
+    msg.push(b'.');
+    msg.extend_from_slice(body);
+
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).map_err(|_| "HMAC key error".to_string())?;
+    mac.update(&msg);
+    let expected = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+
+    // Constant-time comparison
+    if constant_time_eq::constant_time_eq(expected.as_bytes(), provided_sig.as_bytes()) {
+        Ok(())
+    } else {
+        Err("Signature mismatch".into())
+    }
 }
 
 /// GET /api/v1/wallid/status/{order_id}
