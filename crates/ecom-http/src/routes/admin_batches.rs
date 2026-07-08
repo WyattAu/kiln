@@ -13,12 +13,13 @@ use crate::middleware::auth::RequireAdminOrManager;
 use crate::services::batch_service::BatchService;
 use crate::state::AppState;
 
-/// Query params for `GET /admin/batches` — flattened `PaginationParams` plus
-/// `include_deleted` (the show-deleted toggle).
+/// Query params for `GET /admin/batches`.
 #[derive(serde::Deserialize)]
 pub struct ListBatchesQuery {
-    #[serde(flatten)]
-    pub pagination: PaginationParams,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub per_page: Option<u32>,
     #[serde(default)]
     pub include_deleted: Option<bool>,
     /// Free-text substring filter on `batch_number` (case-insensitive).
@@ -50,6 +51,10 @@ impl ListBatchesQuery {
     /// Takes `self` by value (Rust `into_*` convention) so the caller
     /// doesn't need to clone the query before consuming it.
     pub fn into_filter(self) -> Result<(ListBatchesFilter, PaginationParams), CoreError> {
+        let pagination = PaginationParams {
+            page: self.page,
+            per_page: self.per_page,
+        };
         let status = match self.status.as_deref() {
             Some(s) => Some(
                 s.parse::<BatchStatus>()
@@ -78,7 +83,7 @@ impl ListBatchesQuery {
             sort_by: sort_by.unwrap_or_default(),
             sort_order: sort_order.unwrap_or_default(),
         };
-        Ok((filter, self.pagination))
+        Ok((filter, pagination))
     }
 }
 

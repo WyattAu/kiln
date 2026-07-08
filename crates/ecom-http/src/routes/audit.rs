@@ -8,8 +8,10 @@ use crate::state::AppState;
 
 #[derive(Deserialize, Default)]
 pub struct AuditQuery {
-    #[serde(flatten)]
-    pub pagination: PaginationParams,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub per_page: Option<u32>,
     /// Filter by entity type (e.g. "batch").
     pub entity_type: Option<String>,
     /// Filter by entity id (UUID string).
@@ -22,8 +24,12 @@ pub async fn list_audit(
     Query(q): Query<AuditQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.audit_repo();
-    let limit = i64::from(q.pagination.per_page());
-    let offset = q.pagination.offset().cast_signed();
+    let pagination = PaginationParams {
+        page: q.page,
+        per_page: q.per_page,
+    };
+    let limit = i64::from(pagination.per_page());
+    let offset = pagination.offset().cast_signed();
     let rows = repo
         .list(
             limit,
