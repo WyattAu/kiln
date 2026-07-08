@@ -124,7 +124,16 @@ pub async fn create_batch(
     Json(body): Json<CreateBatch>,
 ) -> Result<Json<ApiResponse<BatchRow>>, CoreError> {
     let repo = state.batch_repo();
-    let batch = repo.create(body).await?;
+    let batch = repo.create(body).await.map_err(|e| {
+        if let sqlx::Error::Database(ref dbe) = e {
+            if dbe.code().as_deref() == Some("23505") {
+                return CoreError::Conflict(
+                    "Batch number already exists. Each batch number must be unique.".into(),
+                );
+            }
+        }
+        CoreError::from(e)
+    })?;
     Ok(Json(ApiResponse::ok(batch)))
 }
 

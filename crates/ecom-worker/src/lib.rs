@@ -2,6 +2,7 @@
 
 pub mod abandoned_cart_worker;
 pub mod affiliate_worker;
+pub mod batch_expiry_worker;
 pub mod capi_worker;
 pub mod data_retention;
 pub mod dynamic_pricing;
@@ -17,6 +18,7 @@ pub mod reorder_reminder;
 pub mod subscription_worker;
 
 pub use abandoned_cart_worker::{AbandonedCartConfig, AbandonedCartWorker};
+pub use batch_expiry_worker::{BatchExpiryConfig, BatchExpiryWorker};
 pub use capi_worker::{CapiConfig, CapiWorker};
 pub use data_retention::DataRetentionWorker;
 pub use dynamic_pricing::{DynamicPricingConfig, DynamicPricingWorker};

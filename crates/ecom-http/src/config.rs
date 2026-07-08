@@ -88,6 +88,10 @@ pub struct Config {
     #[arg(long, env = "DATA_RETENTION_INTERVAL_HOURS", default_value_t = 24)]
     pub data_retention_interval_hours: u64,
 
+    /// Interval in hours for the batch expiry auto-transition worker. Default: 1.
+    #[arg(long, env = "BATCH_EXPIRY_INTERVAL_HOURS", default_value_t = 1)]
+    pub batch_expiry_interval_hours: u64,
+
     /// Interval in seconds for the subscription billing worker. Default: 300 (5 min).
     #[arg(long, env = "SUBSCRIPTION_WORKER_INTERVAL_SECS", default_value_t = 300)]
     pub subscription_worker_interval_secs: u64,
