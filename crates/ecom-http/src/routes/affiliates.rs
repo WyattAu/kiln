@@ -89,6 +89,42 @@ pub struct CreateAffiliateRequest {
     pub user_id: Option<Uuid>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateAffiliateRequest {
+    pub name: Option<String>,
+    pub commission_percent: Option<rust_decimal::Decimal>,
+    pub is_active: Option<bool>,
+}
+
+/// PATCH /api/v1/admin/affiliates/{id} — update an affiliate.
+pub async fn update_affiliate(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateAffiliateRequest>,
+) -> Result<Json<ApiResponse<AffiliateRow>>, CoreError> {
+    let pool = state.pool();
+    let affiliate = sqlx::query_as::<_, AffiliateRow>(
+        r"UPDATE affiliates SET
+            name = COALESCE($2, name),
+            commission_percent = COALESCE($3, commission_percent),
+            is_active = COALESCE($4, is_active)
+          WHERE id = $1
+          RETURNING *",
+    )
+    .bind(id)
+    .bind(&body.name)
+    .bind(body.commission_percent)
+    .bind(body.is_active)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?
+    .ok_or_else(|| CoreError::NotFound("Affiliate not found".into()))?;
+
+    tracing::info!(affiliate_id = %id, "Affiliate updated");
+    Ok(Json(ApiResponse::ok(affiliate)))
+}
+
 /// POST /api/v1/admin/affiliates — create an affiliate.
 pub async fn create_affiliate(
     _auth: RequireAdminOrManager,

@@ -574,7 +574,10 @@ fn api_v1() -> Router<AppState> {
             "/admin/groups",
             get(admin_pricing::list_groups).post(admin_pricing::create_group),
         )
-        .route("/admin/groups/{id}", delete(admin_pricing::delete_group))
+        .route(
+            "/admin/groups/{id}",
+            patch(admin_pricing::update_group).delete(admin_pricing::delete_group),
+        )
         .route(
             "/admin/groups/{id}/assign",
             post(admin_pricing::assign_to_group),
@@ -632,6 +635,10 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/affiliates",
             get(affiliates::list_affiliates).post(affiliates::create_affiliate),
+        )
+        .route(
+            "/admin/affiliates/{id}",
+            patch(affiliates::update_affiliate),
         )
         .route(
             "/admin/affiliates/{id}/referrals/{referral_id}",

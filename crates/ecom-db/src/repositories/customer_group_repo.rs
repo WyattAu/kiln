@@ -16,6 +16,15 @@ pub struct CustomerGroupRow {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpdateGroup {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub discount_percent: Option<rust_decimal::Decimal>,
+    pub tax_exempt: Option<bool>,
+    pub payment_terms: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CreateGroup {
     pub name: String,
     pub description: Option<String>,
@@ -52,6 +61,31 @@ impl CustomerGroupRepo {
         .bind(input.discount_percent)
         .bind(input.tax_exempt)
         .bind(input.payment_terms)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    pub async fn update(
+        &self,
+        id: Uuid,
+        input: UpdateGroup,
+    ) -> Result<CustomerGroupRow, sqlx::Error> {
+        sqlx::query_as::<_, CustomerGroupRow>(
+            r"UPDATE customer_groups SET
+                name = COALESCE($2, name),
+                description = COALESCE($3, description),
+                discount_percent = COALESCE($4, discount_percent),
+                tax_exempt = COALESCE($5, tax_exempt),
+                payment_terms = COALESCE($6, payment_terms)
+              WHERE id = $1
+              RETURNING *",
+        )
+        .bind(id)
+        .bind(&input.name)
+        .bind(&input.description)
+        .bind(input.discount_percent)
+        .bind(input.tax_exempt)
+        .bind(&input.payment_terms)
         .fetch_one(&self.pool)
         .await
     }

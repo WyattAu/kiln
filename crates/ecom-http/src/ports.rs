@@ -1207,6 +1207,11 @@ pub trait CustomerGroupPort: Send + Sync {
         &self,
         input: customer_group_repo::CreateGroup,
     ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: customer_group_repo::UpdateGroup,
+    ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error>;
     async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn get_user_group(
         &self,

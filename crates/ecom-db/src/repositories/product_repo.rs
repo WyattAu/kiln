@@ -107,6 +107,8 @@ pub struct CreateProduct {
     pub properties: Option<serde_json::Value>,
     pub min_price: Option<Decimal>,
     pub purity_label: Option<String>,
+    pub hs_code: Option<String>,
+    pub country_of_origin: Option<String>,
 }
 
 /// Input for updating a product.
@@ -124,6 +126,8 @@ pub struct UpdateProduct {
     pub properties: Option<serde_json::Value>,
     pub min_price: Option<Decimal>,
     pub purity_label: Option<String>,
+    pub hs_code: Option<String>,
+    pub country_of_origin: Option<String>,
 }
 
 /// Parameters for advanced product search.
@@ -363,8 +367,8 @@ impl ProductRepo {
     /// Create a new product.
     pub async fn create(&self, input: CreateProduct) -> Result<ProductRow, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
-            r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
                          long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses",
         )
@@ -379,6 +383,8 @@ impl ProductRepo {
         .bind(input.properties.unwrap_or_else(|| serde_json::json!({})))
         .bind(input.min_price.unwrap_or(Decimal::ZERO))
         .bind(input.purity_label)
+        .bind(input.hs_code)
+        .bind(input.country_of_origin)
         .fetch_one(&self.pool)
         .await
     }
@@ -399,6 +405,8 @@ impl ProductRepo {
                properties = COALESCE($11, properties),
                min_price = COALESCE($12, min_price),
                purity_label = COALESCE($13, purity_label),
+               hs_code = COALESCE($14, hs_code),
+               country_of_origin = COALESCE($15, country_of_origin),
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
@@ -417,6 +425,8 @@ impl ProductRepo {
         .bind(input.properties)
         .bind(input.min_price)
         .bind(input.purity_label)
+        .bind(input.hs_code)
+        .bind(input.country_of_origin)
         .fetch_one(&self.pool)
         .await
     }

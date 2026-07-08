@@ -17,7 +17,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::{
-    customer_group_repo::CreateGroup, tier_pricing_repo::CreateTierPricing,
+    customer_group_repo::{CreateGroup, UpdateGroup}, tier_pricing_repo::CreateTierPricing,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -92,6 +92,21 @@ pub async fn create_group(
 > {
     let group = state.customer_groups().create(body).await?;
     tracing::info!(group_id = %group.id, name = %group.name, "Customer group created");
+    Ok(Json(ApiResponse::ok(group)))
+}
+
+/// PATCH /api/v1/admin/groups/{id} — update a customer group.
+pub async fn update_group(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateGroup>,
+) -> Result<
+    Json<ApiResponse<ecom_db::repositories::customer_group_repo::CustomerGroupRow>>,
+    CoreError,
+> {
+    let group = state.customer_groups().update(id, body).await?;
+    tracing::info!(group_id = %id, "Customer group updated");
     Ok(Json(ApiResponse::ok(group)))
 }
 

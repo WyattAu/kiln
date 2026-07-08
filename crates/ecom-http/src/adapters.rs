@@ -2250,6 +2250,13 @@ impl CustomerGroupPort for CustomerGroupAdapter {
     ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error> {
         self.repo.create(input).await
     }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: customer_group_repo::UpdateGroup,
+    ) -> Result<customer_group_repo::CustomerGroupRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
     async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
         self.repo.delete(id).await
     }
