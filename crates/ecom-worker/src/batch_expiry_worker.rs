@@ -104,10 +104,10 @@ impl BatchExpiryWorker {
 
         // Refresh variant stock after transitions so the public shop
         // immediately reflects the stock reduction.
-        if count > 0 {
-            if let Err(e) = repo.recalculate_variant_stock().await {
-                tracing::warn!(error = %e, "Failed to recalculate variant stock after expiry transitions");
-            }
+        if count > 0
+            && let Err(e) = repo.recalculate_variant_stock().await
+        {
+            tracing::warn!(error = %e, "Failed to recalculate variant stock after expiry transitions");
         }
 
         Ok(count)

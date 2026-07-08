@@ -123,7 +123,7 @@ impl BatchRepo {
     /// Paginated list of batches. `include_deleted=false` (the default) hides
     /// soft-deleted batches and excludes them from the count.
     ///
-    /// NOTE: The SELECT column list is duplicated across LIST_ACTIVE / LIST_ALL.
+    /// NOTE: The SELECT column list is duplicated across `LIST_ACTIVE` / `LIST_ALL`.
     /// Rust's `concat!()` only accepts string literals (not const identifiers),
     /// and a `const_format` dependency is not warranted for a 2-location DRY.
     /// When a `BatchRow` column is added, update all 4 const SQL strings in
