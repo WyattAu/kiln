@@ -211,7 +211,7 @@ pub trait OrderPort: Send + Sync {
     async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String)>, sqlx::Error>;
+    ) -> Result<Option<(Uuid, String, String, String, Decimal)>, sqlx::Error>;
     async fn mark_paid_by_payment_id_if_pending(
         &self,
         payment_id: Uuid,
@@ -848,6 +848,14 @@ pub trait AddressPort: Send + Sync {
 pub trait AuditPort: Send + Sync {
     async fn list(&self, limit: i64, offset: i64)
     -> Result<Vec<audit_repo::AuditRow>, sqlx::Error>;
+    async fn insert(
+        &self,
+        user_id: Option<Uuid>,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<Uuid>,
+        changes: Option<&serde_json::Value>,
+    ) -> Result<(), sqlx::Error>;
     async fn delete_older_than_5_years(&self) -> Result<u64, sqlx::Error>;
 }
 
@@ -917,7 +925,7 @@ pub trait FenaPort: Send + Sync {
     async fn get_order_email_details(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error>;
+    ) -> Result<Option<(String, String, String, Decimal, Decimal)>, sqlx::Error>;
 }
 
 // ── Purchase Orders (B2B) ──────────────────────────────────────────

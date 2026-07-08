@@ -40,6 +40,32 @@ impl AuditRepo {
         .await
     }
 
+    /// Insert an audit log entry. `entity_id` is stored as a UUID (the `::text`
+    /// cast in read queries normalises it to a string for display).
+    ///
+    /// `ip_address` is omitted — the route handler layer doesn't currently
+    /// extract client IPs; the column defaults to NULL.
+    pub async fn insert(
+        &self,
+        user_id: Option<Uuid>,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<Uuid>,
+        changes: Option<&serde_json::Value>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO audit_logs (user_id, action, entity_type, entity_id, changes) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(user_id)
+        .bind(action)
+        .bind(entity_type)
+        .bind(entity_id)
+        .bind(changes)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     // ── Worker methods (called by data_retention) ────────────────────
 
     /// Delete audit log entries older than 5 years. Returns the count deleted.

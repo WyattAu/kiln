@@ -132,9 +132,35 @@ pub async fn update_batch(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<UpdateBatch>,
 ) -> Result<Json<ApiResponse<BatchRow>>, CoreError> {
     let repo = state.batch_repo();
+
+    // Optimistic concurrency: if the client sends If-Unmodified-Since,
+    // compare it against the current `updated_at` and reject stale writes
+    // with 409 Conflict. Zero DB-layer changes — pure HTTP concern.
+    if let Some(header_val) = headers
+        .get("if-unmodified-since")
+        .and_then(|v| v.to_str().ok())
+    {
+        let current = repo
+            .find_by_id(id, false)
+            .await?
+            .ok_or_else(|| CoreError::NotFound("Batch not found".into()))?;
+        let client_time = chrono::DateTime::parse_from_rfc2822(header_val).map_err(|_| {
+            CoreError::BadRequest(
+                "Invalid If-Unmodified-Since header. Use RFC 2822 format (e.g. 'Mon, 07 Jul 2025 12:00:00 GMT').".into(),
+            )
+        })?;
+        let client_time_utc = client_time.with_timezone(&chrono::Utc);
+        if current.updated_at > client_time_utc {
+            return Err(CoreError::Conflict(
+                "Batch was modified since your last fetch. Reload and retry.".into(),
+            ));
+        }
+    }
+
     let batch = repo.update(id, body).await?;
     Ok(Json(ApiResponse::ok(batch)))
 }
@@ -293,6 +319,23 @@ pub async fn upload_coa(
 
             // Update batch with COA URL
             repo.update_coa_document(id, &doc_url).await?;
+
+            // Write an audit trail entry so COA changes are traceable.
+            // Uses the existing audit_logs table — no new schema needed.
+            // Audit insert failures are logged but don't block the upload.
+            if let Err(e) = state
+                .audit_repo()
+                .insert(
+                    None,
+                    "coa_uploaded",
+                    "batch",
+                    Some(id),
+                    Some(&serde_json::json!({"url": doc_url, "filename": filename})),
+                )
+                .await
+            {
+                tracing::warn!(%e, batch_id = %id, "Failed to write COA audit entry");
+            }
 
             tracing::info!(
                 batch_id = %id,

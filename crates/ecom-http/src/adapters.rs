@@ -350,7 +350,7 @@ impl OrderPort for OrderAdapter {
     async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String)>, sqlx::Error> {
+    ) -> Result<Option<(Uuid, String, String, String, Decimal)>, sqlx::Error> {
         self.repo.find_brief_by_payment_id(payment_id).await
     }
     async fn mark_paid_by_payment_id_if_pending(
@@ -1551,6 +1551,18 @@ impl AuditPort for AuditAdapter {
     ) -> Result<Vec<audit_repo::AuditRow>, sqlx::Error> {
         self.repo.list(limit, offset).await
     }
+    async fn insert(
+        &self,
+        user_id: Option<Uuid>,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<Uuid>,
+        changes: Option<&serde_json::Value>,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .insert(user_id, action, entity_type, entity_id, changes)
+            .await
+    }
     async fn delete_older_than_5_years(&self) -> Result<u64, sqlx::Error> {
         self.repo.delete_older_than_5_years().await
     }
@@ -1686,7 +1698,7 @@ impl FenaPort for FenaAdapter {
     async fn get_order_email_details(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String, Decimal)>, sqlx::Error> {
+    ) -> Result<Option<(String, String, String, Decimal, Decimal)>, sqlx::Error> {
         self.repo.get_order_email_details(order_id).await
     }
 }
