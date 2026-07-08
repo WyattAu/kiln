@@ -1006,7 +1006,9 @@ impl BatchPort for BatchAdapter {
         status: &str,
         user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        self.repo.append_status_history(batch_id, status, user_id).await
+        self.repo
+            .append_status_history(batch_id, status, user_id)
+            .await
     }
     async fn count_by_status(&self) -> Result<Vec<batch_repo::BatchStatusCount>, sqlx::Error> {
         self.repo.count_by_status().await

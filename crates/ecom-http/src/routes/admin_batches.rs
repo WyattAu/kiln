@@ -3,7 +3,9 @@ use axum::extract::{Multipart, Path, Query, State};
 use ecom_core::enums::BatchStatus;
 use ecom_core::filter::{BatchesSortColumn, ListBatchesFilter, SortOrder};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
-use ecom_db::repositories::batch_repo::{BatchRow, BatchStatusCount, BatchVariantStockRow, CreateBatch, UpdateBatch};
+use ecom_db::repositories::batch_repo::{
+    BatchRow, BatchStatusCount, BatchVariantStockRow, CreateBatch, UpdateBatch,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -126,12 +128,12 @@ pub async fn create_batch(
 ) -> Result<Json<ApiResponse<BatchRow>>, CoreError> {
     let repo = state.batch_repo();
     let batch = repo.create(body).await.map_err(|e| {
-        if let sqlx::Error::Database(ref dbe) = e {
-            if dbe.code().as_deref() == Some("23505") {
-                return CoreError::Conflict(
-                    "Batch number already exists. Each batch number must be unique.".into(),
-                );
-            }
+        if let sqlx::Error::Database(ref dbe) = e
+            && dbe.code().as_deref() == Some("23505")
+        {
+            return CoreError::Conflict(
+                "Batch number already exists. Each batch number must be unique.".into(),
+            );
         }
         CoreError::from(e)
     })?;

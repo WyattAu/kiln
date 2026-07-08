@@ -50,7 +50,7 @@ pub struct Config {
     #[arg(long, env = "ADMIN_EMAIL", default_value = "")]
     pub admin_email: String,
 
-    /// Contact form notification recipient (falls back to ADMIN_EMAIL if empty).
+    /// Contact form notification recipient (falls back to `ADMIN_EMAIL` if empty).
     #[arg(long, env = "CONTACT_EMAIL", default_value = "")]
     pub contact_email: String,
 

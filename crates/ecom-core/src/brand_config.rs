@@ -1173,10 +1173,10 @@ impl ShippingConfig {
     pub fn shipping_cost_for_country(&self, country: &str) -> Decimal {
         let upper = country.to_uppercase();
         for zone in self.zones.values() {
-            if let Some(countries) = &zone.countries {
-                if countries.iter().any(|c| c.eq_ignore_ascii_case(&upper)) {
-                    return Decimal::from_f64_retain(zone.cost).unwrap_or_default();
-                }
+            if let Some(countries) = &zone.countries
+                && countries.iter().any(|c| c.eq_ignore_ascii_case(&upper))
+            {
+                return Decimal::from_f64_retain(zone.cost).unwrap_or_default();
             }
         }
         for zone in self.zones.values() {

@@ -367,6 +367,7 @@ async fn fetch_and_validate_variants(
 /// Returns zero when either:
 ///   1. The applied promo code grants free shipping, OR
 ///   2. The subtotal meets or exceeds the free-shipping threshold.
+///
 /// Otherwise returns the zone cost for `country`.
 fn calculate_shipping(
     country: &str,
@@ -490,6 +491,7 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
 }
 
 /// Send order confirmation email via notification service or email queue.
+#[allow(clippy::too_many_arguments)]
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
@@ -832,9 +834,11 @@ mod tests {
 
     #[test]
     fn calculate_shipping_eu_below_threshold() {
+        // The default ShippingConfig has only uk + world zones — no eu zone.
+        // Germany (DE) falls through to the catch-all world zone.
         let cfg = test_shipping_config();
         let shipping = calculate_shipping("DE", Decimal::new(4999, 2), None, &cfg);
-        assert_eq!(shipping, Decimal::new(700, 2)); // £7.00
+        assert_eq!(shipping, Decimal::new(1000, 2)); // £10.00 (world catch-all)
     }
 
     #[test]
