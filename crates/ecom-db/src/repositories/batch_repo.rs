@@ -720,9 +720,29 @@ impl BatchRepo {
         .fetch_optional(&self.pool)
         .await
     }
+
+    /// Count active (non-deleted) batches grouped by status.
+    ///
+    /// Returns a vector of `(status, count)` pairs ordered by count descending,
+    /// used by the admin dashboard footer summary.
+    pub async fn count_by_status(&self) -> Result<Vec<BatchStatusCount>, sqlx::Error> {
+        sqlx::query_as::<_, BatchStatusCount>(
+            "SELECT status::text AS status, COUNT(*)::bigint AS count FROM batches WHERE deleted_at IS NULL GROUP BY status ORDER BY count DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
 }
 
-/// Customer-facing batch lookup result (flat row from the batches JOIN).
+/// Status-count pair for the admin dashboard summary.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BatchStatusCount {
+    /// Batch status.
+    pub status: String,
+    /// Number of non-deleted batches with that status.
+    pub count: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct BatchLookupRow {
     /// Batch number.

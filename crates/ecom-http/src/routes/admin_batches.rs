@@ -3,7 +3,7 @@ use axum::extract::{Multipart, Path, Query, State};
 use ecom_core::enums::BatchStatus;
 use ecom_core::filter::{BatchesSortColumn, ListBatchesFilter, SortOrder};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
-use ecom_db::repositories::batch_repo::{BatchRow, BatchVariantStockRow, CreateBatch, UpdateBatch};
+use ecom_db::repositories::batch_repo::{BatchRow, BatchStatusCount, BatchVariantStockRow, CreateBatch, UpdateBatch};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -465,4 +465,14 @@ pub async fn expiring_batches_with_alerts(
 pub struct UpdateStatusRequest {
     pub status: String,
     pub user_id: String,
+}
+
+/// GET /api/v1/admin/batches/counts — status-count summary for dashboard footer.
+pub async fn batch_counts(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<BatchStatusCount>>>, CoreError> {
+    let repo = state.batch_repo();
+    let counts = repo.count_by_status().await?;
+    Ok(Json(ApiResponse::ok(counts)))
 }
