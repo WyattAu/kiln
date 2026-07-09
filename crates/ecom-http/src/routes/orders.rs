@@ -506,7 +506,7 @@ async fn send_order_confirmation_email(
     order_id: Uuid,
     order_number: &str,
     token: Uuid,
-    subtotal: Decimal,
+    _subtotal: Decimal,
     shipping: Decimal,
     _discount: Decimal,
     order_total: Decimal,

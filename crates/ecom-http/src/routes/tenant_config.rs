@@ -1,11 +1,15 @@
 //! Tenant configuration endpoint — serves the public subset of [`BrandConfig`]
 //! to the frontend so it can dynamically theme itself per brand.
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::State;
 use ecom_core::brand_config::{FeatureFlags, PublicBrandConfig};
 
 use crate::state::AppState;
+
+const CONFIG_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// `GET /api/v1/tenant/config` — public brand configuration for the frontend.
 ///
@@ -16,7 +20,18 @@ use crate::state::AppState;
 /// Feature flags are merged at runtime: compiled `BrandConfig` defaults
 /// are overlaid with any database overrides set via the admin panel.
 /// Payment provider `enabled` status is synced from feature flags.
+///
+/// Cached for 60 seconds to avoid querying the database on every page load.
 pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandConfig> {
+    // Check cache first (cached as JSON Value since PublicBrandConfig
+    // does not implement Deserialize)
+    let cache = state.cache();
+    if let Some(cached) = cache.get::<serde_json::Value>("tenant:config").await
+        && let Ok(config) = serde_json::from_value::<PublicBrandConfig>(cached)
+    {
+        return Json(config);
+    }
+
     let mut config = state.brand_config().public();
 
     // Apply runtime feature-flag overrides from the database.
@@ -28,6 +43,11 @@ pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandCon
 
     // Sync payment provider enabled status from feature flags
     sync_payment_providers(&mut config.payments, &config.features);
+
+    // Cache as JSON value for 60 seconds
+    if let Ok(json) = serde_json::to_value(&config) {
+        cache.set("tenant:config", &json, CONFIG_CACHE_TTL).await;
+    }
 
     Json(config)
 }

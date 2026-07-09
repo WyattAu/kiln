@@ -20,7 +20,7 @@ enum CacheInner {
     #[cfg(feature = "redis-cache")]
     Redis(RedisClient),
     Memory {
-        store: DashMap<String, CacheEntry>,
+        store: std::sync::Arc<DashMap<String, CacheEntry>>,
     },
 }
 
@@ -57,7 +57,7 @@ impl CacheLayer {
         tracing::info!("Using in-memory cache");
         Self {
             inner: CacheInner::Memory {
-                store: DashMap::new(),
+                store: std::sync::Arc::new(DashMap::new()),
             },
         }
     }
