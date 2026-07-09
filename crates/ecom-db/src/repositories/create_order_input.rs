@@ -64,6 +64,10 @@ pub struct CreateOrderInput<'a> {
     pub user_id: Option<Uuid>,
     /// Payment method selected at checkout.
     pub payment_method: &'a str,
+    /// Locale for transactional email rendering (e.g. `"en"`, `"de"`).
+    /// Set by the frontend from the URL locale segment. Workers read this
+    /// column to pick the right translation catalog.
+    pub locale: &'a str,
 
     // ── Line items ──────────────────────────────────────────────────
     /// Order line items: `(variant_id, product_name, variant_name, price, quantity)`.
@@ -118,6 +122,7 @@ impl<'a> CreateOrderInput<'a> {
             billing_address,
             user_id,
             payment_method,
+            locale: "en",
             items,
             applied_promo: None,
             referral_code: None,

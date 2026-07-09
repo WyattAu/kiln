@@ -211,7 +211,7 @@ pub trait OrderPort: Send + Sync {
     async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String, Decimal)>, sqlx::Error>;
+    ) -> Result<Option<(Uuid, String, String, String, Decimal, String)>, sqlx::Error>;
     async fn mark_paid_by_payment_id_if_pending(
         &self,
         payment_id: Uuid,
@@ -234,7 +234,7 @@ pub trait OrderPort: Send + Sync {
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String)>, sqlx::Error>;
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>;
     async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
     async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error>;
 }

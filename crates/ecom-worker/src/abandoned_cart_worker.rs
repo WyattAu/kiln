@@ -106,7 +106,7 @@ impl AbandonedCartWorker {
             .await?;
 
         let mut count = 0u64;
-        for (order_id, order_number, email, first_name, total, token, items_str) in &orders {
+        for (order_id, order_number, email, first_name, total, token, items_str, locale) in &orders {
             // Parse items
             let items: Vec<templates::OrderItemData> = if items_str.is_empty() {
                 Vec::new()
@@ -138,13 +138,23 @@ impl AbandonedCartWorker {
                 order_token: token.clone(),
             };
 
+            // Per-customer locale: the order row stores the locale that
+            // was set at order creation. We build per-email globals so the
+            // `t()` function and subject line use the customer's language
+            // rather than the brand default.
+            let customer_globals = self.email_globals.with_locale(locale.clone());
+
             match templates::render(
                 templates::template_names::ABANDONED_CART,
                 &data,
-                &self.email_globals,
+                &customer_globals,
             ) {
                 Ok(html) => {
-                    let subject = format!("Complete your order - {order_number}");
+                    let subject = ecom_email::i18n::subject(
+                        locale,
+                        "subject_abandoned_cart",
+                        &[("order_number", order_number)],
+                    );
                     match sender.send(email, &subject, &html).await {
                         Ok(()) => {
                             // Mark as sent

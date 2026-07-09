@@ -249,6 +249,7 @@ async fn create_order_inner(
         billing_address: body.billing_address.as_ref(),
         user_id,
         payment_method: &body.payment_method,
+        locale: &body.locale,
         items: &items_for_repo,
         applied_promo: applied_promo.map(|p| AppliedPromo {
             promo_code_id: p.promo_code_id,
@@ -684,6 +685,18 @@ pub struct CreateOrderRequest {
     /// silently ignored so checkout never fails on a stale cookie.
     #[serde(default)]
     pub ref_code: Option<String>,
+    /// Customer locale (e.g. `"en"`, `"de"`, `"fr"`) used for transactional
+    /// email rendering. Set by the frontend from the URL locale segment.
+    /// Defaults to English so legacy clients that don't send this field
+    /// keep working.
+    #[serde(default = "default_locale")]
+    pub locale: String,
+}
+
+/// Default locale when the client doesn't send one. Matches the
+/// `orders.locale` column default in the migration.
+fn default_locale() -> String {
+    "en".to_string()
 }
 
 /// Default payment method for backward compatibility with older clients.
@@ -907,6 +920,7 @@ mod tests {
         assert_eq!(parsed.payment_method, "crypto");
         assert!(parsed.promo_code.is_none());
         assert!(parsed.ref_code.is_none());
+        assert_eq!(parsed.locale, "en", "locale should default to en");
 
         let with_extras = r#"{
             "email": "a@b.com",
@@ -914,11 +928,13 @@ mod tests {
             "last_name": "B",
             "items": [],
             "promo_code": "SAVE10",
-            "ref_code": "WYATT10"
+            "ref_code": "WYATT10",
+            "locale": "de"
         }"#;
         let parsed: CreateOrderRequest = serde_json::from_str(with_extras).expect("parse extras");
         assert_eq!(parsed.promo_code.as_deref(), Some("SAVE10"));
         assert_eq!(parsed.ref_code.as_deref(), Some("WYATT10"));
+        assert_eq!(parsed.locale, "de");
     }
 
     #[test]
@@ -938,6 +954,7 @@ mod tests {
             payment_method: "crypto".into(),
             promo_code: None,
             ref_code: None,
+            locale: "en".into(),
         };
 
         assert!(validate_order_request(&mk("AU")).is_err());
@@ -965,6 +982,7 @@ mod tests {
             payment_method: "crypto".into(),
             promo_code: None,
             ref_code: None,
+            locale: "en".into(),
         };
         assert!(validate_order_request(&body).is_err());
     }

@@ -29,6 +29,10 @@ pub struct OrderRow {
     pub invoice_number: Option<String>,
     /// Timestamp when the invoice email was sent — `None` if not sent.
     pub invoice_sent_at: Option<DateTime<Utc>>,
+    /// Locale used for transactional email rendering (e.g. `"en"`, `"de"`).
+    /// Set by the frontend at order creation; defaults to English via the
+    /// migration. Workers read this to pick the right translation catalog.
+    pub locale: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -72,7 +76,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -91,7 +95,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -114,7 +118,7 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at",
+                     invoice_number, invoice_sent_at, locale",
         )
         .bind(id)
         .bind(status)
@@ -127,7 +131,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -150,7 +154,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -176,7 +180,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -195,7 +199,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -210,7 +214,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -228,7 +232,7 @@ impl OrderRepo {
         let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
               FROM orders";
         let orders = match (status, from_date, to_date) {
             (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
@@ -250,7 +254,7 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at",
+                     invoice_number, invoice_sent_at, locale",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -283,9 +287,10 @@ impl OrderRepo {
             r"INSERT INTO orders (order_number, email, first_name, last_name, phone, notes,
                                   subtotal, shipping_cost, total, secure_token,
                                   shipping_address, billing_address, user_id, payment_method,
-                                  promo_code_id, discount_amount, free_shipping, referral_code)
+                                  promo_code_id, discount_amount, free_shipping, referral_code,
+                                  locale)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                       $15, $16, $17, $18)
+                       $15, $16, $17, $18, $19)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -306,6 +311,7 @@ impl OrderRepo {
         .bind(discount_amount)
         .bind(free_shipping)
         .bind(input.referral_code)
+        .bind(input.locale)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -384,13 +390,15 @@ impl OrderRepo {
 
     // ── Worker methods (called by payment_poller) ────────────────────
 
-    /// Find order info `(id, order_number, email, first_name, shipping_cost)` by a crypto payment id.
+    /// Find order info `(id, order_number, email, first_name, shipping_cost, locale)`
+    /// by a crypto payment id. The locale is used by the payment poller to render
+    /// the customer's email in their language.
     pub async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String, Decimal)>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String, String, Decimal)>(
-            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost
+    ) -> Result<Option<(Uuid, String, String, String, Decimal, String)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, String, Decimal, String)>(
+            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost, o.locale
                FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.id = $1",
         )
         .bind(payment_id)
@@ -487,14 +495,15 @@ impl OrderRepo {
     /// Find abandoned carts: `pending_payment` orders older than `cutoff` that
     /// have not yet had a reminder sent.
     ///
-    /// Each row is `(id, order_number, email, first_name, total, secure_token, items_str)`
-    /// where `items_str` is a `;;`-separated list of `name|variant|qty|line_total`.
+    /// Each row is `(id, order_number, email, first_name, total, secure_token, items_str, locale)`
+    /// where `items_str` is a `;;`-separated list of `name|variant|qty|line_total`
+    /// and `locale` is the customer's email locale.
     pub async fn find_abandoned_carts(
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String, String, String, String, String)>(
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, String, String, String, String, String)>(
             r"SELECT o.id, o.order_number, o.email, o.first_name,
                      CAST(o.total AS TEXT), o.secure_token::TEXT,
                      COALESCE(
@@ -504,7 +513,8 @@ impl OrderRepo {
                          CAST(oi.price * oi.quantity AS TEXT), ';;')
                          FROM order_items oi WHERE oi.order_id = o.id),
                        ''
-                     )
+                     ),
+                     o.locale
                FROM orders o
               WHERE o.status = 'pending_payment'
                 AND o.created_at < $1
@@ -569,7 +579,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at
+                     invoice_number, invoice_sent_at, locale
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL
@@ -642,7 +652,10 @@ impl OrderRepo {
                SELECT
                  email, first_name, product_variant_id, product_name,
                  variant_name, product_slug, last_order_date,
-                 COALESCE(median_days, 0)::float8 AS median_cycle_days
+                 COALESCE(median_days, 0)::float8 AS median_cycle_days,
+                 (SELECT o2.locale FROM orders o2
+                    WHERE o2.email = agg.email
+                    ORDER BY o2.created_at DESC LIMIT 1) AS locale
                FROM agg
                WHERE median_days IS NOT NULL
                  AND median_days > 0
@@ -736,13 +749,15 @@ impl OrderRepo {
 
     /// Find orders that have been paid but not yet invoiced.
     ///
-    /// Returns `(id, order_number, email, first_name)` for each candidate.
+    /// Returns `(id, order_number, email, first_name, locale)` for each candidate.
+    /// The locale is used by the invoice sender to render the email in the
+    /// customer's language.
     pub async fn find_paid_uninvoiced(
         &self,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String, String)>(
-            r"SELECT id, order_number, email, first_name
+    ) -> Result<Vec<(Uuid, String, String, String, String)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, String, String)>(
+            r"SELECT id, order_number, email, first_name, locale
                 FROM orders
                WHERE status = 'paid'::order_status
                  AND invoice_sent_at IS NULL
@@ -774,6 +789,9 @@ pub struct ReorderCandidate {
     pub last_order_date: DateTime<Utc>,
     /// Median days between this customer's orders of this variant.
     pub median_cycle_days: f64,
+    /// Locale of the customer's most recent order — used to render the
+    /// reminder email in their language.
+    pub locale: String,
 }
 
 // ── Typed accessor methods (Phase 1 of newtype migration) ─────────

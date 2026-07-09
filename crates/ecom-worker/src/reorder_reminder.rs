@@ -111,15 +111,20 @@ impl ReorderReminderWorker {
                 product_slug: candidate.product_slug.clone(),
             };
 
-            let subject = format!(
-                "Time to reorder {} ({})",
-                data.product_name, data.variant_name
+            // Per-customer locale: pull the customer's most recent order locale
+            // so the reminder email is in the language they originally used.
+            let customer_globals = self.email_globals.with_locale(candidate.locale.clone());
+
+            let subject = ecom_email::i18n::subject(
+                &candidate.locale,
+                "subject_reorder_reminder",
+                &[("product_name", &data.product_name)],
             );
 
             match templates::render(
                 templates::template_names::REORDER_REMINDER,
                 &data,
-                &self.email_globals,
+                &customer_globals,
             ) {
                 Ok(html) => match sender.send(&candidate.email, &subject, &html).await {
                     Ok(()) => {

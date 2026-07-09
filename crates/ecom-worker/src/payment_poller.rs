@@ -422,7 +422,7 @@ impl PaymentPoller {
                 (&self.notifications, &payment_info, &order_info)
             {
                 let (pay_id, coin, amount, confirmations) = payment;
-                let (_order_id, order_number, email, first_name, shipping_cost) = order;
+                let (_order_id, order_number, email, first_name, shipping_cost, _locale) = order;
                 let _ = notifications
                     .send_payment_received(
                         *pay_id,
