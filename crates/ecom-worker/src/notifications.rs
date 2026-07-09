@@ -9,11 +9,15 @@
 //! 2. Compose the subject line in the customer's language via
 //!    [`ecom_email::i18n::subject`]
 //!
-//! Admin-facing emails (currently `send_refund_requested`) intentionally
-//! take the customer's `locale` for catalog consistency, but the
-//! translation chain falls back to English when admin-only content is
-//! missing in the customer's locale. For the `kp_ecom` brand binary
-//! (admin is English-speaking) this means the admin email is in English.
+//! Admin-facing emails (currently `send_refund_requested`) use the
+//! customer's `locale` for both subject and body — not a hardcoded `"en"`.
+//! This is deliberate: `i18n::subject` and the `t()` function both fall
+//! back to the English value when a key is missing in the customer's
+//! locale, so for the M6 batch (de/fr/sv don't yet have
+//! `subject_refund_requested` / `refund_requested_*` keys) the admin
+//! sees English. If/when those keys are added to a locale, the admin
+//! will automatically see the customer's language with no code change
+//! here.
 
 use anyhow::{Context, Result};
 use ecom_email::i18n;
@@ -425,12 +429,14 @@ impl NotificationService {
 
     /// Send a refund-requested notification to the admin.
     ///
-    /// Note: The customer's `locale` is used for the render call. The
-    /// `subject_refund_requested` key has an English value by default;
-    /// when translated locales add their own `subject_refund_requested`,
-    /// admins viewing the request will see the customer's language. For
-    /// the `kp_ecom` brand binary (admin is English-speaking) the
-    /// fallback chain renders English to the admin.
+    /// The general locale contract (uses customer's `locale` for both
+    /// subject and body, not hardcoded `"en"`) is documented at the
+    /// module level. Method-specific note: for the M6 batch,
+    /// `subject_refund_requested` / `refund_requested_*` are not
+    /// translated to de/fr/sv, so the i18n lookup falls back to the
+    /// English value and the admin sees English. When those keys are
+    /// added to a locale, the admin will automatically see the
+    /// customer's language with no code change here.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_refund_requested(
         &self,
