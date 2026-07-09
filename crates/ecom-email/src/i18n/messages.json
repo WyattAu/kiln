@@ -143,5 +143,116 @@
     "refund_requested_title": "New Refund Request",
     "refund_requested_intro": "A customer has requested a refund.",
     "refund_requested_message_title": "Customer message"
+  },
+
+  "de": {
+    "subject_order_confirmation": "Bestellbestätigung - {order_number}",
+    "subject_payment_received": "Zahlung eingegangen - {order_number}",
+    "subject_order_shipped": "Ihre Bestellung {order_number} wurde versandt",
+    "subject_order_delivered": "Ihre Bestellung {order_number} wurde zugestellt",
+    "subject_subscription_invoice": "Abonnement-Rechnung - {order_number}",
+    "subject_subscription_paused": "Abonnement pausiert",
+    "subject_subscription_cancelled": "Abonnement gekündigt",
+    "subject_abandoned_cart": "Schließen Sie Ihre Bestellung ab - {order_number}",
+
+    "greeting": "Hallo {first_name},",
+
+    "label_order": "Bestellung",
+    "label_order_number": "Bestellnummer",
+    "label_subtotal": "Zwischensumme",
+    "label_shipping": "Versand",
+    "label_total": "Gesamt",
+    "label_quantity": "Menge",
+    "label_price": "Preis",
+    "label_product": "Produkt",
+    "label_amount": "Betrag",
+
+    "button_view_order": "Bestellung ansehen",
+    "button_track_package": "Paket verfolgen",
+    "button_pay_now": "Jetzt bezahlen",
+    "button_complete_order": "Bestellung abschließen",
+    "button_reorder_now": "Jetzt erneut bestellen",
+    "button_manage_subscription": "Abonnement verwalten",
+
+    "order_confirmation_thanks": "Vielen Dank für Ihre Bestellung!",
+    "payment_received_we_received": "Wir haben Ihre Zahlung erhalten!",
+    "order_delivered_title": "Ihre Bestellung wurde zugestellt!",
+    "order_shipped_great_news": "Großartige Neuigkeiten! Ihre Bestellung {order_number} wurde versandt.",
+    "subscription_paused_message": "Ihr Abonnement wurde pausiert.",
+    "subscription_cancelled_message": "Ihr Abonnement wurde gekündigt."
+  },
+
+  "fr": {
+    "subject_order_confirmation": "Confirmation de commande - {order_number}",
+    "subject_payment_received": "Paiement reçu - {order_number}",
+    "subject_order_shipped": "Votre commande {order_number} a été expédiée",
+    "subject_order_delivered": "Votre commande {order_number} a été livrée",
+    "subject_subscription_invoice": "Facture d'abonnement - {order_number}",
+    "subject_subscription_paused": "Abonnement en pause",
+    "subject_subscription_cancelled": "Abonnement annulé",
+    "subject_abandoned_cart": "Finalisez votre commande - {order_number}",
+
+    "greeting": "Bonjour {first_name},",
+
+    "label_order": "Commande",
+    "label_order_number": "Numéro de commande",
+    "label_subtotal": "Sous-total",
+    "label_shipping": "Livraison",
+    "label_total": "Total",
+    "label_quantity": "Quantité",
+    "label_price": "Prix",
+    "label_product": "Produit",
+    "label_amount": "Montant",
+
+    "button_view_order": "Voir votre commande",
+    "button_track_package": "Suivre votre colis",
+    "button_pay_now": "Payer maintenant",
+    "button_complete_order": "Finaliser votre commande",
+    "button_reorder_now": "Commander à nouveau",
+    "button_manage_subscription": "Gérer l'abonnement",
+
+    "order_confirmation_thanks": "Merci pour votre commande !",
+    "payment_received_we_received": "Nous avons bien reçu votre paiement !",
+    "order_delivered_title": "Votre commande a été livrée !",
+    "order_shipped_great_news": "Bonne nouvelle ! Votre commande {order_number} a été expédiée.",
+    "subscription_paused_message": "Votre abonnement a été mis en pause.",
+    "subscription_cancelled_message": "Votre abonnement a été annulé."
+  },
+
+  "sv": {
+    "subject_order_confirmation": "Orderbekräftelse - {order_number}",
+    "subject_payment_received": "Betalning mottagen - {order_number}",
+    "subject_order_shipped": "Din beställning {order_number} har skickats",
+    "subject_order_delivered": "Din beställning {order_number} har levererats",
+    "subject_subscription_invoice": "Prenumerationsfaktura - {order_number}",
+    "subject_subscription_paused": "Prenumeration pausad",
+    "subject_subscription_cancelled": "Prenumeration avbruten",
+    "subject_abandoned_cart": "Slutför din beställning - {order_number}",
+
+    "greeting": "Hej {first_name},",
+
+    "label_order": "Beställning",
+    "label_order_number": "Beställningsnummer",
+    "label_subtotal": "Delsumma",
+    "label_shipping": "Frakt",
+    "label_total": "Totalt",
+    "label_quantity": "Antal",
+    "label_price": "Pris",
+    "label_product": "Produkt",
+    "label_amount": "Belopp",
+
+    "button_view_order": "Visa din beställning",
+    "button_track_package": "Spåra ditt paket",
+    "button_pay_now": "Betala nu",
+    "button_complete_order": "Slutför din beställning",
+    "button_reorder_now": "Beställ igen",
+    "button_manage_subscription": "Hantera prenumeration",
+
+    "order_confirmation_thanks": "Tack för din beställning!",
+    "payment_received_we_received": "Vi har tagit emot din betalning!",
+    "order_delivered_title": "Din beställning har levererats!",
+    "order_shipped_great_news": "God nyhet! Din beställning {order_number} har skickats.",
+    "subscription_paused_message": "Din prenumeration har pausats.",
+    "subscription_cancelled_message": "Din prenumeration har avbrutits."
   }
 }

@@ -905,4 +905,78 @@ mod tests {
             }
         }
     }
+
+    /// M6 locale-parity test: the 30 keys translated for de/fr/sv in
+    /// `messages.json` must be present (non-empty) in each of those
+    /// locales. Catches translator omissions at code-review time —
+    /// without this check, a missing translation silently falls back to
+    /// the English value (per `i18n::lookup`'s known-locale fallback
+    /// chain) and the email renders in English for that customer.
+    ///
+    /// When a 4th locale is added, append its code to the `LOCALES` slice
+    /// and either (a) keep this as a 30-key subset test, or (b) replace
+    /// with a strict all-85-keys parity check by iterating every
+    /// English key.
+    #[test]
+    fn m6_translated_locales_have_all_keys() {
+        // The 30 keys translated in M6 (de/fr/sv). Adding a key to this
+        // list without adding the corresponding translations will fail
+        // this test at CI time.
+        const M6_KEYS: &[&str] = &[
+            // 8 customer-facing subjects
+            "subject_order_confirmation",
+            "subject_payment_received",
+            "subject_order_shipped",
+            "subject_order_delivered",
+            "subject_subscription_invoice",
+            "subject_subscription_paused",
+            "subject_subscription_cancelled",
+            "subject_abandoned_cart",
+            // greeting
+            "greeting",
+            // 9 labels
+            "label_order",
+            "label_order_number",
+            "label_subtotal",
+            "label_shipping",
+            "label_total",
+            "label_quantity",
+            "label_price",
+            "label_product",
+            "label_amount",
+            // 6 buttons
+            "button_view_order",
+            "button_track_package",
+            "button_pay_now",
+            "button_complete_order",
+            "button_reorder_now",
+            "button_manage_subscription",
+            // 6 body strings
+            "order_confirmation_thanks",
+            "payment_received_we_received",
+            "order_delivered_title",
+            "order_shipped_great_news",
+            "subscription_paused_message",
+            "subscription_cancelled_message",
+        ];
+        const LOCALES: &[&str] = &["de", "fr", "sv"];
+
+        for locale in LOCALES {
+            // `for locale in LOCALES` (where `LOCALES: &[&str]`) yields
+            // `locale: &&str`; deref once to get `&str` for `HashMap::get`
+            // (which needs `String: Borrow<str>`).
+            let catalog = i18n::MESSAGES
+                .get(*locale)
+                .unwrap_or_else(|| panic!("Locale `{locale}` missing from messages.json"));
+            for key in M6_KEYS {
+                let value = catalog.get(*key).unwrap_or_else(|| {
+                    panic!("Locale `{locale}` missing M6-translated key `{key}`")
+                });
+                assert!(
+                    !value.is_empty(),
+                    "Locale `{locale}` has empty value for M6-translated key `{key}`"
+                );
+            }
+        }
+    }
 }
