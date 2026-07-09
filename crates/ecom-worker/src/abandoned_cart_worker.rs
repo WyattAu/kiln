@@ -5,12 +5,13 @@
 
 #![allow(clippy::too_many_lines)]
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use ecom_db::repositories::order_repo::OrderRepo;
-use ecom_email::templates;
+use ecom_email::templates::{self, EmailGlobals};
 use sqlx::PgPool;
-use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 use tokio::time;
 
@@ -43,18 +44,22 @@ pub struct AbandonedCartWorker {
     pool: PgPool,
     config: AbandonedCartConfig,
     sender: Option<EmailSender>,
-    base_url: String,
+    email_globals: Arc<EmailGlobals>,
 }
 
 impl AbandonedCartWorker {
     /// Create a new abandoned cart worker.
     #[must_use]
-    pub const fn new(pool: PgPool, config: AbandonedCartConfig, base_url: String) -> Self {
+    pub const fn new(
+        pool: PgPool,
+        config: AbandonedCartConfig,
+        email_globals: Arc<EmailGlobals>,
+    ) -> Self {
         Self {
             pool,
             config,
             sender: None,
-            base_url,
+            email_globals,
         }
     }
 
@@ -131,24 +136,13 @@ impl AbandonedCartWorker {
                 total: total.clone(),
                 items,
                 order_token: token.clone(),
-                base_url: self.base_url.clone(),
             };
 
-            let mut ctx = HashMap::new();
-            ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-            ctx.insert(
-                "order_number".to_string(),
-                serde_json::json!(data.order_number),
-            );
-            ctx.insert("total".to_string(), serde_json::json!(data.total));
-            ctx.insert("items".to_string(), serde_json::json!(data.items));
-            ctx.insert(
-                "order_token".to_string(),
-                serde_json::json!(data.order_token),
-            );
-            ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-            match templates::render(templates::template_names::ABANDONED_CART, &ctx) {
+            match templates::render(
+                templates::template_names::ABANDONED_CART,
+                &data,
+                &self.email_globals,
+            ) {
                 Ok(html) => {
                     let subject = format!("Complete your order - {order_number}");
                     match sender.send(email, &subject, &html).await {

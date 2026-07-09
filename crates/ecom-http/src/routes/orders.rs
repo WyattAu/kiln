@@ -544,7 +544,6 @@ async fn send_order_confirmation_email(
         }
     } else if let Some(sender) = state.email_sender() {
         let token_str = token.to_string();
-        let base_url = state.config().public_base_url.clone();
 
         let data = OrderConfirmationData {
             first_name: body.first_name.clone(),
@@ -554,26 +553,16 @@ async fn send_order_confirmation_email(
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
-            base_url,
         };
-        let mut ctx = std::collections::HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "order_number".to_string(),
-            serde_json::json!(data.order_number),
-        );
-        ctx.insert("total".to_string(), serde_json::json!(data.total));
-        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
-        ctx.insert("item_count".to_string(), serde_json::json!(data.item_count));
-        ctx.insert("items".to_string(), serde_json::json!(data.items));
-        ctx.insert(
-            "order_token".to_string(),
-            serde_json::json!(data.order_token),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
 
-        match ecom_email::templates::render("order_confirmation", &ctx) {
-            Ok(html) => {
+        // Render the template if email globals are configured; otherwise
+        // skip the email (better than sending a malformed one with no brand
+        // info, footer, or links).
+        match state.render_email(
+            ecom_email::templates::template_names::ORDER_CONFIRMATION,
+            &data,
+        ) {
+            Some(Ok(html)) => {
                 if let Err(e) = sender
                     .send(
                         &body.email,
@@ -585,8 +574,13 @@ async fn send_order_confirmation_email(
                     tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
                 }
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 tracing::warn!(error = %e, "Failed to render order confirmation template");
+            }
+            None => {
+                tracing::warn!(
+                    "Email globals not configured — skipping direct-send order confirmation"
+                );
             }
         }
     }

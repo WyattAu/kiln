@@ -932,6 +932,7 @@ pub struct PaymentConfig {
 #[allow(clippy::struct_excessive_bools)]
 pub struct PaymentProviderEntry {
     /// Display label for the tab (e.g., "Bank Transfer").
+    #[serde(default)]
     pub label: String,
     /// Whether this provider is enabled for this brand.
     #[serde(default)]
@@ -948,6 +949,19 @@ pub struct PaymentProviderEntry {
     /// Whether additional configuration (API keys) is required before enabling.
     #[serde(default)]
     pub requires_config: bool,
+}
+
+impl Default for PaymentProviderEntry {
+    fn default() -> Self {
+        Self {
+            label: String::new(),
+            enabled: false,
+            recommended: false,
+            tab_order: default_tab_order(),
+            subscription_only: false,
+            requires_config: false,
+        }
+    }
 }
 
 fn default_payment_provider() -> String {
@@ -1482,9 +1496,14 @@ pub struct EmailBranding {
     #[serde(default = "default_email_from_address")]
     pub from_email: String,
 
-    /// Accent colour for email template buttons/headers.
+    /// Accent colour for email template buttons/headers (hex string).
     #[serde(default = "default_email_accent")]
     pub accent_color: String,
+
+    /// Absolute URL of the logo shown in the email header.
+    /// Empty string omits the image and falls back to a text wordmark.
+    #[serde(default)]
+    pub logo_url: String,
 
     /// Footer text appended to transactional emails.
     #[serde(default)]
@@ -1497,6 +1516,7 @@ impl Default for EmailBranding {
             from_name: default_email_from_name(),
             from_email: default_email_from_address(),
             accent_color: default_email_accent(),
+            logo_url: String::new(),
             footer_text: String::new(),
         }
     }

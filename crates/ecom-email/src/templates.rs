@@ -1,8 +1,13 @@
 //! Email templates using Tera.
+//!
+//! All templates extend `base`, which provides the shared header, footer,
+//! design tokens, preheader block, and MSO conditionals. Per-template data
+//! is passed as any `Serialize` value; brand-wide values are passed via
+//! [`EmailGlobals`] and accessed in templates as `{{ global.<field> }}`.
 
 use anyhow::{Context, Result};
+use ecom_core::brand_config::{BrandConfig, PaymentConfig};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::LazyLock;
 use tera::Tera;
 
@@ -40,6 +45,121 @@ pub mod template_names {
     pub const REFUND_REQUESTED: &str = "refund_requested";
 }
 
+/// Brand-wide values injected into every email template as `{{ global.* }}`.
+///
+/// Built once at startup from [`BrandConfig`] and the public base URL.
+/// Templates can assume these values are always present (though some
+/// strings may be empty, in which case templates should conditional-render).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailGlobals {
+    /// Brand display name (e.g. "Kingston Peptides").
+    pub brand_name: String,
+    /// Legal entity name (e.g. "Kingston Trade Solutions Ltd").
+    pub legal_name: String,
+    /// Hex accent colour used for buttons and links.
+    pub accent_color: String,
+    /// Absolute URL of the email-header logo. Empty = render text wordmark.
+    pub logo_url: String,
+    /// Short footer line (e.g. "Kingston Trade Solutions Ltd — For research use only.").
+    pub footer_text: String,
+    /// Companies House registration number (empty if not registered).
+    pub company_number: String,
+    /// Multi-line registered office address.
+    pub registered_office: String,
+    /// Public base URL for absolute links (e.g. "https://kingstonpeptides.com").
+    pub base_url: String,
+    /// Human-readable payment-methods hint, e.g.
+    /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
+    pub payment_hint: String,
+}
+
+impl EmailGlobals {
+    /// Build globals from a parsed `BrandConfig` and the public base URL.
+    #[must_use]
+    pub fn from_brand(brand: &BrandConfig, base_url: String) -> Self {
+        let email = &brand.email;
+        let legal = &brand.legal;
+        let contact = &brand.contact;
+        let addr = &contact.address;
+        // Build the registered-office line, skipping empty components. This
+        // is pre-formatted as a single comma-separated line so the template
+        // doesn't need a Tera replace filter.
+        let registered_office = [
+            addr.line1.as_str(),
+            addr.line2.as_str(),
+            addr.city.as_str(),
+            addr.region.as_str(),
+            addr.postal_code.as_str(),
+            addr.country.as_str(),
+        ]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+
+        let legal_name = if brand.brand.legal_name.is_empty() {
+            brand.brand.name.clone()
+        } else {
+            brand.brand.legal_name.clone()
+        };
+
+        Self {
+            brand_name: brand.brand.name.clone(),
+            legal_name,
+            accent_color: email.accent_color.clone(),
+            logo_url: email.logo_url.clone(),
+            footer_text: email.footer_text.clone(),
+            company_number: legal.company_number.clone(),
+            registered_office,
+            base_url,
+            payment_hint: payment_methods_hint(&brand.payments),
+        }
+    }
+}
+
+/// Build a short, customer-facing sentence describing the enabled, non-subscription-only
+/// payment methods. Used in body copy of abandoned_cart, reorder_reminder, and
+/// subscription_invoice templates.
+fn payment_methods_hint(payments: &PaymentConfig) -> String {
+    // Iterate in stable, customer-friendly order. Subscription-only providers
+    // (e.g. gocardless for Direct Debit) are excluded from the marketing hint
+    // because a first-time customer can't use them at checkout.
+    const ORDER: &[(&str, &str)] = &[
+        ("wallid", "Bank Transfer"),
+        ("crypto", "Cryptocurrency"),
+        ("gocardless_ibp", "Instant Bank Pay"),
+        ("stripe", "Credit or Debit Card"),
+        ("paypal", "PayPal"),
+        ("fena", "Bank Transfer"),
+    ];
+    let labels: Vec<&str> = ORDER
+        .iter()
+        .filter(|(key, _)| {
+            payments
+                .providers
+                .get(*key)
+                .is_some_and(|p| p.enabled && !p.subscription_only)
+        })
+        .map(|(_, label)| *label)
+        // Dedupe (wallid and fena both say "Bank Transfer")
+        .fold(Vec::new(), |mut acc, label| {
+            if !acc.contains(&label) {
+                acc.push(label);
+            }
+            acc
+        });
+    if labels.is_empty() {
+        "Pay using a secure payment method from the order page.".to_string()
+    } else if labels.len() == 1 {
+        format!("Pay using {}.", labels[0])
+    } else {
+        let last = labels.last().unwrap();
+        let head = &labels[..labels.len() - 1];
+        format!("Pay using {}, or {last}.", head.join(", "))
+    }
+}
+
 /// Data for the order confirmation email.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderConfirmationData {
@@ -57,8 +177,6 @@ pub struct OrderConfirmationData {
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup URL.
     pub order_token: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Simplified order item for email display.
@@ -93,8 +211,15 @@ pub struct PaymentReceivedData {
     pub shipping: String,
     /// Number of confirmations received.
     pub confirmations: i32,
-    /// Base URL for links.
-    pub base_url: String,
+}
+
+/// Data for the order delivered email.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderDeliveredData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Order number.
+    pub order_number: String,
 }
 
 /// Data for the order shipped email.
@@ -110,8 +235,6 @@ pub struct OrderShippedData {
     pub tracking_number: String,
     /// Tracking URL.
     pub tracking_url: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the contact form notification.
@@ -144,8 +267,6 @@ pub struct SubscriptionInvoiceData {
     pub order_number: String,
     /// Secure token for order lookup URL.
     pub order_token: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the subscription paused email.
@@ -163,8 +284,6 @@ pub struct SubscriptionPausedData {
     pub price: String,
     /// Auto-resume date, if set.
     pub resume_date: Option<String>,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the subscription cancelled email.
@@ -180,8 +299,6 @@ pub struct SubscriptionCancelledData {
     pub quantity: i32,
     /// Price per cycle in GBP.
     pub price: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the abandoned cart reminder email.
@@ -198,8 +315,6 @@ pub struct AbandonedCartData {
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup.
     pub order_token: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the reorder reminder email.
@@ -213,8 +328,6 @@ pub struct ReorderReminderData {
     pub variant_name: String,
     /// Product slug (for the reorder link).
     pub product_slug: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// A single line item in the invoice email.
@@ -289,8 +402,6 @@ pub struct InvoiceEmailData {
     pub disclaimer: String,
     /// Terms-of-service URL.
     pub terms_url: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the refund approved email (sent to the customer).
@@ -308,8 +419,6 @@ pub struct RefundApprovedData {
     pub return_instructions: String,
     /// Timeline label for receiving funds (e.g. "5-7 working days").
     pub timeline: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the refund processed email (sent to the customer).
@@ -325,8 +434,6 @@ pub struct RefundProcessedData {
     pub refund_method: String,
     /// Transaction / reference number.
     pub transaction_reference: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the refund rejected email (sent to the customer).
@@ -340,8 +447,6 @@ pub struct RefundRejectedData {
     pub amount: String,
     /// Admin-provided rejection reason.
     pub reason: String,
-    /// Base URL for links.
-    pub base_url: String,
 }
 
 /// Data for the refund requested email (sent to admin).
@@ -357,77 +462,85 @@ pub struct RefundRequestedData {
     pub reason_category: String,
     /// Customer's free-form message.
     pub customer_message: String,
-    /// Base URL for the admin panel.
-    pub base_url: String,
 }
-///
+
+// ═══════════════════════════════════════════════════════════════
+// TERA SETUP
+// ═══════════════════════════════════════════════════════════════
+
+/// All templates registered in one batch so Tera resolves `{% extends %}`
+/// dependencies between base and children.
+const RAW_TEMPLATES: &[(&str, &str)] = &[
+    ("base", include_str!("../templates/base.html")),
+    (
+        template_names::ORDER_CONFIRMATION,
+        include_str!("../templates/order_confirmation.html"),
+    ),
+    (
+        template_names::PAYMENT_RECEIVED,
+        include_str!("../templates/payment_received.html"),
+    ),
+    (
+        template_names::ORDER_SHIPPED,
+        include_str!("../templates/order_shipped.html"),
+    ),
+    (
+        template_names::ORDER_DELIVERED,
+        include_str!("../templates/order_delivered.html"),
+    ),
+    (
+        template_names::CONTACT_NOTIFICATION,
+        include_str!("../templates/contact_notification.html"),
+    ),
+    (
+        template_names::SUBSCRIPTION_INVOICE,
+        include_str!("../templates/subscription_invoice.html"),
+    ),
+    (
+        template_names::SUBSCRIPTION_PAUSED,
+        include_str!("../templates/subscription_paused.html"),
+    ),
+    (
+        template_names::SUBSCRIPTION_CANCELLED,
+        include_str!("../templates/subscription_cancelled.html"),
+    ),
+    (
+        template_names::ABANDONED_CART,
+        include_str!("../templates/abandoned_cart.html"),
+    ),
+    (
+        template_names::REORDER_REMINDER,
+        include_str!("../templates/reorder_reminder.html"),
+    ),
+    (
+        template_names::INVOICE,
+        include_str!("../templates/invoice.html"),
+    ),
+    (
+        template_names::REFUND_APPROVED,
+        include_str!("../templates/refund_approved.html"),
+    ),
+    (
+        template_names::REFUND_PROCESSED,
+        include_str!("../templates/refund_processed.html"),
+    ),
+    (
+        template_names::REFUND_REJECTED,
+        include_str!("../templates/refund_rejected.html"),
+    ),
+    (
+        template_names::REFUND_REQUESTED,
+        include_str!("../templates/refund_requested.html"),
+    ),
+];
+
 /// # Errors
 ///
 /// Returns an error if template parsing fails.
 pub fn build_tera() -> Result<Tera> {
     let mut tera = Tera::default();
-
-    tera.add_raw_template(
-        template_names::ORDER_CONFIRMATION,
-        include_str!("../templates/order_confirmation.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::PAYMENT_RECEIVED,
-        include_str!("../templates/payment_received.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::ORDER_SHIPPED,
-        include_str!("../templates/order_shipped.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::ORDER_DELIVERED,
-        include_str!("../templates/order_delivered.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::CONTACT_NOTIFICATION,
-        include_str!("../templates/contact_notification.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::SUBSCRIPTION_INVOICE,
-        include_str!("../templates/subscription_invoice.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::SUBSCRIPTION_PAUSED,
-        include_str!("../templates/subscription_paused.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::SUBSCRIPTION_CANCELLED,
-        include_str!("../templates/subscription_cancelled.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::ABANDONED_CART,
-        include_str!("../templates/abandoned_cart.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::REORDER_REMINDER,
-        include_str!("../templates/reorder_reminder.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::INVOICE,
-        include_str!("../templates/invoice.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::REFUND_APPROVED,
-        include_str!("../templates/refund_approved.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::REFUND_PROCESSED,
-        include_str!("../templates/refund_processed.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::REFUND_REJECTED,
-        include_str!("../templates/refund_rejected.html"),
-    )?;
-    tera.add_raw_template(
-        template_names::REFUND_REQUESTED,
-        include_str!("../templates/refund_requested.html"),
-    )?;
-
+    tera.add_raw_templates(RAW_TEMPLATES.iter().copied())
+        .context("Failed to register email templates")?;
     Ok(tera)
 }
 
@@ -435,19 +548,23 @@ pub fn build_tera() -> Result<Tera> {
 static CACHED_TERA: LazyLock<Tera> =
     LazyLock::new(|| build_tera().expect("Failed to parse email templates at startup"));
 
-/// Render a template with the given context using the cached Tera instance.
+/// Render a template with the given per-template data and brand-wide globals.
 ///
-/// Templates are parsed once on first call and reused for all subsequent renders.
+/// `data` is any `Serialize` value; its fields are exposed as top-level
+/// variables in the template (e.g. `{{ first_name }}`). `globals` is
+/// registered under the `global` key, so templates reference its fields
+/// as `{{ global.brand_name }}` etc.
 ///
 /// # Errors
 ///
 /// Returns an error if the template doesn't exist or rendering fails.
-pub fn render<S: ::std::hash::BuildHasher>(
+pub fn render<T: Serialize>(
     template_name: &str,
-    context: &HashMap<String, serde_json::Value, S>,
+    data: &T,
+    globals: &EmailGlobals,
 ) -> Result<String> {
-    let ctx =
-        tera::Context::from_serialize(context).context("Failed to create template context")?;
+    let mut ctx = tera::Context::from_serialize(data).context("Failed to serialize template data")?;
+    ctx.insert("global", globals);
     CACHED_TERA
         .render(template_name, &ctx)
         .context("Failed to render template")
@@ -457,16 +574,107 @@ pub fn render<S: ::std::hash::BuildHasher>(
 mod tests {
     use super::*;
 
+    fn sample_globals() -> EmailGlobals {
+        EmailGlobals {
+            brand_name: "Acme Peptides".into(),
+            legal_name: "Acme Trade Ltd".into(),
+            accent_color: "#2563eb".into(),
+            logo_url: "https://cdn.example.com/logo.png".into(),
+            footer_text: "Acme Trade Ltd — Research use only.".into(),
+            company_number: "12345678".into(),
+            registered_office: "1 Acme Way\nLondon\nEC1 1AA".into(),
+            base_url: "https://acme.example.com".into(),
+            payment_hint: "Pay using Bank Transfer, or Cryptocurrency.".into(),
+        }
+    }
+
     #[test]
     fn build_tera_succeeds() {
-        // This test verifies templates are valid Tera syntax.
-        // The actual template files need to exist for this to pass.
-        // For now, just verify the function exists.
-        let result = build_tera();
-        // Will fail until template files exist, that's expected
-        // in unit test context. Integration tests will cover full rendering.
-        if let Err(e) = &result {
-            eprintln!("Note: Tera build expected to fail without template files: {e}");
+        // Smoke test: verifies templates parse and base.html is loadable.
+        build_tera().expect("templates must parse");
+    }
+
+    #[test]
+    fn render_base_with_globals() {
+        let globals = sample_globals();
+        let data = serde_json::json!({});
+        let html = render("base", &data, &globals).expect("base must render");
+        assert!(html.contains("Acme Peptides"));
+        assert!(html.contains("#2563eb"));
+        assert!(html.contains("https://cdn.example.com/logo.png"));
+        assert!(html.contains("Acme Trade Ltd"));
+        assert!(html.contains("Company No. 12345678"));
+        // Current year is interpolated by Tera's built-in now() filter.
+        assert!(html.contains("&copy; 20"), "footer should contain a year marker");
+    }
+
+    #[test]
+    fn render_base_without_logo_uses_wordmark() {
+        let mut globals = sample_globals();
+        globals.logo_url = String::new();
+        let data = serde_json::json!({});
+        let html = render("base", &data, &globals).expect("base must render");
+        assert!(html.contains("wordmark"), "should fall back to text wordmark");
+        assert!(!html.contains("<img"));
+    }
+
+    #[test]
+    fn render_child_template_inherits_base() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "total": "10.00",
+            "shipping": "3.00",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+        });
+        let html = render("order_confirmation", &data, &globals)
+            .expect("order_confirmation must render");
+        assert!(html.contains("Jane"));
+        assert!(html.contains("KP-20260101-0001"));
+        assert!(html.contains("Acme Peptides"));
+    }
+
+    /// Every template in `RAW_TEMPLATES` should at least *parse* and have its
+    /// `{% extends %}` dependencies resolved by `build_tera`. This catches
+    /// template-name typos and missing-block errors that the per-template
+    /// tests wouldn't see until a runtime send.
+    #[test]
+    fn all_template_names_registered() {
+        let tera = build_tera().expect("templates must parse");
+        for (name, _) in RAW_TEMPLATES {
+            assert!(
+                tera.get_template(name).is_ok(),
+                "Template `{name}` was not registered"
+            );
         }
+    }
+
+    #[test]
+    fn payment_hint_handles_empty_providers() {
+        let cfg = PaymentConfig::default();
+        let hint = payment_methods_hint(&cfg);
+        assert!(!hint.is_empty());
+    }
+
+    #[test]
+    fn payment_hint_dedupes_labels() {
+        // wallid and fena both produce "Bank Transfer" — only one should appear.
+        let mut cfg = PaymentConfig::default();
+        cfg.providers
+            .entry("wallid".to_string())
+            .or_default()
+            .enabled = true;
+        cfg.providers
+            .entry("fena".to_string())
+            .or_default()
+            .enabled = true;
+        let hint = payment_methods_hint(&cfg);
+        // "Bank Transfer" should appear exactly once as a label (plus the
+        // surrounding "Pay using ... or ...". wording).
+        let occurrences = hint.matches("Bank Transfer").count();
+        assert_eq!(occurrences, 1, "got hint: {hint}");
     }
 }

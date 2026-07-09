@@ -180,7 +180,6 @@ pub struct PaymentPoller {
     http: reqwest::Client,
     notifications: Option<Arc<NotificationService>>,
     invoice_sender: Option<Arc<crate::InvoiceSender>>,
-    base_url: String,
 }
 
 impl PaymentPoller {
@@ -196,7 +195,6 @@ impl PaymentPoller {
                 .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: None,
             invoice_sender: None,
-            base_url: String::new(),
         }
     }
 
@@ -216,20 +214,14 @@ impl PaymentPoller {
                 .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: Some(notifications),
             invoice_sender: None,
-            base_url: String::new(),
         }
     }
 
     /// Attach the branded invoice sender so confirmed crypto payments trigger
     /// an invoice email.
     #[must_use]
-    pub fn with_invoice_sender(
-        mut self,
-        invoice_sender: Arc<crate::InvoiceSender>,
-        base_url: String,
-    ) -> Self {
+    pub fn with_invoice_sender(mut self, invoice_sender: Arc<crate::InvoiceSender>) -> Self {
         self.invoice_sender = Some(invoice_sender);
-        self.base_url = base_url;
         self
     }
 
@@ -453,11 +445,8 @@ impl PaymentPoller {
                 let order_id = *order_id;
                 let pool = self.pool.clone();
                 let invoice_sender = Arc::clone(invoice_sender);
-                let base_url = self.base_url.clone();
                 tokio::spawn(async move {
-                    if let Err(e) =
-                        send_invoice_async(&invoice_sender, order_id, &pool, &base_url).await
-                    {
+                    if let Err(e) = send_invoice_async(&invoice_sender, order_id, &pool).await {
                         tracing::warn!(
                             error = %e,
                             order_id = %order_id,
@@ -1005,7 +994,6 @@ async fn send_invoice_async(
     invoice_sender: &Arc<crate::InvoiceSender>,
     order_id: Uuid,
     pool: &sqlx::PgPool,
-    base_url: &str,
 ) -> Result<()> {
     let repo = OrderRepo::new(pool.clone());
 
@@ -1025,7 +1013,7 @@ async fn send_invoice_async(
     let pdf_bytes = invoice_sender.generate_pdf(&invoice_data)?;
     let token_str = order.secure_token.to_string();
     invoice_sender
-        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str, base_url)
+        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str)
         .await?;
 
     if let Err(e) = repo.mark_invoice_sent(order_id, &invoice_number).await {

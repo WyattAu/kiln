@@ -8,11 +8,12 @@
 
 #![allow(clippy::too_many_lines)]
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use ecom_db::repositories::order_repo::OrderRepo;
-use ecom_email::templates;
+use ecom_email::templates::{self, EmailGlobals};
 use sqlx::PgPool;
-use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 use tokio::time;
 
@@ -39,18 +40,22 @@ pub struct ReorderReminderWorker {
     pool: PgPool,
     config: ReorderReminderConfig,
     sender: Option<EmailSender>,
-    base_url: String,
+    email_globals: Arc<EmailGlobals>,
 }
 
 impl ReorderReminderWorker {
     /// Create a new reorder reminder worker.
     #[must_use]
-    pub const fn new(pool: PgPool, config: ReorderReminderConfig, base_url: String) -> Self {
+    pub const fn new(
+        pool: PgPool,
+        config: ReorderReminderConfig,
+        email_globals: Arc<EmailGlobals>,
+    ) -> Self {
         Self {
             pool,
             config,
             sender: None,
-            base_url,
+            email_globals,
         }
     }
 
@@ -104,31 +109,18 @@ impl ReorderReminderWorker {
                 product_name: candidate.product_name.clone(),
                 variant_name: candidate.variant_name.clone(),
                 product_slug: candidate.product_slug.clone(),
-                base_url: self.base_url.clone(),
             };
-
-            let mut ctx = HashMap::new();
-            ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-            ctx.insert(
-                "product_name".to_string(),
-                serde_json::json!(data.product_name),
-            );
-            ctx.insert(
-                "variant_name".to_string(),
-                serde_json::json!(data.variant_name),
-            );
-            ctx.insert(
-                "product_slug".to_string(),
-                serde_json::json!(data.product_slug),
-            );
-            ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
 
             let subject = format!(
                 "Time to reorder {} ({})",
                 data.product_name, data.variant_name
             );
 
-            match templates::render(templates::template_names::REORDER_REMINDER, &ctx) {
+            match templates::render(
+                templates::template_names::REORDER_REMINDER,
+                &data,
+                &self.email_globals,
+            ) {
                 Ok(html) => match sender.send(&candidate.email, &subject, &html).await {
                     Ok(()) => {
                         // Record the reminder so we don't send another for this cycle.

@@ -215,26 +215,15 @@ async fn process_webhook(
                     gbp_total: format!("{total}"),
                     shipping: format!("{shipping_cost}"),
                     confirmations: 1,
-                    base_url: state.config().public_base_url.clone(),
                 };
-                let mut ctx = std::collections::HashMap::new();
-                ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-                ctx.insert(
-                    "order_number".to_string(),
-                    serde_json::json!(data.order_number),
-                );
-                ctx.insert("coin".to_string(), serde_json::json!(data.coin));
-                ctx.insert("amount".to_string(), serde_json::json!(data.amount));
-                ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
-                ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
-                ctx.insert(
-                    "confirmations".to_string(),
-                    serde_json::json!(data.confirmations),
-                );
-                ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
 
-                match ecom_email::templates::render("payment_received", &ctx) {
-                    Ok(html) => {
+                let html_result = state.render_email(
+                    ecom_email::templates::template_names::PAYMENT_RECEIVED,
+                    &data,
+                );
+
+                match html_result {
+                    Some(Ok(html)) => {
                         if let Err(e) = sender
                             .send(&email, &format!("Payment Received - {order_number}"), &html)
                             .await
@@ -242,8 +231,13 @@ async fn process_webhook(
                             tracing::warn!(error = %e, "Failed to enqueue payment received email");
                         }
                     }
-                    Err(e) => {
+                    Some(Err(e)) => {
                         tracing::warn!(error = %e, "Failed to render payment received template");
+                    }
+                    None => {
+                        tracing::warn!(
+                            "Email globals not configured — skipping FENA payment received email"
+                        );
                     }
                 }
             }

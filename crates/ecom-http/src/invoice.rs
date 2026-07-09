@@ -72,12 +72,7 @@ pub async fn send_invoice_for_order(
 
     let token_str = order.secure_token.to_string();
     sender
-        .send_invoice_email(
-            &invoice_data,
-            &pdf_bytes,
-            &token_str,
-            &state.config().public_base_url,
-        )
+        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str)
         .await
         .map_err(CoreError::Internal)?;
 

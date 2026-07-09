@@ -23,6 +23,7 @@ use axum::extract::FromRef;
 use ecom_core::BrandConfig;
 use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
+use ecom_email::templates::EmailGlobals;
 use ecom_wallet::HdWallet;
 use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
 use rust_decimal::Decimal;
@@ -40,6 +41,7 @@ pub struct AppState {
     job_queue: Option<Arc<JobQueue>>,
     notifications: Option<NotificationService>,
     invoice_sender: Option<SharedInvoiceSender>,
+    email_globals: Option<Arc<EmailGlobals>>,
     cache: CacheLayer,
     // Port trait objects
     catalog: Arc<dyn CatalogPort>,
@@ -145,6 +147,7 @@ impl AppState {
             job_queue: None,
             notifications: None,
             invoice_sender: None,
+            email_globals: None,
             cache,
         }
     }
@@ -201,6 +204,35 @@ impl AppState {
     pub fn with_invoice_sender(mut self, sender: SharedInvoiceSender) -> Self {
         self.invoice_sender = Some(sender);
         self
+    }
+
+    /// Set the email globals (built once at startup, shared across threads).
+    #[must_use]
+    pub fn with_email_globals(mut self, globals: Arc<EmailGlobals>) -> Self {
+        self.email_globals = Some(globals);
+        self
+    }
+
+    /// Get the email globals (if configured).
+    #[must_use]
+    pub const fn email_globals(&self) -> Option<&Arc<EmailGlobals>> {
+        self.email_globals.as_ref()
+    }
+
+    /// Render an email template using the configured brand globals.
+    ///
+    /// Returns `None` when the email pipeline isn't wired up (no globals
+    /// configured); callers should log and skip the email in that case.
+    /// Returns `Some(Ok(html))` on success and `Some(Err(_))` on render
+    /// failure. This is the single entry point for direct-send fallbacks
+    /// in the HTTP layer.
+    pub fn render_email<T: serde::Serialize>(
+        &self,
+        name: &str,
+        data: &T,
+    ) -> Option<Result<String, anyhow::Error>> {
+        self.email_globals()
+            .map(|g| ecom_email::templates::render(name, data, g))
     }
 
     /// Get the invoice sender (if configured).

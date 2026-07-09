@@ -1024,26 +1024,15 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         gbp_total: format!("{}", info.total),
         shipping: format!("{}", info.shipping_cost),
         confirmations: 1,
-        base_url: state.config().public_base_url.clone(),
     };
-    let mut ctx = std::collections::HashMap::new();
-    ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-    ctx.insert(
-        "order_number".to_string(),
-        serde_json::json!(data.order_number),
-    );
-    ctx.insert("coin".to_string(), serde_json::json!(data.coin));
-    ctx.insert("amount".to_string(), serde_json::json!(data.amount));
-    ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
-    ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
-    ctx.insert(
-        "confirmations".to_string(),
-        serde_json::json!(data.confirmations),
-    );
-    ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
 
-    match ecom_email::templates::render("payment_received", &ctx) {
-        Ok(html) => {
+    let html_result = state.render_email(
+        ecom_email::templates::template_names::PAYMENT_RECEIVED,
+        &data,
+    );
+
+    match html_result {
+        Some(Ok(html)) => {
             let subject = if result == "failed" {
                 format!("Payment Issue - {}", info.order_number)
             } else {
@@ -1053,8 +1042,13 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
                 tracing::warn!(error = %e, "Failed to enqueue GoCardless payment email");
             }
         }
-        Err(e) => {
+        Some(Err(e)) => {
             tracing::warn!(error = %e, "Failed to render payment_received template");
+        }
+        None => {
+            tracing::warn!(
+                "Email globals not configured — skipping GoCardless payment email"
+            );
         }
     }
 }

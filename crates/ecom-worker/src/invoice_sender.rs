@@ -12,13 +12,12 @@
 //! [`EmailClient`]. When no client is configured it falls back to enqueueing
 //! the rendered HTML without the attachment (logged as a warning).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
 use ecom_db::repositories::order_repo::{OrderItemRow, OrderRepo, OrderRow};
-use ecom_email::templates::{InvoiceEmailData, InvoiceEmailItem};
+use ecom_email::templates::{EmailGlobals, InvoiceEmailData, InvoiceEmailItem};
 use ecom_email::{Attachment, EmailClient};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -62,6 +61,8 @@ pub struct InvoiceSender {
     /// Bounded HTML-only queue — fallback when no client is configured.
     email_sender: EmailSender,
     brand: BrandInfo,
+    /// Brand-wide values injected into every rendered email template.
+    email_globals: Arc<EmailGlobals>,
 }
 
 impl InvoiceSender {
@@ -71,11 +72,13 @@ impl InvoiceSender {
         email_client: Option<EmailClient>,
         email_sender: EmailSender,
         brand: BrandInfo,
+        email_globals: Arc<EmailGlobals>,
     ) -> Self {
         Self {
             email_client,
             email_sender,
             brand,
+            email_globals,
         }
     }
 
@@ -142,9 +145,13 @@ impl InvoiceSender {
         data: &InvoiceData,
         pdf_bytes: &[u8],
         order_token: &str,
-        base_url: &str,
     ) -> Result<()> {
-        let html = render_invoice_html(data, order_token, base_url, &self.brand.tax_display_name)?;
+        let html = render_invoice_html(
+            data,
+            order_token,
+            &self.brand.tax_display_name,
+            &self.email_globals,
+        )?;
         let subject = format!("Invoice {} — {}", data.invoice_number, data.seller_name);
 
         if let Some(client) = &self.email_client {
@@ -254,8 +261,8 @@ pub fn assemble_invoice_data(
 fn render_invoice_html(
     data: &InvoiceData,
     order_token: &str,
-    base_url: &str,
     tax_display_name: &str,
+    globals: &EmailGlobals,
 ) -> Result<String> {
     let email_data = InvoiceEmailData {
         first_name: data
@@ -300,50 +307,14 @@ fn render_invoice_html(
         payment_status_label: title_case(&data.payment_status),
         disclaimer: data.disclaimer.clone(),
         terms_url: data.terms_url.clone(),
-        base_url: base_url.to_string(),
     };
 
-    let mut ctx = HashMap::new();
-    macro_rules! put {
-        ($field:ident) => {
-            ctx.insert(
-                stringify!($field).to_string(),
-                serde_json::json!(email_data.$field),
-            );
-        };
-    }
-    put!(first_name);
-    put!(invoice_number);
-    put!(invoice_date);
-    put!(due_date);
-    put!(order_number);
-    put!(order_token);
-    put!(seller_name);
-    put!(seller_legal_name);
-    put!(seller_email);
-    put!(seller_address);
-    put!(seller_company_number);
-    put!(seller_vat_number);
-    put!(buyer_name);
-    put!(buyer_email);
-    put!(buyer_address);
-    put!(items);
-    put!(subtotal);
-    put!(shipping);
-    put!(tax_rate);
-    put!(tax_amount);
-    put!(total);
-    put!(currency);
-    put!(tax_display);
-    put!(payment_method);
-    put!(payment_status);
-    put!(payment_status_label);
-    put!(disclaimer);
-    put!(terms_url);
-    put!(base_url);
-
-    ecom_email::templates::render(ecom_email::templates::template_names::INVOICE, &ctx)
-        .context("Failed to render invoice email template")
+    ecom_email::templates::render(
+        ecom_email::templates::template_names::INVOICE,
+        &email_data,
+        globals,
+    )
+    .context("Failed to render invoice email template")
 }
 
 /// Format a `Decimal` as `£49.99` / `€12.00` / `$9.50`.

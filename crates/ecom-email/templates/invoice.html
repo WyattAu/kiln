@@ -1,194 +1,147 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Invoice {{ invoice_number }}</title>
-</head>
-<body style="margin:0;padding:0;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a1a2e;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f5;">
-    <tr>
-      <td align="center" style="padding:24px 12px;">
+{% extends "base" %}
+{% block preheader %}Invoice {{ invoice_number }} for order {{ order_number }}{% endblock %}
+{% block content %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+  <tr>
+    <td style="padding: 0 0 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="font-size: 12px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">Invoice No.</td>
+          <td align="right" style="font-size: 12px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">Issue Date</td>
+        </tr>
+        <tr>
+          <td style="font-size: 15px; font-weight: bold; color: var(--color-text); padding-top: 2px;">{{ invoice_number }}</td>
+          <td align="right" style="font-size: 15px; color: var(--color-text); padding-top: 2px;">{{ invoice_date }}</td>
+        </tr>
+        <tr>
+          <td style="font-size: 12px; color: var(--color-muted); padding-top: 12px;">Order Ref.</td>
+          <td align="right" style="font-size: 12px; color: var(--color-muted); padding-top: 12px;">Due Date</td>
+        </tr>
+        <tr>
+          <td style="font-size: 14px; color: var(--color-text); padding-top: 2px;">{{ order_number }}</td>
+          <td align="right" style="font-size: 14px; color: var(--color-text); padding-top: 2px;">{{ due_date }}</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden;">
+  <tr>
+    <td style="padding: 4px 0 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="50%" valign="top">
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">From</p>
+            <p style="margin: 0; font-size: 14px; font-weight: bold; color: var(--color-text);">{{ seller_legal_name }}</p>
+            {% if seller_address %}
+            <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151; white-space: pre-line;">{{ seller_address }}</p>
+            {% endif %}
+            {% if seller_company_number %}
+            <p style="margin: 6px 0 0 0; font-size: 13px; color: #374151;">Company No.: {{ seller_company_number }}</p>
+            {% endif %}
+            {% if seller_vat_number %}
+            <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151;">VAT No.: {{ seller_vat_number }}</p>
+            {% endif %}
+            <p style="margin: 6px 0 0 0; font-size: 13px; color: #374151;">{{ seller_email }}</p>
+          </td>
+          <td width="50%" valign="top">
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">Bill To</p>
+            <p style="margin: 0; font-size: 14px; font-weight: bold; color: var(--color-text);">{{ buyer_name }}</p>
+            {% if buyer_address %}
+            <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151; white-space: pre-line;">{{ buyer_address }}</p>
+            {% endif %}
+            <p style="margin: 6px 0 0 0; font-size: 13px; color: #374151;">{{ buyer_email }}</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-          <!-- Brand header -->
-          <tr>
-            <td style="background:#1a1a2e;padding:24px 28px;text-align:center;">
-              <span style="display:inline-block;background:#ffffff;border-radius:6px;padding:8px 12px;margin:0 auto 16px;"><img src="https://images.kingstonpeptides.com/email/logo_email.webp" alt="Kingston Peptides" style="display:block;max-width:160px;height:auto;margin:0 auto;" width="160"></span>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="color:#ffffff;font-size:20px;font-weight:bold;">{{ seller_name }}</td>
-                  <td align="right" style="color:#ffffff;font-size:22px;font-weight:bold;letter-spacing:1px;">INVOICE</td>
-                </tr>
-              </table>
-            </td>
+  <tr>
+    <td style="padding: 0 0 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse: collapse; font-size: 13px;">
+        <thead>
+          <tr style="background: #eeeff2;">
+            <th align="left" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">Description</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">Qty</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">Unit Price</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">Amount</th>
           </tr>
-
-          <!-- Meta row -->
-          <tr>
-            <td style="padding:24px 28px 0 28px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">Invoice No.</td>
-                  <td align="right" style="font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">Issue Date</td>
-                </tr>
-                <tr>
-                  <td style="font-size:15px;font-weight:bold;color:#1a1a2e;padding-top:2px;">{{ invoice_number }}</td>
-                  <td align="right" style="font-size:15px;color:#1a1a2e;padding-top:2px;">{{ invoice_date }}</td>
-                </tr>
-                <tr>
-                  <td style="font-size:12px;color:#6b7280;padding-top:12px;">Order Ref.</td>
-                  <td align="right" style="font-size:12px;color:#6b7280;padding-top:12px;">Due Date</td>
-                </tr>
-                <tr>
-                  <td style="font-size:14px;color:#1a1a2e;padding-top:2px;">{{ order_number }}</td>
-                  <td align="right" style="font-size:14px;color:#1a1a2e;padding-top:2px;">{{ due_date }}</td>
-                </tr>
-              </table>
-            </td>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr style="background: {% if loop.index0 is odd %}#f8f9fb{% else %}#ffffff{% endif %};">
+            <td style="padding: 9px 12px; color: var(--color-text); border-bottom: 1px solid #f0f1f4;">{{ item.description }}</td>
+            <td align="right" style="padding: 9px 12px; color: #374151; border-bottom: 1px solid #f0f1f4;">{{ item.quantity }}</td>
+            <td align="right" style="padding: 9px 12px; color: #374151; border-bottom: 1px solid #f0f1f4;">{{ item.unit_price }}</td>
+            <td align="right" style="padding: 9px 12px; font-weight: bold; color: var(--color-text); border-bottom: 1px solid #f0f1f4;">{{ item.line_total }}</td>
           </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </td>
+  </tr>
 
-          <!-- Parties -->
-          <tr>
-            <td style="padding:20px 28px 0 28px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td width="50%" style="vertical-align:top;">
-                    <p style="margin:0 0 4px 0;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">From</p>
-                    <p style="margin:0;font-size:14px;font-weight:bold;color:#1a1a2e;">{{ seller_legal_name }}</p>
-                    {% if seller_address %}
-                    <p style="margin:2px 0 0 0;font-size:13px;color:#374151;white-space:pre-line;">{{ seller_address }}</p>
-                    {% endif %}
-                    {% if seller_company_number %}
-                    <p style="margin:6px 0 0 0;font-size:13px;color:#374151;">Company No.: {{ seller_company_number }}</p>
-                    {% endif %}
-                    {% if seller_vat_number %}
-                    <p style="margin:2px 0 0 0;font-size:13px;color:#374151;">VAT No.: {{ seller_vat_number }}</p>
-                    {% endif %}
-                    <p style="margin:6px 0 0 0;font-size:13px;color:#374151;">{{ seller_email }}</p>
-                  </td>
-                  <td width="50%" style="vertical-align:top;">
-                    <p style="margin:0 0 4px 0;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">Bill To</p>
-                    <p style="margin:0;font-size:14px;font-weight:bold;color:#1a1a2e;">{{ buyer_name }}</p>
-                    {% if buyer_address %}
-                    <p style="margin:2px 0 0 0;font-size:13px;color:#374151;white-space:pre-line;">{{ buyer_address }}</p>
-                    {% endif %}
-                    <p style="margin:6px 0 0 0;font-size:13px;color:#374151;">{{ buyer_email }}</p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- Items table -->
-          <tr>
-            <td style="padding:24px 28px 0 28px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
-                <thead>
-                  <tr style="background:#eeeff2;">
-                    <th align="left" style="padding:10px 12px;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;border-bottom:1px solid #e5e7eb;">Description</th>
-                    <th align="right" style="padding:10px 12px;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;border-bottom:1px solid #e5e7eb;">Qty</th>
-                    <th align="right" style="padding:10px 12px;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;border-bottom:1px solid #e5e7eb;">Unit Price</th>
-                    <th align="right" style="padding:10px 12px;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;border-bottom:1px solid #e5e7eb;">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for item in items %}
-                  <tr style="background:{% if loop.index0 is odd %}#f8f9fb{% else %}#ffffff{% endif %};">
-                    <td style="padding:9px 12px;color:#1a1a2e;border-bottom:1px solid #f0f1f4;">{{ item.description }}</td>
-                    <td align="right" style="padding:9px 12px;color:#374151;border-bottom:1px solid #f0f1f4;">{{ item.quantity }}</td>
-                    <td align="right" style="padding:9px 12px;color:#374151;border-bottom:1px solid #f0f1f4;">{{ item.unit_price }}</td>
-                    <td align="right" style="padding:9px 12px;font-weight:bold;color:#1a1a2e;border-bottom:1px solid #f0f1f4;">{{ item.line_total }}</td>
-                  </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </td>
-          </tr>
-
-          <!-- Totals -->
-          <tr>
-            <td style="padding:16px 28px 0 28px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td width="60%"></td>
-                  <td width="40%">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;">
-                      <tr>
-                        <td style="padding:4px 0;color:#374151;">Subtotal</td>
-                        <td align="right" style="padding:4px 0;color:#374151;">{{ subtotal }}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:4px 0;color:#374151;">Shipping</td>
-                        <td align="right" style="padding:4px 0;color:#374151;">{{ shipping }}</td>
-                      </tr>
-                      {% if tax_rate != "0" %}
-                      <tr>
-                        <td style="padding:4px 0;color:#374151;">{{ tax_display }} ({{ tax_rate }})</td>
-                        <td align="right" style="padding:4px 0;color:#374151;">{{ tax_amount }}</td>
-                      </tr>
-                      {% endif %}
-                      <tr style="background:#1a1a2e;">
-                        <td style="padding:10px 12px;color:#ffffff;font-weight:bold;text-transform:uppercase;font-size:12px;letter-spacing:0.5px;">Total Due</td>
-                        <td align="right" style="padding:10px 12px;color:#ffffff;font-weight:bold;font-size:16px;">{{ total }}</td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- Payment confirmation -->
-          <tr>
-            <td style="padding:24px 28px 0 28px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8f9fb;border-radius:6px;">
-                <tr>
-                  <td style="padding:14px 16px;">
-                    <p style="margin:0 0 4px 0;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">Payment</p>
-                    <p style="margin:0;font-size:14px;color:#1a1a2e;">
-                      <strong>{{ payment_method }}</strong> &mdash; Status:
-                      {% if payment_status == "paid" %}<span style="color:#16a34a;font-weight:bold;">Paid</span>{% else %}<span style="color:#b45309;font-weight:bold;">{{ payment_status_label }}</span>{% endif %}
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- CTA -->
-          <tr>
-            <td align="center" style="padding:24px 28px 0 28px;">
-              <a href="{{ base_url }}/order/{{ order_token }}" style="display:inline-block;padding:12px 28px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px;">View Your Order</a>
-            </td>
-          </tr>
-
-          <!-- Disclaimer + legal footer -->
-          <tr>
-            <td style="padding:24px 28px 28px 28px;">
-              <p style="margin:0 0 8px 0;font-size:12px;color:#6b7280;line-height:1.5;">{{ disclaimer }}</p>
-              <p style="margin:0 0 16px 0;font-size:12px;color:#6b7280;">
-                All amounts in {{ currency }}. Full terms at
-                <a href="{{ terms_url }}" style="color:#4f46e5;">{{ terms_url }}</a>.
-              </p>
-              <hr style="border:none;border-top:1px solid #e5e7eb;margin:0 0 16px 0;">
-              <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.5;">
-                {{ seller_legal_name }}
-                {% if seller_company_number %} &middot; Company No. {{ seller_company_number }}{% endif %}
-                {% if seller_vat_number %} &middot; VAT No. {{ seller_vat_number }}{% endif %}
-              </p>
-              {% if seller_address %}
-              <p style="margin:4px 0 0 0;font-size:12px;color:#9ca3af;line-height:1.5;white-space:pre-line;">Registered office: {{ seller_address }}</p>
+  <tr>
+    <td style="padding: 0 0 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="60%"></td>
+          <td width="40%">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size: 14px;">
+              <tr>
+                <td style="padding: 4px 0; color: #374151;">Subtotal</td>
+                <td align="right" style="padding: 4px 0; color: #374151;">{{ subtotal }}</td>
+              </tr>
+              <tr>
+                <td style="padding: 4px 0; color: #374151;">Shipping</td>
+                <td align="right" style="padding: 4px 0; color: #374151;">{{ shipping }}</td>
+              </tr>
+              {% if tax_rate != "0" %}
+              <tr>
+                <td style="padding: 4px 0; color: #374151;">{{ tax_display }} ({{ tax_rate }})</td>
+                <td align="right" style="padding: 4px 0; color: #374151;">{{ tax_amount }}</td>
+              </tr>
               {% endif %}
-              <p style="margin:8px 0 0 0;font-size:11px;color:#9ca3af;">This is an automated invoice — please do not reply directly.</p>
-            </td>
-          </tr>
+              <tr style="background: var(--bg-header);">
+                <td style="padding: 10px 12px; color: #ffffff; font-weight: bold; text-transform: uppercase; font-size: 12px; letter-spacing: 0.5px;">Total Due</td>
+                <td align="right" style="padding: 10px 12px; color: #ffffff; font-weight: bold; font-size: 16px;">{{ total }}</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-        </table>
+  <tr>
+    <td style="padding: 0 0 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background: #f8f9fb; border-radius: 6px;">
+        <tr>
+          <td style="padding: 14px 16px;">
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">Payment</p>
+            <p style="margin: 0; font-size: 14px; color: var(--color-text);">
+              <strong>{{ payment_method }}</strong> &mdash; Status:
+              {% if payment_status == "paid" %}<span style="color: var(--color-success); font-weight: bold;">Paid</span>{% else %}<span style="color: var(--color-warning); font-weight: bold;">{{ payment_status_label }}</span>{% endif %}
+            </p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
+  <tr>
+    <td align="center" style="padding: 0 0 16px;">
+      <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">View Your Order</a>
+    </td>
+  </tr>
+
+  <tr>
+    <td>
+      <p style="margin: 0 0 8px 0; font-size: 12px; color: var(--color-muted); line-height: 1.5;">{{ disclaimer }}</p>
+      <p style="margin: 0; font-size: 12px; color: var(--color-muted);">
+        All amounts in {{ currency }}. Full terms at <a href="{{ terms_url }}" style="color: var(--accent);">{{ terms_url }}</a>.
+      </p>
+    </td>
+  </tr>
+</table>
+{% endblock %}

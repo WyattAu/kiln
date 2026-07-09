@@ -41,14 +41,13 @@ pub async fn send_contact(
             config.contact_email.clone()
         };
 
-        let mut ctx = std::collections::HashMap::new();
-        ctx.insert("name".to_string(), serde_json::json!(data.name));
-        ctx.insert("email".to_string(), serde_json::json!(data.email));
-        ctx.insert("subject".to_string(), serde_json::json!(data.subject));
-        ctx.insert("message".to_string(), serde_json::json!(data.message));
+        let html_result = state.render_email(
+            ecom_email::templates::template_names::CONTACT_NOTIFICATION,
+            &data,
+        );
 
-        match ecom_email::templates::render("contact_notification", &ctx) {
-            Ok(html) => {
+        match html_result {
+            Some(Ok(html)) => {
                 if let Err(e) = sender
                     .send(&recipient, &format!("Contact: {}", data.subject), &html)
                     .await
@@ -56,7 +55,12 @@ pub async fn send_contact(
                     tracing::warn!(error = %e, "Failed to enqueue contact notification email");
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "Failed to render contact template"),
+            Some(Err(e)) => tracing::warn!(error = %e, "Failed to render contact template"),
+            None => {
+                tracing::warn!(
+                    "Email globals not configured — skipping contact notification email"
+                );
+            }
         }
     }
 

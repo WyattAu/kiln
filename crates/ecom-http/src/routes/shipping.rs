@@ -206,27 +206,15 @@ pub async fn create_shipment(
                 carrier: body.carrier.clone(),
                 tracking_number: body.tracking_number.clone(),
                 tracking_url: tracking_url.clone(),
-                base_url: state.config().public_base_url.clone(),
             };
-            let mut ctx = std::collections::HashMap::new();
-            ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-            ctx.insert(
-                "order_number".to_string(),
-                serde_json::json!(data.order_number),
-            );
-            ctx.insert("carrier".to_string(), serde_json::json!(data.carrier));
-            ctx.insert(
-                "tracking_number".to_string(),
-                serde_json::json!(data.tracking_number),
-            );
-            ctx.insert(
-                "tracking_url".to_string(),
-                serde_json::json!(data.tracking_url),
-            );
-            ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
 
-            match ecom_email::templates::render("order_shipped", &ctx) {
-                Ok(html) => {
+            let html_result = state.render_email(
+                ecom_email::templates::template_names::ORDER_SHIPPED,
+                &data,
+            );
+
+            match html_result {
+                Some(Ok(html)) => {
                     if let Err(e) = sender
                         .send(
                             &email,
@@ -238,8 +226,13 @@ pub async fn create_shipment(
                         tracing::warn!(error = %e, "Failed to enqueue shipping notification email");
                     }
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     tracing::warn!(error = %e, "Failed to render shipping notification template");
+                }
+                None => {
+                    tracing::warn!(
+                        "Email globals not configured — skipping shipping notification email"
+                    );
                 }
             }
         }

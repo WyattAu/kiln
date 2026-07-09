@@ -1,49 +1,20 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Subscription Cancelled</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background: #f5f5f5; }
-    .container { max-width: 600px; margin: 0 auto; background: #ffffff; }
-    .header { background: #1a1a2e; padding: 24px; text-align: center; }
-    .header h1 { color: #ffffff; margin: 0; font-size: 20px; }
-    .content { padding: 24px; }
-    .badge { display: inline-block; padding: 4px 12px; background: #fee2e2; color: #991b1b; border-radius: 999px; font-weight: 600; font-size: 14px; }
-    .detail { margin: 8px 0; color: #333; }
-    .detail-label { color: #666; font-size: 14px; }
-    .btn { display: inline-block; padding: 12px 24px; background: #4f46e5; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600; }
-    .footer { padding: 24px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <span style="display:inline-block;background:#ffffff;border-radius:6px;padding:8px 12px;"><img src="https://images.kingstonpeptides.com/email/logo_email.webp" alt="Kingston Peptides" style="display:block;max-width:180px;height:auto;margin:0 auto;" width="180"></span>
-    </div>
-    <div class="content">
-      <p>Hi {{ first_name }},</p>
-      <p>Your subscription has been cancelled. <span class="badge">Cancelled</span></p>
-      <div class="detail">
-        <div class="detail-label">Subscription</div>
-        <strong>{{ product_name }} ({{ variant_name }})</strong>
-      </div>
-      <div class="detail">
-        <div class="detail-label">Quantity</div>
-        <strong>{{ quantity }}</strong>
-      </div>
-      <div class="detail">
-        <div class="detail-label">Price per Cycle</div>
-        <strong>{{ price }}</strong>
-      </div>
-      <p>No further orders will be created for this subscription. You can re-subscribe at any time from the product page.</p>
-      <p><a href="{{ base_url }}/products" class="btn">Browse Products</a></p>
-    </div>
-    <div class="footer">
-      <p>&copy; 2026 Kingston Peptides.</p>
-      <p style="margin:4px 0 0;">Kingston Trade Solutions Ltd &middot; Registered in England &amp; Wales &middot; Company No. 17291602 &middot; Registered Office: 124 City Road, London, EC1V 2NX</p>
-    </div>
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — Subscription cancelled{% endblock %}
+{% block content %}
+  <p>Hi {{ first_name }},</p>
+  <p>Your subscription has been cancelled. <span class="badge badge-danger">Cancelled</span></p>
+  <div class="detail">
+    <div class="detail-label">Subscription</div>
+    <strong>{{ product_name }} ({{ variant_name }})</strong>
   </div>
-</body>
-</html>
+  <div class="detail">
+    <div class="detail-label">Quantity</div>
+    <strong>{{ quantity }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">Price per Cycle</div>
+    <strong>{{ price }}</strong>
+  </div>
+  <p>No further orders will be created for this subscription. You can re-subscribe at any time from the product page.</p>
+  <p><a href="{{ global.base_url }}/products" class="btn">Browse Products</a></p>
+{% endblock %}

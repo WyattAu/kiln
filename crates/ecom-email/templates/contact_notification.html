@@ -1,39 +1,12 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>New Contact Message</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background: #f5f5f5; }
-    .container { max-width: 600px; margin: 0 auto; background: #ffffff; }
-    .header { background: #1a1a2e; padding: 24px; text-align: center; }
-    .header h1 { color: #ffffff; margin: 0; font-size: 20px; }
-    .content { padding: 24px; }
-    .message-box { background: #f9f9f9; border-left: 4px solid #4f46e5; padding: 16px; margin: 16px 0; white-space: pre-wrap; }
-    .meta { color: #666; font-size: 14px; margin: 4px 0; }
-    .footer { padding: 24px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <span style="display:inline-block;background:#ffffff;border-radius:6px;padding:8px 12px;"><img src="https://images.kingstonpeptides.com/email/logo_email.webp" alt="Kingston Peptides" style="display:block;max-width:180px;height:auto;margin:0 auto;" width="180"></span>
-      <h1 style="color:#ffffff;margin:12px 0 0;font-size:20px;">Contact Form</h1>
-    </div>
-    <div class="content">
-      <p>A new message has been submitted through the contact form.</p>
+{% extends "base" %}
+{% block preheader %}New contact form submission{% endblock %}
+{% block content %}
+  <h2>New Contact Form Submission</h2>
+  <p>A new message has been submitted through the contact form.</p>
 
-      <div class="meta"><strong>From:</strong> {{ name }}</div>
-      <div class="meta"><strong>Email:</strong> {{ email }}</div>
-      <div class="meta"><strong>Subject:</strong> {{ subject }}</div>
+  <div class="meta"><strong>From:</strong> {{ name }}</div>
+  <div class="meta"><strong>Email:</strong> {{ email }}</div>
+  <div class="meta"><strong>Subject:</strong> {{ subject }}</div>
 
-      <div class="message-box">{{ message }}</div>
-    </div>
-    <div class="footer">
-      <p>&copy; 2026 Kingston Peptides.</p>
-      <p style="margin:4px 0 0;">Kingston Trade Solutions Ltd &middot; Registered in England &amp; Wales &middot; Company No. 17291602 &middot; Registered Office: 124 City Road, London, EC1V 2NX</p>
-    </div>
-  </div>
-</body>
-</html>
+  <div class="amount-box" style="white-space: pre-wrap; border-left: 4px solid var(--accent);">{{ message }}</div>
+{% endblock %}

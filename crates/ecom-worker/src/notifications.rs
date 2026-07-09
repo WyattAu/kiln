@@ -4,8 +4,7 @@
 //! the appropriate Tera template and enqueues the email for async delivery.
 
 use anyhow::{Context, Result};
-use ecom_email::templates;
-use std::collections::HashMap;
+use ecom_email::templates::{self, EmailGlobals};
 use std::sync::Arc;
 
 use crate::email_queue::EmailSender;
@@ -17,17 +16,18 @@ use crate::job_queue::JobQueue;
 pub struct NotificationService {
     sender: EmailSender,
     job_queue: Option<Arc<JobQueue>>,
-    base_url: String,
+    /// Brand-wide values injected into every email template.
+    globals: Arc<EmailGlobals>,
 }
 
 impl NotificationService {
     /// Create a new notification service with a flume-based email sender.
     #[must_use]
-    pub const fn new(sender: EmailSender, base_url: String) -> Self {
+    pub const fn new(sender: EmailSender, globals: Arc<EmailGlobals>) -> Self {
         Self {
             sender,
             job_queue: None,
-            base_url,
+            globals,
         }
     }
 
@@ -36,12 +36,12 @@ impl NotificationService {
     pub const fn with_redis(
         sender: EmailSender,
         job_queue: Arc<JobQueue>,
-        base_url: String,
+        globals: Arc<EmailGlobals>,
     ) -> Self {
         Self {
             sender,
             job_queue: Some(job_queue),
-            base_url,
+            globals,
         }
     }
 
@@ -71,34 +71,17 @@ impl NotificationService {
             item_count,
             items,
             order_token: order_token.to_string(),
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "order_number".to_string(),
-            serde_json::json!(data.order_number),
-        );
-        ctx.insert("total".to_string(), serde_json::json!(data.total));
-        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
-        ctx.insert("item_count".to_string(), serde_json::json!(data.item_count));
-        ctx.insert("items".to_string(), serde_json::json!(data.items));
-        ctx.insert(
-            "order_token".to_string(),
-            serde_json::json!(data.order_token),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-        let html = templates::render(templates::template_names::ORDER_CONFIRMATION, &ctx)
-            .context("Failed to render order confirmation template")?;
+        let html = templates::render(
+            templates::template_names::ORDER_CONFIRMATION,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render order confirmation template")?;
 
         self.sender
-            .send(
-                email,
-                &format!("Order Confirmation - {order_number}"),
-                &html,
-            )
+            .send(email, &format!("Order Confirmation - {order_number}"), &html)
             .await?;
 
         tracing::info!(
@@ -132,28 +115,14 @@ impl NotificationService {
             carrier: carrier.to_string(),
             tracking_number: tracking_number.to_string(),
             tracking_url: tracking_url.to_string(),
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "order_number".to_string(),
-            serde_json::json!(data.order_number),
-        );
-        ctx.insert("carrier".to_string(), serde_json::json!(data.carrier));
-        ctx.insert(
-            "tracking_number".to_string(),
-            serde_json::json!(data.tracking_number),
-        );
-        ctx.insert(
-            "tracking_url".to_string(),
-            serde_json::json!(data.tracking_url),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-        let html = templates::render(templates::template_names::ORDER_SHIPPED, &ctx)
-            .context("Failed to render order shipped template")?;
+        let html = templates::render(
+            templates::template_names::ORDER_SHIPPED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render order shipped template")?;
 
         self.sender
             .send(
@@ -184,13 +153,17 @@ impl NotificationService {
         first_name: &str,
         order_number: &str,
     ) -> Result<()> {
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
-        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
-        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+        let data = templates::OrderDeliveredData {
+            first_name: first_name.to_string(),
+            order_number: order_number.to_string(),
+        };
 
-        let html = templates::render(templates::template_names::ORDER_DELIVERED, &ctx)
-            .context("Failed to render order delivered template")?;
+        let html = templates::render(
+            templates::template_names::ORDER_DELIVERED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render order delivered template")?;
 
         self.sender
             .send(
@@ -235,27 +208,14 @@ impl NotificationService {
             gbp_total: gbp_total.to_string(),
             shipping: shipping.to_string(),
             confirmations,
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "order_number".to_string(),
-            serde_json::json!(data.order_number),
-        );
-        ctx.insert("coin".to_string(), serde_json::json!(data.coin));
-        ctx.insert("amount".to_string(), serde_json::json!(data.amount));
-        ctx.insert("gbp_total".to_string(), serde_json::json!(data.gbp_total));
-        ctx.insert("shipping".to_string(), serde_json::json!(data.shipping));
-        ctx.insert(
-            "confirmations".to_string(),
-            serde_json::json!(data.confirmations),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-        let html = templates::render(templates::template_names::PAYMENT_RECEIVED, &ctx)
-            .context("Failed to render payment received template")?;
+        let html = templates::render(
+            templates::template_names::PAYMENT_RECEIVED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render payment received template")?;
 
         self.sender
             .send(email, &format!("Payment Received - {order_number}"), &html)
@@ -292,8 +252,7 @@ impl NotificationService {
     /// Send a subscription cycle invoice email.
     ///
     /// Notifies the customer that a new subscription cycle has been
-    /// generated and payment is due. Includes the order number and
-    /// a link to the order page for crypto payment.
+    /// generated and payment is due.
     ///
     /// # Errors
     ///
@@ -318,36 +277,14 @@ impl NotificationService {
             total: total.to_string(),
             order_number: order_number.to_string(),
             order_token: order_token.to_string(),
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "product_name".to_string(),
-            serde_json::json!(data.product_name),
-        );
-        ctx.insert(
-            "variant_name".to_string(),
-            serde_json::json!(data.variant_name),
-        );
-        ctx.insert(
-            "cycle_number".to_string(),
-            serde_json::json!(data.cycle_number),
-        );
-        ctx.insert("total".to_string(), serde_json::json!(data.total));
-        ctx.insert(
-            "order_number".to_string(),
-            serde_json::json!(data.order_number),
-        );
-        ctx.insert(
-            "order_token".to_string(),
-            serde_json::json!(data.order_token),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-        let html = templates::render(templates::template_names::SUBSCRIPTION_INVOICE, &ctx)
-            .context("Failed to render subscription invoice template")?;
+        let html = templates::render(
+            templates::template_names::SUBSCRIPTION_INVOICE,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render subscription invoice template")?;
 
         self.sender
             .send(
@@ -390,33 +327,16 @@ impl NotificationService {
             quantity,
             price: price.to_string(),
             resume_date: resume_date.map(str::to_string),
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "product_name".to_string(),
-            serde_json::json!(data.product_name),
-        );
-        ctx.insert(
-            "variant_name".to_string(),
-            serde_json::json!(data.variant_name),
-        );
-        ctx.insert("quantity".to_string(), serde_json::json!(data.quantity));
-        ctx.insert("price".to_string(), serde_json::json!(data.price));
-        ctx.insert(
-            "resume_date".to_string(),
-            serde_json::json!(data.resume_date),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
+        let html = templates::render(
+            templates::template_names::SUBSCRIPTION_PAUSED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render subscription paused template")?;
 
-        let html = templates::render(templates::template_names::SUBSCRIPTION_PAUSED, &ctx)
-            .context("Failed to render subscription paused template")?;
-
-        self.sender
-            .send(email, "Subscription Paused", &html)
-            .await?;
+        self.sender.send(email, "Subscription Paused", &html).await?;
 
         tracing::info!(
             email = %email,
@@ -447,25 +367,14 @@ impl NotificationService {
             variant_name: variant_name.to_string(),
             quantity,
             price: price.to_string(),
-            base_url: self.base_url.clone(),
         };
 
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(data.first_name));
-        ctx.insert(
-            "product_name".to_string(),
-            serde_json::json!(data.product_name),
-        );
-        ctx.insert(
-            "variant_name".to_string(),
-            serde_json::json!(data.variant_name),
-        );
-        ctx.insert("quantity".to_string(), serde_json::json!(data.quantity));
-        ctx.insert("price".to_string(), serde_json::json!(data.price));
-        ctx.insert("base_url".to_string(), serde_json::json!(data.base_url));
-
-        let html = templates::render(templates::template_names::SUBSCRIPTION_CANCELLED, &ctx)
-            .context("Failed to render subscription cancelled template")?;
+        let html = templates::render(
+            templates::template_names::SUBSCRIPTION_CANCELLED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render subscription cancelled template")?;
 
         self.sender
             .send(email, "Subscription Cancelled", &html)
@@ -491,25 +400,20 @@ impl NotificationService {
         reason_category: &str,
         customer_message: &str,
     ) -> Result<()> {
-        let mut ctx = HashMap::new();
-        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
-        ctx.insert(
-            "customer_email".to_string(),
-            serde_json::json!(customer_email),
-        );
-        ctx.insert("amount".to_string(), serde_json::json!(amount));
-        ctx.insert(
-            "reason_category".to_string(),
-            serde_json::json!(reason_category),
-        );
-        ctx.insert(
-            "customer_message".to_string(),
-            serde_json::json!(customer_message),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+        let data = templates::RefundRequestedData {
+            order_number: order_number.to_string(),
+            customer_email: customer_email.to_string(),
+            amount: amount.to_string(),
+            reason_category: reason_category.to_string(),
+            customer_message: customer_message.to_string(),
+        };
 
-        let html = templates::render(templates::template_names::REFUND_REQUESTED, &ctx)
-            .context("Failed to render refund_requested template")?;
+        let html = templates::render(
+            templates::template_names::REFUND_REQUESTED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render refund_requested template")?;
 
         self.sender
             .send(
@@ -535,23 +439,21 @@ impl NotificationService {
         return_instructions: &str,
         timeline: &str,
     ) -> Result<()> {
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
-        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
-        ctx.insert("amount".to_string(), serde_json::json!(amount));
-        ctx.insert(
-            "refund_method".to_string(),
-            serde_json::json!(refund_method),
-        );
-        ctx.insert(
-            "return_instructions".to_string(),
-            serde_json::json!(return_instructions),
-        );
-        ctx.insert("timeline".to_string(), serde_json::json!(timeline));
-        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+        let data = templates::RefundApprovedData {
+            first_name: first_name.to_string(),
+            order_number: order_number.to_string(),
+            amount: amount.to_string(),
+            refund_method: refund_method.to_string(),
+            return_instructions: return_instructions.to_string(),
+            timeline: timeline.to_string(),
+        };
 
-        let html = templates::render(templates::template_names::REFUND_APPROVED, &ctx)
-            .context("Failed to render refund_approved template")?;
+        let html = templates::render(
+            templates::template_names::REFUND_APPROVED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render refund_approved template")?;
 
         self.sender
             .send(email, &format!("Refund Approved — {order_number}"), &html)
@@ -571,22 +473,20 @@ impl NotificationService {
         refund_method: &str,
         transaction_reference: &str,
     ) -> Result<()> {
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
-        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
-        ctx.insert("amount".to_string(), serde_json::json!(amount));
-        ctx.insert(
-            "refund_method".to_string(),
-            serde_json::json!(refund_method),
-        );
-        ctx.insert(
-            "transaction_reference".to_string(),
-            serde_json::json!(transaction_reference),
-        );
-        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+        let data = templates::RefundProcessedData {
+            first_name: first_name.to_string(),
+            order_number: order_number.to_string(),
+            amount: amount.to_string(),
+            refund_method: refund_method.to_string(),
+            transaction_reference: transaction_reference.to_string(),
+        };
 
-        let html = templates::render(templates::template_names::REFUND_PROCESSED, &ctx)
-            .context("Failed to render refund_processed template")?;
+        let html = templates::render(
+            templates::template_names::REFUND_PROCESSED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render refund_processed template")?;
 
         self.sender
             .send(email, &format!("Refund Processed — {order_number}"), &html)
@@ -605,15 +505,19 @@ impl NotificationService {
         amount: &str,
         reason: &str,
     ) -> Result<()> {
-        let mut ctx = HashMap::new();
-        ctx.insert("first_name".to_string(), serde_json::json!(first_name));
-        ctx.insert("order_number".to_string(), serde_json::json!(order_number));
-        ctx.insert("amount".to_string(), serde_json::json!(amount));
-        ctx.insert("reason".to_string(), serde_json::json!(reason));
-        ctx.insert("base_url".to_string(), serde_json::json!(self.base_url));
+        let data = templates::RefundRejectedData {
+            first_name: first_name.to_string(),
+            order_number: order_number.to_string(),
+            amount: amount.to_string(),
+            reason: reason.to_string(),
+        };
 
-        let html = templates::render(templates::template_names::REFUND_REJECTED, &ctx)
-            .context("Failed to render refund_rejected template")?;
+        let html = templates::render(
+            templates::template_names::REFUND_REJECTED,
+            &data,
+            &self.globals,
+        )
+        .context("Failed to render refund_rejected template")?;
 
         self.sender
             .send(

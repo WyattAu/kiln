@@ -1,49 +1,19 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Your Refund Has Been Processed</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background: #f5f5f5; }
-    .container { max-width: 600px; margin: 0 auto; background: #ffffff; }
-    .header { background: #1a1a2e; padding: 24px; text-align: center; }
-    .header h1 { color: #ffffff; margin: 0; font-size: 20px; }
-    .content { padding: 24px; }
-    .amount-box { background: #f0f0ff; border-radius: 8px; padding: 16px; margin: 16px 0; }
-    .amount { font-size: 24px; font-weight: bold; color: #1a1a2e; }
-    .meta { color: #666; font-size: 14px; line-height: 1.6; }
-    .meta strong { color: #1a1a2e; }
-    .success { color: #166534; font-weight: 600; }
-    .footer { padding: 24px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <span style="display:inline-block;background:#ffffff;border-radius:6px;padding:8px 12px;"><img src="https://images.kingstonpeptides.com/email/logo_email.webp" alt="Kingston Peptides" style="display:block;max-width:180px;height:auto;margin:0 auto;" width="180"></span>
-    </div>
-    <div class="content">
-      <p>Hi {{ first_name }},</p>
-      <p>Your refund for order <strong>{{ order_number }}</strong> has been processed and the funds have been sent.</p>
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — Your refund has been processed{% endblock %}
+{% block content %}
+  <p>Hi {{ first_name }},</p>
+  <p>Your refund for order <strong>{{ order_number }}</strong> has been processed and the funds have been sent.</p>
 
-      <div class="amount-box">
-        <p class="amount">{{ amount }}</p>
-        <p class="meta" style="margin: 4px 0 0;">Method: <strong>{{ refund_method }}</strong></p>
-        <p class="meta" style="margin: 4px 0 0;">Reference: <strong>{{ transaction_reference }}</strong></p>
-      </div>
-
-      <p class="success">Funds have been sent. Please allow a few business days for them to appear in your account.</p>
-
-      <p class="meta">
-        If you have any questions about this refund, please contact our customer
-        service team by replying to this email.
-      </p>
-    </div>
-    <div class="footer">
-      <p>&copy; 2026 Kingston Peptides.</p>
-      <p style="margin:4px 0 0;">Kingston Trade Solutions Ltd &middot; Registered in England &amp; Wales &middot; Company No. 17291602 &middot; Registered Office: 124 City Road, London, EC1V 2NX</p>
-    </div>
+  <div class="amount-box">
+    <p class="amount">{{ amount }}</p>
+    <p class="meta" style="margin: 4px 0 0;">Method: <strong>{{ refund_method }}</strong></p>
+    <p class="meta" style="margin: 4px 0 0;">Reference: <strong>{{ transaction_reference }}</strong></p>
   </div>
-</body>
-</html>
+
+  <p class="success">Funds have been sent. Please allow a few business days for them to appear in your account.</p>
+
+  <p class="meta">
+    If you have any questions about this refund, please contact our customer
+    service team by replying to this email.
+  </p>
+{% endblock %}
