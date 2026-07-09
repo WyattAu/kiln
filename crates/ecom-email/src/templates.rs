@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use tera::Tera;
 
+use crate::i18n;
+
 /// Template name constants.
 pub mod template_names {
     /// Order confirmation email.
@@ -71,12 +73,17 @@ pub struct EmailGlobals {
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
     pub payment_hint: String,
+    /// Locale used to translate the email body via the `t()` Tera function
+    /// (e.g. `"en"`, `"de"`, `"fr"`). Falls back to English at lookup time
+    /// for any missing key. Set per-email via [`EmailGlobals::with_locale`].
+    pub locale: String,
 }
 
 impl EmailGlobals {
-    /// Build globals from a parsed `BrandConfig` and the public base URL.
+    /// Build globals from a parsed `BrandConfig`, the public base URL, and
+    /// the default locale (typically `brand.localization.default_locale`).
     #[must_use]
-    pub fn from_brand(brand: &BrandConfig, base_url: String) -> Self {
+    pub fn from_brand(brand: &BrandConfig, base_url: String, locale: String) -> Self {
         let email = &brand.email;
         let legal = &brand.legal;
         let contact = &brand.contact;
@@ -114,6 +121,18 @@ impl EmailGlobals {
             registered_office,
             base_url,
             payment_hint: payment_methods_hint(&brand.payments),
+            locale,
+        }
+    }
+
+    /// Return a new [`EmailGlobals`] with the given locale, preserving all
+    /// other brand values. Used to render the same email in a customer's
+    /// locale (per `orders.locale`) without rebuilding the whole struct.
+    #[must_use]
+    pub fn with_locale(&self, locale: String) -> Self {
+        Self {
+            locale,
+            ..self.clone()
         }
     }
 }
@@ -539,8 +558,35 @@ const RAW_TEMPLATES: &[(&str, &str)] = &[
 /// Returns an error if template parsing fails.
 pub fn build_tera() -> Result<Tera> {
     let mut tera = Tera::default();
+    // Enable Tera's built-in HTML auto-escape so user-controlled values
+    // (e.g. `first_name`, `order_number` when it carries user input,
+    // refund reason free-text, contact-form message body) cannot inject
+    // raw HTML into outbound emails. Tera 1.x defaults to OFF for
+    // backwards compatibility; we turn it on explicitly because every
+    // `{{ var }}` here is potentially user-controlled.
+    //
+    // Literal HTML in templates (e.g. `<table>`, `<style>`, `<a class="btn">`)
+    // is preserved as-is; only `{{ ... }}` expressions are escaped. The
+    // `t()` function returns a `Value::String` and is therefore escaped
+    // like any other expression.
+    // Enable Tera's built-in HTML auto-escape for every template.
+    // Tera 1.x determines auto-escape by checking if the template name
+    // ends with any of the entries in `autoescape_suffixes`. Our templates
+    // are registered with short names (`"order_confirmation"`, `"base"`, ...)
+    // rather than paths, so we use the empty-string suffix — Tera's own
+    // `one_off(autoescape: true)` uses the same trick internally. This
+    // ensures user-controlled values (`first_name`, refund reason free-text,
+    // contact-form message body) cannot inject raw HTML into outbound
+    // emails. Literal HTML in templates (e.g. `<table>`, `<a class="btn">`)
+    // is preserved as-is; only `{{ ... }}` expressions are escaped. The
+    // `t()` function returns a `Value::String` and is therefore escaped
+    // like any other expression.
+    tera.autoescape_on(vec![""]);
     tera.add_raw_templates(RAW_TEMPLATES.iter().copied())
         .context("Failed to register email templates")?;
+    // The `t()` Tera function performs i18n lookup and `{name}` substitution.
+    // See [`crate::i18n`] for the catalog and fallback chain.
+    tera.register_function("t", i18n::t_function());
     Ok(tera)
 }
 
@@ -585,6 +631,7 @@ mod tests {
             registered_office: "1 Acme Way\nLondon\nEC1 1AA".into(),
             base_url: "https://acme.example.com".into(),
             payment_hint: "Pay using Bank Transfer, or Cryptocurrency.".into(),
+            locale: "en".into(),
         }
     }
 
@@ -601,7 +648,14 @@ mod tests {
         let html = render("base", &data, &globals).expect("base must render");
         assert!(html.contains("Acme Peptides"));
         assert!(html.contains("#2563eb"));
-        assert!(html.contains("https://cdn.example.com/logo.png"));
+        // Tera 1.x's default `escape_html` escapes `/` to `&#x2F;` (an OWASP
+        // hardening measure against javascript: URL attacks). The brand URL
+        // is admin-controlled so the escaping is purely cosmetic — browsers
+        // decode it back to `/` when following the link.
+        assert!(
+            html.contains("https:&#x2F;&#x2F;cdn.example.com&#x2F;logo.png"),
+            "logo URL should be HTML-escaped in src attribute, got: {html}"
+        );
         assert!(html.contains("Acme Trade Ltd"));
         assert!(html.contains("Company No. 12345678"));
         // Current year is interpolated by Tera's built-in now() filter.
@@ -650,6 +704,70 @@ mod tests {
                 "Template `{name}` was not registered"
             );
         }
+    }
+
+    /// End-to-end test: render a synthetic template that uses the `t()` Tera
+    /// function. Verifies (1) the function is correctly registered, (2) it
+    /// reads from the static MESSAGES catalog, (3) `{name}` substitution
+    /// works, and (4) XSS escaping is honoured by Tera's auto-escape.
+    #[test]
+    fn t_function_renders_translated_string() {
+        let mut tera = build_tera().expect("templates must parse");
+        tera.add_raw_template(
+            "test_t",
+            "<p>{{ t(key=\"greeting\", lang=\"en\", first_name=first_name) }}</p>",
+        )
+        .expect("add synthetic template");
+        let data = serde_json::json!({ "first_name": "Alice" });
+        let mut ctx = tera::Context::from_serialize(&data).unwrap();
+        let globals = sample_globals();
+        ctx.insert("global", &globals);
+        let out = tera.render("test_t", &ctx).expect("render");
+        assert!(
+            out.contains("Hi Alice"),
+            "expected rendered greeting, got: {out}"
+        );
+    }
+
+    /// End-to-end test: a user-controlled value containing HTML/script
+    /// characters is auto-escaped by Tera (XSS-safe for plain-text
+    /// translations).
+    #[test]
+    fn t_function_auto_escapes_user_input() {
+        let mut tera = build_tera().expect("templates must parse");
+        tera.add_raw_template(
+            "test_xss",
+            "{{ t(key=\"greeting\", lang=\"en\", first_name=first_name) }}",
+        )
+        .expect("add synthetic template");
+        let data = serde_json::json!({ "first_name": "<script>alert(1)</script>" });
+        let mut ctx = tera::Context::from_serialize(&data).unwrap();
+        let globals = sample_globals();
+        ctx.insert("global", &globals);
+        let out = tera.render("test_xss", &ctx).expect("render");
+        assert!(
+            out.contains("&lt;script&gt;"),
+            "expected escaped HTML, got: {out}"
+        );
+        assert!(
+            !out.contains("<script>"),
+            "raw <script> should be escaped, got: {out}"
+        );
+    }
+
+    /// End-to-end test: the base.html `<html lang>` reflects the
+    /// `EmailGlobals.locale` field, so screen readers + browser language
+    /// detection use the right language tag.
+    #[test]
+    fn base_html_lang_attribute_uses_global_locale() {
+        let mut globals = sample_globals();
+        globals.locale = "de".into();
+        let data = serde_json::json!({});
+        let html = render("base", &data, &globals).expect("base must render");
+        assert!(
+            html.contains(r#"<html lang="de">"#),
+            "expected <html lang=\"de\"> in output, got: {html}"
+        );
     }
 
     #[test]
