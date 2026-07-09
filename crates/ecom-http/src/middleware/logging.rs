@@ -60,20 +60,9 @@ where
             );
 
             let status = response.status().as_u16();
-            #[allow(clippy::cast_possible_truncation)]
-            let latency_micros: u64 = start.elapsed().as_micros() as u64;
 
-            crate::routes::metrics::METRICS
-                .requests_total
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            crate::routes::metrics::METRICS
-                .response_time_sum_us
-                .fetch_add(latency_micros, std::sync::atomic::Ordering::Relaxed);
-            if status >= 400 {
-                crate::routes::metrics::METRICS
-                    .errors_total
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            // HTTP metrics are recorded by the metrics_middleware layer
+            // (Prometheus counters/histograms). No need for atomic counters here.
 
             info!(
                 status,

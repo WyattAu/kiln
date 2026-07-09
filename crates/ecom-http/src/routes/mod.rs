@@ -33,7 +33,6 @@ mod gocardless;
 mod health;
 mod loyalty;
 mod loyalty_redeem;
-pub mod metrics;
 mod notifications;
 mod og_image;
 mod orders;
@@ -133,8 +132,19 @@ pub async fn serve_upload(AxumPath(path): AxumPath<String>) -> impl IntoResponse
 #[allow(clippy::too_many_lines)]
 fn api_v1() -> Router<AppState> {
     Router::new()
-        // Metrics
-        .route("/metrics", get(metrics::metrics_endpoint))
+        // Metrics (Prometheus exposition format)
+        .route(
+            "/metrics",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/plain; version=0.0.4",
+                    )],
+                    crate::metrics_registry::gather_metrics(),
+                )
+            }),
+        )
         // Health
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))

@@ -269,6 +269,10 @@ async fn create_order_inner(
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
+    // Record Prometheus business metrics
+    let total_f64: f64 = total.try_into().unwrap_or(0.0);
+    crate::metrics_registry::record_order_created(&body.payment_method, total_f64);
+
     // NOTE: Invoice is NOT sent on order creation. It's only sent AFTER
     // payment is confirmed (crypto poller or GoCardless webhook).
     // Promo usage + affiliate referral were recorded inside the same tx.
