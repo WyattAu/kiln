@@ -538,6 +538,7 @@ async fn send_order_confirmation_email(
                 items_email.len(),
                 items_email,
                 &token_str,
+                &body.locale,
             )
             .await
         {

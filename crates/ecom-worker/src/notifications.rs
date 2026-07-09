@@ -2,8 +2,21 @@
 //!
 //! High-level API for sending transactional emails. Each method renders
 //! the appropriate Tera template and enqueues the email for async delivery.
+//!
+//! Every `send_*` method takes a `locale: &str` argument and uses it to:
+//! 1. Render the body in the customer's language via
+//!    [`EmailGlobals::with_locale`] + the `t()` Tera function
+//! 2. Compose the subject line in the customer's language via
+//!    [`ecom_email::i18n::subject`]
+//!
+//! Admin-facing emails (currently `send_refund_requested`) intentionally
+//! take the customer's `locale` for catalog consistency, but the
+//! translation chain falls back to English when admin-only content is
+//! missing in the customer's locale. For the `kp_ecom` brand binary
+//! (admin is English-speaking) this means the admin email is in English.
 
 use anyhow::{Context, Result};
+use ecom_email::i18n;
 use ecom_email::templates::{self, EmailGlobals};
 use std::sync::Arc;
 
@@ -16,7 +29,9 @@ use crate::job_queue::JobQueue;
 pub struct NotificationService {
     sender: EmailSender,
     job_queue: Option<Arc<JobQueue>>,
-    /// Brand-wide values injected into every email template.
+    /// Brand-wide values injected into every email template. Per-customer
+    /// `locale` overrides are applied via [`EmailGlobals::with_locale`]
+    /// inside each `send_*` method.
     globals: Arc<EmailGlobals>,
 }
 
@@ -62,6 +77,7 @@ impl NotificationService {
         item_count: usize,
         items: Vec<templates::OrderItemData>,
         order_token: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::OrderConfirmationData {
             first_name: first_name.to_string(),
@@ -73,16 +89,20 @@ impl NotificationService {
             order_token: order_token.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::ORDER_CONFIRMATION,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render order confirmation template")?;
 
-        self.sender
-            .send(email, &format!("Order Confirmation - {order_number}"), &html)
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_order_confirmation",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             order_id = %order_id,
@@ -108,6 +128,7 @@ impl NotificationService {
         carrier: &str,
         tracking_number: &str,
         tracking_url: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::OrderShippedData {
             first_name: first_name.to_string(),
@@ -117,20 +138,20 @@ impl NotificationService {
             tracking_url: tracking_url.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::ORDER_SHIPPED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render order shipped template")?;
 
-        self.sender
-            .send(
-                email,
-                &format!("Your Order {order_number} Has Shipped"),
-                &html,
-            )
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_order_shipped",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             order_id = %order_id,
@@ -152,25 +173,28 @@ impl NotificationService {
         email: &str,
         first_name: &str,
         order_number: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::OrderDeliveredData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::ORDER_DELIVERED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render order delivered template")?;
 
+        let subject = i18n::subject(
+            locale,
+            "subject_order_delivered",
+            &[("order_number", order_number)],
+        );
         self.sender
-            .send(
-                email,
-                &format!("Your Order {order_number} Has Been Delivered"),
-                &html,
-            )
+            .send(email, &subject, &html)
             .await?;
 
         tracing::info!(
@@ -199,6 +223,7 @@ impl NotificationService {
         gbp_total: &str,
         shipping: &str,
         confirmations: i32,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::PaymentReceivedData {
             first_name: first_name.to_string(),
@@ -210,16 +235,20 @@ impl NotificationService {
             confirmations,
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::PAYMENT_RECEIVED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render payment received template")?;
 
-        self.sender
-            .send(email, &format!("Payment Received - {order_number}"), &html)
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_payment_received",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             payment_id = %payment_id,
@@ -268,6 +297,7 @@ impl NotificationService {
         total: &str,
         order_number: &str,
         order_token: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::SubscriptionInvoiceData {
             first_name: first_name.to_string(),
@@ -279,20 +309,20 @@ impl NotificationService {
             order_token: order_token.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::SUBSCRIPTION_INVOICE,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render subscription invoice template")?;
 
-        self.sender
-            .send(
-                email,
-                &format!("Subscription Invoice - {order_number}"),
-                &html,
-            )
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_subscription_invoice",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             email = %email,
@@ -319,6 +349,7 @@ impl NotificationService {
         quantity: i32,
         price: &str,
         resume_date: Option<&str>,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::SubscriptionPausedData {
             first_name: first_name.to_string(),
@@ -329,14 +360,16 @@ impl NotificationService {
             resume_date: resume_date.map(str::to_string),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::SUBSCRIPTION_PAUSED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render subscription paused template")?;
 
-        self.sender.send(email, "Subscription Paused", &html).await?;
+        let subject = i18n::subject(locale, "subject_subscription_paused", &[]);
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             email = %email,
@@ -360,6 +393,7 @@ impl NotificationService {
         variant_name: &str,
         quantity: i32,
         price: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::SubscriptionCancelledData {
             first_name: first_name.to_string(),
@@ -369,16 +403,16 @@ impl NotificationService {
             price: price.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::SUBSCRIPTION_CANCELLED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render subscription cancelled template")?;
 
-        self.sender
-            .send(email, "Subscription Cancelled", &html)
-            .await?;
+        let subject = i18n::subject(locale, "subject_subscription_cancelled", &[]);
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             email = %email,
@@ -390,6 +424,13 @@ impl NotificationService {
     }
 
     /// Send a refund-requested notification to the admin.
+    ///
+    /// Note: The customer's `locale` is used for the render call. The
+    /// `subject_refund_requested` key has an English value by default;
+    /// when translated locales add their own `subject_refund_requested`,
+    /// admins viewing the request will see the customer's language. For
+    /// the `kp_ecom` brand binary (admin is English-speaking) the
+    /// fallback chain renders English to the admin.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_refund_requested(
         &self,
@@ -399,6 +440,7 @@ impl NotificationService {
         amount: &str,
         reason_category: &str,
         customer_message: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::RefundRequestedData {
             order_number: order_number.to_string(),
@@ -408,20 +450,20 @@ impl NotificationService {
             customer_message: customer_message.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::REFUND_REQUESTED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render refund_requested template")?;
 
-        self.sender
-            .send(
-                admin_email,
-                &format!("New refund request — {order_number}"),
-                &html,
-            )
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_refund_requested",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(admin_email, &subject, &html).await?;
 
         tracing::info!(order_number = %order_number, "Refund requested email enqueued to admin");
         Ok(())
@@ -438,6 +480,7 @@ impl NotificationService {
         refund_method: &str,
         return_instructions: &str,
         timeline: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::RefundApprovedData {
             first_name: first_name.to_string(),
@@ -448,16 +491,20 @@ impl NotificationService {
             timeline: timeline.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::REFUND_APPROVED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render refund_approved template")?;
 
-        self.sender
-            .send(email, &format!("Refund Approved — {order_number}"), &html)
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_refund_approved",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(email = %email, order_number = %order_number, "Refund approved email enqueued");
         Ok(())
@@ -472,6 +519,7 @@ impl NotificationService {
         amount: &str,
         refund_method: &str,
         transaction_reference: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::RefundProcessedData {
             first_name: first_name.to_string(),
@@ -481,16 +529,20 @@ impl NotificationService {
             transaction_reference: transaction_reference.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::REFUND_PROCESSED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render refund_processed template")?;
 
-        self.sender
-            .send(email, &format!("Refund Processed — {order_number}"), &html)
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_refund_processed",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(email = %email, order_number = %order_number, "Refund processed email enqueued");
         Ok(())
@@ -504,6 +556,7 @@ impl NotificationService {
         order_number: &str,
         amount: &str,
         reason: &str,
+        locale: &str,
     ) -> Result<()> {
         let data = templates::RefundRejectedData {
             first_name: first_name.to_string(),
@@ -512,20 +565,20 @@ impl NotificationService {
             reason: reason.to_string(),
         };
 
+        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::REFUND_REJECTED,
             &data,
-            &self.globals,
+            &globals,
         )
         .context("Failed to render refund_rejected template")?;
 
-        self.sender
-            .send(
-                email,
-                &format!("Update on your refund — {order_number}"),
-                &html,
-            )
-            .await?;
+        let subject = i18n::subject(
+            locale,
+            "subject_refund_rejected",
+            &[("order_number", order_number)],
+        );
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(email = %email, order_number = %order_number, "Refund rejected email enqueued");
         Ok(())

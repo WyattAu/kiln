@@ -230,6 +230,12 @@ pub trait OrderPort: Send + Sync {
         variant_id: Uuid,
     ) -> Result<(), sqlx::Error>;
     async fn find_order_number_by_id(&self, order_id: Uuid) -> Result<String, sqlx::Error>;
+    /// Look up the locale from the customer's most recent order.
+    /// Used as a fallback for subscription-cycle orders (created by the worker
+    /// with no locale in hand) so the invoice email can be sent in the
+    /// customer's preferred language. Returns `None` if the customer has no
+    /// prior orders.
+    async fn find_locale_by_email(&self, email: &str) -> Result<Option<String>, sqlx::Error>;
     async fn find_abandoned_carts(
         &self,
         cutoff: DateTime<Utc>,

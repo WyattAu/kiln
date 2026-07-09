@@ -137,6 +137,10 @@ impl InvoiceSender {
     /// is configured, falls back to enqueueing the HTML body without the
     /// attachment and logs a warning.
     ///
+    /// `locale` is the customer's preferred language (from `orders.locale`).
+    /// Used to render the body via the `t()` Tera function and to compose
+    /// the subject line via `ecom_email::i18n::subject`.
+    ///
     /// # Errors
     ///
     /// Returns an error if template rendering or sending fails.
@@ -145,14 +149,23 @@ impl InvoiceSender {
         data: &InvoiceData,
         pdf_bytes: &[u8],
         order_token: &str,
+        locale: &str,
     ) -> Result<()> {
+        let globals = self.email_globals.with_locale(locale.to_string());
         let html = render_invoice_html(
             data,
             order_token,
             &self.brand.tax_display_name,
-            &self.email_globals,
+            &globals,
         )?;
-        let subject = format!("Invoice {} — {}", data.invoice_number, data.seller_name);
+        let subject = ecom_email::i18n::subject(
+            locale,
+            "subject_invoice",
+            &[
+                ("invoice_number", &data.invoice_number),
+                ("seller_name", &data.seller_name),
+            ],
+        );
 
         if let Some(client) = &self.email_client {
             let attachment =

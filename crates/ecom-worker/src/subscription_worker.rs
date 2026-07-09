@@ -320,6 +320,27 @@ impl SubscriptionWorker {
                     rust_decimal::Decimal::from(quantity)
                         * price.parse::<rust_decimal::Decimal>().unwrap_or_default()
                 );
+                // Look up the customer's locale from their most recent order
+                // so the subscription invoice is in their preferred language.
+                // Falls back to "en" for first-time customers with no prior
+                // orders. One extra SELECT per cycle (5min cadence) is cheap.
+                let locale = ecom_db::repositories::order_repo::OrderRepo::new(self.pool.clone())
+                    .find_locale_by_email(&email)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        // First-time subscribers (no prior order) trigger this every
+                        // 5-minute cycle until their first order is created. Demoted
+                        // from `warn!` to `debug!` to avoid noise; the fallback to
+                        // English is correct behavior, not a fault.
+                        tracing::debug!(
+                            subscription_id = %sub.id,
+                            email = %email,
+                            "No prior order locale for subscriber; falling back to en"
+                        );
+                        "en".to_string()
+                    });
                 if let Err(e) = notifications
                     .send_subscription_invoice(
                         &email,
@@ -330,6 +351,7 @@ impl SubscriptionWorker {
                         &total,
                         &order_number,
                         &order_token,
+                        &locale,
                     )
                     .await
                 {

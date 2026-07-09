@@ -386,6 +386,9 @@ impl OrderPort for OrderAdapter {
     async fn find_order_number_by_id(&self, order_id: Uuid) -> Result<String, sqlx::Error> {
         self.repo.find_order_number_by_id(order_id).await
     }
+    async fn find_locale_by_email(&self, email: &str) -> Result<Option<String>, sqlx::Error> {
+        self.repo.find_locale_by_email(email).await
+    }
     async fn find_abandoned_carts(
         &self,
         cutoff: DateTime<Utc>,

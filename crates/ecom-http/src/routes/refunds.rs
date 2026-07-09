@@ -201,6 +201,7 @@ pub async fn request_refund(
                 &format!("{amount}"),
                 category.as_str(),
                 body.customer_message.as_deref().unwrap_or(""),
+                &order.locale,
             )
             .await
         {
@@ -364,6 +365,7 @@ pub async fn reject_refund(
                 &order.order_number,
                 &format!("{}", refund.amount),
                 &reason,
+                &order.locale,
             )
             .await
         {
@@ -450,6 +452,7 @@ pub async fn process_refund_admin(
                 &format!("{}", refund.amount),
                 &method,
                 &reference,
+                &order.locale,
             )
             .await
         {
@@ -607,6 +610,7 @@ async fn send_approval_email(
                 method_label,
                 instructions,
                 timeline,
+                &order.locale,
             )
             .await
         {

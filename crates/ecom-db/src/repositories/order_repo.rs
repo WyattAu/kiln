@@ -768,6 +768,25 @@ impl OrderRepo {
         .fetch_all(&self.pool)
         .await
     }
+
+    /// Look up the most recent order's locale for a given email address.
+    ///
+    /// Used by the subscription worker + customer-facing routes that need a
+    /// locale to localize lifecycle emails (pause, cancel, subscription
+    /// invoice) where the route has only an email, not an `OrderRow` in
+    /// hand. Returns `None` if the customer has no prior orders.
+    pub async fn find_locale_by_email(&self, email: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar::<_, String>(
+            r"SELECT locale
+                FROM orders
+               WHERE email = $1
+               ORDER BY created_at DESC
+               LIMIT 1",
+        )
+        .bind(email)
+        .fetch_optional(&self.pool)
+        .await
+    }
 }
 
 /// A customer due for a reorder reminder, returned by [`OrderRepo::find_reorder_candidates`].

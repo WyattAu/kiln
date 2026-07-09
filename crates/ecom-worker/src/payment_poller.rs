@@ -418,42 +418,48 @@ impl PaymentPoller {
 
         if affected > 0 {
             tracing::info!(payment_id = %payment_id, "Order marked as paid");
-            if let (Some(notifications), Some(payment), Some(order)) =
-                (&self.notifications, &payment_info, &order_info)
+            // Hoist the 6-tuple destructure once so both the `send_payment_received`
+            // call and the invoice-spawn locale lookup share the same owned values.
+            // Tuple shape from `find_brief_by_payment_id` (M2):
+            // (order_id, order_number, email, first_name, shipping_cost, locale).
+            if let (Some(notifications), Some(payment), Some((_order_id, order_number, email, first_name, shipping_cost, locale))) =
+                (&self.notifications, &payment_info, order_info.as_ref().cloned())
             {
                 let (pay_id, coin, amount, confirmations) = payment;
-                let (_order_id, order_number, email, first_name, shipping_cost, _locale) = order;
                 let _ = notifications
                     .send_payment_received(
                         *pay_id,
-                        email,
-                        first_name,
-                        order_number,
+                        &email,
+                        &first_name,
+                        &order_number,
                         coin,
                         &amount.to_string(),
                         &amount.to_string(),
                         &shipping_cost.to_string(),
                         *confirmations,
+                        &locale,
                     )
                     .await;
-            }
 
-            // Deliver the branded invoice if configured (idempotent).
-            if let Some(invoice_sender) = &self.invoice_sender
-                && let Some((order_id, ..)) = order_info.as_ref()
-            {
-                let order_id = *order_id;
-                let pool = self.pool.clone();
-                let invoice_sender = Arc::clone(invoice_sender);
-                tokio::spawn(async move {
-                    if let Err(e) = send_invoice_async(&invoice_sender, order_id, &pool).await {
-                        tracing::warn!(
-                            error = %e,
-                            order_id = %order_id,
-                            "Failed to send invoice after crypto payment confirmation"
-                        );
-                    }
-                });
+                // Deliver the branded invoice if configured (idempotent).
+                if let Some(invoice_sender) = &self.invoice_sender {
+                    // `_order_id: Uuid` is `Copy` (the destructure above produced owned
+                    // values, not references), so copy directly — `*_order_id` would try
+                    // to deref a non-reference and fail with E0614.
+                    let order_id = _order_id;
+                    let pool = self.pool.clone();
+                    let invoice_sender = Arc::clone(invoice_sender);
+                    let locale_for_invoice = locale.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = send_invoice_async(&invoice_sender, order_id, &locale_for_invoice, &pool).await {
+                            tracing::warn!(
+                                error = %e,
+                                order_id = %order_id,
+                                "Failed to send invoice after crypto payment confirmation"
+                            );
+                        }
+                    });
+                }
             }
         }
         Ok(())
@@ -990,9 +996,13 @@ impl PaymentPoller {
 /// Stand-alone (lives in the worker crate because the poller cannot depend on
 /// the HTTP layer's `AppState`). The HTTP-layer invoice helper delegates the
 /// same logic; this duplicate is kept minimal and shares `InvoiceSender`.
+///
+/// `locale` is the customer's preferred language (from `orders.locale`).
+/// Used for both the body render and the subject line.
 async fn send_invoice_async(
     invoice_sender: &Arc<crate::InvoiceSender>,
     order_id: Uuid,
+    locale: &str,
     pool: &sqlx::PgPool,
 ) -> Result<()> {
     let repo = OrderRepo::new(pool.clone());
@@ -1012,8 +1022,11 @@ async fn send_invoice_async(
     let invoice_data = invoice_sender.build_from_order(&invoice_number, &order, &items);
     let pdf_bytes = invoice_sender.generate_pdf(&invoice_data)?;
     let token_str = order.secure_token.to_string();
+    // Use the locale passed by the caller (looked up from the order tuple or
+    // spawned-task capture) rather than re-reading `order.locale`, so the
+    // function's contract is consistent and the param isn't dead.
     invoice_sender
-        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str)
+        .send_invoice_email(&invoice_data, &pdf_bytes, &token_str, locale)
         .await?;
 
     if let Err(e) = repo.mark_invoice_sent(order_id, &invoice_number).await {
