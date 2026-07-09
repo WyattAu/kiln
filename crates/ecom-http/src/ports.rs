@@ -14,10 +14,10 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
-    feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
-    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
-    review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo,
-    user_repo, wallid_repo, wishlist_repo,
+    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo,
+    tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -998,6 +998,28 @@ pub trait PromoPort: Send + Sync {
         promo_code_id: Uuid,
         email: &str,
     ) -> Result<i64, sqlx::Error>;
+}
+
+// ── Email log ──────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait EmailLogPort: Send + Sync {
+    async fn insert(
+        &self,
+        input: email_log_repo::InsertEmailLog,
+    ) -> Result<email_log_repo::EmailLogRow, sqlx::Error>;
+    async fn list(
+        &self,
+        filters: &email_log_repo::EmailLogFilters,
+    ) -> Result<(Vec<email_log_repo::EmailLogRow>, i64), sqlx::Error>;
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<email_log_repo::EmailLogRow>, sqlx::Error>;
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<email_log_repo::EmailLogRow>, sqlx::Error>;
 }
 
 // ── Tax rates ──────────────────────────────────────────────────────

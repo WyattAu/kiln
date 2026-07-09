@@ -6,9 +6,10 @@
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
-    FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
-    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
+    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
+    RefundPort, ReviewPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    UserPort, WallidPort, WishlistPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -17,13 +18,13 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
-    CustomerGroupRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo,
+    CustomerGroupRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo,
     NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
     PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, StripeRepo, SubscriptionRepo, TaxRepo,
     TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo, audit_repo, batch_repo,
-    blog_repo, customer_group_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo,
-    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo,
+    blog_repo, customer_group_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
+    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
+    po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo,
     subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 use rust_decimal::Decimal;
@@ -2335,5 +2336,39 @@ impl WallidPort for WallidAdapter {
     }
     async fn mark_failed(&self, wallid_payment_id: &str) -> Result<bool, sqlx::Error> {
         self.repo.mark_failed(wallid_payment_id).await
+    }
+}
+
+// ── Email log ──────────────────────────────────────────────────────
+
+pub struct EmailLogAdapter {
+    pub repo: EmailLogRepo,
+}
+
+#[async_trait]
+impl EmailLogPort for EmailLogAdapter {
+    async fn insert(
+        &self,
+        input: email_log_repo::InsertEmailLog,
+    ) -> Result<email_log_repo::EmailLogRow, sqlx::Error> {
+        self.repo.insert(input).await
+    }
+    async fn list(
+        &self,
+        filters: &email_log_repo::EmailLogFilters,
+    ) -> Result<(Vec<email_log_repo::EmailLogRow>, i64), sqlx::Error> {
+        self.repo.list(filters).await
+    }
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<email_log_repo::EmailLogRow>, sqlx::Error> {
+        self.repo.list_by_order(order_id).await
+    }
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<email_log_repo::EmailLogRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
     }
 }

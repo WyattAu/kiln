@@ -11,6 +11,7 @@ use axum::{
 
 mod admin_batches;
 mod admin_blog_posts;
+mod admin_emails;
 mod admin_features;
 mod admin_fraud;
 mod admin_orders;
@@ -527,6 +528,13 @@ fn api_v1() -> Router<AppState> {
         )
         // Admin Audit
         .route("/admin/audit", get(audit::list_audit))
+        // Admin Email Log
+        .route("/admin/emails", get(admin_emails::list_emails))
+        .route("/admin/emails/{id}", get(admin_emails::get_email))
+        .route(
+            "/admin/orders/{id}/emails",
+            get(admin_emails::list_order_emails),
+        )
         // Admin Blog
         .route(
             "/admin/blog",

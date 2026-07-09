@@ -4,22 +4,24 @@ use std::sync::Arc;
 
 use crate::adapters::{
     AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    CustomerGroupAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter,
-    LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter,
-    PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, ShippingAdapter,
-    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
-    WishlistAdapter,
+    CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter,
+    GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter,
+    PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter,
+    ShippingAdapter, StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter,
+    UserAdapter, WallidAdapter, WishlistAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
-    FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
-    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, ShippingPort,
-    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
+    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
+    RefundPort, ReviewPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    UserPort, WallidPort, WishlistPort,
 };
 use axum::extract::FromRef;
 use ecom_core::BrandConfig;
+use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
 use ecom_wallet::HdWallet;
 use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
@@ -68,6 +70,7 @@ pub struct AppState {
     tier_pricing: Arc<dyn TierPricingPort>,
     customer_groups: Arc<dyn CustomerGroupPort>,
     wallid: Arc<dyn WallidPort>,
+    email_log: Arc<dyn EmailLogPort>,
 }
 
 impl AppState {
@@ -130,6 +133,9 @@ impl AppState {
             tier_pricing: Arc::new(TierPricingAdapter::new(pool.clone())),
             customer_groups: Arc::new(CustomerGroupAdapter::new(pool.clone())),
             wallid: Arc::new(WallidAdapter::new(pool.clone())),
+            email_log: Arc::new(EmailLogAdapter {
+                repo: EmailLogRepo::new(pool.clone()),
+            }),
             pool,
             config,
             brand_config,
@@ -411,6 +417,12 @@ impl AppState {
     #[must_use]
     pub fn wallid_repo(&self) -> &Arc<dyn WallidPort> {
         &self.wallid
+    }
+
+    /// Get the email log port (for admin email history queries).
+    #[must_use]
+    pub fn email_log_repo(&self) -> &Arc<dyn EmailLogPort> {
+        &self.email_log
     }
 }
 

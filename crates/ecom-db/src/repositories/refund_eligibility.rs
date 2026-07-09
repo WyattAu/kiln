@@ -197,6 +197,8 @@ mod tests {
             payment_method: "crypto".into(),
             created_at: Utc::now() - Duration::try_days(age_days).unwrap(),
             updated_at: Utc::now(),
+            invoice_number: None,
+            invoice_sent_at: None,
         }
     }
 

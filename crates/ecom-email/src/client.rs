@@ -4,7 +4,31 @@ use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
 use tracing;
+
+/// Event emitted by [`EmailClient`] after each send attempt. Consumed by a
+/// background task (spawned in the binary) that writes to the `email_log`
+/// table for admin visibility.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmailLogEvent {
+    /// Resend message ID (present on success, absent on failure).
+    pub message_id: Option<String>,
+    /// Best-effort template name inferred from the subject line or call
+    /// context (e.g. `"order_confirmation"`, `"invoice"`).
+    pub template_name: String,
+    /// Recipient email address.
+    pub recipient: String,
+    /// Email subject line.
+    pub subject: String,
+    /// `"sent"` on success, `"failed"` on error.
+    pub status: String,
+    /// Error message if status is `"failed"`.
+    pub error_message: Option<String>,
+}
+
+/// Type alias for the unbounded sender used by the logging channel.
+pub type EmailLogSender = mpsc::UnboundedSender<EmailLogEvent>;
 
 /// Email client using the Resend API.
 #[derive(Clone)]
@@ -19,6 +43,8 @@ pub struct EmailClient {
     from_name: String,
     /// Resend API base URL (default: `https://api.resend.com`).
     api_url: String,
+    /// Optional channel for logging send events to a DB consumer.
+    log_tx: Option<EmailLogSender>,
 }
 
 /// Resend API request body.
@@ -71,12 +97,6 @@ pub struct EmailResult {
 
 impl EmailClient {
     /// Create a new email client.
-    ///
-    /// # Arguments
-    ///
-    /// * `api_key` - Resend API key (`re_xxx`)
-    /// * `from_email` - Verified sender email
-    /// * `from_name` - Display name for the sender
     #[must_use]
     pub fn new(api_key: String, from_email: String, from_name: String) -> Self {
         Self {
@@ -85,6 +105,7 @@ impl EmailClient {
             from_email,
             from_name,
             api_url: "https://api.resend.com".to_string(),
+            log_tx: None,
         }
     }
 
@@ -171,6 +192,19 @@ impl EmailClient {
         self.dispatch(to, subject, body).await
     }
 
+    /// Attach an unbounded channel sender for audit logging. After each
+    /// `dispatch()` call (success or failure), an [`EmailLogEvent`] is sent
+    /// to this channel. A background task in the binary drains it and writes
+    /// to the `email_log` table.
+    ///
+    /// This is non-blocking: if the channel is full or the receiver is
+    /// dropped, the event is silently dropped (logged via `tracing`).
+    #[must_use]
+    pub fn with_logging(mut self, sender: EmailLogSender) -> Self {
+        self.log_tx = Some(sender);
+        self
+    }
+
     /// Serialise and POST a fully-built email request to Resend.
     async fn dispatch(
         &self,
@@ -180,6 +214,44 @@ impl EmailClient {
     ) -> Result<EmailResult> {
         tracing::info!(to = %to, subject = %subject, "Sending email via Resend");
 
+        let result = self.dispatch_inner(to, subject, body).await;
+
+        // Emit log event regardless of outcome
+        if let Some(tx) = &self.log_tx {
+            let event = match &result {
+                Ok(r) => EmailLogEvent {
+                    message_id: Some(r.message_id.clone()),
+                    template_name: infer_template_name(subject),
+                    recipient: to.to_string(),
+                    subject: subject.to_string(),
+                    status: "sent".into(),
+                    error_message: None,
+                },
+                Err(e) => EmailLogEvent {
+                    message_id: None,
+                    template_name: infer_template_name(subject),
+                    recipient: to.to_string(),
+                    subject: subject.to_string(),
+                    status: "failed".into(),
+                    error_message: Some(e.to_string()),
+                },
+            };
+            // Non-blocking send — if channel is full/closed, drop the event
+            if tx.send(event).is_err() {
+                tracing::warn!("Email log channel full or closed — event dropped");
+            }
+        }
+
+        result
+    }
+
+    /// Inner dispatch logic (the actual HTTP call to Resend).
+    async fn dispatch_inner(
+        &self,
+        to: &str,
+        _subject: &str,
+        body: SendEmailRequest,
+    ) -> Result<EmailResult> {
         let response = self
             .http
             .post(format!("{}/emails", self.api_url))
@@ -207,6 +279,33 @@ impl EmailClient {
             message_id: resend_response.id,
             to: to.to_string(),
         })
+    }
+}
+
+/// Best-effort inference of the template name from the subject line.
+/// Used when the caller doesn't explicitly provide a template name.
+fn infer_template_name(subject: &str) -> String {
+    let lower = subject.to_lowercase();
+    if lower.contains("order confirmation") || lower.contains("order received") {
+        "order_confirmation".into()
+    } else if lower.contains("invoice") {
+        "invoice".into()
+    } else if lower.contains("payment received") || lower.contains("payment confirmed") {
+        "payment_received".into()
+    } else if lower.contains("shipped") || lower.contains("tracking") {
+        "order_shipped".into()
+    } else if lower.contains("delivered") {
+        "order_delivered".into()
+    } else if lower.contains("refund") {
+        "refund".into()
+    } else if lower.contains("subscription") {
+        "subscription".into()
+    } else if lower.contains("password reset") || lower.contains("reset your") {
+        "password_reset".into()
+    } else if lower.contains("welcome") || lower.contains("verify") {
+        "account".into()
+    } else {
+        "transactional".into()
     }
 }
 

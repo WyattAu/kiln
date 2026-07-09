@@ -9,6 +9,7 @@ ecom-core = { path = "../ecom-core" }
 reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 tera.workspace = true
 anyhow.workspace = true
