@@ -1574,7 +1574,7 @@ pub struct ServerSecrets {
 
 /// The frontend-safe subset of [`BrandConfig`], served by
 /// `GET /api/v1/tenant/config`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublicBrandConfig {
     /// Schema version for forward-compatible parsing.
     pub schema_version: u32,
