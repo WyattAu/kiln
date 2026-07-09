@@ -30,7 +30,7 @@
 
       <p class="order-number">Order {{ order_number }}</p>
 
-      <p>You ordered {{ item_count }} item{{ item_count | pluralize }}:</p>
+      <p>You ordered {{ item_count }} item{% if item_count != 1 %}s{% endif %}:</p>
 
       <table class="item-table">
         <thead>
@@ -66,8 +66,7 @@
       </p>
 
       <p style="color: #666; font-size: 14px;">
-        You can pay for your order using Bitcoin, Ethereum, or other cryptocurrencies
-        from the order page.
+        To complete your order, please follow the payment instructions on the order page.
       </p>
     </div>
     <div class="footer">

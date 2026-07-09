@@ -283,6 +283,8 @@ async fn create_order_inner(
         token,
         subtotal,
         shipping,
+        discount_amount,
+        total,
     )
     .await;
 
@@ -501,6 +503,8 @@ async fn send_order_confirmation_email(
     token: Uuid,
     subtotal: Decimal,
     shipping: Decimal,
+    _discount: Decimal,
+    order_total: Decimal,
 ) {
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
@@ -513,6 +517,9 @@ async fn send_order_confirmation_email(
         })
         .collect();
 
+    let total_display = format!("{order_total}");
+    let shipping_display = format!("{shipping}");
+
     if let Some(notifications) = state.notifications() {
         let token_str = token.to_string();
         if let Err(e) = notifications
@@ -521,8 +528,8 @@ async fn send_order_confirmation_email(
                 &body.email,
                 &body.first_name,
                 order_number,
-                &format!("{subtotal}"),
-                &format!("{shipping}"),
+                &total_display,
+                &shipping_display,
                 items_email.len(),
                 items_email,
                 &token_str,
@@ -538,8 +545,8 @@ async fn send_order_confirmation_email(
         let data = OrderConfirmationData {
             first_name: body.first_name.clone(),
             order_number: order_number.to_string(),
-            total: format!("{subtotal}"),
-            shipping: format!("{shipping}"),
+            total: total_display.clone(),
+            shipping: shipping_display,
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
