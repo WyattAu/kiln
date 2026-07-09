@@ -1,29 +1,29 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Payment received for order {{ order_number }}{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_payment_received", lang=global.locale, order_number=order_number) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>We've received your payment! <span class="badge badge-success">Confirmed</span></p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="payment_received_we_received", lang=global.locale) }} <span class="badge badge-success">{{ t(key="badge_confirmed", lang=global.locale) }}</span></p>
 
   <div class="detail">
-    <div class="detail-label">Order</div>
+    <div class="detail-label">{{ t(key="label_order", lang=global.locale) }}</div>
     <strong>{{ order_number }}</strong>
   </div>
   <div class="detail">
-    <div class="detail-label">Amount Paid</div>
+    <div class="detail-label">{{ t(key="label_amount_paid", lang=global.locale) }}</div>
     <strong>{{ amount }} {{ coin | upper }}</strong>
   </div>
   <div class="detail">
-    <div class="detail-label">Shipping</div>
+    <div class="detail-label">{{ t(key="label_shipping", lang=global.locale) }}</div>
     <strong>{{ shipping }}</strong>
   </div>
   <div class="detail">
-    <div class="detail-label">Order Total</div>
+    <div class="detail-label">{{ t(key="label_order_total", lang=global.locale) }}</div>
     <strong>{{ gbp_total }}</strong>
   </div>
 
-  <p>Your order is now being processed and will be shipped within 1-2 business days.</p>
+  <p>{{ t(key="payment_received_processing", lang=global.locale) }}</p>
 
   <p>
-    <a href="{{ global.base_url }}" class="btn">View Order Status</a>
+    <a href="{{ global.base_url }}" class="btn">{{ t(key="button_view_status", lang=global.locale) }}</a>
   </p>
 {% endblock %}

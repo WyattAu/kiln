@@ -1,12 +1,12 @@
 {% extends "base" %}
-{% block preheader %}New contact form submission{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="subject_contact_notification", lang=global.locale) }}{% endblock %}
 {% block content %}
-  <h2>New Contact Form Submission</h2>
-  <p>A new message has been submitted through the contact form.</p>
+  <h2>{{ t(key="contact_notification_title", lang=global.locale) }}</h2>
+  <p>{{ t(key="contact_notification_intro", lang=global.locale) }}</p>
 
-  <div class="meta"><strong>From:</strong> {{ name }}</div>
-  <div class="meta"><strong>Email:</strong> {{ email }}</div>
-  <div class="meta"><strong>Subject:</strong> {{ subject }}</div>
+  <div class="meta"><strong>{{ t(key="label_from_colon", lang=global.locale) }}</strong> {{ name }}</div>
+  <div class="meta"><strong>{{ t(key="label_email_colon", lang=global.locale) }}</strong> {{ email }}</div>
+  <div class="meta"><strong>{{ t(key="label_subject_colon", lang=global.locale) }}</strong> {{ subject }}</div>
 
   <div class="amount-box" style="white-space: pre-wrap; border-left: 4px solid var(--accent);">{{ message }}</div>
 {% endblock %}

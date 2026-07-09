@@ -1,14 +1,14 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Time to reorder your {{ product_name }}{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_time_to_reorder", lang=global.locale, product_name=product_name) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>It looks like it might be time to reorder your usual:</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="reorder_reminder_intro", lang=global.locale) }}</p>
   <p style="font-size: 18px; font-weight: 600; margin: 16px 0;">
     {{ product_name }} ({{ variant_name }})
   </p>
-  <p>Based on your previous orders, your supply may be running low.</p>
+  <p>{{ t(key="reorder_reminder_based_on", lang=global.locale) }}</p>
   <p style="margin: 24px 0;">
-    <a href="{{ global.base_url }}/products/{{ product_slug }}" class="btn">Reorder Now</a>
+    <a href="{{ global.base_url }}/products/{{ product_slug }}" class="btn">{{ t(key="button_reorder_now", lang=global.locale) }}</a>
   </p>
   <p class="muted-note">{{ global.payment_hint }}</p>
 {% endblock %}

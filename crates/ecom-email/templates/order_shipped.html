@@ -1,19 +1,19 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Your order {{ order_number }} has shipped{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_order_shipped", lang=global.locale, order_number=order_number) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>Great news! Your order <strong>{{ order_number }}</strong> has been shipped.</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="order_shipped_great_news", lang=global.locale, order_number=order_number) }}</strong></p>
 
   <div class="tracking-box">
-    <p style="margin: 0 0 4px; color: var(--color-muted); font-size: 14px;">Carrier: {{ carrier }}</p>
+    <p style="margin: 0 0 4px; color: var(--color-muted); font-size: 14px;">{{ t(key="label_carrier", lang=global.locale, carrier=carrier) }}</p>
     <p class="tracking-number">{{ tracking_number }}</p>
   </div>
 
   <p>
-    <a href="{{ tracking_url }}" class="btn">Track Your Package</a>
+    <a href="{{ tracking_url }}" class="btn">{{ t(key="button_track_package", lang=global.locale) }}</a>
   </p>
 
   <p class="muted-note">
-    You can also track your order anytime from our website.
+    {{ t(key="order_shipped_tracking_note", lang=global.locale) }}
   </p>
 {% endblock %}

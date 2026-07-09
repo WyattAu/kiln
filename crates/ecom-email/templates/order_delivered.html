@@ -1,10 +1,10 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Your order {{ order_number }} has been delivered{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_order_delivered", lang=global.locale, order_number=order_number) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
   <div class="success-icon">&#10004;</div>
-  <h2>Your order has been delivered!</h2>
-  <p>Order <strong>{{ order_number }}</strong> was delivered successfully.</p>
-  <p>Thank you for shopping with {{ global.brand_name }}!</p>
-  <p><a href="{{ global.base_url }}" class="btn">Shop Again</a></p>
+  <h2>{{ t(key="order_delivered_title", lang=global.locale) }}</h2>
+  <p><strong>{{ t(key="order_delivered_was_delivered", lang=global.locale, order_number=order_number) }}</strong></p>
+  <p>{{ t(key="order_delivered_thanks", lang=global.locale, brand_name=global.brand_name) }}</p>
+  <p><a href="{{ global.base_url }}" class="btn">{{ t(key="button_shop_again", lang=global.locale) }}</a></p>
 {% endblock %}

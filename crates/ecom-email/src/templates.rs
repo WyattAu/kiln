@@ -795,4 +795,114 @@ mod tests {
         let occurrences = hint.matches("Bank Transfer").count();
         assert_eq!(occurrences, 1, "got hint: {hint}");
     }
+
+    /// Catalog-coverage test: render every child template with a
+    /// comprehensive dummy context (locale=en). Every hardcoded English
+    /// string now goes through `t()`, so any misspelled key surfaces as
+    /// `"[key_name]"` in the output (per [`crate::i18n::lookup`]'s
+    /// missing-in-both fallback). We assert no catalog key appears
+    /// bracketed in any rendered template.
+    ///
+    /// Catches regressions like `badged_confirmed` instead of
+    /// `badge_confirmed` before they reach a customer-facing send, and
+    /// catches missing catalog additions at code-review time.
+    ///
+    /// Note: we do NOT assert `!html.contains('[')` because `base.html`
+    /// contains literal `[if mso]` / `[endif]` in its MSO conditional
+    /// comments — those always appear in every child render. The
+    /// positive check (against actual catalog keys) is both stricter
+    /// (catches every missing key, not just the first) and immune to
+    /// that base.html detail.
+    #[test]
+    fn every_template_renders_without_missing_translation_keys() {
+        let globals = sample_globals();
+
+        // Comprehensive dummy data covering every field any child template
+        // references. Each key is intentional and unique to avoid duplicates
+        // in the `serde_json::json!()` macro.
+        let data = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260101-0001",
+            "total": "10.00",
+            "shipping": "3.00",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+            "coin": "BTC",
+            "amount": "0.00012345",
+            "gbp_total": "10.00",
+            "confirmations": 6,
+            "carrier": "Royal Mail",
+            "tracking_number": "RM123456789GB",
+            "tracking_url": "https://royalmail.com/track/RM123",
+            "name": "Bob",
+            "email": "bob@example.com",
+            "subject": "Test subject",
+            "message": "Test message body",
+            "product_name": "BPC-157",
+            "variant_name": "5mg vial",
+            "cycle_number": 3,
+            "quantity": 1,
+            "price": "29.99",
+            "resume_date": "",
+            "product_slug": "bpc-157",
+            "invoice_number": "INV-202601-00001",
+            "invoice_date": "2026-01-09",
+            "due_date": "2026-01-23",
+            "seller_name": "Acme Peptides",
+            "seller_legal_name": "Acme Trade Ltd",
+            "seller_email": "info@acme.example.com",
+            "seller_address": "1 Acme Way\nLondon\nEC1 1AA",
+            "seller_company_number": "12345678",
+            "seller_vat_number": "GB123456789",
+            "buyer_name": "Alice Smith",
+            "buyer_email": "alice@example.com",
+            "buyer_address": "42 Wonderland\nLondon\nEC2 2BB",
+            "subtotal": "29.99",
+            "tax_rate": "0",
+            "tax_amount": "0",
+            "tax_display": "VAT",
+            "currency": "GBP",
+            "payment_method": "Card",
+            "payment_status": "paid",
+            "payment_status_label": "Paid",
+            "disclaimer": "For research use only.",
+            "terms_url": "https://acme.example.com/terms",
+            "refund_method": "Original payment method",
+            "return_instructions": "Please return items in original packaging.",
+            "timeline": "5-7 working days",
+            "transaction_reference": "REF-12345",
+            "reason": "Changed mind",
+            "customer_email": "alice@example.com",
+            "reason_category": "Changed mind",
+            "customer_message": "I no longer need this product.",
+        });
+
+        // Pre-compute the set of catalog keys to check. `i18n::lookup`
+        // returns `"[{key}]"` for missing-in-both lookups, so any
+        // catalog key that appears bracketed in the rendered output
+        // means a `t()` call referenced it and the lookup fell through.
+        let english_keys: Vec<String> = i18n::MESSAGES
+            .get("en")
+            .expect("English catalog must be present")
+            .keys()
+            .cloned()
+            .collect();
+
+        // Iterate over every child template (skip base; it has no `t()` calls
+        // on hardcoded English and is covered by `render_base_with_globals`).
+        for (name, _) in RAW_TEMPLATES.iter().filter(|(n, _)| *n != "base") {
+            let html = render(name, &data, &globals)
+                .unwrap_or_else(|e| panic!("{name} failed to render: {e}"));
+            for key in &english_keys {
+                let missing_pattern = format!("[{key}]");
+                assert!(
+                    !html.contains(&missing_pattern),
+                    "Template `{name}` contains missing-key fallback `{missing_pattern}`. \
+                     Either a t() call references a key not in messages.json, or the catalog \
+                     is missing this key. Output: {html}"
+                );
+            }
+        }
+    }
 }

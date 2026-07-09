@@ -1,12 +1,12 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — You left items in your cart{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_items_left_in_cart", lang=global.locale) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>You left some items in your cart. Don't worry — we've saved them for you!</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="abandoned_cart_intro", lang=global.locale) }}</p>
   <p class="order-number">{{ order_number }}</p>
   <table class="item-table">
     <thead>
-      <tr><th>Product</th><th>Qty</th><th>Price</th></tr>
+      <tr><th>{{ t(key="label_product", lang=global.locale) }}</th><th>{{ t(key="label_qty", lang=global.locale) }}</th><th>{{ t(key="label_price", lang=global.locale) }}</th></tr>
     </thead>
     <tbody>
       {% for item in items %}
@@ -19,11 +19,11 @@
     </tbody>
     <tfoot>
       <tr class="total-row">
-        <td colspan="2">Total</td>
+        <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
         <td>{{ total }}</td>
       </tr>
     </tfoot>
   </table>
-  <p><a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">Complete Your Order</a></p>
+  <p><a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_complete_order", lang=global.locale) }}</a></p>
   <p class="muted-note">{{ global.payment_hint }}</p>
 {% endblock %}

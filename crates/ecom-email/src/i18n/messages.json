@@ -33,6 +33,8 @@
     "label_total_due": "Total Due",
     "label_description": "Description",
     "label_qty": "Qty",
+    "label_price": "Price",
+    "label_product": "Product",
     "label_unit_price": "Unit Price",
     "label_amount": "Amount",
     "label_from": "From",

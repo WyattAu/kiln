@@ -1,19 +1,18 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Your refund has been processed{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_refund_processed", lang=global.locale) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>Your refund for order <strong>{{ order_number }}</strong> has been processed and the funds have been sent.</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="refund_processed_intro", lang=global.locale, order_number=order_number) }}</strong></p>
 
   <div class="amount-box">
     <p class="amount">{{ amount }}</p>
-    <p class="meta" style="margin: 4px 0 0;">Method: <strong>{{ refund_method }}</strong></p>
-    <p class="meta" style="margin: 4px 0 0;">Reference: <strong>{{ transaction_reference }}</strong></p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_method", lang=global.locale, refund_method=refund_method) }}</p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_reference", lang=global.locale, transaction_reference=transaction_reference) }}</p>
   </div>
 
-  <p class="success">Funds have been sent. Please allow a few business days for them to appear in your account.</p>
+  <p class="success">{{ t(key="refund_processed_funds_sent", lang=global.locale) }}</p>
 
   <p class="meta">
-    If you have any questions about this refund, please contact our customer
-    service team by replying to this email.
+    {{ t(key="refund_processed_contact_us", lang=global.locale) }}
   </p>
 {% endblock %}

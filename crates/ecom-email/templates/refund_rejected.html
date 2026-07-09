@@ -1,13 +1,11 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Update on your refund request{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_refund_update", lang=global.locale) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>Thank you for contacting us about order <strong>{{ order_number }}</strong>.</p>
-  <p>After reviewing your request for a refund of <strong>{{ amount }}</strong>, we are unable to approve it at this time.</p>
-  <p class="meta"><strong>Reason:</strong> {{ reason }}</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="refund_rejected_thank_you", lang=global.locale, order_number=order_number) }}</strong></p>
+  <p><strong>{{ t(key="refund_rejected_unable", lang=global.locale, amount=amount) }}</strong></p>
+  <p class="meta">{{ t(key="label_reason", lang=global.locale, reason=reason) }}</p>
   <p class="meta">
-    If you believe this is an error or would like to provide additional
-    information, please reply to this email and our team will be happy to
-    review your case again.
+    {{ t(key="refund_rejected_error_info", lang=global.locale) }}
   </p>
 {% endblock %}

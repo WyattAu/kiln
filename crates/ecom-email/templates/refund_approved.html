@@ -1,17 +1,17 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Your refund has been approved{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_refund_approved", lang=global.locale) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>Good news! Your refund request for order <strong>{{ order_number }}</strong> has been <strong>approved</strong>.</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="refund_approved_good_news", lang=global.locale, order_number=order_number) }}</strong></p>
 
   <div class="amount-box">
     <p class="amount">{{ amount }}</p>
-    <p class="meta" style="margin: 4px 0 0;">Refund method: <strong>{{ refund_method }}</strong></p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_refund_method", lang=global.locale, refund_method=refund_method) }}</p>
   </div>
 
-  <h3>Return Instructions</h3>
+  <h3>{{ t(key="refund_approved_return_title", lang=global.locale) }}</h3>
   <p class="meta">{{ return_instructions }}</p>
 
-  <h3>When will I receive my funds?</h3>
+  <h3>{{ t(key="refund_approved_when", lang=global.locale) }}</h3>
   <p class="meta">{{ timeline }}</p>
 {% endblock %}

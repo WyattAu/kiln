@@ -1,19 +1,23 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — Order {{ order_number }} confirmed{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_order_confirmed", lang=global.locale, order_number=order_number) }}{% endblock %}
 {% block content %}
-  <p>Hi {{ first_name }},</p>
-  <p>Thank you for your order!</p>
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="order_confirmation_thanks", lang=global.locale) }}</p>
 
-  <p class="order-number">Order {{ order_number }}</p>
+  <p class="order-number">{{ t(key="order_confirmation_order_label", lang=global.locale, order_number=order_number) }}</p>
 
-  <p>You ordered {{ item_count }} item{% if item_count != 1 %}s{% endif %}:</p>
+  {% if item_count == 1 %}
+    <p>{{ t(key="order_confirmation_you_ordered_singular", lang=global.locale, count=item_count) }}</p>
+  {% else %}
+    <p>{{ t(key="order_confirmation_you_ordered_plural", lang=global.locale, count=item_count) }}</p>
+  {% endif %}
 
   <table class="item-table">
     <thead>
       <tr>
-        <th>Product</th>
-        <th>Qty</th>
-        <th>Price</th>
+        <th>{{ t(key="label_product", lang=global.locale) }}</th>
+        <th>{{ t(key="label_qty", lang=global.locale) }}</th>
+        <th>{{ t(key="label_price", lang=global.locale) }}</th>
       </tr>
     </thead>
     <tbody>
@@ -27,21 +31,21 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="2">Shipping</td>
+        <td colspan="2">{{ t(key="label_shipping", lang=global.locale) }}</td>
         <td>{{ shipping }}</td>
       </tr>
       <tr class="total-row">
-        <td colspan="2">Total</td>
+        <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
         <td>{{ total }}</td>
       </tr>
     </tfoot>
   </table>
 
   <p>
-    <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">View Your Order</a>
+    <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
   </p>
 
   <p class="muted-note">
-    To complete your order, please follow the payment instructions on the order page.
+    {{ t(key="order_confirmation_payment_intro", lang=global.locale) }}
   </p>
 {% endblock %}

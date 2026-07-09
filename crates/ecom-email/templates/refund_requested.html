@@ -1,22 +1,22 @@
 {% extends "base" %}
-{% block preheader %}New refund request — {{ order_number }}{% endblock %}
+{% block preheader %}{{ t(key="preheader_new_refund_request", lang=global.locale, order_number=order_number) }}{% endblock %}
 {% block content %}
-  <h2>New Refund Request</h2>
-  <p>A customer has requested a refund.</p>
+  <h2>{{ t(key="refund_requested_title", lang=global.locale) }}</h2>
+  <p>{{ t(key="refund_requested_intro", lang=global.locale) }}</p>
 
   <div class="amount-box">
     <p class="amount">{{ amount }}</p>
-    <p class="meta" style="margin: 4px 0 0;">Order: <strong>{{ order_number }}</strong></p>
-    <p class="meta" style="margin: 4px 0 0;">Customer: <strong>{{ customer_email }}</strong></p>
-    <p class="meta" style="margin: 4px 0 0;">Category: <strong>{{ reason_category }}</strong></p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_order_with_number", lang=global.locale, order_number=order_number) }}</p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_customer", lang=global.locale, customer_email=customer_email) }}</p>
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_category", lang=global.locale, reason_category=reason_category) }}</p>
   </div>
 
   {% if customer_message %}
-  <h3>Customer message</h3>
+  <h3>{{ t(key="refund_requested_message_title", lang=global.locale) }}</h3>
   <p class="meta">{{ customer_message }}</p>
   {% endif %}
 
   <p>
-    <a href="{{ global.base_url }}/admin/refunds" class="btn">Review in Admin Panel</a>
+    <a href="{{ global.base_url }}/admin/refunds" class="btn">{{ t(key="button_review_admin", lang=global.locale) }}</a>
   </p>
 {% endblock %}
