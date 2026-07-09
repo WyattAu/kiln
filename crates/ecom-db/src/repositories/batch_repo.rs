@@ -107,6 +107,9 @@ pub struct UpdateBatch {
     pub purity_coa_url: Option<String>,
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,
+    pub lot_number: Option<String>,
+    pub test_methods: Option<serde_json::Value>,
+    pub certificates: Option<serde_json::Value>,
 }
 
 #[derive(Clone)]
@@ -313,9 +316,12 @@ impl BatchRepo {
                notes = COALESCE($9, notes),
                manufacturer = COALESCE($10, manufacturer),
                manufacturing_facility = COALESCE($11, manufacturing_facility),
-               purity_coa_url = COALESCE($12, purity_coa_url),
-               heavy_metals_coa_url = COALESCE($13, heavy_metals_coa_url),
-               endotoxin_coa_url = COALESCE($14, endotoxin_coa_url),
+               purity_coa_url = CASE WHEN $12 = '' THEN NULL ELSE COALESCE($12, purity_coa_url) END,
+               heavy_metals_coa_url = CASE WHEN $13 = '' THEN NULL ELSE COALESCE($13, heavy_metals_coa_url) END,
+               endotoxin_coa_url = CASE WHEN $14 = '' THEN NULL ELSE COALESCE($14, endotoxin_coa_url) END,
+               lot_number = CASE WHEN $15 = '' THEN NULL ELSE COALESCE($15, lot_number) END,
+               test_methods = COALESCE($16::jsonb, test_methods),
+               certificates = COALESCE($17::jsonb, certificates),
                updated_at = now()
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
@@ -337,6 +343,9 @@ impl BatchRepo {
         .bind(&input.purity_coa_url)
         .bind(&input.heavy_metals_coa_url)
         .bind(&input.endotoxin_coa_url)
+        .bind(&input.lot_number)
+        .bind(input.test_methods.as_ref().map(ToString::to_string))
+        .bind(input.certificates.as_ref().map(ToString::to_string))
         .fetch_one(&self.pool)
         .await
     }
