@@ -116,6 +116,12 @@ fn apply_feature_overrides(
             "email_marketing" => result.email_marketing = row.is_enabled,
             "rag_copilot" => result.rag_copilot = row.is_enabled,
             "affiliate_program" => result.affiliate_program = row.is_enabled,
+            "testimonials" => result.testimonials = row.is_enabled,
+            "hero_imagery" => result.hero_imagery = row.is_enabled,
+            "product_faqs" => result.product_faqs = row.is_enabled,
+            "faceted_filters" => result.faceted_filters = row.is_enabled,
+            "sticky_mobile_cart" => result.sticky_mobile_cart = row.is_enabled,
+            "quality_page" => result.quality_page = row.is_enabled,
             _ => {
                 tracing::warn!(
                     key = %row.feature_key,

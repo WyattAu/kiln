@@ -503,6 +503,30 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub affiliate_program: bool,
 
+    /// Customer testimonials on homepage and product pages.
+    #[serde(default = "default_true")]
+    pub testimonials: bool,
+
+    /// Cinematic hero imagery on homepage.
+    #[serde(default = "default_true")]
+    pub hero_imagery: bool,
+
+    /// Expandable FAQ section on product pages.
+    #[serde(default = "default_true")]
+    pub product_faqs: bool,
+
+    /// Faceted product filters (price, mass, sort).
+    #[serde(default = "default_true")]
+    pub faceted_filters: bool,
+
+    /// Sticky add-to-cart bar on mobile product pages.
+    #[serde(default = "default_true")]
+    pub sticky_mobile_cart: bool,
+
+    /// Quality assurance / testing information page.
+    #[serde(default = "default_true")]
+    pub quality_page: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -548,6 +572,13 @@ impl Default for FeatureFlags {
             email_marketing: false,
             rag_copilot: false,
             affiliate_program: false,
+            // New UX features — default ON (can be toggled off via admin)
+            testimonials: true,
+            hero_imagery: true,
+            product_faqs: true,
+            faceted_filters: true,
+            sticky_mobile_cart: true,
+            quality_page: true,
             // Deprecated
             fena: false,
         }
@@ -776,6 +807,49 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         label: "GDPR Tools",
         description: "Self-service data export and account erasure",
         category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    // ── UX & Presentation ────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "testimonials",
+        label: "Customer Testimonials",
+        description: "Testimonial cards on homepage and product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "hero_imagery",
+        label: "Hero Imagery",
+        description: "Cinematic hero section on homepage",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "product_faqs",
+        label: "Product FAQs",
+        description: "Expandable FAQ section on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "faceted_filters",
+        label: "Faceted Filters",
+        description: "Price, mass, and sort filters on product listing",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "sticky_mobile_cart",
+        label: "Mobile Sticky Cart",
+        description: "Persistent add-to-cart bar on mobile product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "quality_page",
+        label: "Quality Assurance Page",
+        description: "Dedicated /quality page explaining HPLC testing",
+        category: FeatureCategory::Commerce,
         requires_config: false,
     },
 ];
