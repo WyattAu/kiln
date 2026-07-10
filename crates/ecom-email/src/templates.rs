@@ -910,22 +910,32 @@ mod tests {
         }
     }
 
-    /// M6 locale-parity test: the 30 keys translated for de/fr/sv in
-    /// `messages.json` must be present (non-empty) in each of those
-    /// locales. Catches translator omissions at code-review time —
-    /// without this check, a missing translation silently falls back to
-    /// the English value (per `i18n::lookup`'s known-locale fallback
-    /// chain) and the email renders in English for that customer.
+    /// Locale-parity test: every M6-translated key must be present
+    /// (non-empty) in every supported non-English locale. Catches
+    /// translator omissions at code-review time — without this check,
+    /// a missing translation silently falls back to the English value
+    /// (per `i18n::lookup`'s known-locale fallback chain) and the
+    /// email renders in English for that customer.
     ///
-    /// When a 4th locale is added, append its code to the `LOCALES` slice
-    /// and either (a) keep this as a 30-key subset test, or (b) replace
-    /// with a strict all-85-keys parity check by iterating every
-    /// English key.
+    /// `LOCALES` covers the M6 first batch (`de`, `fr`, `sv`) and the
+    /// M7 second batch (`da`, `es`, `fi`, `it`, `nl`, `no`, `pl`). The
+    /// M7 entries are LLM-generated drafts and require professional
+    /// translator review per the §14 "Translator engagement" workflow
+    /// before customer-facing release.
+    ///
+    /// For full parity, replace the M6 30-key subset with a strict
+    /// all-keys check by iterating every key in the English set.
+    /// (The English catalog currently has 123 keys — see
+    /// `i18n::MESSAGES.get("en")` for the live count.)
     #[test]
-    fn m6_translated_locales_have_all_keys() {
+    fn email_catalog_parity() {
         // The 30 keys translated in M6 (de/fr/sv). Adding a key to this
         // list without adding the corresponding translations will fail
         // this test at CI time.
+        // The 30 keys translated per the M6 spec — see §14 of
+        // `kp_ecom/docs/TRANSLATION_REVIEW.md` for the workflow and
+        // provenance. The historical anchor `M6_KEYS` is retained even
+        // though the test fn (`email_catalog_parity`) is milestone-agnostic.
         const M6_KEYS: &[&str] = &[
             // 8 customer-facing subjects
             "subject_order_confirmation",
@@ -963,7 +973,10 @@ mod tests {
             "subscription_paused_message",
             "subscription_cancelled_message",
         ];
-        const LOCALES: &[&str] = &["de", "fr", "sv"];
+        const LOCALES: &[&str] = &[
+            "de", "fr", "sv", // M6 — first batch (commit a4a8fda)
+            "da", "es", "fi", "it", "nl", "no", "pl", // M7 — second batch
+        ];
 
         for locale in LOCALES {
             // `for locale in LOCALES` (where `LOCALES: &[&str]`) yields
