@@ -425,11 +425,13 @@ impl PaymentPoller {
             if let (
                 Some(notifications),
                 Some(payment),
-                Some((_order_id, order_number, email, first_name, shipping_cost, locale)),
+                Some((order_id_val, order_number, email, first_name, shipping_cost, locale)),
             ) = (
                 &self.notifications,
                 &payment_info,
-                order_info.as_ref().cloned(),
+                order_info.as_ref().map(|(id, on, em, fn_, sc, loc)| {
+                    (*id, on.clone(), em.clone(), fn_.clone(), *sc, loc.clone())
+                }),
             ) {
                 let (pay_id, coin, amount, confirmations) = payment;
                 let _ = notifications
@@ -452,7 +454,7 @@ impl PaymentPoller {
                     // `_order_id: Uuid` is `Copy` (the destructure above produced owned
                     // values, not references), so copy directly — `*_order_id` would try
                     // to deref a non-reference and fail with E0614.
-                    let order_id = _order_id;
+                    let order_id = order_id_val;
                     let pool = self.pool.clone();
                     let invoice_sender = Arc::clone(invoice_sender);
                     let locale_for_invoice = locale.clone();

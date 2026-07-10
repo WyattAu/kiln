@@ -68,7 +68,7 @@ pub struct EmailGlobals {
     pub company_number: String,
     /// Multi-line registered office address.
     pub registered_office: String,
-    /// Public base URL for absolute links (e.g. "https://kingstonpeptides.com").
+    /// Public base URL for absolute links (e.g. `<https://kingstonpeptides.com>`).
     pub base_url: String,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
@@ -138,8 +138,8 @@ impl EmailGlobals {
 }
 
 /// Build a short, customer-facing sentence describing the enabled, non-subscription-only
-/// payment methods. Used in body copy of abandoned_cart, reorder_reminder, and
-/// subscription_invoice templates.
+/// payment methods. Used in body copy of `abandoned_cart`, `reorder_reminder`, and
+/// `subscription_invoice` templates.
 fn payment_methods_hint(payments: &PaymentConfig) -> String {
     // Iterate in stable, customer-friendly order. Subscription-only providers
     // (e.g. gocardless for Direct Debit) are excluded from the marketing hint

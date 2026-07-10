@@ -375,6 +375,7 @@ impl NotificationService {
     /// # Errors
     ///
     /// Returns an error if template rendering or email sending fails.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_subscription_cancelled(
         &self,
         email: &str,
@@ -494,6 +495,7 @@ impl NotificationService {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     /// Send a refund-processed (completed) notification to the customer.
     pub async fn send_refund_processed(
         &self,

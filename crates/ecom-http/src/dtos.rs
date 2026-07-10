@@ -178,18 +178,18 @@ mod tests {
     #[test]
     fn order_dto_exists() {
         // Just verify the type compiles
-        fn _check(dto: OrderDto) {}
+        fn _check(_dto: OrderDto) {}
     }
 
     #[test]
     fn product_dto_exists() {
-        fn _check(dto: ProductDto) {}
+        fn _check(_dto: ProductDto) {}
     }
 
     #[test]
     fn user_dto_excludes_password() {
         // UserDto must NOT have a password_hash field
         // This is a compile-time guarantee
-        fn _check(dto: UserDto) {}
+        fn _check(_dto: UserDto) {}
     }
 }
