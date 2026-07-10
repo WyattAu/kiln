@@ -208,10 +208,8 @@ pub async fn create_shipment(
                 tracking_url: tracking_url.clone(),
             };
 
-            let html_result = state.render_email(
-                ecom_email::templates::template_names::ORDER_SHIPPED,
-                &data,
-            );
+            let html_result =
+                state.render_email(ecom_email::templates::template_names::ORDER_SHIPPED, &data);
 
             match html_result {
                 Some(Ok(html)) => {

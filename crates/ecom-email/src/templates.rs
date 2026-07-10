@@ -609,7 +609,8 @@ pub fn render<T: Serialize>(
     data: &T,
     globals: &EmailGlobals,
 ) -> Result<String> {
-    let mut ctx = tera::Context::from_serialize(data).context("Failed to serialize template data")?;
+    let mut ctx =
+        tera::Context::from_serialize(data).context("Failed to serialize template data")?;
     ctx.insert("global", globals);
     CACHED_TERA
         .render(template_name, &ctx)
@@ -659,7 +660,10 @@ mod tests {
         assert!(html.contains("Acme Trade Ltd"));
         assert!(html.contains("Company No. 12345678"));
         // Current year is interpolated by Tera's built-in now() filter.
-        assert!(html.contains("&copy; 20"), "footer should contain a year marker");
+        assert!(
+            html.contains("&copy; 20"),
+            "footer should contain a year marker"
+        );
     }
 
     #[test]
@@ -668,7 +672,10 @@ mod tests {
         globals.logo_url = String::new();
         let data = serde_json::json!({});
         let html = render("base", &data, &globals).expect("base must render");
-        assert!(html.contains("wordmark"), "should fall back to text wordmark");
+        assert!(
+            html.contains("wordmark"),
+            "should fall back to text wordmark"
+        );
         assert!(!html.contains("<img"));
     }
 
@@ -684,8 +691,8 @@ mod tests {
             "items": [],
             "order_token": "abc123",
         });
-        let html = render("order_confirmation", &data, &globals)
-            .expect("order_confirmation must render");
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
         assert!(html.contains("Jane"));
         assert!(html.contains("KP-20260101-0001"));
         assert!(html.contains("Acme Peptides"));
@@ -785,10 +792,7 @@ mod tests {
             .entry("wallid".to_string())
             .or_default()
             .enabled = true;
-        cfg.providers
-            .entry("fena".to_string())
-            .or_default()
-            .enabled = true;
+        cfg.providers.entry("fena".to_string()).or_default().enabled = true;
         let hint = payment_methods_hint(&cfg);
         // "Bank Transfer" should appear exactly once as a label (plus the
         // surrounding "Pay using ... or ...". wording).

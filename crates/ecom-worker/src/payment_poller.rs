@@ -422,9 +422,15 @@ impl PaymentPoller {
             // call and the invoice-spawn locale lookup share the same owned values.
             // Tuple shape from `find_brief_by_payment_id` (M2):
             // (order_id, order_number, email, first_name, shipping_cost, locale).
-            if let (Some(notifications), Some(payment), Some((_order_id, order_number, email, first_name, shipping_cost, locale))) =
-                (&self.notifications, &payment_info, order_info.as_ref().cloned())
-            {
+            if let (
+                Some(notifications),
+                Some(payment),
+                Some((_order_id, order_number, email, first_name, shipping_cost, locale)),
+            ) = (
+                &self.notifications,
+                &payment_info,
+                order_info.as_ref().cloned(),
+            ) {
                 let (pay_id, coin, amount, confirmations) = payment;
                 let _ = notifications
                     .send_payment_received(
@@ -451,7 +457,14 @@ impl PaymentPoller {
                     let invoice_sender = Arc::clone(invoice_sender);
                     let locale_for_invoice = locale.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = send_invoice_async(&invoice_sender, order_id, &locale_for_invoice, &pool).await {
+                        if let Err(e) = send_invoice_async(
+                            &invoice_sender,
+                            order_id,
+                            &locale_for_invoice,
+                            &pool,
+                        )
+                        .await
+                        {
                             tracing::warn!(
                                 error = %e,
                                 order_id = %order_id,

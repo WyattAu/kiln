@@ -251,31 +251,31 @@ pub async fn pause_my_subscription(
             .ok()
             .flatten(),
     ) {
-    let resume = updated
-        .paused_until
-        .map(|d| d.format("%d %b %Y").to_string());
-    // Look up the customer's locale from their most recent order so the
-    // subscription-paused email is sent in their preferred language.
-    // Falls back to "en" for new customers with no prior orders.
-    let locale = state
-        .order_repo()
-        .find_locale_by_email(&user.email)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "en".to_string());
-    let _ = notifications
-        .send_subscription_paused(
-            &user.email,
-            &user.first_name,
-            &product_name,
-            &variant_name,
-            sub.quantity,
-            &format!("£{:.2}", sub.price_locked),
-            resume.as_deref(),
-            &locale,
-        )
-        .await;
+        let resume = updated
+            .paused_until
+            .map(|d| d.format("%d %b %Y").to_string());
+        // Look up the customer's locale from their most recent order so the
+        // subscription-paused email is sent in their preferred language.
+        // Falls back to "en" for new customers with no prior orders.
+        let locale = state
+            .order_repo()
+            .find_locale_by_email(&user.email)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "en".to_string());
+        let _ = notifications
+            .send_subscription_paused(
+                &user.email,
+                &user.first_name,
+                &product_name,
+                &variant_name,
+                sub.quantity,
+                &format!("£{:.2}", sub.price_locked),
+                resume.as_deref(),
+                &locale,
+            )
+            .await;
     }
 
     Ok(Json(ApiResponse::ok(updated)))

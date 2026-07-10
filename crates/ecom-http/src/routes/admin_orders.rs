@@ -78,7 +78,13 @@ pub async fn update_order_status(
             }
             "delivered" => {
                 if let Err(e) = notifications
-                    .send_order_delivered(id, &order.email, &order.first_name, &order.order_number, &order.locale)
+                    .send_order_delivered(
+                        id,
+                        &order.email,
+                        &order.first_name,
+                        &order.order_number,
+                        &order.locale,
+                    )
                     .await
                 {
                     tracing::warn!(error = %e, order_id = %id, "Failed to enqueue delivered notification");

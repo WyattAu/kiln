@@ -1046,9 +1046,7 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
             tracing::warn!(error = %e, "Failed to render payment_received template");
         }
         None => {
-            tracing::warn!(
-                "Email globals not configured — skipping GoCardless payment email"
-            );
+            tracing::warn!("Email globals not configured — skipping GoCardless payment email");
         }
     }
 }

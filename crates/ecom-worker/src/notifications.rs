@@ -143,12 +143,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::ORDER_SHIPPED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render order shipped template")?;
+        let html = templates::render(templates::template_names::ORDER_SHIPPED, &data, &globals)
+            .context("Failed to render order shipped template")?;
 
         let subject = i18n::subject(
             locale,
@@ -185,21 +181,15 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::ORDER_DELIVERED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render order delivered template")?;
+        let html = templates::render(templates::template_names::ORDER_DELIVERED, &data, &globals)
+            .context("Failed to render order delivered template")?;
 
         let subject = i18n::subject(
             locale,
             "subject_order_delivered",
             &[("order_number", order_number)],
         );
-        self.sender
-            .send(email, &subject, &html)
-            .await?;
+        self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
             order_id = %order_id,
@@ -240,12 +230,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::PAYMENT_RECEIVED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render payment received template")?;
+        let html = templates::render(templates::template_names::PAYMENT_RECEIVED, &data, &globals)
+            .context("Failed to render payment received template")?;
 
         let subject = i18n::subject(
             locale,
@@ -457,12 +443,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::REFUND_REQUESTED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render refund_requested template")?;
+        let html = templates::render(templates::template_names::REFUND_REQUESTED, &data, &globals)
+            .context("Failed to render refund_requested template")?;
 
         let subject = i18n::subject(
             locale,
@@ -498,12 +480,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::REFUND_APPROVED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render refund_approved template")?;
+        let html = templates::render(templates::template_names::REFUND_APPROVED, &data, &globals)
+            .context("Failed to render refund_approved template")?;
 
         let subject = i18n::subject(
             locale,
@@ -536,12 +514,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::REFUND_PROCESSED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render refund_processed template")?;
+        let html = templates::render(templates::template_names::REFUND_PROCESSED, &data, &globals)
+            .context("Failed to render refund_processed template")?;
 
         let subject = i18n::subject(
             locale,
@@ -572,12 +546,8 @@ impl NotificationService {
         };
 
         let globals = self.globals.with_locale(locale.to_string());
-        let html = templates::render(
-            templates::template_names::REFUND_REJECTED,
-            &data,
-            &globals,
-        )
-        .context("Failed to render refund_rejected template")?;
+        let html = templates::render(templates::template_names::REFUND_REJECTED, &data, &globals)
+            .context("Failed to render refund_rejected template")?;
 
         let subject = i18n::subject(
             locale,

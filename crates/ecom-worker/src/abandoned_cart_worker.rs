@@ -106,7 +106,8 @@ impl AbandonedCartWorker {
             .await?;
 
         let mut count = 0u64;
-        for (order_id, order_number, email, first_name, total, token, items_str, locale) in &orders {
+        for (order_id, order_number, email, first_name, total, token, items_str, locale) in &orders
+        {
             // Parse items
             let items: Vec<templates::OrderItemData> = if items_str.is_empty() {
                 Vec::new()

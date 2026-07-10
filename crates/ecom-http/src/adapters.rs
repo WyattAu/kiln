@@ -393,7 +393,8 @@ impl OrderPort for OrderAdapter {
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error> {
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>
+    {
         self.repo.find_abandoned_carts(cutoff, limit).await
     }
     async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {

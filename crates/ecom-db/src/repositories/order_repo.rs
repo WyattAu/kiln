@@ -502,7 +502,8 @@ impl OrderRepo {
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error> {
+    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>
+    {
         sqlx::query_as::<_, (Uuid, String, String, String, String, String, String, String)>(
             r"SELECT o.id, o.order_number, o.email, o.first_name,
                      CAST(o.total AS TEXT), o.secure_token::TEXT,

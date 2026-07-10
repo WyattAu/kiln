@@ -152,6 +152,7 @@ mod tests {
             updated_at: Utc::now(),
             invoice_number: None,
             invoice_sent_at: None,
+            locale: "en".into(),
         }
     }
 

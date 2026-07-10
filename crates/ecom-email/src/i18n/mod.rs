@@ -174,10 +174,7 @@ mod tests {
     #[test]
     fn substitute_replaces_named_placeholders() {
         let mut args = HashMap::new();
-        args.insert(
-            "first_name".to_string(),
-            Value::String("Alice".to_string()),
-        );
+        args.insert("first_name".to_string(), Value::String("Alice".to_string()));
         args.insert("count".to_string(), Value::from(3));
         let result = substitute_template("Hi {first_name}, you have {count} items", &args);
         assert_eq!(result, "Hi Alice, you have 3 items");
@@ -196,10 +193,7 @@ mod tests {
     #[test]
     fn substitute_skips_objects_and_arrays() {
         let mut args = HashMap::new();
-        args.insert(
-            "obj".to_string(),
-            Value::Object(serde_json::Map::new()),
-        );
+        args.insert("obj".to_string(), Value::Object(serde_json::Map::new()));
         args.insert("name".to_string(), Value::String("Bob".to_string()));
         let result = substitute_template("Hi {name}", &args);
         assert_eq!(result, "Hi Bob");
