@@ -173,7 +173,7 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
                FROM products WHERE is_active = true
-               ORDER BY popularity_rank DESC, created_at DESC
+               ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
         )
         .bind(limit)
