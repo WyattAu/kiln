@@ -543,6 +543,18 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub express_checkout: bool,
 
+    /// Solubility data display on product pages.
+    #[serde(default = "default_true")]
+    pub solubility_data: bool,
+
+    /// SDS (Safety Data Sheet) download links.
+    #[serde(default = "default_true")]
+    pub sds_download: bool,
+
+    /// PubChem compound cross-reference links.
+    #[serde(default = "default_true")]
+    pub pubchem_links: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -599,6 +611,9 @@ impl Default for FeatureFlags {
             press_bar: false,
             image_cdn: true,
             express_checkout: false,
+            solubility_data: true,
+            sds_download: true,
+            pubchem_links: true,
             // Deprecated
             fena: false,
         }
@@ -899,6 +914,27 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         description: "One-tap checkout via Stripe Payment Links",
         category: FeatureCategory::Payments,
         requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "solubility_data",
+        label: "Solubility Data",
+        description: "Display solubility information on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "sds_download",
+        label: "SDS Downloads",
+        description: "Safety Data Sheet download links on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "pubchem_links",
+        label: "PubChem Cross-References",
+        description: "Link to PubChem compound database entries",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
     },
 ];
 
