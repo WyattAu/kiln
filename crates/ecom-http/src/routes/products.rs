@@ -236,6 +236,15 @@ pub async fn get_product_by_slug_full(
     State(state): State<AppState>,
     Path(slug): Path<String>,
 ) -> Result<Json<ApiResponse<ProductFullResponse>>, CoreError> {
+    // Cache product detail pages (5min TTL) to eliminate 1.4s TTFB
+    let cache = state.cache();
+    let cache_key = format!("products:full:{slug}");
+    if let Some(cached) = cache.get::<serde_json::Value>(&cache_key).await
+        && let Ok(response) = serde_json::from_value::<ProductFullResponse>(cached)
+    {
+        return Ok(Json(ApiResponse::ok(response)));
+    }
+
     let repo = state.product_repo();
     let rows = repo.find_full_by_slug(&slug).await?;
 
@@ -351,10 +360,17 @@ pub async fn get_product_by_slug_full(
         variants_with_batches.push(VariantWithBatches { variant, batches });
     }
 
-    Ok(Json(ApiResponse::ok(ProductFullResponse {
+    let response = ProductFullResponse {
         product,
         variants: variants_with_batches,
-    })))
+    };
+
+    // Cache as JSON value for 5 minutes
+    if let Ok(json) = serde_json::to_value(&response) {
+        cache.set(&cache_key, &json, PRODUCT_TTL).await;
+    }
+
+    Ok(Json(ApiResponse::ok(response)))
 }
 
 /// GET /api/v1/products/{slug}/related — co-purchase recommendations.
@@ -465,19 +481,19 @@ pub async fn get_config() -> Json<ApiResponse<serde_json::Value>> {
     })))
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ProductFullResponse {
     pub product: ProductRow,
     pub variants: Vec<VariantWithBatches>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct VariantWithBatches {
     pub variant: VariantRow,
     pub batches: Vec<BatchInfo>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
 pub struct BatchInfo {
     pub id: uuid::Uuid,
     pub batch_number: String,
