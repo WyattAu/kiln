@@ -527,6 +527,22 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub quality_page: bool,
 
+    /// Social proof counters ("X orders this month") on product pages.
+    #[serde(default = "default_true")]
+    pub social_proof: bool,
+
+    /// Press / media logo bar on homepage.
+    #[serde(default)]
+    pub press_bar: bool,
+
+    /// Responsive image CDN with AVIF/WebP conversion.
+    #[serde(default = "default_true")]
+    pub image_cdn: bool,
+
+    /// Express checkout (Apple Pay / Google Pay via Stripe).
+    #[serde(default)]
+    pub express_checkout: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -579,6 +595,10 @@ impl Default for FeatureFlags {
             faceted_filters: true,
             sticky_mobile_cart: true,
             quality_page: true,
+            social_proof: true,
+            press_bar: false,
+            image_cdn: true,
+            express_checkout: false,
             // Deprecated
             fena: false,
         }
@@ -851,6 +871,34 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         description: "Dedicated /quality page explaining HPLC testing",
         category: FeatureCategory::Commerce,
         requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "social_proof",
+        label: "Social Proof Counters",
+        description: "Order count and activity indicators on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "press_bar",
+        label: "Press / Media Bar",
+        description: "As-featured-in logo bar on homepage",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "image_cdn",
+        label: "Image CDN (AVIF/WebP)",
+        description: "Responsive image conversion with modern formats",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "express_checkout",
+        label: "Express Checkout (Apple/Google Pay)",
+        description: "One-tap checkout via Stripe Payment Links",
+        category: FeatureCategory::Payments,
+        requires_config: true,
     },
 ];
 

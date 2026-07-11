@@ -122,6 +122,10 @@ fn apply_feature_overrides(
             "faceted_filters" => result.faceted_filters = row.is_enabled,
             "sticky_mobile_cart" => result.sticky_mobile_cart = row.is_enabled,
             "quality_page" => result.quality_page = row.is_enabled,
+            "social_proof" => result.social_proof = row.is_enabled,
+            "press_bar" => result.press_bar = row.is_enabled,
+            "image_cdn" => result.image_cdn = row.is_enabled,
+            "express_checkout" => result.express_checkout = row.is_enabled,
             _ => {
                 tracing::warn!(
                     key = %row.feature_key,
