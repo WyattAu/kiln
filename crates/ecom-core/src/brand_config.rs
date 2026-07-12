@@ -555,6 +555,10 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub pubchem_links: bool,
 
+    /// Product video player on product pages.
+    #[serde(default = "default_true")]
+    pub product_videos: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -614,6 +618,7 @@ impl Default for FeatureFlags {
             solubility_data: true,
             sds_download: true,
             pubchem_links: true,
+            product_videos: true,
             // Deprecated
             fena: false,
         }
@@ -933,6 +938,13 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         key: "pubchem_links",
         label: "PubChem Cross-References",
         description: "Link to PubChem compound database entries",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "product_videos",
+        label: "Product Videos",
+        description: "Video player on product pages (MP4 or YouTube)",
         category: FeatureCategory::Commerce,
         requires_config: false,
     },

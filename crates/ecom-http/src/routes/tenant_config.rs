@@ -129,6 +129,7 @@ fn apply_feature_overrides(
             "solubility_data" => result.solubility_data = row.is_enabled,
             "sds_download" => result.sds_download = row.is_enabled,
             "pubchem_links" => result.pubchem_links = row.is_enabled,
+            "product_videos" => result.product_videos = row.is_enabled,
             _ => {
                 tracing::warn!(
                     key = %row.feature_key,
