@@ -988,3 +988,41 @@ mod tests {
         assert!(validate_order_request(&body).is_err());
     }
 }
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn snapshot_order_created_response() {
+        let response = OrderCreated {
+            order_id: "00000000-0000-0000-0000-000000000000".into(),
+            order_number: "KP-20260706-0001".into(),
+            token: "11111111-1111-1111-1111-111111111111".into(),
+            subtotal: Decimal::new(3000, 2),
+            shipping: Decimal::new(499, 2),
+            discount: Decimal::new(300, 2),
+            total: Decimal::new(3199, 2),
+            payment_method: "crypto".into(),
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        insta::assert_json_snapshot!("order_created", json, {
+            ".order_id" => "[uuid]",
+            ".token" => "[uuid]",
+        });
+    }
+
+    #[test]
+    fn snapshot_cart_validation_response() {
+        let validation = CartValidation {
+            valid: true,
+            items: vec![],
+            subtotal: Decimal::new(2999, 2),
+            shipping: Decimal::ZERO,
+            total: Decimal::new(2999, 2),
+        };
+        let json = serde_json::to_value(&validation).unwrap();
+        insta::assert_json_snapshot!("cart_validation", json);
+    }
+}

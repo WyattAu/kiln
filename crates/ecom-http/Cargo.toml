@@ -77,5 +77,6 @@ redis-queue = ["deadpool-redis", "redis"]
 workspace = true
 
 [dev-dependencies]
+insta = { version = "1.39", features = ["json", "redactions"] }
 rust_decimal = { workspace = true }
 

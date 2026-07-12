@@ -551,7 +551,7 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub sds_download: bool,
 
-    /// PubChem compound cross-reference links.
+    /// `PubChem` compound cross-reference links.
     #[serde(default = "default_true")]
     pub pubchem_links: bool,
 
