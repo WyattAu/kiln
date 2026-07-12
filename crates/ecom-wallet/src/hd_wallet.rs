@@ -477,8 +477,11 @@ fn derive_associated_token_address(wallet: &[u8], mint: &str) -> String {
         }
     }
 
-    // This should never happen for valid inputs.
-    panic!("Failed to derive ATA — no valid bump seed found");
+    // This should never happen for valid inputs (255 possible bump seeds).
+    // Log a critical error and return an empty string rather than crashing
+    // the server. The caller should handle the empty return as an error.
+    tracing::error!("Failed to derive ATA — no valid bump seed found");
+    String::new()
 }
 
 /// Solana `create_program_address` — derives a PDA from seeds + program ID.

@@ -173,7 +173,7 @@ fn payment_methods_hint(payments: &PaymentConfig) -> String {
     } else if labels.len() == 1 {
         format!("Pay using {}.", labels[0])
     } else {
-        let last = labels.last().unwrap();
+        let last = labels.last().expect("checked len > 1 above");
         let head = &labels[..labels.len() - 1];
         format!("Pay using {}, or {last}.", head.join(", "))
     }
