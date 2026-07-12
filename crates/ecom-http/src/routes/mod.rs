@@ -149,6 +149,7 @@ fn api_v1() -> Router<AppState> {
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))
         .route("/health/diagnostics", get(health::diagnostics))
+        .route("/health/circuit-breakers", get(health::circuit_breaker_status))
         // Tenant config (public, no auth)
         .route("/tenant/config", get(tenant_config::tenant_config))
         // Auth

@@ -27,13 +27,22 @@ pub async fn list_products(
     }
 
     let repo = state.product_repo();
-    let (products, total) = repo
+    let (products, total) = match repo
         .list_active(i64::from(params.page()), i64::from(params.per_page()))
         .await
-        .map_err(|e| {
-            tracing::error!(error = ?e, "list_products: DB query failed");
-            CoreError::Internal(anyhow::anyhow!(e))
-        })?;
+    {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::warn!(error = ?e, "list_products: DB query failed — trying stale cache");
+            if let Some((products, total)) =
+                cache.get_stale::<(Vec<ProductRow>, u64)>(&cache_key).await
+            {
+                tracing::warn!("list_products: serving stale cache as fallback");
+                return Ok(Json(PaginatedResponse::new(products, total, &params)));
+            }
+            return Err(CoreError::Internal(anyhow::anyhow!(e)));
+        }
+    };
     let total = total.cast_unsigned();
 
     cache
@@ -196,7 +205,17 @@ pub async fn popular_products(
     }
 
     let repo = state.product_repo();
-    let products = repo.list_popular(20).await?;
+    let products = match repo.list_popular(20).await {
+        Ok(products) => products,
+        Err(e) => {
+            tracing::warn!(error = ?e, "popular_products: DB query failed — trying stale cache");
+            if let Some(stale) = cache.get_stale::<Vec<ProductRow>>(cache_key).await {
+                tracing::warn!("popular_products: serving stale cache as fallback");
+                return Ok(Json(ApiResponse::ok(stale)));
+            }
+            return Err(CoreError::Internal(anyhow::anyhow!(e)));
+        }
+    };
 
     cache.set(cache_key, &products, LIST_TTL).await;
 
@@ -216,10 +235,20 @@ pub async fn get_product_by_slug(
     }
 
     let repo = state.product_repo();
-    let result = repo
-        .find_by_slug(&slug)
-        .await?
-        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+    let result = match repo.find_by_slug(&slug).await {
+        Ok(Some(result)) => result,
+        Ok(None) => {
+            return Err(CoreError::NotFound("Product not found".into()));
+        }
+        Err(e) => {
+            tracing::warn!(error = ?e, "get_product_by_slug: DB query failed — trying stale cache");
+            if let Some(stale) = cache.get_stale::<ProductWithVariants>(&cache_key).await {
+                tracing::warn!("get_product_by_slug: serving stale cache as fallback");
+                return Ok(Json(ApiResponse::ok(stale)));
+            }
+            return Err(CoreError::Internal(anyhow::anyhow!(e)));
+        }
+    };
 
     cache.set(&cache_key, &result, PRODUCT_TTL).await;
 

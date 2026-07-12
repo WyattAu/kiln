@@ -71,6 +71,26 @@ impl CacheLayer {
         Some(client)
     }
 
+    /// Retrieve a cached value, ignoring TTL expiry.
+    ///
+    /// Returns stale data if the entry exists but has expired. This is
+    /// the fallback path for DB timeouts: serve last-known-good data
+    /// rather than returning a 500 to the customer.
+    #[allow(clippy::unused_async)]
+    pub async fn get_stale<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        match &self.inner {
+            #[cfg(feature = "redis-cache")]
+            CacheInner::Redis(_) => {
+                // Redis doesn't keep expired entries — no stale fallback.
+                None
+            }
+            CacheInner::Memory { store } => {
+                let entry = store.get(key)?;
+                serde_json::from_slice(&entry.data).ok()
+            }
+        }
+    }
+
     /// Retrieve a cached value. Returns `None` on miss or deserialization error.
     #[allow(clippy::unused_async)] // async needed when redis-cache feature enabled
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
@@ -83,8 +103,8 @@ impl CacheLayer {
             CacheInner::Memory { store } => {
                 let entry = store.get(key)?;
                 if Instant::now() >= entry.expires_at {
-                    drop(entry); // release shard lock before remove
-                    store.remove(key);
+                    // Expired — return None but DON'T remove the entry.
+                    // It remains available for get_stale() as a DB-timeout fallback.
                     return None;
                 }
                 serde_json::from_slice(&entry.data).ok()
@@ -319,5 +339,29 @@ mod tests {
 
         let result: Option<Vec<i32>> = cache.get("list").await;
         assert_eq!(result, Some(data));
+    }
+
+    #[tokio::test]
+    async fn memory_cache_stale_fallback_serves_expired() {
+        let cache = CacheLayer::new(None).await;
+        cache
+            .set("key1", &"value1".to_string(), Duration::from_secs(0))
+            .await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        // Normal get returns None (expired)
+        let fresh: Option<String> = cache.get("key1").await;
+        assert!(fresh.is_none());
+
+        // Stale get returns the expired value
+        let stale: Option<String> = cache.get_stale("key1").await;
+        assert_eq!(stale, Some("value1".to_string()));
+    }
+
+    #[tokio::test]
+    async fn memory_cache_stale_fallback_miss() {
+        let cache = CacheLayer::new(None).await;
+        let stale: Option<String> = cache.get_stale("never_set").await;
+        assert!(stale.is_none());
     }
 }

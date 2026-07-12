@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPool;
 
+use crate::circuit_breaker::CircuitBreaker;
 use crate::state::AppState;
 
 /// Basic health check.
@@ -46,5 +47,18 @@ pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
         "cors_origins": config.cors_origins,
         "redis_url_set": !config.redis_url.is_empty(),
         "sentry_dsn_set": !config.sentry_dsn.is_empty(),
+    }))
+}
+
+/// Circuit breaker status endpoint.
+///
+/// Returns the current state of all payment provider circuit breakers.
+/// Useful for monitoring and debugging payment failures.
+pub async fn circuit_breaker_status(State(state): State<AppState>) -> Json<Value> {
+    let cb = state.circuit_breakers();
+    Json(json!({
+        "wallid": cb.for_provider("wallid").map(CircuitBreaker::state_str),
+        "stripe": cb.for_provider("stripe").map(CircuitBreaker::state_str),
+        "gocardless": cb.for_provider("gocardless").map(CircuitBreaker::state_str),
     }))
 }
