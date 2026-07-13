@@ -8,7 +8,7 @@
 use anyhow::{Context, Result};
 use ecom_core::brand_config::{BrandConfig, PaymentConfig};
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use tera::Tera;
 
 use crate::i18n;
@@ -68,7 +68,7 @@ pub struct EmailGlobals {
     pub company_number: String,
     /// Multi-line registered office address.
     pub registered_office: String,
-    /// Public base URL for absolute links (e.g. "https://kingstonpeptides.com").
+    /// Public base URL for absolute links (e.g. "<https://kingstonpeptides.com>").
     pub base_url: String,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
@@ -77,6 +77,17 @@ pub struct EmailGlobals {
     /// (e.g. `"en"`, `"de"`, `"fr"`). Falls back to English at lookup time
     /// for any missing key. Set per-email via [`EmailGlobals::with_locale`].
     pub locale: String,
+
+    /// Allowlist of locales vetted for customer-facing email rendering.
+    /// Populated from `brand.localization.email_enabled_locales` at startup.
+    /// `with_locale` passes through locales inside this set verbatim;
+    /// locales outside the set are demoted to the existing `locale` value
+    /// (the brand default set by [`EmailGlobals::from_brand`]) and a
+    /// `tracing::warn!` is emitted. This is the production gate that
+    /// prevents LLM-drafted translations from reaching customers before
+    /// native-speaker review per §14 of `docs/TRANSLATION_REVIEW.md`.
+    #[serde(skip, default)]
+    pub email_locale_allowlist: Arc<Vec<String>>,
 }
 
 impl EmailGlobals {
@@ -122,14 +133,32 @@ impl EmailGlobals {
             base_url,
             payment_hint: payment_methods_hint(&brand.payments),
             locale,
+            email_locale_allowlist: Arc::new(brand.localization.email_enabled_locales.clone()),
         }
     }
 
     /// Return a new [`EmailGlobals`] with the given locale, preserving all
     /// other brand values. Used to render the same email in a customer's
     /// locale (per `orders.locale`) without rebuilding the whole struct.
+    ///
+    /// Production gate: if `locale` is not in `email_locale_allowlist`,
+    /// this method falls back to the existing `locale` (the brand default
+    /// set by [`EmailGlobals::from_brand`]) and emits a `tracing::warn!`.
+    /// This keeps LLM-drafted translations (catalog-only, not in the
+    /// allowlist) out of customer-facing email bodies. Callers must pass
+    /// the *output* `globals.locale` to [`crate::i18n::subject`] so the
+    /// subject line tracks the body locale after this clamp.
     #[must_use]
     pub fn with_locale(&self, locale: String) -> Self {
+        if !self.email_locale_allowlist.iter().any(|l| l == &locale) {
+            tracing::warn!(
+                requested = %locale,
+                allowed = ?self.email_locale_allowlist,
+                "Requested locale is not in email_locale_allowlist; \
+                 falling back to brand default for this email render"
+            );
+            return self.clone();
+        }
         Self {
             locale,
             ..self.clone()
@@ -138,8 +167,8 @@ impl EmailGlobals {
 }
 
 /// Build a short, customer-facing sentence describing the enabled, non-subscription-only
-/// payment methods. Used in body copy of abandoned_cart, reorder_reminder, and
-/// subscription_invoice templates.
+/// payment methods. Used in body copy of `abandoned_cart`, `reorder_reminder`, and
+/// `subscription_invoice` templates.
 fn payment_methods_hint(payments: &PaymentConfig) -> String {
     // Iterate in stable, customer-friendly order. Subscription-only providers
     // (e.g. gocardless for Direct Debit) are excluded from the marketing hint
@@ -633,6 +662,16 @@ mod tests {
             base_url: "https://acme.example.com".into(),
             payment_hint: "Pay using Bank Transfer, or Cryptocurrency.".into(),
             locale: "en".into(),
+            // M6 sentinel — same as `BrandConfig::default()
+            // .localization.email_enabled_locales`. Tests that exercise
+            // `with_locale` directly should override this when they want
+            // to assert the clamp path.
+            email_locale_allowlist: Arc::new(vec![
+                "en".into(),
+                "de".into(),
+                "fr".into(),
+                "sv".into(),
+            ]),
         }
     }
 
@@ -798,6 +837,32 @@ mod tests {
         // surrounding "Pay using ... or ...". wording).
         let occurrences = hint.matches("Bank Transfer").count();
         assert_eq!(occurrences, 1, "got hint: {hint}");
+    }
+
+    /// `with_locale` passes through any locale listed in
+    /// `email_locale_allowlist`. Verified at boot by
+    /// `default_email_enabled_locales_is_m6_sentinel` in `brand_config.rs`.
+    #[test]
+    fn with_locale_passes_through_when_in_allowlist() {
+        let globals = sample_globals();
+        let result = globals.with_locale("de".to_string());
+        assert_eq!(result.locale, "de");
+    }
+
+    /// `with_locale` falls back to the existing default locale when the
+    /// requested locale is not in the allowlist. Catches regressions
+    /// where someone forgets to add a newly-translated locale to
+    /// `brand.email_enabled_locales` — the email should still render
+    /// (in the brand default) instead of leaking the un-vetted strings
+    /// via the catalog fall-through chain.
+    #[test]
+    fn with_locale_falls_back_when_not_in_allowlist() {
+        let globals = sample_globals();
+        let result = globals.with_locale("it".to_string());
+        assert_eq!(
+            result.locale, "en",
+            "should preserve the brand default, not the requested locale",
+        );
     }
 
     /// Catalog-coverage test: render every child template with a

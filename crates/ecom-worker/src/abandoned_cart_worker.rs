@@ -152,7 +152,7 @@ impl AbandonedCartWorker {
             ) {
                 Ok(html) => {
                     let subject = ecom_email::i18n::subject(
-                        locale,
+                        &customer_globals.locale,
                         "subject_abandoned_cart",
                         &[("order_number", order_number)],
                     );

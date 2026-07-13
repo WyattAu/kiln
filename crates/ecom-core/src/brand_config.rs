@@ -792,6 +792,14 @@ pub struct LocalizationConfig {
     #[serde(default = "default_locales")]
     pub enabled_locales: Vec<String>,
 
+    /// Subset of `enabled_locales` whose email translations have been
+    /// reviewed by native speakers per §14 of `docs/TRANSLATION_REVIEW.md`.
+    /// Locales outside this set are demoted to `default_locale` at email
+    /// render time so LLM-drafted translations cannot reach customers
+    /// before sign-off. Updated by ops after each translator review cycle.
+    #[serde(default = "default_email_enabled_locales")]
+    pub email_enabled_locales: Vec<String>,
+
     /// Default locale for the root URL.
     #[serde(default = "default_locale")]
     pub default_locale: String,
@@ -805,6 +813,7 @@ impl Default for LocalizationConfig {
     fn default() -> Self {
         Self {
             enabled_locales: default_locales(),
+            email_enabled_locales: default_email_enabled_locales(),
             default_locale: default_locale(),
             locale_prefixed_urls: true,
         }
@@ -824,6 +833,19 @@ fn default_locales() -> Vec<String> {
         "no".to_string(),
         "fi".to_string(),
         "pl".to_string(),
+    ]
+}
+
+/// Subset of `default_locales()` with all 30 M6 keys translated and
+/// reviewed. The remaining 7 locales (`es`, `it`, `nl`, `da`, `no`, `fi`,
+/// `pl`) carry LLM-drafted translations in `messages.json` that must not
+/// reach customers until native-speaker review per §14.
+fn default_email_enabled_locales() -> Vec<String> {
+    vec![
+        "en".to_string(),
+        "de".to_string(),
+        "fr".to_string(),
+        "sv".to_string(),
     ]
 }
 
@@ -1651,6 +1673,29 @@ mod tests {
         let config = BrandConfig::default();
         assert_eq!(config.localization.enabled_locales.len(), 11);
         assert_eq!(config.localization.default_locale, "en");
+    }
+
+    /// Production gate: the default `email_enabled_locales` is exactly the
+    /// M6-proven set (`en`, `de`, `fr`, `sv`). Every locale in this list
+    /// must have all 30 M6 keys translated per §14 of
+    /// `docs/TRANSLATION_REVIEW.md`. Ops should add a locale here only
+    /// after native-speaker review sign-off — never flip the entire
+    /// `enabled_locales` to keep the gate tight.
+    #[test]
+    fn default_email_enabled_locales_is_m6_sentinel() {
+        let config = BrandConfig::default();
+        assert_eq!(
+            config.localization.email_enabled_locales,
+            vec!["en", "de", "fr", "sv"],
+        );
+        assert!(
+            config
+                .localization
+                .email_enabled_locales
+                .iter()
+                .all(|l| config.localization.enabled_locales.contains(l)),
+            "every email-enabled locale must also be in enabled_locales",
+        );
     }
 
     #[test]

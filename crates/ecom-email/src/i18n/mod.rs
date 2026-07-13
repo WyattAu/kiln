@@ -89,6 +89,7 @@ pub fn lookup(locale: &str, key: &str) -> String {
 /// in user-facing translations). The reserved keys `key` and `lang` are
 /// skipped — they're used to pass lookup parameters to the Tera function
 /// and aren't substitution placeholders.
+#[expect(clippy::implicit_hasher)] // accepted by callers; no need to thread a hasher here
 #[must_use]
 pub fn substitute_template(template: &str, args: &HashMap<String, Value>) -> String {
     let mut result = template.to_string();
@@ -118,6 +119,7 @@ pub fn substitute_template(template: &str, args: &HashMap<String, Value>) -> Str
 /// use translations that contain HTML, pipe the result through `| safe`
 /// — but in that case the Rust caller must pre-escape any
 /// user-controlled substitution values to prevent XSS (see the module docs).
+#[expect(clippy::implicit_hasher)] // callback signature is dictated by `tera::Function`
 pub fn t_function() -> impl tera::Function {
     |args: &HashMap<String, Value>| -> tera::Result<Value> {
         let key = args

@@ -154,7 +154,7 @@ impl InvoiceSender {
         let globals = self.email_globals.with_locale(locale.to_string());
         let html = render_invoice_html(data, order_token, &self.brand.tax_display_name, &globals)?;
         let subject = ecom_email::i18n::subject(
-            locale,
+            &globals.locale,
             "subject_invoice",
             &[
                 ("invoice_number", &data.invoice_number),

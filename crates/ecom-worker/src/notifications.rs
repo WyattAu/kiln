@@ -102,7 +102,7 @@ impl NotificationService {
         .context("Failed to render order confirmation template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_order_confirmation",
             &[("order_number", order_number)],
         );
@@ -147,7 +147,7 @@ impl NotificationService {
             .context("Failed to render order shipped template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_order_shipped",
             &[("order_number", order_number)],
         );
@@ -185,7 +185,7 @@ impl NotificationService {
             .context("Failed to render order delivered template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_order_delivered",
             &[("order_number", order_number)],
         );
@@ -234,7 +234,7 @@ impl NotificationService {
             .context("Failed to render payment received template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_payment_received",
             &[("order_number", order_number)],
         );
@@ -308,7 +308,7 @@ impl NotificationService {
         .context("Failed to render subscription invoice template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_subscription_invoice",
             &[("order_number", order_number)],
         );
@@ -358,7 +358,7 @@ impl NotificationService {
         )
         .context("Failed to render subscription paused template")?;
 
-        let subject = i18n::subject(locale, "subject_subscription_paused", &[]);
+        let subject = i18n::subject(&globals.locale, "subject_subscription_paused", &[]);
         self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
@@ -401,7 +401,7 @@ impl NotificationService {
         )
         .context("Failed to render subscription cancelled template")?;
 
-        let subject = i18n::subject(locale, "subject_subscription_cancelled", &[]);
+        let subject = i18n::subject(&globals.locale, "subject_subscription_cancelled", &[]);
         self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
@@ -447,7 +447,7 @@ impl NotificationService {
             .context("Failed to render refund_requested template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_refund_requested",
             &[("order_number", order_number)],
         );
@@ -484,7 +484,7 @@ impl NotificationService {
             .context("Failed to render refund_approved template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_refund_approved",
             &[("order_number", order_number)],
         );
@@ -518,7 +518,7 @@ impl NotificationService {
             .context("Failed to render refund_processed template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_refund_processed",
             &[("order_number", order_number)],
         );
@@ -550,7 +550,7 @@ impl NotificationService {
             .context("Failed to render refund_rejected template")?;
 
         let subject = i18n::subject(
-            locale,
+            &globals.locale,
             "subject_refund_rejected",
             &[("order_number", order_number)],
         );

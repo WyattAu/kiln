@@ -116,7 +116,7 @@ impl ReorderReminderWorker {
             let customer_globals = self.email_globals.with_locale(candidate.locale.clone());
 
             let subject = ecom_email::i18n::subject(
-                &candidate.locale,
+                &customer_globals.locale,
                 "subject_reorder_reminder",
                 &[("product_name", &data.product_name)],
             );
