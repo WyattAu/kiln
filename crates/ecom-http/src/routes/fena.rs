@@ -32,6 +32,7 @@ pub struct FenaPaymentResponse {
 
 pub type FenaStatusResponse = FenaStatusRow;
 
+#[allow(clippy::too_many_lines)]
 pub async fn create_payment(
     State(state): State<AppState>,
     Json(body): Json<CreateFenaPaymentRequest>,
@@ -65,19 +66,31 @@ pub async fn create_payment(
             ));
         }
 
-        // Real FENA API call
+        // Real Fena API call.
+        // API: POST https://epos.api.prod-gcp.fena.co/open/payments/single/create-and-process
+        // Auth: integration-id + secret-key headers
         let client = crate::http_client::build_http_client();
-        let api_url = format!("{}/payments", config.fena_api_base);
+        let api_url = format!("{}/open/payments/single/create-and-process", config.fena_api_base);
+
+        // Fena requires reference <= 12 chars. Truncate order number.
+        let short_ref = if order_number.len() > 12 {
+            &order_number[order_number.len().saturating_sub(12)..]
+        } else {
+            &order_number
+        };
 
         let resp = client
             .post(&api_url)
-            .bearer_auth(&config.fena_api_key)
+            .header("integration-id", &config.fena_api_key)
+            .header("secret-key", &config.fena_api_secret)
             .json(&serde_json::json!({
+                "reference": short_ref,
                 "amount": format!("{total}"),
-                "currency": "GBP",
-                "reference": order_number,
-                "redirect_url": format!("{}/payment/fena/complete", config.public_base_url),
-                "webhook_url": format!("{}/api/v1/fena/webhook", config.public_base_url),
+                "bankAccount": "",
+                "customerEmail": "",
+                "customerName": "",
+                "items": [],
+                "customRedirectUrl": format!("{}/payment/fena/complete", config.public_base_url),
             }))
             .send()
             .await
@@ -122,17 +135,27 @@ pub async fn create_payment(
             CoreError::Internal(anyhow::anyhow!("Failed to parse FENA response: {e}"))
         })?;
 
-        let pid = fena_resp["payment_id"]
+        // Fena response: { "created": true, "result": { "link": "https://pay.fena.co/..." } }
+        let created = fena_resp["created"].as_bool().unwrap_or(false);
+        if !created {
+            return Err(CoreError::Internal(anyhow::anyhow!(
+                "FENA payment not created: {fena_resp}"
+            )));
+        }
+
+        let url = fena_resp["result"]["link"]
             .as_str()
-            .or_else(|| fena_resp["id"].as_str())
-            .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing FENA payment ID")))?
-            .to_string();
-        let url = fena_resp["checkout_url"]
-            .as_str()
-            .or_else(|| fena_resp["redirect_url"].as_str())
             .unwrap_or("")
             .to_string();
-        (pid, url)
+
+        // Extract hashed ID from the link URL (after the last '=')
+        let hashed_id = url
+            .rsplit('=')
+            .next()
+            .unwrap_or("")
+            .to_string();
+
+        (hashed_id, url)
     };
 
     let _id: Uuid = repo
