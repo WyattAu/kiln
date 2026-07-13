@@ -18,20 +18,101 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check formatting
         run: cargo fmt --check --all
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace -- -D warnings
 
   test:
-    name: Unit Tests
+    name: Tests (nextest)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Run tests
-        run: cargo test --workspace --lib --locked
+        with:
+          persist-credentials: false
+      - name: Install cargo-nextest
+        run: |
+          if ! command -v cargo-nextest >/dev/null 2>&1; then
+            cargo install cargo-nextest --locked
+          fi
+      - name: Run nextest
+        run: cargo nextest run --workspace --lib --locked
+
+  coverage:
+    name: Coverage (tarpaulin)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install cargo-tarpaulin
+        run: |
+          if ! command -v cargo-tarpaulin >/dev/null 2>&1; then
+            cargo install cargo-tarpaulin --locked
+          fi
+      - name: Run tarpaulin
+        run: cargo tarpaulin --workspace --lib --out xml --output-dir coverage/ --skip-clean
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ github.sha }}
+          path: coverage/
+          retention-days: 30
+
+  miri:
+    name: UB Detection (Miri)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install nightly + miri
+        run: rustup toolchain install nightly --component miri
+      - name: Run miri (core crate only — full workspace is too slow)
+        run: cargo +nightly miri test -p ecom-core --lib
+
+  semgrep:
+    name: Static Analysis (Semgrep)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install semgrep
+        run: pip install semgrep
+      - name: Run semgrep
+        run: semgrep ci --config p/rust --config p/security-audit --error
+
+  typos:
+    name: Spell Check (typos)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install typos
+        run: |
+          if ! command -v typos >/dev/null 2>&1; then
+            cargo install typos-cli --locked
+          fi
+      - name: Run typos
+        run: typos --format brief
 
   security:
     name: Security (audit + deny)
@@ -40,13 +121,34 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: cargo audit
         run: cargo audit
-        continue-on-error: true # Advisory only — tracked separately
+        continue-on-error: true
       - name: cargo deny
         run: |
-          cargo install cargo-deny --locked
+          if ! command -v cargo-deny >/dev/null 2>&1; then
+            cargo install cargo-deny --locked
+          fi
           cargo deny check
+
+  udeps:
+    name: Unused Dependencies (udeps)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install nightly
+        run: rustup toolchain install nightly
+      - name: Install cargo-udeps
+        run: cargo +nightly install cargo-udeps --locked
+      - name: Run udeps
+        run: cargo +nightly udeps --workspace
 
   build:
     name: Release Build
@@ -56,5 +158,7 @@ jobs:
     needs: [lint, test]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build release
         run: cargo build --release --workspace --locked
