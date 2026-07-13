@@ -12,7 +12,9 @@ use clap::Parser;
 /// Values are read from environment variables (or a `.env` file via `clap`'s
 /// built-in support). Required variables cause an immediate, descriptive error
 /// at startup if missing.
-#[derive(Debug, Clone, Parser)]
+///
+/// **Security:** Custom `Debug` impl redacts all secrets — safe to log.
+#[derive(Clone, Parser)]
 #[command(name = "kp-api", about = "KP E-Commerce API Server")]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Config {
@@ -367,4 +369,64 @@ pub struct Config {
     /// `0` disables auto-approval (manual review for all). Default: 0.0.
     #[arg(long, env = "REFUND_AUTO_APPROVE_THRESHOLD", default_value_t = 0.0)]
     pub refund_auto_approve_threshold: f64,
+}
+
+/// Fields that contain secrets and must be redacted in Debug output.
+const SECRET_FIELDS: &[&str] = &[
+    "database_url",
+    "jwt_secret",
+    "wallet_mnemonic",
+    "sentry_dsn",
+    "fena_webhook_secret",
+    "fena_api_key",
+    "etherscan_api_key",
+    "gocardless_access_token",
+    "gocardless_webhook_secret",
+    "stripe_secret_key",
+    "stripe_webhook_secret",
+    "paypal_client_secret",
+    "openai_api_key",
+    "bacs_dd_api_key",
+    "bacs_dd_webhook_secret",
+    "wallid_api_key",
+    "wallid_api_secret",
+    "wallid_webhook_secret",
+    "email_marketing_api_key",
+    "meta_access_token",
+    "tiktok_access_token",
+];
+
+/// Custom Debug implementation that redacts all secret fields.
+/// Only non-sensitive configuration is shown; secrets are replaced with
+/// `[REDACTED]` to prevent accidental exposure in logs.
+#[allow(clippy::missing_fields_in_debug, reason = "secrets intentionally omitted")]
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &"[REDACTED]")
+            .field("jwt_secret", &"[REDACTED]")
+            .field("port", &self.port)
+            .field("cors_origins", &self.cors_origins)
+            .field("sentry_dsn", &"[REDACTED]")
+            .field("wallet_mnemonic", &"[REDACTED]")
+            .field("redis_url", &self.redis_url)
+            .field("admin_email", &self.admin_email)
+            .field("contact_email", &self.contact_email)
+            .field("public_base_url", &self.public_base_url)
+            .field("rust_log", &self.rust_log)
+            .field("db_max_connections", &self.db_max_connections)
+            .field("db_min_connections", &self.db_min_connections)
+            .field("gocardless_environment", &self.gocardless_environment)
+            .field("wallid_api_base", &self.wallid_api_base)
+            .field("fena_checkout_url", &self.fena_checkout_url)
+            .field("paypal_environment", &self.paypal_environment)
+            .field("brand_toml_path", &self.brand_toml_path)
+            .field("tax_rate", &self.tax_rate)
+            .field("tax_display_name", &self.tax_display_name)
+            .field("company_number", &self.company_number)
+            .field("vat_number", &self.vat_number)
+            .field("registered_office", &self.registered_office)
+            .field("_secrets_redacted", &SECRET_FIELDS.len())
+            .finish()
+    }
 }

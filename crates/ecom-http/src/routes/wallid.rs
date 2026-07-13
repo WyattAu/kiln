@@ -102,15 +102,25 @@ pub async fn create_payment(
             ),
         )
     } else {
+        // Circuit breaker: fail fast if Wallid has been failing repeatedly.
+        if let Some(cb) = state.circuit_breakers().for_provider("wallid")
+            && !cb.allow()
+        {
+            tracing::warn!(
+                state = cb.state_str(),
+                "Wallid circuit breaker open — failing fast"
+            );
+            return Err(CoreError::BadRequest(
+                "Pay by Bank is temporarily unavailable. Please use Cryptocurrency or Direct Debit.".into(),
+            ));
+        }
+
         // Real Wallid API call using HTTP Basic Auth (KeyId:KeySecret)
         let client = crate::http_client::build_http_client();
         let api_url = format!("{base_url}/create");
 
         // Basic Auth: username = WALLID_API_KEY (KeyId),
         //             password = WALLID_API_SECRET (KeySecret).
-        // If WALLID_API_SECRET is empty, fall back to the legacy behaviour
-        // of using WALLID_WEBHOOK_SECRET (some early setups stored the
-        // KeySecret there before the dedicated field existed).
         let key_secret = if config.wallid_api_secret.is_empty() {
             &config.wallid_webhook_secret
         } else {
@@ -131,12 +141,25 @@ pub async fn create_payment(
             }))
             .send()
             .await
-            .map_err(|e| CoreError::Internal(anyhow::anyhow!("Wallid API error: {e}")))?;
+            .map_err(|e| {
+                // Network error — record circuit breaker failure
+                if let Some(cb) = state.circuit_breakers().for_provider("wallid") {
+                    cb.record_failure();
+                }
+                CoreError::Internal(anyhow::anyhow!("Wallid API error: {e}"))
+            })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body_text = resp.text().await.unwrap_or_default();
             tracing::error!(status = %status, body = %body_text, "Wallid API error");
+
+            // Record failure for 5xx errors (server-side problems)
+            if status.is_server_error()
+                && let Some(cb) = state.circuit_breakers().for_provider("wallid")
+            {
+                cb.record_failure();
+            }
 
             return match status.as_u16() {
                 401 | 403 => {
@@ -152,6 +175,11 @@ pub async fn create_payment(
                     "Wallid returned {status_code}: {body_text}"
                 ))),
             };
+        }
+
+        // Success — record it for the circuit breaker
+        if let Some(cb) = state.circuit_breakers().for_provider("wallid") {
+            cb.record_success();
         }
 
         let wallid_resp: serde_json::Value = resp.json().await.map_err(|e| {

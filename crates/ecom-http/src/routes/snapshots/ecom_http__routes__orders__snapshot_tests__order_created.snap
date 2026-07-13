@@ -1,0 +1,14 @@
+---
+source: crates/ecom-http/src/routes/orders.rs
+expression: json
+---
+{
+  "discount": "3.00",
+  "order_id": "[uuid]",
+  "order_number": "KP-20260706-0001",
+  "payment_method": "crypto",
+  "shipping": "4.99",
+  "subtotal": "30.00",
+  "token": "[uuid]",
+  "total": "31.99"
+}

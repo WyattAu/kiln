@@ -68,7 +68,7 @@ pub struct EmailGlobals {
     pub company_number: String,
     /// Multi-line registered office address.
     pub registered_office: String,
-    /// Public base URL for absolute links (e.g. "<https://kingstonpeptides.com>").
+    /// Public base URL for absolute links (e.g. `<https://kingstonpeptides.com>`).
     pub base_url: String,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
@@ -202,7 +202,7 @@ fn payment_methods_hint(payments: &PaymentConfig) -> String {
     } else if labels.len() == 1 {
         format!("Pay using {}.", labels[0])
     } else {
-        let last = labels.last().unwrap();
+        let last = labels.last().expect("checked len > 1 above");
         let head = &labels[..labels.len() - 1];
         format!("Pay using {}, or {last}.", head.join(", "))
     }

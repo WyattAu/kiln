@@ -1,0 +1,235 @@
+//! Circuit breaker for external payment provider calls.
+//!
+//! Prevents cascade failures when a payment provider (Wallid, Stripe,
+//! `GoCardless`) is down. After N consecutive failures, the circuit opens
+//! and all subsequent requests fail fast instead of waiting for a timeout.
+//!
+//! Pattern: Netflix Hystrix
+//! States: Closed → Open → Half-Open → Closed
+
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const CLOSED: u8 = 0;
+const OPEN: u8 = 1;
+const HALF_OPEN: u8 = 2;
+
+/// Inner state shared via Arc.
+struct Inner {
+    state: AtomicU8,
+    consecutive_failures: AtomicU32,
+    failure_threshold: u32,
+    reset_timeout: Duration,
+    last_failure_time: Mutex<Option<Instant>>,
+}
+
+/// Circuit breaker for a single external service.
+///
+/// Thread-safe via atomics. When the failure threshold is reached,
+/// the circuit opens and `allow()` returns false for `reset_timeout`
+/// duration. After the timeout, one trial request is allowed (half-open).
+/// If it succeeds, the circuit closes. If it fails, it re-opens.
+///
+/// Cheaply cloneable (Arc-backed).
+#[derive(Clone)]
+pub struct CircuitBreaker {
+    inner: Arc<Inner>,
+}
+
+impl CircuitBreaker {
+    /// Create a new circuit breaker.
+    ///
+    /// # Arguments
+    /// * `failure_threshold` — Number of consecutive failures before opening
+    /// * `reset_timeout` — How long to wait before allowing a trial request
+    #[must_use]
+    pub fn new(failure_threshold: u32, reset_timeout: Duration) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                state: AtomicU8::new(CLOSED),
+                consecutive_failures: AtomicU32::new(0),
+                failure_threshold,
+                reset_timeout,
+                last_failure_time: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// Returns true if the request should be allowed through.
+    ///
+    /// When the circuit is OPEN, returns false unless the reset timeout
+    /// has elapsed, in which case the circuit transitions to `HALF_OPEN`
+    /// and allows exactly one trial request.
+    pub fn allow(&self) -> bool {
+        let state = self.inner.state.load(Ordering::Acquire);
+        match state {
+            OPEN => {
+                if let Ok(guard) = self.inner.last_failure_time.lock()
+                    && let Some(time) = *guard
+                    && time.elapsed() >= self.inner.reset_timeout
+                {
+                    self.inner.state.store(HALF_OPEN, Ordering::Release);
+                    return true;
+                }
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// Record a successful request. Resets the failure counter and
+    /// closes the circuit.
+    pub fn record_success(&self) {
+        self.inner.consecutive_failures.store(0, Ordering::Release);
+        self.inner.state.store(CLOSED, Ordering::Release);
+    }
+
+    /// Record a failed request. If the failure count reaches the
+    /// threshold, the circuit opens.
+    pub fn record_failure(&self) {
+        let failures = self.inner.consecutive_failures.fetch_add(1, Ordering::AcqRel) + 1;
+        if failures >= self.inner.failure_threshold {
+            self.inner.state.store(OPEN, Ordering::Release);
+            if let Ok(mut guard) = self.inner.last_failure_time.lock() {
+                *guard = Some(Instant::now());
+            }
+            tracing::warn!(
+                failures,
+                threshold = self.inner.failure_threshold,
+                "Circuit breaker opened — external service unhealthy"
+            );
+        }
+    }
+
+    /// Current state as a string for logging/metrics.
+    #[must_use]
+    pub fn state_str(&self) -> &'static str {
+        match self.inner.state.load(Ordering::Acquire) {
+            CLOSED => "closed",
+            OPEN => "open",
+            HALF_OPEN => "half_open",
+            _ => "unknown",
+        }
+    }
+}
+
+/// Registry of circuit breakers per payment provider.
+/// Shared across all requests via [`AppState`](crate::state::AppState).
+#[derive(Clone)]
+pub struct CircuitBreakerRegistry {
+    wallid: CircuitBreaker,
+    stripe: CircuitBreaker,
+    gocardless: CircuitBreaker,
+}
+
+impl CircuitBreakerRegistry {
+    /// Create a new registry with sensible defaults.
+    /// - 5 consecutive failures before opening
+    /// - 30 second reset timeout
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_config(5, Duration::from_secs(30))
+    }
+
+    /// Create with custom threshold and timeout.
+    #[must_use]
+    pub fn with_config(threshold: u32, timeout: Duration) -> Self {
+        Self {
+            wallid: CircuitBreaker::new(threshold, timeout),
+            stripe: CircuitBreaker::new(threshold, timeout),
+            gocardless: CircuitBreaker::new(threshold, timeout),
+        }
+    }
+
+    /// Get the circuit breaker for a payment provider.
+    #[must_use]
+    pub fn for_provider(&self, provider: &str) -> Option<&CircuitBreaker> {
+        match provider {
+            "wallid" => Some(&self.wallid),
+            "stripe" => Some(&self.stripe),
+            "gocardless" => Some(&self.gocardless),
+            _ => None,
+        }
+    }
+}
+
+impl Default for CircuitBreakerRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn circuit_starts_closed() {
+        let cb = CircuitBreaker::new(3, Duration::from_secs(1));
+        assert!(cb.allow());
+        assert_eq!(cb.state_str(), "closed");
+    }
+
+    #[test]
+    fn opens_after_threshold_failures() {
+        let cb = CircuitBreaker::new(3, Duration::from_secs(60));
+        cb.record_failure();
+        cb.record_failure();
+        assert!(cb.allow()); // Still closed (2 < 3)
+        cb.record_failure();
+        assert!(!cb.allow()); // Now open (3 >= 3)
+        assert_eq!(cb.state_str(), "open");
+    }
+
+    #[test]
+    fn success_resets_failures() {
+        let cb = CircuitBreaker::new(3, Duration::from_secs(60));
+        cb.record_failure();
+        cb.record_failure();
+        cb.record_success();
+        cb.record_failure();
+        cb.record_failure();
+        assert!(cb.allow()); // Still closed — reset by success
+    }
+
+    #[test]
+    fn half_open_after_timeout() {
+        let cb = CircuitBreaker::new(1, Duration::from_millis(10));
+        cb.record_failure();
+        assert!(!cb.allow()); // Open
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(cb.allow()); // Half-open (trial allowed)
+    }
+
+    #[test]
+    fn half_open_success_closes_circuit() {
+        let cb = CircuitBreaker::new(1, Duration::from_millis(10));
+        cb.record_failure();
+        assert!(!cb.allow());
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(cb.allow()); // Half-open trial
+        cb.record_success(); // Trial succeeded
+        assert!(cb.allow()); // Closed again
+        assert_eq!(cb.state_str(), "closed");
+    }
+
+    #[test]
+    fn half_open_failure_reopens_circuit() {
+        let cb = CircuitBreaker::new(1, Duration::from_millis(10));
+        cb.record_failure();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(cb.allow()); // Half-open trial
+        cb.record_failure(); // Trial failed
+        assert!(!cb.allow()); // Re-opened
+    }
+
+    #[test]
+    fn registry_returns_correct_provider() {
+        let reg = CircuitBreakerRegistry::new();
+        assert!(reg.for_provider("wallid").is_some());
+        assert!(reg.for_provider("stripe").is_some());
+        assert!(reg.for_provider("gocardless").is_some());
+        assert!(reg.for_provider("unknown").is_none());
+    }
+}

@@ -17,6 +17,12 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 # Web framework
+# Memory allocator (5-15% reduction for long-running servers)
+tikv-jemallocator = "0.6"
+# Error type derivation
+thiserror = "2"
+# Fast non-crypto hashing
+ahash = "0.8"
 axum = { version = "0.8", features = ["macros", "ws", "multipart"] }
 axum-extra = { version = "0.10", features = ["typed-header", "cookie", "cookie-private"] }
 prometheus = { version = "0.14", features = ["process"] }
@@ -50,7 +56,6 @@ serde_json = "1.0"
 validator = { version = "0.20", features = ["derive"] }
 
 # Error handling
-thiserror = "2.0"
 anyhow = "1.0"
 
 # IDs

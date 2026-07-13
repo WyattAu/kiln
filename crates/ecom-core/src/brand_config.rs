@@ -503,6 +503,62 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub affiliate_program: bool,
 
+    /// Customer testimonials on homepage and product pages.
+    #[serde(default = "default_true")]
+    pub testimonials: bool,
+
+    /// Cinematic hero imagery on homepage.
+    #[serde(default = "default_true")]
+    pub hero_imagery: bool,
+
+    /// Expandable FAQ section on product pages.
+    #[serde(default = "default_true")]
+    pub product_faqs: bool,
+
+    /// Faceted product filters (price, mass, sort).
+    #[serde(default = "default_true")]
+    pub faceted_filters: bool,
+
+    /// Sticky add-to-cart bar on mobile product pages.
+    #[serde(default = "default_true")]
+    pub sticky_mobile_cart: bool,
+
+    /// Quality assurance / testing information page.
+    #[serde(default = "default_true")]
+    pub quality_page: bool,
+
+    /// Social proof counters ("X orders this month") on product pages.
+    #[serde(default = "default_true")]
+    pub social_proof: bool,
+
+    /// Press / media logo bar on homepage.
+    #[serde(default)]
+    pub press_bar: bool,
+
+    /// Responsive image CDN with AVIF/WebP conversion.
+    #[serde(default = "default_true")]
+    pub image_cdn: bool,
+
+    /// Express checkout (Apple Pay / Google Pay via Stripe).
+    #[serde(default)]
+    pub express_checkout: bool,
+
+    /// Solubility data display on product pages.
+    #[serde(default = "default_true")]
+    pub solubility_data: bool,
+
+    /// SDS (Safety Data Sheet) download links.
+    #[serde(default = "default_true")]
+    pub sds_download: bool,
+
+    /// `PubChem` compound cross-reference links.
+    #[serde(default = "default_true")]
+    pub pubchem_links: bool,
+
+    /// Product video player on product pages.
+    #[serde(default = "default_true")]
+    pub product_videos: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -548,6 +604,21 @@ impl Default for FeatureFlags {
             email_marketing: false,
             rag_copilot: false,
             affiliate_program: false,
+            // New UX features — default ON (can be toggled off via admin)
+            testimonials: true,
+            hero_imagery: true,
+            product_faqs: true,
+            faceted_filters: true,
+            sticky_mobile_cart: true,
+            quality_page: true,
+            social_proof: true,
+            press_bar: false,
+            image_cdn: true,
+            express_checkout: false,
+            solubility_data: true,
+            sds_download: true,
+            pubchem_links: true,
+            product_videos: true,
             // Deprecated
             fena: false,
         }
@@ -776,6 +847,105 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         label: "GDPR Tools",
         description: "Self-service data export and account erasure",
         category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    // ── UX & Presentation ────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "testimonials",
+        label: "Customer Testimonials",
+        description: "Testimonial cards on homepage and product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "hero_imagery",
+        label: "Hero Imagery",
+        description: "Cinematic hero section on homepage",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "product_faqs",
+        label: "Product FAQs",
+        description: "Expandable FAQ section on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "faceted_filters",
+        label: "Faceted Filters",
+        description: "Price, mass, and sort filters on product listing",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "sticky_mobile_cart",
+        label: "Mobile Sticky Cart",
+        description: "Persistent add-to-cart bar on mobile product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "quality_page",
+        label: "Quality Assurance Page",
+        description: "Dedicated /quality page explaining HPLC testing",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "social_proof",
+        label: "Social Proof Counters",
+        description: "Order count and activity indicators on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "press_bar",
+        label: "Press / Media Bar",
+        description: "As-featured-in logo bar on homepage",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "image_cdn",
+        label: "Image CDN (AVIF/WebP)",
+        description: "Responsive image conversion with modern formats",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "express_checkout",
+        label: "Express Checkout (Apple/Google Pay)",
+        description: "One-tap checkout via Stripe Payment Links",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "solubility_data",
+        label: "Solubility Data",
+        description: "Display solubility information on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "sds_download",
+        label: "SDS Downloads",
+        description: "Safety Data Sheet download links on product pages",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "pubchem_links",
+        label: "PubChem Cross-References",
+        description: "Link to PubChem compound database entries",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "product_videos",
+        label: "Product Videos",
+        description: "Video player on product pages (MP4 or YouTube)",
+        category: FeatureCategory::Commerce,
         requires_config: false,
     },
 ];

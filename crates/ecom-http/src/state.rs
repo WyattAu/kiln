@@ -11,6 +11,7 @@ use crate::adapters::{
     UserAdapter, WallidAdapter, WishlistAdapter,
 };
 use crate::cache::CacheLayer;
+use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
@@ -73,6 +74,7 @@ pub struct AppState {
     customer_groups: Arc<dyn CustomerGroupPort>,
     wallid: Arc<dyn WallidPort>,
     email_log: Arc<dyn EmailLogPort>,
+    circuit_breakers: CircuitBreakerRegistry,
 }
 
 impl AppState {
@@ -149,6 +151,7 @@ impl AppState {
             invoice_sender: None,
             email_globals: None,
             cache,
+            circuit_breakers: CircuitBreakerRegistry::new(),
         }
     }
 
@@ -455,6 +458,12 @@ impl AppState {
     #[must_use]
     pub fn email_log_repo(&self) -> &Arc<dyn EmailLogPort> {
         &self.email_log
+    }
+
+    /// Get the circuit breaker registry (for payment provider resilience).
+    #[must_use]
+    pub const fn circuit_breakers(&self) -> &CircuitBreakerRegistry {
+        &self.circuit_breakers
     }
 }
 

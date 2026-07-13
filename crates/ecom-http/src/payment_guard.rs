@@ -46,6 +46,7 @@ pub fn require_provider(state: &AppState, provider: &str) -> Result<(), CoreErro
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
     use super::*;
     use ecom_core::brand_config::FeatureFlags;
 

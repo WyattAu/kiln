@@ -16,6 +16,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 use std::str::FromStr;
+use zeroize::Zeroize;
 
 /// BIP44 derivation paths for supported coins.
 mod paths {
@@ -32,6 +33,9 @@ mod paths {
 }
 
 /// The HD wallet for deterministic address generation.
+///
+/// Implements `Drop` via `ZeroizeOnDrop`: the raw BIP39 seed is
+/// securely wiped from memory when the wallet goes out of scope.
 #[derive(Clone)]
 pub struct HdWallet {
     /// The BIP32 master extended private key (secp256k1).
@@ -39,7 +43,14 @@ pub struct HdWallet {
     /// The secp256k1 context for signing operations.
     secp: Secp256k1<bitcoin::secp256k1::All>,
     /// The raw BIP39 seed (64 bytes), retained for SLIP-0010 Ed25519 derivation.
+    /// Zeroized on drop.
     seed: [u8; 64],
+}
+
+impl Drop for HdWallet {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
 }
 
 /// A derived address for a specific coin and index.
@@ -477,8 +488,11 @@ fn derive_associated_token_address(wallet: &[u8], mint: &str) -> String {
         }
     }
 
-    // This should never happen for valid inputs.
-    panic!("Failed to derive ATA — no valid bump seed found");
+    // This should never happen for valid inputs (255 possible bump seeds).
+    // Log a critical error and return an empty string rather than crashing
+    // the server. The caller should handle the empty return as an error.
+    tracing::error!("Failed to derive ATA — no valid bump seed found");
+    String::new()
 }
 
 /// Solana `create_program_address` — derives a PDA from seeds + program ID.

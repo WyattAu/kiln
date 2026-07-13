@@ -35,6 +35,7 @@
 //! in the template and putting only the visible text in the catalog.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::sync::LazyLock;
 
 use serde_json::Value;
@@ -91,7 +92,10 @@ pub fn lookup(locale: &str, key: &str) -> String {
 /// and aren't substitution placeholders.
 #[expect(clippy::implicit_hasher)] // accepted by callers; no need to thread a hasher here
 #[must_use]
-pub fn substitute_template(template: &str, args: &HashMap<String, Value>) -> String {
+pub fn substitute_template<S: BuildHasher>(
+    template: &str,
+    args: &HashMap<String, Value, S>,
+) -> String {
     let mut result = template.to_string();
     for (k, v) in args {
         if k == "key" || k == "lang" {

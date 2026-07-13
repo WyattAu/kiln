@@ -195,7 +195,7 @@ mod order_lifecycle {
         // Buy 1-9: full price
         let base = Money::from_pence(2500); // £25.00
         let qty_5 = 5;
-        let discount_5 = Decimal::ZERO; // No tier for qty 5
+
         let price_5 = base * qty_5;
         assert_eq!(price_5.to_pence(), 12500); // £125.00
 
