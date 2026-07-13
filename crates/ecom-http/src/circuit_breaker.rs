@@ -118,6 +118,7 @@ impl CircuitBreaker {
 /// Shared across all requests via [`AppState`](crate::state::AppState).
 #[derive(Clone)]
 pub struct CircuitBreakerRegistry {
+    fena: CircuitBreaker,
     wallid: CircuitBreaker,
     stripe: CircuitBreaker,
     gocardless: CircuitBreaker,
@@ -136,6 +137,7 @@ impl CircuitBreakerRegistry {
     #[must_use]
     pub fn with_config(threshold: u32, timeout: Duration) -> Self {
         Self {
+            fena: CircuitBreaker::new(threshold, timeout),
             wallid: CircuitBreaker::new(threshold, timeout),
             stripe: CircuitBreaker::new(threshold, timeout),
             gocardless: CircuitBreaker::new(threshold, timeout),
@@ -146,6 +148,7 @@ impl CircuitBreakerRegistry {
     #[must_use]
     pub fn for_provider(&self, provider: &str) -> Option<&CircuitBreaker> {
         match provider {
+            "fena" => Some(&self.fena),
             "wallid" => Some(&self.wallid),
             "stripe" => Some(&self.stripe),
             "gocardless" => Some(&self.gocardless),
@@ -227,6 +230,7 @@ mod tests {
     #[test]
     fn registry_returns_correct_provider() {
         let reg = CircuitBreakerRegistry::new();
+        assert!(reg.for_provider("fena").is_some());
         assert!(reg.for_provider("wallid").is_some());
         assert!(reg.for_provider("stripe").is_some());
         assert!(reg.for_provider("gocardless").is_some());
