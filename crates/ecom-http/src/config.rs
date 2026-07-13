@@ -166,12 +166,16 @@ pub struct Config {
     #[arg(long, env = "OPENAI_API_KEY", default_value = "")]
     pub openai_api_key: String,
 
-    /// `FENA` API key for payment creation (open banking).
+    /// Fena integration ID (from Fena Business portal — formerly "terminal ID").
     #[arg(long, env = "FENA_API_KEY", default_value = "")]
     pub fena_api_key: String,
 
-    /// `FENA` API base URL for payment creation.
-    #[arg(long, env = "FENA_API_BASE", default_value = "https://api.fena.co.uk")]
+    /// Fena integration secret (terminal secret from Fena/FaizPay portal).
+    #[arg(long, env = "FENA_API_SECRET", default_value = "")]
+    pub fena_api_secret: String,
+
+    /// Fena API base URL.
+    #[arg(long, env = "FENA_API_BASE", default_value = "https://epos.api.prod-gcp.fena.co")]
     pub fena_api_base: String,
 
     /// Bacs DD provider API base URL (e.g., `SmartDebit`, London & Zurich).
@@ -379,6 +383,7 @@ const SECRET_FIELDS: &[&str] = &[
     "sentry_dsn",
     "fena_webhook_secret",
     "fena_api_key",
+    "fena_api_secret",
     "etherscan_api_key",
     "gocardless_access_token",
     "gocardless_webhook_secret",
