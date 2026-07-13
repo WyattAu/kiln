@@ -49,13 +49,22 @@ pub async fn create_payment(
 
     let (fena_payment_id, checkout_url) = if config.fena_api_key.is_empty() {
         // Fallback: synthesise checkout URL when no API key is configured.
-        // This preserves backward compatibility for the hosted-checkout pattern.
         let random_id = Uuid::new_v4().to_string().replace('-', "");
         let base = &config.fena_checkout_url;
         let url = format!("{base}/pay/{random_id}?amount={total}&reference={order_number}");
         let id = format!("fena_{}", Uuid::new_v4().to_string().replace('-', ""));
         (id, url)
     } else {
+        // Circuit breaker: fail fast if Fena has been failing repeatedly.
+        if let Some(cb) = state.circuit_breakers().for_provider("fena")
+            && !cb.allow()
+        {
+            tracing::warn!(state = cb.state_str(), "Fena circuit breaker open — failing fast");
+            return Err(CoreError::BadRequest(
+                "Pay by Bank is temporarily unavailable. Please use Cryptocurrency or Direct Debit.".into(),
+            ));
+        }
+
         // Real FENA API call
         let client = crate::http_client::build_http_client();
         let api_url = format!("{}/payments", config.fena_api_base);
@@ -72,15 +81,41 @@ pub async fn create_payment(
             }))
             .send()
             .await
-            .map_err(|e| CoreError::Internal(anyhow::anyhow!("FENA API error: {e}")))?;
+            .map_err(|e| {
+                if let Some(cb) = state.circuit_breakers().for_provider("fena") {
+                    cb.record_failure();
+                }
+                tracing::error!(error = %e, "Fena API network error");
+                CoreError::Internal(anyhow::anyhow!("FENA API error: {e}"))
+            })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body_text = resp.text().await.unwrap_or_default();
             tracing::error!(status = %status, body = %body_text, "FENA API error");
-            return Err(CoreError::Internal(anyhow::anyhow!(
-                "FENA returned {status}"
-            )));
+
+            if status.is_server_error()
+                && let Some(cb) = state.circuit_breakers().for_provider("fena")
+            {
+                cb.record_failure();
+            }
+
+            return match status.as_u16() {
+                401 | 403 => Err(CoreError::BadRequest(
+                    "Pay by Bank is being set up. Please use Cryptocurrency or Direct Debit for now.".into(),
+                )),
+                502..=504 => Err(CoreError::BadRequest(
+                    "Payment provider is temporarily unavailable. Please try again or choose a different payment method.".into(),
+                )),
+                status_code => Err(CoreError::Internal(anyhow::anyhow!(
+                    "FENA returned {status_code}: {body_text}"
+                ))),
+            };
+        }
+
+        // Success — record it for the circuit breaker
+        if let Some(cb) = state.circuit_breakers().for_provider("fena") {
+            cb.record_success();
         }
 
         let fena_resp: serde_json::Value = resp.json().await.map_err(|e| {

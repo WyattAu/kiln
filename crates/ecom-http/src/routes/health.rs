@@ -54,9 +54,10 @@ pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
 ///
 /// Returns the current state of all payment provider circuit breakers.
 /// Useful for monitoring and debugging payment failures.
-pub async fn circuit_breaker_status(State(state): State<AppState>) -> Json<Value> {
+    pub async fn circuit_breaker_status(State(state): State<AppState>) -> Json<Value> {
     let cb = state.circuit_breakers();
     Json(json!({
+        "fena": cb.for_provider("fena").map(CircuitBreaker::state_str),
         "wallid": cb.for_provider("wallid").map(CircuitBreaker::state_str),
         "stripe": cb.for_provider("stripe").map(CircuitBreaker::state_str),
         "gocardless": cb.for_provider("gocardless").map(CircuitBreaker::state_str),

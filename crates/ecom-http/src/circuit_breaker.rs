@@ -118,6 +118,7 @@ impl CircuitBreaker {
 /// Shared across all requests via [`AppState`](crate::state::AppState).
 #[derive(Clone)]
 pub struct CircuitBreakerRegistry {
+    fena: CircuitBreaker,
     wallid: CircuitBreaker,
     stripe: CircuitBreaker,
     gocardless: CircuitBreaker,
@@ -136,6 +137,7 @@ impl CircuitBreakerRegistry {
     #[must_use]
     pub fn with_config(threshold: u32, timeout: Duration) -> Self {
         Self {
+            fena: CircuitBreaker::new(threshold, timeout),
             wallid: CircuitBreaker::new(threshold, timeout),
             stripe: CircuitBreaker::new(threshold, timeout),
             gocardless: CircuitBreaker::new(threshold, timeout),
@@ -146,6 +148,7 @@ impl CircuitBreakerRegistry {
     #[must_use]
     pub fn for_provider(&self, provider: &str) -> Option<&CircuitBreaker> {
         match provider {
+            "fena" => Some(&self.fena),
             "wallid" => Some(&self.wallid),
             "stripe" => Some(&self.stripe),
             "gocardless" => Some(&self.gocardless),
@@ -227,9 +230,103 @@ mod tests {
     #[test]
     fn registry_returns_correct_provider() {
         let reg = CircuitBreakerRegistry::new();
+        assert!(reg.for_provider("fena").is_some());
         assert!(reg.for_provider("wallid").is_some());
         assert!(reg.for_provider("stripe").is_some());
         assert!(reg.for_provider("gocardless").is_some());
         assert!(reg.for_provider("unknown").is_none());
+    }
+
+    // ── Integration test with wiremock (verifies circuit breaker
+    //    behaviour with a real HTTP mock server) ─────────────────────
+
+    #[cfg(test)]
+    mod wiremock_tests {
+        use super::*;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        #[tokio::test]
+        async fn circuit_opens_after_5_consecutive_5xx() {
+            let server = MockServer::start().await;
+
+            // Return 503 for every request
+            Mock::given(method("POST"))
+                .and(path("/create"))
+                .respond_with(ResponseTemplate::new(503).set_body_string("Service Unavailable"))
+                .up_to_n_times(10)
+                .mount(&server)
+                .await;
+
+            let cb = CircuitBreaker::new(5, std::time::Duration::from_secs(60));
+            let client = reqwest::Client::new();
+
+            // First 5 requests: circuit allows, server returns 503
+            for i in 0..5 {
+                assert!(cb.allow(), "Circuit should be closed for request {i}");
+                let resp = client.post(format!("{}/create", server.uri())).send().await;
+                if let Ok(r) = &resp {
+                    if r.status().is_server_error() {
+                        cb.record_failure();
+                    }
+                }
+            }
+
+            // Circuit should now be OPEN
+            assert!(!cb.allow(), "Circuit should be open after 5 failures");
+            assert_eq!(cb.state_str(), "open");
+        }
+
+        #[tokio::test]
+        async fn circuit_closes_after_recovery() {
+            let server = MockServer::start().await;
+
+            // First 5 requests fail, then succeed
+            Mock::given(method("POST"))
+                .and(path("/create"))
+                .respond_with(ResponseTemplate::new(503))
+                .up_to_n_times(3)
+                .mount(&server)
+                .await;
+
+            Mock::given(method("POST"))
+                .and(path("/create"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"payment_link": "https://pay.test/session"}),
+                ))
+                .mount(&server)
+                .await;
+
+            let cb = CircuitBreaker::new(3, std::time::Duration::from_millis(10));
+            let client = reqwest::Client::new();
+
+            // Trigger 3 failures to open the circuit
+            for _ in 0..3 {
+                assert!(cb.allow());
+                let resp = client.post(format!("{}/create", server.uri())).send().await;
+                if let Ok(r) = &resp
+                    && r.status().is_server_error()
+                {
+                    cb.record_failure();
+                }
+            }
+
+            assert!(!cb.allow(), "Circuit should be open");
+
+            // Wait for reset timeout
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+            // Half-open: trial request succeeds
+            assert!(cb.allow(), "Circuit should allow trial request in half-open");
+            let resp = client.post(format!("{}/create", server.uri())).send().await;
+            if let Ok(r) = &resp
+                && r.status().is_success()
+            {
+                cb.record_success();
+            }
+
+            assert!(cb.allow(), "Circuit should be closed after successful trial");
+            assert_eq!(cb.state_str(), "closed");
+        }
     }
 }
