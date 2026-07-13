@@ -79,4 +79,5 @@ workspace = true
 [dev-dependencies]
 insta = { version = "1.39", features = ["json", "redactions"] }
 rust_decimal = { workspace = true }
+wiremock = "0.6"
 
