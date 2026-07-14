@@ -401,7 +401,7 @@ pub async fn delete_variant(
                     .into(),
             )
         } else {
-            CoreError::Database(e)
+            CoreError::Internal(e.into())
         }
     })?;
     if !deleted {
@@ -420,10 +420,18 @@ pub async fn toggle_variant_active(
     if !toggled {
         return Err(CoreError::NotFound("Variant not found".into()));
     }
-    let variant = repo.get_variant(id).await?;
+    // Query the new is_active state directly.
+    let is_active: Option<bool> = sqlx::query_scalar(
+        "SELECT is_active FROM product_variants WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "toggled": true,
-        "is_active": variant.is_active,
+        "is_active": is_active.unwrap_or(true),
     }))))
 }
 

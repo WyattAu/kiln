@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod payment_poller;
 pub mod regulatory_scanner;
 pub mod reorder_reminder;
+pub mod reservation_timeout_worker;
 pub mod subscription_worker;
 
 pub use abandoned_cart_worker::{AbandonedCartConfig, AbandonedCartWorker};

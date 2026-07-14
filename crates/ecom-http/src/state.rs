@@ -13,6 +13,7 @@ use crate::adapters::{
 use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
+use crate::services::stock_service::StockService;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
@@ -75,6 +76,7 @@ pub struct AppState {
     wallid: Arc<dyn WallidPort>,
     email_log: Arc<dyn EmailLogPort>,
     circuit_breakers: CircuitBreakerRegistry,
+    stock_service: StockService,
 }
 
 impl AppState {
@@ -108,6 +110,7 @@ impl AppState {
             Some(config.redis_url.as_str())
         })
         .await;
+        let stock_service = StockService::new(pool.clone());
         Self {
             catalog: Arc::new(CatalogAdapter::new(pool.clone())),
             orders: Arc::new(OrderAdapter::new(pool.clone())),
@@ -152,6 +155,7 @@ impl AppState {
             email_globals: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
+            stock_service,
         }
     }
 
@@ -464,6 +468,12 @@ impl AppState {
     #[must_use]
     pub const fn circuit_breakers(&self) -> &CircuitBreakerRegistry {
         &self.circuit_breakers
+    }
+
+    /// Get the stock service (for FIFO batch reservation/release/restore).
+    #[must_use]
+    pub const fn stock_service(&self) -> &StockService {
+        &self.stock_service
     }
 }
 

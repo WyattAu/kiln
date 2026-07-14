@@ -274,7 +274,7 @@ impl BatchRepo {
         let exp = input
             .expiry_date
             .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
-        sqlx::query_as::<_, BatchRow>(
+        let row = sqlx::query_as::<_, BatchRow>(
             r"INSERT INTO batches (batch_number, product_variant_id, quantity, remaining_quantity,
                                      cost_price, manufacturing_date, expiry_date, notes,
                                      manufacturer, manufacturing_facility)
@@ -294,7 +294,11 @@ impl BatchRepo {
         .bind(&input.manufacturer)
         .bind(&input.manufacturing_facility)
         .fetch_one(&self.pool)
-        .await
+        .await?;
+
+        // Recalculate derived stock for all variants (batch is source of truth).
+        let _ = self.recalculate_variant_stock().await;
+        Ok(row)
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateBatch) -> Result<BatchRow, sqlx::Error> {
@@ -347,7 +351,23 @@ impl BatchRepo {
         .bind(input.test_methods.as_ref().map(ToString::to_string))
         .bind(input.certificates.as_ref().map(ToString::to_string))
         .fetch_one(&self.pool)
-        .await
+        .await?;
+
+        // Recalculate derived stock (quantity/remaining/status may have changed).
+        // Re-query the row since we need to return it after the recalculation.
+        let row = sqlx::query_as::<_, BatchRow>(
+            r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
+                      cost_price, manufacturing_date, expiry_date, status::text, notes,
+                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at
+               FROM batches WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let _ = self.recalculate_variant_stock().await;
+        Ok(row)
     }
 
     /// Append a status-change entry to the batch's `status_history` JSONB
@@ -384,7 +404,11 @@ impl BatchRepo {
         .bind(id)
         .execute(&self.pool)
         .await?;
-        Ok(r.rows_affected() > 0)
+        let deleted = r.rows_affected() > 0;
+        if deleted {
+            let _ = self.recalculate_variant_stock().await;
+        }
+        Ok(deleted)
     }
 
     pub async fn get_variant_stock(
@@ -430,7 +454,7 @@ impl BatchRepo {
         new_status: &str,
         user_id: &str,
     ) -> Result<BatchRow, sqlx::Error> {
-        sqlx::query_as::<_, BatchRow>(
+        let row = sqlx::query_as::<_, BatchRow>(
             r"UPDATE batches SET
                status = $2::batch_status,
                status_history = status_history || jsonb_build_array(
@@ -451,7 +475,11 @@ impl BatchRepo {
         .bind(new_status)
         .bind(user_id)
         .fetch_one(&self.pool)
-        .await
+        .await?;
+
+        // Status changes (e.g. active → expired/quarantined) affect derived stock.
+        let _ = self.recalculate_variant_stock().await;
+        Ok(row)
     }
 
     /// Get the most recent COA URLs for a product variant, across ALL batches.
@@ -481,18 +509,23 @@ impl BatchRepo {
         .await
     }
 
-    /// Recalculate `product_variants.stock` from active batch allocations.
+    /// Recalculate `product_variants.stock` from active batches.
     ///
-    /// Sums `batch_variant_stocks.quantity_remaining` for each variant where the
-    /// parent batch is `active` and writes the result back to
+    /// Sums `batches.remaining_quantity` for each variant where the batch is
+    /// `active` and not soft-deleted, then writes the result to
     /// `product_variants.stock`. Returns the number of rows updated.
+    ///
+    /// This is the authoritative stock recalculation — it reads from the
+    /// `batches` table (the source of truth), NOT from the dead
+    /// `batch_variant_stocks` table.
     pub async fn recalculate_variant_stock(&self) -> Result<u64, sqlx::Error> {
         let result = sqlx::query(
             r"UPDATE product_variants pv SET stock = (
-                SELECT COALESCE(SUM(bvs.quantity_remaining), 0)
-                FROM batch_variant_stocks bvs
-                JOIN batches b ON b.id = bvs.batch_id
-                WHERE bvs.product_variant_id = pv.id AND b.status = 'active' AND b.deleted_at IS NULL
+                SELECT COALESCE(SUM(b.remaining_quantity), 0)
+                FROM batches b
+                WHERE b.product_variant_id = pv.id
+                  AND b.status = 'active'
+                  AND b.deleted_at IS NULL
             ), updated_at = now()",
         )
         .execute(&self.pool)

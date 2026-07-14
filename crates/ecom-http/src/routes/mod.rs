@@ -418,6 +418,10 @@ fn api_v1() -> Router<AppState> {
             "/admin/orders/{id}/cancel",
             post(admin_orders::cancel_order),
         )
+        .route(
+            "/admin/orders/{id}/release-stock",
+            post(admin_orders::release_stock),
+        )
         // Admin B2B Purchase Orders
         .route(
             "/admin/purchase-orders",

@@ -36,6 +36,14 @@ pub async fn process_refund(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.refund_repo();
     repo.mark_processing(id).await?;
+
+    // Restore reserved stock for the refunded order.
+    if let Some(refund) = repo.find_by_id(id).await?
+        && let Err(e) = state.stock_service().restore_stock(refund.order_id).await
+    {
+        tracing::warn!(error = %e, order_id = %refund.order_id, "Failed to restore stock on refund");
+    }
+
     Ok(Json(ApiResponse::ok(
         serde_json::json!({"processed": true}),
     )))

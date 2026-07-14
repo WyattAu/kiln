@@ -270,6 +270,22 @@ async fn create_order_inner(
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
+    // Reserve stock (FIFO batch allocation).
+    // If reservation fails (insufficient stock), the order is still created
+    // in pending_payment status — the customer can't pay for stock we don't have.
+    // The admin can manually resolve or the reservation timeout worker will handle it.
+    let reserve_items: Vec<crate::services::stock_service::ReserveItem> = order_items_data
+        .iter()
+        .map(|(v, qty)| crate::services::stock_service::ReserveItem {
+            variant_id: v.id,
+            quantity: *qty,
+        })
+        .collect();
+
+    if let Err(e) = state.stock_service().reserve_for_order(order_id, &reserve_items).await {
+        tracing::warn!(error = %e, order_id = %order_id, "Stock reservation failed — order created but stock may be oversold");
+    }
+
     // Record Prometheus business metrics
     let total_f64: f64 = total.try_into().unwrap_or(0.0);
     crate::metrics_registry::record_order_created(&body.payment_method, total_f64);

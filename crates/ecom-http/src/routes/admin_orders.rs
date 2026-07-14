@@ -333,6 +333,11 @@ pub async fn cancel_order(
 
     let updated = repo.cancel(id).await?;
 
+    // Restore reserved stock.
+    if let Err(e) = state.stock_service().restore_stock(id).await {
+        tracing::warn!(error = %e, order_id = %id, "Failed to restore stock on cancellation");
+    }
+
     Ok(Json(ApiResponse::ok(CancelOrderResponse {
         order: updated,
         needs_refund,
@@ -354,4 +359,28 @@ pub struct OrderWithItems {
 #[derive(Debug, Deserialize)]
 pub struct UpdateStatusRequest {
     pub status: String,
+}
+
+/// `POST /api/v1/admin/orders/{id}/release-stock`
+///
+/// Admin escape hatch — manually release stock reservation for a stuck order.
+/// Useful when the reservation timeout worker fails or an order is stuck in
+/// `pending_payment` beyond the timeout.
+pub async fn release_stock(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    state
+        .stock_service()
+        .release_reservation(id)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Stock release failed: {e}")))?;
+
+    tracing::info!(order_id = %id, "Stock reservation released via admin escape hatch");
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "released": true,
+        "order_id": id,
+    }))))
 }
