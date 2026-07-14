@@ -251,6 +251,13 @@ pub async fn webhook(
         "payment_intent.payment_failed" => {
             let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");
             tracing::warn!(payment_intent_id = %pi_id, "Stripe payment failed");
+
+            // Look up the payment and release stock reservation.
+            if let Some(payment) = state.stripe_repo().find_by_intent_id(pi_id).await.ok().flatten()
+                && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+            {
+                tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Stripe payment failure");
+            }
         }
         _ => {
             tracing::debug!(event_type = %event_type, "Unhandled Stripe event type");

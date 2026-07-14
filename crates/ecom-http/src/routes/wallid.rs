@@ -92,15 +92,9 @@ pub async fn create_payment(
     };
 
     let (wallid_payment_id, checkout_url) = if config.wallid_api_key.is_empty() {
-        // Fallback: no API key configured — return placeholder for testing
-        tracing::warn!("Wallid API key not set — returning placeholder checkout URL");
-        (
-            None,
-            format!(
-                "{}/pay?amount={amount_minor}&ref={}",
-                config.public_base_url, order.order_number
-            ),
-        )
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "Pay by Bank (Wallid) is not configured. Please use Cryptocurrency or Direct Debit."
+        )));
     } else {
         // Circuit breaker: fail fast if Wallid has been failing repeatedly.
         if let Some(cb) = state.circuit_breakers().for_provider("wallid")

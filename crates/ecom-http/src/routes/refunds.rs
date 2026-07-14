@@ -429,6 +429,11 @@ pub async fn process_refund_admin(
         refund_state_error(&err, "Refund cannot be processed from its current state")
     })?;
 
+    // Restore reserved stock for the refunded order.
+    if let Err(e) = state.stock_service().restore_stock(refund.order_id).await {
+        tracing::warn!(error = %e, order_id = %refund.order_id, "Failed to restore stock on refund processing");
+    }
+
     // For crypto refunds we simply log that funds have been sent; for
     // GoCardless Direct Debit the reversal is triggered out-of-band. Either
     // way, the customer receives a processed confirmation with a reference.

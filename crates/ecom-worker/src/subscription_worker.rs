@@ -377,11 +377,37 @@ impl SubscriptionWorker {
     ///
     /// Uses the subscription's locked price and quantity.
     /// Order is created with `pending_payment` status.
+    /// Validates stock before creating the order — skips cycle if insufficient.
     async fn create_cycle_order(
         &self,
         sub: &ecom_db::repositories::subscription_repo::SubscriptionRow,
         cycle_number: i32,
     ) -> Result<uuid::Uuid> {
+        // Validate stock before creating the order.
+        let stock: Option<i32> = sqlx::query_scalar(
+            "SELECT stock FROM product_variants WHERE id = $1 AND is_active = true",
+        )
+        .bind(sub.variant_id)
+        .fetch_optional(&self.pool)
+        .await
+        .context("Failed to query variant stock")?;
+
+        let available = stock.unwrap_or(0);
+        if available < sub.quantity {
+            tracing::warn!(
+                subscription_id = %sub.id,
+                variant_id = %sub.variant_id,
+                requested = sub.quantity,
+                available,
+                "Subscription cycle skipped — insufficient stock"
+            );
+            return Err(anyhow::anyhow!(
+                "Insufficient stock for subscription cycle (requested {}, available {})",
+                sub.quantity,
+                available
+            ));
+        }
+
         let token = uuid::Uuid::new_v4();
         let now = Utc::now();
         let order_number = format!("KP-SUB-{}-{:04}", now.format("%Y%m%d"), cycle_number);
@@ -438,7 +464,7 @@ impl SubscriptionWorker {
             .unwrap_or_else(|_| reqwest::Client::new());
         // Idempotency key prevents double-charges if the worker retries after a
         // network blip. GoCardless deduplicates on this key within a 24h window.
-        let idempotency_key = format!("sub-{}-cycle-{}", sub.id, chrono::Utc::now().timestamp());
+        let idempotency_key = format!("sub-{}-cycle-{}", sub.id, sub.next_cycle_at.timestamp());
         let resp = client
             .post(format!("{api_base}/payments"))
             .header("Authorization", format!("Bearer {}", self.gc_access_token))

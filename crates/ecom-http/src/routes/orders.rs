@@ -283,7 +283,12 @@ async fn create_order_inner(
         .collect();
 
     if let Err(e) = state.stock_service().reserve_for_order(order_id, &reserve_items).await {
-        tracing::warn!(error = %e, order_id = %order_id, "Stock reservation failed — order created but stock may be oversold");
+        tracing::error!(error = %e, order_id = %order_id, "Stock reservation failed — cancelling order");
+        // Cancel the order since we can't fulfil it.
+        let _ = state.order_repo().cancel(order_id).await;
+        return Err(CoreError::BadRequest(
+            "Insufficient stock to complete your order. Please try again with a smaller quantity.".into()
+        ));
     }
 
     // Record Prometheus business metrics

@@ -520,6 +520,10 @@ impl OrderRepo {
               WHERE o.status = 'pending_payment'
                 AND o.created_at < $1
                 AND o.abandoned_reminder_sent_at IS NULL
+                -- Exclude subscription cycle orders (handled by subscription worker)
+                AND o.order_number NOT LIKE 'KP-SUB-%'
+                -- Exclude Direct Debit orders (charge takes 5 working days)
+                AND o.payment_method != 'gocardless'
               LIMIT $2",
         )
         .bind(cutoff)

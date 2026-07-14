@@ -18,7 +18,7 @@ use crate::exchange_rates::{self, gbp_to_usd};
 use crate::state::AppState;
 
 /// Payment expiry window in minutes.
-const PAYMENT_EXPIRY_MINUTES: i64 = 15;
+const PAYMENT_EXPIRY_MINUTES: i64 = 60;
 
 #[allow(clippy::too_many_lines)]
 pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
@@ -155,44 +155,36 @@ pub async fn create_payment(
         .parse()
         .map_err(|e: String| CoreError::BadRequest(e))?;
 
-    // Derive a real HD wallet address if wallet is configured,
-    // otherwise fall back to a placeholder.
-    let payment_address = state.wallet().map_or_else(
-        || {
-            tracing::warn!("HD wallet not configured, using placeholder address");
-            format!("fake_{coin}_address_{}", Uuid::new_v4())
-        },
-        |wallet| {
-            // Use order_id as a deterministic index (hash to u32)
-            let index = derive_address_index(&order_id);
-            match wallet.derive_address(&coin.to_string(), index) {
-                Ok(derived) => {
-                    tracing::info!(
-                        order_id = %order_id,
-                        coin = %coin,
-                        index,
-                        address = %derived.address,
-                        "Derived HD wallet address"
-                    );
-                    derived.address
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        order_id = %order_id,
-                        coin = %coin,
-                        error = %e,
-                        "HD wallet derivation failed, using placeholder address"
-                    );
-                    // Include error in placeholder for debugging
-                    format!(
-                        "fake_{coin}_address_{}_err_{}",
-                        Uuid::new_v4(),
-                        e.to_string().replace(' ', "_")
-                    )
-                }
-            }
-        },
+    // Derive a real HD wallet address. Fail hard if wallet is not configured
+    // or derivation fails — never return a fake address to a customer.
+    let wallet = state.wallet().ok_or_else(|| {
+        tracing::error!("HD wallet not configured — cannot create crypto payment");
+        CoreError::Internal(anyhow::anyhow!(
+            "Cryptocurrency payments are not available. Please use Pay by Bank or Direct Debit."
+        ))
+    })?;
+
+    let index = derive_address_index(&order_id);
+    let derived = wallet.derive_address(&coin.to_string(), index).map_err(|e| {
+        tracing::error!(
+            order_id = %order_id,
+            coin = %coin,
+            error = %e,
+            "HD wallet derivation failed"
+        );
+        CoreError::Internal(anyhow::anyhow!(
+            "Failed to generate payment address. Please try again or use a different payment method."
+        ))
+    })?;
+
+    tracing::info!(
+        order_id = %order_id,
+        coin = %coin,
+        index,
+        address = %derived.address,
+        "Derived HD wallet address"
     );
+    let payment_address = derived.address;
 
     let expires_at = chrono::Utc::now() + chrono::Duration::minutes(PAYMENT_EXPIRY_MINUTES);
 

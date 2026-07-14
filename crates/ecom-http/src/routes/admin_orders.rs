@@ -54,6 +54,37 @@ pub async fn update_order_status(
     Json(body): Json<UpdateStatusRequest>,
 ) -> Result<Json<ApiResponse<OrderRow>>, CoreError> {
     let repo = state.order_repo();
+
+    // Validate state transition.
+    let current = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    let valid_transitions = match current.status.as_str() {
+        "pending_payment" => &["paid", "cancelled"][..],
+        "paid" => &["processing", "shipped", "cancelled", "refunded"][..],
+        "processing" => &["shipped", "cancelled"][..],
+        "shipped" => &["delivered"][..],
+        "delivered" => &["refunded"][..],
+        "cancelled" | "refunded" => &[][..],
+        _ => &["paid", "processing", "shipped", "delivered", "cancelled", "refunded"][..],
+    };
+
+    if !valid_transitions.contains(&body.status.as_str()) {
+        return Err(CoreError::BadRequest(format!(
+            "Invalid status transition: {} -> {}",
+            current.status, body.status
+        )));
+    }
+
+    // If cancelling, restore stock.
+    if body.status == "cancelled" && current.status != "cancelled"
+        && let Err(e) = state.stock_service().restore_stock(id).await
+    {
+        tracing::warn!(error = %e, order_id = %id, "Failed to restore stock on status change to cancelled");
+    }
+
     let order = repo.update_status(id, &body.status).await?;
 
     // Send notification emails based on status change

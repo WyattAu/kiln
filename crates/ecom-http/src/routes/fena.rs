@@ -171,12 +171,9 @@ pub async fn create_payment(
         .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
 
     let (fena_payment_id, checkout_url) = if config.fena_api_key.is_empty() {
-        // Fallback: synthesise checkout URL when no API key is configured.
-        let random_id = Uuid::new_v4().to_string().replace('-', "");
-        let base = &config.fena_checkout_url;
-        let url = format!("{base}/pay/{random_id}?amount={total}&reference={order_number}");
-        let id = format!("fena_{}", Uuid::new_v4().to_string().replace('-', ""));
-        (id, url)
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "Pay by Bank is not configured. Please use Cryptocurrency or Direct Debit."
+        )));
     } else {
         // Circuit breaker: fail fast if Fena has been failing repeatedly.
         if let Some(cb) = state.circuit_breakers().for_provider("fena")

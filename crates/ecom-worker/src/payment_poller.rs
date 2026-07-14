@@ -481,8 +481,65 @@ impl PaymentPoller {
     }
 
     async fn expire_payments(&self) -> Result<usize> {
+        // Before expiring, find the order IDs so we can release their stock.
+        let expired_orders: Vec<(uuid::Uuid,)> = sqlx::query_as(
+            r"SELECT p.order_id FROM payments p
+              WHERE p.status = 'pending'
+                AND p.expires_at < NOW()",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_default();
+
         let count = usize::try_from(PaymentRepo::new(self.pool.clone()).expire_pending().await?)
             .unwrap_or(usize::MAX);
+
+        // Release stock for each expired payment's order.
+        for (order_id,) in &expired_orders {
+            // Direct SQL release (worker doesn't have StockService).
+            let assignments: Vec<(uuid::Uuid, uuid::Uuid, i32)> = sqlx::query_as(
+                r"SELECT batch_id, product_variant_id, quantity
+                  FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
+            )
+            .bind(order_id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default();
+
+            for (batch_id, variant_id, quantity) in &assignments {
+                let _ = sqlx::query(
+                    "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
+                )
+                .bind(quantity)
+                .bind(batch_id)
+                .execute(&self.pool)
+                .await;
+
+                let _ = sqlx::query(
+                    "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
+                )
+                .bind(order_id)
+                .bind(batch_id)
+                .execute(&self.pool)
+                .await;
+
+                let _ = sqlx::query(
+                    r"UPDATE product_variants SET stock = (
+                        SELECT COALESCE(SUM(b.remaining_quantity), 0)
+                        FROM batches b WHERE b.product_variant_id = $1
+                        AND b.status = 'active' AND b.deleted_at IS NULL
+                      ) WHERE id = $1",
+                )
+                .bind(variant_id)
+                .execute(&self.pool)
+                .await;
+            }
+
+            if !assignments.is_empty() {
+                tracing::info!(order_id = %order_id, "Released stock for expired crypto payment");
+            }
+        }
+
         if count > 0 {
             tracing::info!(count, "Expired payments");
         }
