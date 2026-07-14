@@ -32,6 +32,128 @@ pub struct FenaPaymentResponse {
 
 pub type FenaStatusResponse = FenaStatusRow;
 
+/// `POST /api/v1/fena/payment/verify/{order_id}`
+///
+/// Called by the frontend when the customer returns from the Fena checkout
+/// page. This calls the Fena public status-check API to verify the payment
+/// was actually completed, then marks the order as paid and triggers all
+/// post-payment flows (email, invoice, etc).
+///
+/// This is the PRIMARY payment confirmation mechanism. The webhook handler
+/// exists as a backup but may not fire if Fena doesn't support server-to-
+/// server webhooks.
+pub async fn verify_payment(
+    State(state): State<AppState>,
+    Path(order_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.fena_repo();
+    let config = state.config();
+
+    // Look up the Fena payment for this order via direct SQL
+    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, fena_payment_id, status FROM fena_payments WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_optional(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(anyhow::anyhow!("DB error: {e}")))?;
+
+    let (payment_id, fena_payment_id, db_status) =
+        row.ok_or_else(|| CoreError::NotFound("No Fena payment found for this order".into()))?;
+
+    // Call the Fena public status check API
+    let client = crate::http_client::build_http_client();
+    let check_url = format!(
+        "{}/public/payment-flow/payment/{}",
+        config.fena_api_base, fena_payment_id
+    );
+
+    let resp = client
+        .get(&check_url)
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Fena status check failed: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        tracing::warn!(status = %status, body = %body, "Fena status check returned non-200");
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "verified": false,
+            "status": "unknown",
+            "message": "Could not verify payment status. Please contact support if you have paid."
+        }))));
+    }
+
+    let fena_resp: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to parse Fena status: {e}")))?;
+
+    tracing::info!(order_id = %order_id, fena_response = %fena_resp, "Fena status check");
+
+    // Check the payment status from Fena's response
+    let fena_status = fena_resp["status"]
+        .as_str()
+        .or_else(|| fena_resp["paymentStatus"].as_str())
+        .unwrap_or("unknown");
+
+    let is_paid = fena_status.eq_ignore_ascii_case("paid")
+        || fena_status.eq_ignore_ascii_case("completed")
+        || fena_status.eq_ignore_ascii_case("success")
+        || fena_status.eq_ignore_ascii_case("settled");
+
+    if is_paid && db_status != "paid" {
+        // Mark payment as paid in DB
+        repo.update_payment_status(payment_id, "paid", Some(chrono::Utc::now()))
+            .await?;
+        repo.mark_order_paid(order_id).await?;
+
+        tracing::info!(order_id = %order_id, "Fena payment verified — order marked as paid");
+
+        // Send payment received email
+        if let Some(sender) = state.email_sender() {
+            let order_details = repo.get_order_email_details(order_id).await;
+            if let Ok(Some((order_number, email, first_name, total, shipping_cost))) =
+                order_details
+            {
+                let data = ecom_email::templates::PaymentReceivedData {
+                    first_name,
+                    order_number: order_number.clone(),
+                    coin: "Fena".to_string(),
+                    amount: format!("{total}"),
+                    gbp_total: format!("{total}"),
+                    shipping: format!("{shipping_cost}"),
+                    confirmations: 1,
+                };
+
+                if let Some(Ok(html)) = state.render_email(
+                    ecom_email::templates::template_names::PAYMENT_RECEIVED,
+                    &data,
+                ) && let Err(e) = sender
+                    .send(&email, &format!("Payment Received - {order_number}"), &html)
+                    .await
+                {
+                    tracing::warn!(error = %e, "Failed to enqueue payment received email");
+                }
+            }
+        }
+
+        // Send branded invoice
+        if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
+            tracing::warn!(error = %e, "Failed to send invoice after Fena payment verification");
+        }
+    } else if is_paid {
+        tracing::debug!(order_id = %order_id, "Fena payment already processed — idempotent skip");
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "verified": is_paid,
+        "status": fena_status,
+        "fena_payment_id": fena_payment_id,
+    }))))
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn create_payment(
     State(state): State<AppState>,
@@ -90,7 +212,7 @@ pub async fn create_payment(
                 "customerEmail": "",
                 "customerName": "",
                 "items": [],
-                "customRedirectUrl": format!("{}/payment/fena/complete", config.public_base_url),
+                "customRedirectUrl": format!("{}/payment/fena/complete?order_id={}", config.public_base_url, order_id),
             }))
             .send()
             .await

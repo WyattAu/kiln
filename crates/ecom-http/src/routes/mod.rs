@@ -243,6 +243,7 @@ fn api_v1() -> Router<AppState> {
         .route("/payments/{id}/stream", get(payments::payment_stream))
         // FENA Bank Transfer (ENABLED — open banking payments)
         .route("/fena/payment/create", post(fena::create_payment))
+        .route("/fena/payment/verify/{order_id}", post(fena::verify_payment))
         .route("/fena/status/{order_id}", get(fena::get_status))
         .route("/fena/webhook", post(fena::webhook))
         // Bacs Direct Debit (provider-agnostic DD bureau integration)

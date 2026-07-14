@@ -17,6 +17,7 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/orders/validate-promo",
     "/api/v1/payments",
     "/api/v1/fena/payment/create",
+    "/api/v1/fena/payment/verify",
     "/api/v1/fena/webhook",
     "/api/v1/gocardless/create",
     "/api/v1/gocardless/complete",
