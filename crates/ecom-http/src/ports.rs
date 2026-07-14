@@ -111,6 +111,7 @@ pub trait CatalogPort: Send + Sync {
         image_url: Option<&str>,
     ) -> Result<product_repo::VariantRow, sqlx::Error>;
     async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn toggle_variant_active(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error>;
     async fn get_variant_stock(&self, id: Uuid) -> Result<Option<i32>, sqlx::Error>;
     async fn fetch_variants_active_by_ids(

@@ -394,11 +394,37 @@ pub async fn delete_variant(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.product_repo();
-    let deleted = repo.delete_variant(id).await?;
+    let deleted = repo.delete_variant(id).await.map_err(|e| {
+        if e.to_string().contains("foreign key") || e.to_string().contains("violates") {
+            CoreError::Conflict(
+                "Cannot delete this variant — it has batches, orders, or subscriptions referencing it."
+                    .into(),
+            )
+        } else {
+            CoreError::Database(e)
+        }
+    })?;
     if !deleted {
         return Err(CoreError::NotFound("Variant not found".into()));
     }
     Ok(Json(ApiResponse::ok(serde_json::json!({"deleted": true}))))
+}
+
+pub async fn toggle_variant_active(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.product_repo();
+    let toggled = repo.toggle_variant_active(id).await?;
+    if !toggled {
+        return Err(CoreError::NotFound("Variant not found".into()));
+    }
+    let variant = repo.get_variant(id).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "toggled": true,
+        "is_active": variant.is_active,
+    }))))
 }
 
 #[derive(Debug, Deserialize)]

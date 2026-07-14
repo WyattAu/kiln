@@ -754,9 +754,29 @@ impl ProductRepo {
         Ok(row)
     }
 
-    /// Soft-delete a variant (set `is_active` = false).
+    /// Hard-delete a variant. Fails with a foreign-key constraint error if
+    /// the variant is referenced by batches, orders, subscriptions, or tier pricing.
     pub async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error> {
-        // Look up product_id before soft-deleting so we can recalculate.
+        // Look up product_id before deleting so we can recalculate.
+        let product_id: Option<(Uuid,)> =
+            sqlx::query_as("SELECT product_id FROM product_variants WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        let result = sqlx::query("DELETE FROM product_variants WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+
+        if let Some((pid,)) = product_id {
+            self.recalculate_display_fields(pid).await?;
+        }
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Toggle a variant's `is_active` flag and recalculate the parent product's display fields.
+    pub async fn toggle_variant_active(&self, id: Uuid) -> Result<bool, sqlx::Error> {
         let product_id: Option<(Uuid,)> =
             sqlx::query_as("SELECT product_id FROM product_variants WHERE id = $1")
                 .bind(id)
@@ -764,7 +784,7 @@ impl ProductRepo {
                 .await?;
 
         let result = sqlx::query(
-            "UPDATE product_variants SET is_active = false, updated_at = now() WHERE id = $1",
+            "UPDATE product_variants SET is_active = NOT is_active, updated_at = now() WHERE id = $1",
         )
         .bind(id)
         .execute(&self.pool)

@@ -177,6 +177,9 @@ impl CatalogPort for CatalogAdapter {
     async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error> {
         self.repo.delete_variant(id).await
     }
+    async fn toggle_variant_active(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.toggle_variant_active(id).await
+    }
     async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.recalculate_display_fields(product_id).await
     }
