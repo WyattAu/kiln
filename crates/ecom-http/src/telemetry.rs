@@ -1,0 +1,82 @@
+//! OpenTelemetry tracing setup.
+//!
+//! Configures distributed tracing with OTLP export to a collector
+//! (Tempo, Jaeger, or any OTLP-compatible backend).
+//!
+//! Set `OTEL_EXPORTER_OTLP_ENDPOINT` to enable. If unset, tracing
+//! still works via the standard `tracing` crate — just not exported.
+
+#![allow(deprecated, clippy::missing_panics_doc, clippy::items_after_statements)]
+
+use opentelemetry::KeyValue;
+use opentelemetry_otlp::{Protocol, WithExportConfig};
+use opentelemetry_sdk::{
+    runtime::Tokio,
+    trace::{BatchConfig, TracerProvider},
+    Resource,
+};
+use opentelemetry_semantic_conventions as semconv;
+use tracing_opentelemetry::layer;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+/// Initialise OpenTelemetry tracing if an OTLP endpoint is configured.
+///
+/// Returns the tracer provider (must be held alive for the app lifetime).
+/// If `OTEL_EXPORTER_OTLP_ENDPOINT` is not set, returns `None`.
+///
+/// # Panics
+///
+/// Panics if the OTLP exporter cannot be built (e.g. invalid TLS config).
+/// This only triggers when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+pub fn init_tracing(service_name: &str, service_version: &str) -> Option<TracerProvider> {
+    let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok()?;
+
+    tracing::info!(
+        endpoint = %endpoint,
+        service = service_name,
+        "Initialising OpenTelemetry OTLP tracing"
+    );
+
+    let resource = Resource::new([
+        KeyValue::new(semconv::resource::SERVICE_NAME, service_name.to_string()),
+        KeyValue::new(
+            semconv::resource::SERVICE_VERSION,
+            service_version.to_string(),
+        ),
+    ]);
+
+    let exporter = opentelemetry_otlp::SpanExporter::builder()
+        .with_tonic()
+        .with_endpoint(&endpoint)
+        .with_protocol(Protocol::Grpc)
+        .build()
+        .expect("Failed to build OTLP span exporter");
+
+    let batch = opentelemetry_sdk::trace::BatchSpanProcessor::builder(exporter, Tokio)
+        .with_batch_config(BatchConfig::default())
+        .build();
+
+    let provider = TracerProvider::builder()
+        .with_span_processor(batch)
+        .with_resource(resource)
+        .build();
+
+    use opentelemetry::trace::TracerProvider as _;
+    let tracer = provider.tracer(service_name.to_string());
+    let otel_layer = layer().with_tracer(tracer);
+
+    let _ = tracing_subscriber::registry().with(otel_layer).try_init();
+
+    Some(provider)
+}
+
+/// Gracefully shut down the tracer provider (flush pending spans).
+pub fn shutdown_tracing(provider: Option<TracerProvider>) {
+    if let Some(provider) = provider {
+        tracing::info!("Shutting down OpenTelemetry tracer provider");
+        if let Err(e) = provider.shutdown() {
+            tracing::warn!(error = ?e, "Error shutting down tracer provider");
+        }
+    }
+}
