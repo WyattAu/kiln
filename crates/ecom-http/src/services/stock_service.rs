@@ -135,12 +135,15 @@ impl StockService {
             .execute(&self.pool)
             .await?;
 
-            // Assign batch_id to the order item.
+            // Assign batch_id to the order item (PostgreSQL doesn't support UPDATE ... LIMIT).
             sqlx::query(
                 r"UPDATE order_items SET batch_id = $1
-                  WHERE order_id = $2 AND product_variant_id = $3
-                  AND batch_id IS NULL
-                  LIMIT 1",
+                  WHERE ctid IN (
+                    SELECT ctid FROM order_items
+                    WHERE order_id = $2 AND product_variant_id = $3
+                    AND batch_id IS NULL
+                    LIMIT 1
+                  )",
             )
             .bind(batch_id)
             .bind(order_id)
