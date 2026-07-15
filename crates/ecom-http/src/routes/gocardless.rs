@@ -495,7 +495,7 @@ async fn gc_create_payment(
     total: Decimal,
     charge_date: chrono::NaiveDate,
 ) -> Result<(String, String), CoreError> {
-    let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
+    let pence: i64 = (total * Decimal::from(100)).try_into().map_err(|e| { tracing::error!(error = ?e, "GoCardless pence conversion overflow"); CoreError::Internal(anyhow::anyhow!("Amount too large for payment processing")) })?;
     let client = crate::http_client::build_http_client();
     let payment_api_url = format!("{}/payments", gc_api_base(environment));
 
@@ -598,7 +598,7 @@ pub async fn create_ibp(
 
     let (order_id, order_number, total) = (order.id, order.order_number, order.total);
     let frontend_url = &config.public_base_url;
-    let pence: i64 = (total * Decimal::from(100)).try_into().unwrap_or(0);
+    let pence: i64 = (total * Decimal::from(100)).try_into().map_err(|e| { tracing::error!(error = ?e, "GoCardless pence conversion overflow"); CoreError::Internal(anyhow::anyhow!("Amount too large for payment processing")) })?;
     let client = crate::http_client::build_http_client();
     let api_base = gc_api_base(&config.gocardless_environment);
 

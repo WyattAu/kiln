@@ -321,7 +321,7 @@ pub async fn payment_stream(
 
                     if matches!(
                         status.as_str(),
-                        "completed" | "expired" | "failed" | "refunded"
+                        "completed" | "expired" | "failed" | "refunded" | "paid"
                     ) {
                         break;
                     }
