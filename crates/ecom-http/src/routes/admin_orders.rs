@@ -369,6 +369,20 @@ pub async fn cancel_order(
         tracing::warn!(error = %e, order_id = %id, "Failed to restore stock on cancellation");
     }
 
+    // Send cancellation notification via email sender (no dedicated template —
+    // use the subscription_cancelled template as a generic cancellation email).
+    if let Some(sender) = state.email_sender() {
+        let subject = format!("Order Cancelled - {}", updated.order_number);
+        let html = format!(
+            "<p>Hi {},</p><p>Your order <strong>{}</strong> has been cancelled.</p>\
+             <p>If you have any questions, please contact our support team.</p>",
+            updated.first_name, updated.order_number
+        );
+        if let Err(e) = sender.send(&updated.email, &subject, &html).await {
+            tracing::warn!(error = %e, order_id = %id, "Failed to send cancellation email");
+        }
+    }
+
     Ok(Json(ApiResponse::ok(CancelOrderResponse {
         order: updated,
         needs_refund,
@@ -408,7 +422,10 @@ pub async fn release_stock(
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("Stock release failed: {e}")))?;
 
-    tracing::info!(order_id = %id, "Stock reservation released via admin escape hatch");
+    // Also cancel the order so abandoned-cart worker doesn't email about it.
+    let _ = state.order_repo().cancel(id).await;
+
+    tracing::info!(order_id = %id, "Stock reservation released and order cancelled via admin escape hatch");
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "released": true,

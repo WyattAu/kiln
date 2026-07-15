@@ -277,29 +277,27 @@ pub async fn webhook(
                 {
                     // Idempotency: only process if order is pending
                     if order_is_pending(&state, payment.order_id).await? {
-                        state
-                            .order_repo()
-                            .update_status(payment.order_id, "paid")
-                            .await?;
-
-                        tracing::info!(order_id = %payment.order_id, "Wallid payment completed — order marked paid");
-
-                        // Send branded invoice (idempotent)
-                        if let Err(e) =
-                            crate::invoice::send_invoice_for_order(&state, payment.order_id).await
-                        {
-                            tracing::warn!(error = %e, "Failed to send invoice after Wallid payment");
-                        }
+                        // Use unified payment confirmation pipeline.
+                        let _ = crate::services::payment_pipeline::confirm_payment(&state, payment.order_id, "Wallid").await;
                     }
                 }
             }
             "FAILED" | "EXPIRED" => {
                 let _ = state.wallid_repo().mark_failed(&event.api_payment_id).await;
+                // Release stock reservation on failure.
+                if let Some(payment) = state
+                    .wallid_repo()
+                    .find_by_wallid_id(&event.api_payment_id)
+                    .await?
+                    && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+                {
+                    tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Wallid payment {}", event.status);
+                }
                 tracing::warn!(
                     payment_id = %event.api_payment_id,
                     status = %event.status,
                     error = ?event.status_error,
-                    "Wallid payment failed/expired"
+                    "Wallid payment failed/expired — stock released"
                 );
             }
             other => {

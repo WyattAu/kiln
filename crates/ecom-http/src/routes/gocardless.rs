@@ -906,23 +906,10 @@ async fn process_event(state: AppState, event: &GcEvent) -> Result<(), anyhow::E
             // Returns None if already paid (webhook replay).
             match repo.mark_order_paid_by_payment(gc_payment_id).await? {
                 Some(order_id) => {
-                    tracing::info!(order_id = %order_id, gc_payment_id = %gc_payment_id, "GoCardless: order marked as paid");
-
-                    // Send confirmation email
-                    send_payment_email(&state, order_id, "confirmed").await;
-
-                    // Deliver the branded invoice if it hasn't been sent yet (idempotent).
-                    if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
-                        tracing::warn!(
-                            error = %e,
-                            order_id = %order_id,
-                            "Failed to send invoice after GoCardless payment confirmation"
-                        );
-                    }
+                    // Use unified pipeline for confirmation emails + invoice.
+                    let _ = crate::services::payment_pipeline::confirm_payment(&state, order_id, "GoCardless").await;
                 }
                 None => {
-                    // Webhook replay — order already paid. Acknowledge successfully
-                    // to prevent GoCardless retry loops.
                     tracing::debug!(gc_payment_id = %gc_payment_id, "GoCardless webhook replay — order already paid");
                 }
             }
@@ -939,6 +926,11 @@ async fn process_event(state: AppState, event: &GcEvent) -> Result<(), anyhow::E
 
             if let Some(oid) = order_id {
                 send_payment_email(&state, oid, "failed").await;
+
+                // Release stock reservation on GoCardless payment failure.
+                if let Err(e) = state.stock_service().release_reservation(oid).await {
+                    tracing::warn!(error = %e, order_id = %oid, "Failed to release stock on GoCardless payment failure");
+                }
 
                 // Wire failure to subscription dunning: find the subscription
                 // associated with this cycle's order and mark it past_due.

@@ -260,6 +260,7 @@ impl PaymentPoller {
     }
 
     /// Check a single payment against the blockchain, including amount verification.
+    #[allow(clippy::too_many_lines)]
     async fn check_payment(&self, payment: &PendingPayment) -> Result<()> {
         let tx_info = match payment.coin.as_str() {
             "btc" => {
@@ -329,21 +330,41 @@ impl PaymentPoller {
             let tx_value: u128 = info.value.parse().unwrap_or(0);
 
             if tx_value < expected_smallest {
+                // Calculate percentage received for admin alerting
+                let pct = if expected_smallest > 0 {
+                    #[allow(clippy::cast_precision_loss)]
+                    { (tx_value as f64 / expected_smallest as f64) * 100.0 }
+                } else {
+                    0.0
+                };
                 tracing::warn!(
                     payment_id = %payment.id,
                     coin = %payment.coin,
                     expected = expected_smallest,
                     received = tx_value,
-                    "Payment amount mismatch — tx value less than expected"
+                    pct = format!("{pct:.1}%"),
+                    "Underpayment detected — marking as underpaid for admin review"
                 );
-                // Still update confirmations but don't mark as paid
-                self.update_confirmations(
-                    payment.id,
-                    info.confirmations,
-                    Some(&info.tx_hash),
-                    false,
+                // Mark the payment as failed so it's visible to admin,
+                // instead of sitting in "confirming" forever.
+                let _ = sqlx::query(
+                    "UPDATE payments SET status = 'failed', updated_at = now() WHERE id = $1",
                 )
-                .await?;
+                .bind(payment.id)
+                .execute(&self.pool)
+                .await;
+                // Release stock reservation since payment is effectively failed.
+                let order_id: Option<(Uuid,)> = sqlx::query_as(
+                    "SELECT order_id FROM payments WHERE id = $1",
+                )
+                .bind(payment.id)
+                .fetch_optional(&self.pool)
+                .await
+                .ok()
+                .flatten();
+                if let Some((oid,)) = order_id {
+                    release_stock_for_order(&self.pool, oid).await;
+                }
                 return Ok(());
             }
 
@@ -496,48 +517,8 @@ impl PaymentPoller {
 
         // Release stock for each expired payment's order.
         for (order_id,) in &expired_orders {
-            // Direct SQL release (worker doesn't have StockService).
-            let assignments: Vec<(uuid::Uuid, uuid::Uuid, i32)> = sqlx::query_as(
-                r"SELECT batch_id, product_variant_id, quantity
-                  FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
-            )
-            .bind(order_id)
-            .fetch_all(&self.pool)
-            .await
-            .unwrap_or_default();
-
-            for (batch_id, variant_id, quantity) in &assignments {
-                let _ = sqlx::query(
-                    "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
-                )
-                .bind(quantity)
-                .bind(batch_id)
-                .execute(&self.pool)
-                .await;
-
-                let _ = sqlx::query(
-                    "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
-                )
-                .bind(order_id)
-                .bind(batch_id)
-                .execute(&self.pool)
-                .await;
-
-                let _ = sqlx::query(
-                    r"UPDATE product_variants SET stock = (
-                        SELECT COALESCE(SUM(b.remaining_quantity), 0)
-                        FROM batches b WHERE b.product_variant_id = $1
-                        AND b.status = 'active' AND b.deleted_at IS NULL
-                      ) WHERE id = $1",
-                )
-                .bind(variant_id)
-                .execute(&self.pool)
-                .await;
-            }
-
-            if !assignments.is_empty() {
-                tracing::info!(order_id = %order_id, "Released stock for expired crypto payment");
-            }
+            release_stock_for_order(&self.pool, *order_id).await;
+            tracing::info!(order_id = %order_id, "Released stock for expired crypto payment");
         }
 
         if count > 0 {
@@ -1224,5 +1205,51 @@ mod tests {
         let de: TxInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(tx.tx_hash, de.tx_hash);
         assert_eq!(tx.value, de.value);
+    }
+}
+
+/// Release stock reservation for an order (worker-level helper).
+/// Used when a crypto payment expires or is underpaid.
+async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
+    let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        r"SELECT batch_id, product_variant_id, quantity
+          FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for (batch_id, variant_id, quantity) in &assignments {
+        let _ = sqlx::query(
+            "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
+        )
+        .bind(quantity)
+        .bind(batch_id)
+        .execute(pool)
+        .await;
+
+        let _ = sqlx::query(
+            "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
+        )
+        .bind(order_id)
+        .bind(batch_id)
+        .execute(pool)
+        .await;
+
+        let _ = sqlx::query(
+            r"UPDATE product_variants SET stock = (
+                SELECT COALESCE(SUM(b.remaining_quantity), 0)
+                FROM batches b WHERE b.product_variant_id = $1
+                AND b.status = 'active' AND b.deleted_at IS NULL
+              ) WHERE id = $1",
+        )
+        .bind(variant_id)
+        .execute(pool)
+        .await;
+    }
+
+    if !assignments.is_empty() {
+        tracing::info!(order_id = %order_id, "Stock released for order");
     }
 }

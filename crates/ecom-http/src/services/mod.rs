@@ -2,4 +2,5 @@
 
 pub mod batch_service;
 pub mod fraud_engine;
+pub mod payment_pipeline;
 pub mod stock_service;

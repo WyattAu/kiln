@@ -219,45 +219,50 @@ pub async fn webhook(
                     card_last4,
                     receipt_url,
                 )
-                .await;
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = ?e, payment_intent_id, "Failed to mark Stripe payment confirmed in DB");
+                    e
+                })?;
 
-            // Look up order and mark as paid
+            // Look up order and mark as paid via unified pipeline
             if let Some(payment) = state
                 .stripe_repo()
                 .find_by_intent_id(payment_intent_id)
                 .await?
             {
-                // Idempotency: skip if already succeeded
-                if payment.status == "succeeded" {
-                    tracing::debug!(payment_intent_id = %payment_intent_id, "Stripe webhook replay — already succeeded");
-                    return Ok(StatusCode::OK);
-                }
-
-                state
-                    .order_repo()
-                    .update_status(payment.order_id, "paid")
-                    .await?;
-
-                tracing::info!(order_id = %payment.order_id, "Stripe payment confirmed — order marked paid");
-
-                // Send invoice (idempotent)
-                if let Err(e) =
-                    crate::invoice::send_invoice_for_order(&state, payment.order_id).await
-                {
-                    tracing::warn!(error = %e, "Failed to send invoice after Stripe payment");
-                }
+                let _ = crate::services::payment_pipeline::confirm_payment(&state, payment.order_id, "Stripe").await;
             }
         }
         "payment_intent.payment_failed" => {
             let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");
             tracing::warn!(payment_intent_id = %pi_id, "Stripe payment failed");
 
-            // Look up the payment and release stock reservation.
             if let Some(payment) = state.stripe_repo().find_by_intent_id(pi_id).await.ok().flatten()
                 && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
             {
                 tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Stripe payment failure");
             }
+        }
+        "payment_intent.canceled" => {
+            let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");
+            tracing::info!(payment_intent_id = %pi_id, "Stripe payment canceled");
+
+            if let Some(payment) = state.stripe_repo().find_by_intent_id(pi_id).await.ok().flatten()
+                && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+            {
+                tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Stripe payment cancellation");
+            }
+        }
+        "charge.refunded" => {
+            let order_id_str = event["data"]["object"]["metadata"]["order_id"].as_str().unwrap_or("");
+            if let Ok(order_id) = uuid::Uuid::parse_str(order_id_str) {
+                if let Err(e) = state.stock_service().restore_stock(order_id).await {
+                    tracing::warn!(error = %e, order_id = %order_id, "Failed to restore stock on Stripe refund");
+                }
+                let _ = state.order_repo().update_status(order_id, "refunded").await;
+            }
+            tracing::info!("Stripe charge refunded event processed");
         }
         _ => {
             tracing::debug!(event_type = %event_type, "Unhandled Stripe event type");

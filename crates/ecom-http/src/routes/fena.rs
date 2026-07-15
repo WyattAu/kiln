@@ -107,42 +107,10 @@ pub async fn verify_payment(
         // Mark payment as paid in DB
         repo.update_payment_status(payment_id, "paid", Some(chrono::Utc::now()))
             .await?;
-        repo.mark_order_paid(order_id).await?;
 
-        tracing::info!(order_id = %order_id, "Fena payment verified — order marked as paid");
-
-        // Send payment received email
-        if let Some(sender) = state.email_sender() {
-            let order_details = repo.get_order_email_details(order_id).await;
-            if let Ok(Some((order_number, email, first_name, total, shipping_cost))) =
-                order_details
-            {
-                let data = ecom_email::templates::PaymentReceivedData {
-                    first_name,
-                    order_number: order_number.clone(),
-                    coin: "Fena".to_string(),
-                    amount: format!("{total}"),
-                    gbp_total: format!("{total}"),
-                    shipping: format!("{shipping_cost}"),
-                    confirmations: 1,
-                };
-
-                if let Some(Ok(html)) = state.render_email(
-                    ecom_email::templates::template_names::PAYMENT_RECEIVED,
-                    &data,
-                ) && let Err(e) = sender
-                    .send(&email, &format!("Payment Received - {order_number}"), &html)
-                    .await
-                {
-                    tracing::warn!(error = %e, "Failed to enqueue payment received email");
-                }
-            }
-        }
-
-        // Send branded invoice
-        if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
-            tracing::warn!(error = %e, "Failed to send invoice after Fena payment verification");
-        }
+        // Use unified payment confirmation pipeline (idempotent, sends
+        // payment-received email + branded invoice).
+        let _ = crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
     } else if is_paid {
         tracing::debug!(order_id = %order_id, "Fena payment already processed — idempotent skip");
     }
@@ -353,7 +321,7 @@ async fn process_webhook(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.fena_repo();
 
-    let (payment_id, order_id, current_status) = repo
+    let (payment_id, order_id, _current_status) = repo
         .find_by_fena_payment_id(&body.fena_payment_id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Fena payment not found".into()))?;
@@ -361,68 +329,20 @@ async fn process_webhook(
     repo.update_payment_status(payment_id, &body.status, body.paid_at)
         .await?;
 
-    if body.status == "paid" {
-        // Idempotency: skip if order is already paid (webhook replay)
-        if current_status == "paid" {
-            tracing::debug!(order_id = %order_id, "FENA webhook replay — order already paid");
-            return Ok(Json(ApiResponse::ok(
-                serde_json::json!({"ok": true, "replay": true}),
-            )));
+    match body.status.as_str() {
+        "paid" => {
+            // Unified payment confirmation (idempotent — handles email + invoice).
+            let _ = crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
         }
-
-        repo.mark_order_paid(order_id).await?;
-
-        tracing::info!(
-            order_id = %order_id,
-            fena_payment_id = %body.fena_payment_id,
-            "FENA webhook: order marked as paid"
-        );
-
-        // Enqueue payment received email
-        if let Some(sender) = state.email_sender() {
-            let order_details = repo.get_order_email_details(order_id).await;
-
-            if let Ok(Some((order_number, email, first_name, total, shipping_cost))) = order_details
-            {
-                let data = ecom_email::templates::PaymentReceivedData {
-                    first_name,
-                    order_number: order_number.clone(),
-                    coin: "Fena".to_string(),
-                    amount: format!("{total}"),
-                    gbp_total: format!("{total}"),
-                    shipping: format!("{shipping_cost}"),
-                    confirmations: 1,
-                };
-
-                let html_result = state.render_email(
-                    ecom_email::templates::template_names::PAYMENT_RECEIVED,
-                    &data,
-                );
-
-                match html_result {
-                    Some(Ok(html)) => {
-                        if let Err(e) = sender
-                            .send(&email, &format!("Payment Received - {order_number}"), &html)
-                            .await
-                        {
-                            tracing::warn!(error = %e, "Failed to enqueue payment received email");
-                        }
-                    }
-                    Some(Err(e)) => {
-                        tracing::warn!(error = %e, "Failed to render payment received template");
-                    }
-                    None => {
-                        tracing::warn!(
-                            "Email globals not configured — skipping FENA payment received email"
-                        );
-                    }
-                }
+        "failed" | "expired" | "cancelled" => {
+            // Release stock reservation on payment failure.
+            if let Err(e) = state.stock_service().release_reservation(order_id).await {
+                tracing::warn!(error = %e, order_id = %order_id, "Failed to release stock on Fena payment {}", body.status);
             }
+            tracing::info!(order_id = %order_id, status = %body.status, "Fena payment failed/expired — stock released");
         }
-
-        // Deliver branded invoice (idempotent — guarded by invoice_sent_at)
-        if let Err(e) = crate::invoice::send_invoice_for_order(&state, order_id).await {
-            tracing::warn!(error = %e, "Failed to send invoice after FENA payment");
+        other => {
+            tracing::debug!(status = other, order_id = %order_id, "Fena webhook: non-final status");
         }
     }
 
