@@ -92,16 +92,27 @@ pub async fn verify_payment(
 
     tracing::info!(order_id = %order_id, fena_response = %fena_resp, "Fena status check");
 
-    // Check the payment status from Fena's response
-    let fena_status = fena_resp["status"]
+    // Fena API nests data under "data" key.
+    let data = &fena_resp["data"];
+
+    // Primary indicator: isFullyPaid boolean.
+    let is_fully_paid = data["isFullyPaid"].as_bool().unwrap_or(false);
+
+    // Secondary indicator: status field + paidAmount.
+    let fena_status = data["status"]
         .as_str()
-        .or_else(|| fena_resp["paymentStatus"].as_str())
         .unwrap_or("unknown");
 
-    let is_paid = fena_status.eq_ignore_ascii_case("paid")
+    let paid_amount = data["paidAmount"]
+        .as_str()
+        .unwrap_or("0.00");
+
+    let is_paid = is_fully_paid
+        || fena_status.eq_ignore_ascii_case("paid")
         || fena_status.eq_ignore_ascii_case("completed")
         || fena_status.eq_ignore_ascii_case("success")
-        || fena_status.eq_ignore_ascii_case("settled");
+        || fena_status.eq_ignore_ascii_case("settled")
+        || (paid_amount != "0.00" && !paid_amount.is_empty());
 
     if is_paid && db_status != "paid" {
         // Mark payment as paid in DB
