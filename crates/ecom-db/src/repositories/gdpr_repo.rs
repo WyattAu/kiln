@@ -29,7 +29,7 @@ pub struct AddressBasicRow {
 ///
 /// Cross-cuts several tables: `orders`, `addresses`, `refresh_tokens`,
 /// `audit_logs`, and `notification_queue`. User-account anonymization lives
-/// in [`crate::user_repo::UserRepo`].
+/// in `UserRepo`.
 #[derive(Clone)]
 pub struct GdprRepo {
     pool: PgPool,

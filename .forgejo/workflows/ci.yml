@@ -57,8 +57,11 @@ jobs:
           if ! command -v cargo-tarpaulin >/dev/null 2>&1; then
             cargo install cargo-tarpaulin --locked
           fi
-      - name: Run tarpaulin
-        run: cargo tarpaulin --workspace --lib --out xml --output-dir coverage/ --skip-clean
+      - name: Run tarpaulin with coverage floor
+        run: |
+          cargo tarpaulin --workspace --lib --out xml --output-dir coverage/ --skip-clean \
+            --fail-immediately \
+            --lines 70 --branches 60
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:

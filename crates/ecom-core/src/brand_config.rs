@@ -372,7 +372,7 @@ fn default_pwa_icon() -> String {
 ///
 /// These represent the *compiled defaults*. An admin can override any of
 /// these at runtime via the feature-management panel (stored in the
-/// `feature_overrides` table). See [`FeatureFlagEntry`] for the catalog
+/// `feature_overrides` table). See `FeatureFlagEntry` for the catalog
 /// metadata (category, description) used by the admin UI.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize)]

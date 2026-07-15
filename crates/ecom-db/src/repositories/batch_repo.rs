@@ -373,7 +373,7 @@ impl BatchRepo {
     /// Append a status-change entry to the batch's `status_history` JSONB
     /// array without altering any other column. Mirrors the
     /// `jsonb_build_object` pattern used by
-    /// [`update_batch_status_with_history`] so both code paths produce
+    /// `update_batch_status_with_history` so both code paths produce
     /// identical history rows.
     pub async fn append_status_history(
         &self,
@@ -424,7 +424,7 @@ impl BatchRepo {
     }
 
     /// Single-batch lookup including certificate columns. Same semantics as
-    /// [`find_by_id`] re: `include_deleted`.
+    /// `find_by_id` re: `include_deleted`.
     pub async fn get_batch_with_certificates(
         &self,
         batch_id: Uuid,
@@ -634,7 +634,7 @@ impl BatchRepo {
 
     /// List expiring batches with days-until-expiry computed by the database.
     ///
-    /// Simpler than [`get_expiring_batches_with_alerts`] — used by the
+    /// Simpler than `get_expiring_batches_with_alerts` — used by the
     /// public stock-alerts endpoint which only needs the batch ID, number,
     /// expiry date, and computed days.
     pub async fn list_expiring_alerts(
