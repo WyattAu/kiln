@@ -1060,6 +1060,58 @@ mod tests {
         };
         assert!(validate_order_request(&body).is_err());
     }
+
+    #[test]
+    fn extract_country_defaults_to_gb() {
+        let body = CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+            }],
+            shipping_address: None,
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+        };
+        assert_eq!(extract_country(&body), "GB");
+    }
+
+    #[test]
+    fn extract_country_reads_from_shipping_address() {
+        let body = CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+            }],
+            shipping_address: Some(serde_json::json!({"country": "DE"})),
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+        };
+        assert_eq!(extract_country(&body), "DE");
+    }
+
+    #[test]
+    fn calculate_shipping_zero_when_promo_grants_free_shipping_above_threshold() {
+        let cfg = test_shipping_config();
+        // Even with a high subtotal, promo free_shipping should still zero shipping.
+        let shipping = calculate_shipping("GB", Decimal::new(10000, 2), Some(true), &cfg);
+        assert_eq!(shipping, Decimal::ZERO);
+    }
 }
 
 #[cfg(test)]

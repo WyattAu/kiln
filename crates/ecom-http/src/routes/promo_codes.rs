@@ -343,4 +343,58 @@ mod tests {
         assert!(VALID_DISCOUNT_TYPES.contains(&"free_gift"));
         assert_eq!(VALID_DISCOUNT_TYPES.len(), 4);
     }
+
+    #[test]
+    fn validate_promo_request_deserializes_with_default_items() {
+        let json = r#"{
+            "code": "SAVE10",
+            "subtotal": "100.00",
+            "shipping_cost": "5.00",
+            "email": "test@example.com"
+        }"#;
+        let req: ValidatePromoRequest = serde_json::from_str(json).expect("parse request");
+        assert_eq!(req.code, "SAVE10");
+        assert_eq!(req.subtotal, Decimal::new(10000, 2));
+        assert_eq!(req.shipping_cost, Decimal::new(500, 2));
+        assert_eq!(req.email, "test@example.com");
+        assert!(req.items.is_empty());
+    }
+
+    #[test]
+    fn validate_promo_request_deserializes_items() {
+        let json = r#"{
+            "code": "GIFT",
+            "subtotal": "120.00",
+            "shipping_cost": "0.00",
+            "email": "test@example.com",
+            "items": [
+                { "variant_id": "11111111-1111-1111-1111-111111111111" },
+                { "variant_id": "22222222-2222-2222-2222-222222222222" }
+            ]
+        }"#;
+        let req: ValidatePromoRequest = serde_json::from_str(json).expect("parse request");
+        assert_eq!(req.items.len(), 2);
+        assert_eq!(req.items[0].variant_id, "11111111-1111-1111-1111-111111111111");
+        assert_eq!(req.items[1].variant_id, "22222222-2222-2222-2222-222222222222");
+    }
+
+    #[test]
+    fn promo_validation_response_serializes_correctly() {
+        let response = PromoValidationResponse {
+            valid: true,
+            error: None,
+            discount_amount: Decimal::new(1000, 2),
+            free_shipping: false,
+            new_total: Decimal::new(9000, 2),
+            error_code: None,
+            gift_product_name: Some("Peptide Blend".into()),
+            gift_variant_name: Some("10mg".into()),
+            gift_sku: Some("PEP-BLEND-10".into()),
+        };
+        let json = serde_json::to_value(&response).expect("serialize response");
+        assert_eq!(json["valid"], true);
+        assert_eq!(json["discount_amount"], "10.00");
+        assert_eq!(json["new_total"], "90.00");
+        assert_eq!(json["gift_product_name"], "Peptide Blend");
+    }
 }
