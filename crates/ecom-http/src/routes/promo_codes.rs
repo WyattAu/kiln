@@ -24,9 +24,15 @@ use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 
 /// Allowed discount types.
-const VALID_DISCOUNT_TYPES: &[&str] = &["percentage", "fixed_amount", "free_shipping"];
+const VALID_DISCOUNT_TYPES: &[&str] = &["percentage", "fixed_amount", "free_shipping", "free_gift"];
 
 // ── Public validation ───────────────────────────────────────────────
+
+/// A single cart item submitted for promo validation.
+#[derive(Debug, Deserialize)]
+pub struct ValidatePromoItem {
+    pub variant_id: String,
+}
 
 /// Request body for `POST /api/v1/orders/validate-promo`.
 #[derive(Debug, Deserialize)]
@@ -35,6 +41,8 @@ pub struct ValidatePromoRequest {
     pub subtotal: Decimal,
     pub shipping_cost: Decimal,
     pub email: String,
+    #[serde(default)]
+    pub items: Vec<ValidatePromoItem>,
 }
 
 /// Response body for `POST /api/v1/orders/validate-promo`.
@@ -45,6 +53,10 @@ pub struct PromoValidationResponse {
     pub discount_amount: Decimal,
     pub free_shipping: bool,
     pub new_total: Decimal,
+    pub error_code: Option<String>,
+    pub gift_product_name: Option<String>,
+    pub gift_variant_name: Option<String>,
+    pub gift_sku: Option<String>,
 }
 
 /// POST /api/v1/orders/validate-promo — validate a promo code against a cart.
@@ -71,11 +83,23 @@ pub async fn validate_promo_code(
             discount_amount: Decimal::ZERO,
             free_shipping: false,
             new_total: body.subtotal + body.shipping_cost,
+            error_code: None,
+            gift_product_name: None,
+            gift_variant_name: None,
+            gift_sku: None,
         })));
     };
 
     let total_uses = repo.count_uses(code_row.id).await?;
     let customer_uses = repo.count_uses_by_email(code_row.id, &body.email).await?;
+
+    // Resolve cart items to DB variants so we can validate free_gift promos
+    // by SKU and compute the discount from the authoritative DB price.
+    let (target_sku_price, gift_names) = if code_row.discount_type == "free_gift" {
+        resolve_free_gift_target(&state, &code_row, &body.items).await?
+    } else {
+        (None, None)
+    };
 
     let result: PromoValidation = validate_promo(
         &code_row,
@@ -84,6 +108,8 @@ pub async fn validate_promo_code(
         total_uses,
         customer_uses,
         None,
+        target_sku_price,
+        gift_names,
     );
 
     let effective_shipping = if result.free_shipping {
@@ -99,7 +125,58 @@ pub async fn validate_promo_code(
         discount_amount: result.discount_amount,
         free_shipping: result.free_shipping,
         new_total,
+        error_code: result.error_code,
+        gift_product_name: result.gift_product_name,
+        gift_variant_name: result.gift_variant_name,
+        gift_sku: result.gift_sku,
     })))
+}
+
+/// Resolve the target SKU for a `free_gift` promo from the submitted cart items.
+///
+/// Returns `Some(price)` and human-readable names when the target item is
+/// present in the cart, otherwise returns `None` plus the names needed for
+/// the error message.
+async fn resolve_free_gift_target(
+    state: &AppState,
+    code: &PromoCodeRow,
+    items: &[ValidatePromoItem],
+) -> Result<(Option<Decimal>, Option<(String, String, String)>), CoreError> {
+    let target_sku = code.target_sku.as_deref().ok_or_else(|| {
+        CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
+    })?;
+
+    let variant_ids: Vec<uuid::Uuid> = items
+        .iter()
+        .filter_map(|i| uuid::Uuid::parse_str(&i.variant_id).ok())
+        .collect();
+
+    let variants = state
+        .product_repo()
+        .fetch_variants_active_by_ids(&variant_ids)
+        .await?;
+
+    let found = variants.iter().find(|v| v.sku == target_sku).map(|v| {
+        (
+            v.price,
+            v.product_name.clone(),
+            v.name.clone(),
+            v.sku.clone(),
+        )
+    });
+
+    Ok(if let Some((price, product_name, variant_name, sku)) = found {
+        (Some(price), Some((product_name, variant_name, sku)))
+    } else {
+        // Fallback: look up the target variant directly so we can still
+        // return product/variant names in the error message.
+        let target = state.product_repo().find_variant_by_sku(target_sku).await?;
+        if let Some(v) = target {
+            (None, Some((v.product_name, v.name, v.sku)))
+        } else {
+            (None, None)
+        }
+    })
 }
 
 // ── Admin: list ─────────────────────────────────────────────────────
@@ -263,6 +340,7 @@ mod tests {
         assert!(VALID_DISCOUNT_TYPES.contains(&"percentage"));
         assert!(VALID_DISCOUNT_TYPES.contains(&"fixed_amount"));
         assert!(VALID_DISCOUNT_TYPES.contains(&"free_shipping"));
-        assert_eq!(VALID_DISCOUNT_TYPES.len(), 3);
+        assert!(VALID_DISCOUNT_TYPES.contains(&"free_gift"));
+        assert_eq!(VALID_DISCOUNT_TYPES.len(), 4);
     }
 }

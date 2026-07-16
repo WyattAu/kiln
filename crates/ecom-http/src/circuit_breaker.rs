@@ -7,7 +7,7 @@
 //! Pattern: Netflix Hystrix
 //! States: Closed → Open → Half-Open → Closed
 
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,11 @@ impl CircuitBreaker {
     /// Record a failed request. If the failure count reaches the
     /// threshold, the circuit opens.
     pub fn record_failure(&self) {
-        let failures = self.inner.consecutive_failures.fetch_add(1, Ordering::AcqRel) + 1;
+        let failures = self
+            .inner
+            .consecutive_failures
+            .fetch_add(1, Ordering::AcqRel)
+            + 1;
         if failures >= self.inner.failure_threshold {
             self.inner.state.store(OPEN, Ordering::Release);
             if let Ok(mut guard) = self.inner.last_failure_time.lock() {
@@ -291,9 +295,11 @@ mod tests {
 
             Mock::given(method("POST"))
                 .and(path("/create"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(
-                    serde_json::json!({"payment_link": "https://pay.test/session"}),
-                ))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(
+                        serde_json::json!({"payment_link": "https://pay.test/session"}),
+                    ),
+                )
                 .mount(&server)
                 .await;
 
@@ -317,7 +323,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
             // Half-open: trial request succeeds
-            assert!(cb.allow(), "Circuit should allow trial request in half-open");
+            assert!(
+                cb.allow(),
+                "Circuit should allow trial request in half-open"
+            );
             let resp = client.post(format!("{}/create", server.uri())).send().await;
             if let Ok(r) = &resp
                 && r.status().is_success()
@@ -325,7 +334,10 @@ mod tests {
                 cb.record_success();
             }
 
-            assert!(cb.allow(), "Circuit should be closed after successful trial");
+            assert!(
+                cb.allow(),
+                "Circuit should be closed after successful trial"
+            );
             assert_eq!(cb.state_str(), "closed");
         }
     }

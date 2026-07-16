@@ -68,7 +68,14 @@ pub async fn update_order_status(
         "shipped" => &["delivered"][..],
         "delivered" => &["refunded"][..],
         "cancelled" | "refunded" => &[][..],
-        _ => &["paid", "processing", "shipped", "delivered", "cancelled", "refunded"][..],
+        _ => &[
+            "paid",
+            "processing",
+            "shipped",
+            "delivered",
+            "cancelled",
+            "refunded",
+        ][..],
     };
 
     if !valid_transitions.contains(&body.status.as_str()) {
@@ -79,7 +86,8 @@ pub async fn update_order_status(
     }
 
     // If cancelling, restore stock.
-    if body.status == "cancelled" && current.status != "cancelled"
+    if body.status == "cancelled"
+        && current.status != "cancelled"
         && let Err(e) = state.stock_service().restore_stock(id).await
     {
         tracing::warn!(error = %e, order_id = %id, "Failed to restore stock on status change to cancelled");

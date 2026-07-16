@@ -873,13 +873,29 @@ impl ProductRepo {
         ids: &[Uuid],
     ) -> Result<Vec<VariantForOrder>, sqlx::Error> {
         sqlx::query_as::<_, VariantForOrder>(
-            r"SELECT pv.id, pv.name, pv.price, pv.stock, p.name as product_name
+            r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name
                FROM product_variants pv
                JOIN products p ON p.id = pv.product_id
                WHERE pv.id = ANY($1) AND pv.is_active = true AND p.is_active = true",
         )
         .bind(ids)
         .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Find a single active variant by its SKU, including the parent product name.
+    pub async fn find_variant_by_sku(
+        &self,
+        sku: &str,
+    ) -> Result<Option<VariantForOrder>, sqlx::Error> {
+        sqlx::query_as::<_, VariantForOrder>(
+            r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name
+               FROM product_variants pv
+               JOIN products p ON p.id = pv.product_id
+               WHERE pv.sku = $1 AND pv.is_active = true AND p.is_active = true",
+        )
+        .bind(sku)
+        .fetch_optional(&self.pool)
         .await
     }
 
@@ -1306,6 +1322,7 @@ pub struct ProductSummary {
 pub struct VariantForOrder {
     pub id: Uuid,
     pub name: String,
+    pub sku: String,
     pub price: Decimal,
     pub stock: i32,
     pub product_name: String,

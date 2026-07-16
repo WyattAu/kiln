@@ -42,12 +42,10 @@ pub async fn confirm_payment(
     }
 
     // ── Mark order as paid ─────────────────────────────────────────
-    repo.update_status(order_id, "paid")
-        .await
-        .map_err(|e| {
-            tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to mark paid");
-            CoreError::Internal(e.into())
-        })?;
+    repo.update_status(order_id, "paid").await.map_err(|e| {
+        tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to mark paid");
+        CoreError::Internal(e.into())
+    })?;
 
     tracing::info!(
         order_id = %order_id,

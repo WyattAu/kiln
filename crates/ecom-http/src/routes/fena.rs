@@ -50,13 +50,12 @@ pub async fn verify_payment(
     let config = state.config();
 
     // Look up the Fena payment for this order via direct SQL
-    let row: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, fena_payment_id, status FROM fena_payments WHERE order_id = $1",
-    )
-    .bind(order_id)
-    .fetch_optional(state.pool())
-    .await
-    .map_err(|e| CoreError::Internal(anyhow::anyhow!("DB error: {e}")))?;
+    let row: Option<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, fena_payment_id, status FROM fena_payments WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("DB error: {e}")))?;
 
     let (payment_id, fena_payment_id, db_status) =
         row.ok_or_else(|| CoreError::NotFound("No Fena payment found for this order".into()))?;
@@ -99,13 +98,9 @@ pub async fn verify_payment(
     let is_fully_paid = data["isFullyPaid"].as_bool().unwrap_or(false);
 
     // Secondary indicator: status field + paidAmount.
-    let fena_status = data["status"]
-        .as_str()
-        .unwrap_or("unknown");
+    let fena_status = data["status"].as_str().unwrap_or("unknown");
 
-    let paid_amount = data["paidAmount"]
-        .as_str()
-        .unwrap_or("0.00");
+    let paid_amount = data["paidAmount"].as_str().unwrap_or("0.00");
 
     let is_paid = is_fully_paid
         || fena_status.eq_ignore_ascii_case("paid")
@@ -158,7 +153,10 @@ pub async fn create_payment(
         if let Some(cb) = state.circuit_breakers().for_provider("fena")
             && !cb.allow()
         {
-            tracing::warn!(state = cb.state_str(), "Fena circuit breaker open — failing fast");
+            tracing::warn!(
+                state = cb.state_str(),
+                "Fena circuit breaker open — failing fast"
+            );
             return Err(CoreError::BadRequest(
                 "Pay by Bank is temporarily unavailable. Please use Cryptocurrency or Direct Debit.".into(),
             ));
@@ -168,7 +166,10 @@ pub async fn create_payment(
         // API: POST https://epos.api.prod-gcp.fena.co/open/payments/single/create-and-process
         // Auth: integration-id + secret-key headers
         let client = crate::http_client::build_http_client();
-        let api_url = format!("{}/open/payments/single/create-and-process", config.fena_api_base);
+        let api_url = format!(
+            "{}/open/payments/single/create-and-process",
+            config.fena_api_base
+        );
 
         // Fena requires reference <= 12 chars. Truncate order number.
         let short_ref = if order_number.len() > 12 {
@@ -247,11 +248,7 @@ pub async fn create_payment(
             .to_string();
 
         // Extract hashed ID from the link URL (after the last '=')
-        let hashed_id = url
-            .rsplit('=')
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let hashed_id = url.rsplit('=').next().unwrap_or("").to_string();
 
         (hashed_id, url)
     };
@@ -343,7 +340,8 @@ async fn process_webhook(
     match body.status.as_str() {
         "paid" => {
             // Unified payment confirmation (idempotent — handles email + invoice).
-            let _ = crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
+            let _ =
+                crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
         }
         "failed" | "expired" | "cancelled" => {
             // Release stock reservation on payment failure.

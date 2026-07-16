@@ -159,6 +159,7 @@ pub async fn create_intent(
 // ── Webhook ────────────────────────────────────────────────────────
 
 /// POST /api/v1/payments/stripe/webhook
+#[allow(clippy::too_many_lines)]
 pub async fn webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -231,15 +232,28 @@ pub async fn webhook(
                 .find_by_intent_id(payment_intent_id)
                 .await?
             {
-                let _ = crate::services::payment_pipeline::confirm_payment(&state, payment.order_id, "Stripe").await;
+                let _ = crate::services::payment_pipeline::confirm_payment(
+                    &state,
+                    payment.order_id,
+                    "Stripe",
+                )
+                .await;
             }
         }
         "payment_intent.payment_failed" => {
             let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");
             tracing::warn!(payment_intent_id = %pi_id, "Stripe payment failed");
 
-            if let Some(payment) = state.stripe_repo().find_by_intent_id(pi_id).await.ok().flatten()
-                && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+            if let Some(payment) = state
+                .stripe_repo()
+                .find_by_intent_id(pi_id)
+                .await
+                .ok()
+                .flatten()
+                && let Err(e) = state
+                    .stock_service()
+                    .release_reservation(payment.order_id)
+                    .await
             {
                 tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Stripe payment failure");
             }
@@ -248,14 +262,24 @@ pub async fn webhook(
             let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");
             tracing::info!(payment_intent_id = %pi_id, "Stripe payment canceled");
 
-            if let Some(payment) = state.stripe_repo().find_by_intent_id(pi_id).await.ok().flatten()
-                && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+            if let Some(payment) = state
+                .stripe_repo()
+                .find_by_intent_id(pi_id)
+                .await
+                .ok()
+                .flatten()
+                && let Err(e) = state
+                    .stock_service()
+                    .release_reservation(payment.order_id)
+                    .await
             {
                 tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Stripe payment cancellation");
             }
         }
         "charge.refunded" => {
-            let order_id_str = event["data"]["object"]["metadata"]["order_id"].as_str().unwrap_or("");
+            let order_id_str = event["data"]["object"]["metadata"]["order_id"]
+                .as_str()
+                .unwrap_or("");
             if let Ok(order_id) = uuid::Uuid::parse_str(order_id_str) {
                 if let Err(e) = state.stock_service().restore_stock(order_id).await {
                     tracing::warn!(error = %e, order_id = %order_id, "Failed to restore stock on Stripe refund");

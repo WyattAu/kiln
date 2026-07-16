@@ -30,7 +30,10 @@ async fn fena_create_payment_parses_response_correctly() {
         .await;
 
     // Verify the mock was called
-    let url = format!("{}/open/payments/single/create-and-process", mock_server.uri());
+    let url = format!(
+        "{}/open/payments/single/create-and-process",
+        mock_server.uri()
+    );
     let client = reqwest::Client::new();
 
     let resp = client
@@ -123,7 +126,10 @@ async fn fena_status_check_pending_not_paid() {
         .mount(&mock_server)
         .await;
 
-    let url = format!("{}/public/payment-flow/payment/pending123", mock_server.uri());
+    let url = format!(
+        "{}/public/payment-flow/payment/pending123",
+        mock_server.uri()
+    );
     let resp = reqwest::Client::new().get(&url).send().await.unwrap();
     let json: serde_json::Value = resp.json().await.unwrap();
     let data = &json["data"];
@@ -250,7 +256,12 @@ fn order_state_machine_valid_transitions() {
             "delivered" => vec!["refunded"],
             "cancelled" | "refunded" => vec![],
             _ => vec![
-                "paid", "processing", "shipped", "delivered", "cancelled", "refunded",
+                "paid",
+                "processing",
+                "shipped",
+                "delivered",
+                "cancelled",
+                "refunded",
             ],
         };
         transitions.contains(&to)

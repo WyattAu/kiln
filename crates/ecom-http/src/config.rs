@@ -175,7 +175,11 @@ pub struct Config {
     pub fena_api_secret: String,
 
     /// Fena API base URL.
-    #[arg(long, env = "FENA_API_BASE", default_value = "https://epos.api.prod-gcp.fena.co")]
+    #[arg(
+        long,
+        env = "FENA_API_BASE",
+        default_value = "https://epos.api.prod-gcp.fena.co"
+    )]
     pub fena_api_base: String,
 
     /// Bacs DD provider API base URL (e.g., `SmartDebit`, London & Zurich).
@@ -404,7 +408,10 @@ const SECRET_FIELDS: &[&str] = &[
 /// Custom Debug implementation that redacts all secret fields.
 /// Only non-sensitive configuration is shown; secrets are replaced with
 /// `[REDACTED]` to prevent accidental exposure in logs.
-#[allow(clippy::missing_fields_in_debug, reason = "secrets intentionally omitted")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "secrets intentionally omitted"
+)]
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")

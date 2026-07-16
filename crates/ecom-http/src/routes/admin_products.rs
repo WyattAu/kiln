@@ -421,13 +421,12 @@ pub async fn toggle_variant_active(
         return Err(CoreError::NotFound("Variant not found".into()));
     }
     // Query the new is_active state directly.
-    let is_active: Option<bool> = sqlx::query_scalar(
-        "SELECT is_active FROM product_variants WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(state.pool())
-    .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
+    let is_active: Option<bool> =
+        sqlx::query_scalar("SELECT is_active FROM product_variants WHERE id = $1")
+            .bind(id)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "toggled": true,

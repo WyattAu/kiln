@@ -333,7 +333,9 @@ impl PaymentPoller {
                 // Calculate percentage received for admin alerting
                 let pct = if expected_smallest > 0 {
                     #[allow(clippy::cast_precision_loss)]
-                    { (tx_value as f64 / expected_smallest as f64) * 100.0 }
+                    {
+                        (tx_value as f64 / expected_smallest as f64) * 100.0
+                    }
                 } else {
                     0.0
                 };
@@ -354,14 +356,13 @@ impl PaymentPoller {
                 .execute(&self.pool)
                 .await;
                 // Release stock reservation since payment is effectively failed.
-                let order_id: Option<(Uuid,)> = sqlx::query_as(
-                    "SELECT order_id FROM payments WHERE id = $1",
-                )
-                .bind(payment.id)
-                .fetch_optional(&self.pool)
-                .await
-                .ok()
-                .flatten();
+                let order_id: Option<(Uuid,)> =
+                    sqlx::query_as("SELECT order_id FROM payments WHERE id = $1")
+                        .bind(payment.id)
+                        .fetch_optional(&self.pool)
+                        .await
+                        .ok()
+                        .flatten();
                 if let Some((oid,)) = order_id {
                     release_stock_for_order(&self.pool, oid).await;
                 }

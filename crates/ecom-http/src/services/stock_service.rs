@@ -28,7 +28,9 @@ pub struct StockService {
 #[derive(Debug, thiserror::Error)]
 pub enum StockError {
     /// Not enough stock across all active batches.
-    #[error("Insufficient stock for variant {variant_id}: requested {requested}, available {available}")]
+    #[error(
+        "Insufficient stock for variant {variant_id}: requested {requested}, available {available}"
+    )]
     InsufficientStock {
         variant_id: Uuid,
         requested: i32,

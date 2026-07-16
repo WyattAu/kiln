@@ -11,9 +11,9 @@
 use opentelemetry::KeyValue;
 use opentelemetry_otlp::{Protocol, WithExportConfig};
 use opentelemetry_sdk::{
+    Resource,
     runtime::Tokio,
     trace::{BatchConfig, TracerProvider},
-    Resource,
 };
 use opentelemetry_semantic_conventions as semconv;
 use tracing_opentelemetry::layer;

@@ -192,6 +192,12 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error> {
         self.repo.fetch_variants_active_by_ids(ids).await
     }
+    async fn find_variant_by_sku(
+        &self,
+        sku: &str,
+    ) -> Result<Option<product_repo::VariantForOrder>, sqlx::Error> {
+        self.repo.find_variant_by_sku(sku).await
+    }
     async fn fetch_variant_prices_by_ids(
         &self,
         ids: &[Uuid],

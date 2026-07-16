@@ -278,7 +278,12 @@ pub async fn webhook(
                     // Idempotency: only process if order is pending
                     if order_is_pending(&state, payment.order_id).await? {
                         // Use unified payment confirmation pipeline.
-                        let _ = crate::services::payment_pipeline::confirm_payment(&state, payment.order_id, "Wallid").await;
+                        let _ = crate::services::payment_pipeline::confirm_payment(
+                            &state,
+                            payment.order_id,
+                            "Wallid",
+                        )
+                        .await;
                     }
                 }
             }
@@ -289,7 +294,10 @@ pub async fn webhook(
                     .wallid_repo()
                     .find_by_wallid_id(&event.api_payment_id)
                     .await?
-                    && let Err(e) = state.stock_service().release_reservation(payment.order_id).await
+                    && let Err(e) = state
+                        .stock_service()
+                        .release_reservation(payment.order_id)
+                        .await
                 {
                     tracing::warn!(error = %e, order_id = %payment.order_id, "Failed to release stock on Wallid payment {}", event.status);
                 }

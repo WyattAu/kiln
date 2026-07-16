@@ -282,12 +282,17 @@ async fn create_order_inner(
         })
         .collect();
 
-    if let Err(e) = state.stock_service().reserve_for_order(order_id, &reserve_items).await {
+    if let Err(e) = state
+        .stock_service()
+        .reserve_for_order(order_id, &reserve_items)
+        .await
+    {
         tracing::error!(error = %e, order_id = %order_id, "Stock reservation failed — cancelling order");
         // Cancel the order since we can't fulfil it.
         let _ = state.order_repo().cancel(order_id).await;
         return Err(CoreError::BadRequest(
-            "Insufficient stock to complete your order. Please try again with a smaller quantity.".into()
+            "Insufficient stock to complete your order. Please try again with a smaller quantity."
+                .into(),
         ));
     }
 
@@ -464,6 +469,15 @@ async fn validate_and_apply_promo(
         shipping_config.shipping_cost_for_country(country)
     };
 
+    // For `free_gift` promos, resolve the target item from the actual cart
+    // so the discount is computed from the DB price and the presence check
+    // is authoritative.
+    let (target_sku_price, gift_names) = if code_row.discount_type == "free_gift" {
+        resolve_free_gift_target_for_order(state, &code_row, body).await?
+    } else {
+        (None, None)
+    };
+
     let validation = validate_promo(
         &code_row,
         subtotal,
@@ -471,6 +485,8 @@ async fn validate_and_apply_promo(
         total_uses,
         customer_uses,
         None, // category not yet captured in cart; future work
+        target_sku_price,
+        gift_names,
     );
 
     if !validation.valid {
@@ -501,6 +517,42 @@ struct PromoApplication {
     promo_code_id: Uuid,
     discount_amount: Decimal,
     free_shipping: bool,
+}
+
+/// Resolve the target SKU for a `free_gift` promo from the order line items.
+///
+/// Returns `Some(price)` when the target item is present in the cart,
+/// otherwise `None`. Also returns human-readable names for error messages.
+async fn resolve_free_gift_target_for_order(
+    state: &AppState,
+    code: &PromoCodeRow,
+    body: &CreateOrderRequest,
+) -> Result<(Option<Decimal>, Option<(String, String, String)>), CoreError> {
+    let target_sku = code.target_sku.as_deref().ok_or_else(|| {
+        CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
+    })?;
+
+    let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
+    let variants = state
+        .product_repo()
+        .fetch_variants_active_by_ids(&variant_ids)
+        .await?;
+
+    for v in &variants {
+        if v.sku == target_sku {
+            return Ok((
+                Some(v.price),
+                Some((v.product_name.clone(), v.name.clone(), v.sku.clone())),
+            ));
+        }
+    }
+
+    // Fallback: look up target variant for error message names.
+    if let Some(v) = state.product_repo().find_variant_by_sku(target_sku).await? {
+        return Ok((None, Some((v.product_name, v.name, v.sku))));
+    }
+
+    Ok((None, None))
 }
 
 /// Extract `user_id` from JWT cookie if present.

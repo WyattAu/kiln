@@ -118,6 +118,10 @@ pub trait CatalogPort: Send + Sync {
         &self,
         ids: &[Uuid],
     ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error>;
+    async fn find_variant_by_sku(
+        &self,
+        sku: &str,
+    ) -> Result<Option<product_repo::VariantForOrder>, sqlx::Error>;
     async fn fetch_variant_prices_by_ids(
         &self,
         ids: &[Uuid],

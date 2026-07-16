@@ -28,6 +28,7 @@ pub struct PromoCodeRow {
     pub valid_until: Option<DateTime<Utc>>,
     pub is_active: bool,
     pub applicable_category: Option<String>,
+    pub target_sku: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -62,6 +63,8 @@ pub struct CreatePromoCode {
     #[serde(default = "default_true")]
     pub is_active: bool,
     pub applicable_category: Option<String>,
+    #[serde(default)]
+    pub target_sku: Option<String>,
 }
 
 /// Input for updating an existing promo code. All fields optional.
@@ -78,13 +81,15 @@ pub struct UpdatePromoCode {
     pub valid_until: Option<DateTime<Utc>>,
     pub is_active: Option<bool>,
     pub applicable_category: Option<String>,
+    pub target_sku: Option<String>,
 }
 
 /// Column list shared by INSERT RETURNING and every SELECT so the row
 /// shape stays in sync.
 const PROMO_COLUMNS: &str = r"id, code, description, discount_type, discount_value,
        min_order_amount, max_discount_amount, max_uses, max_uses_per_customer,
-       valid_from, valid_until, is_active, applicable_category, created_at, updated_at";
+       valid_from, valid_until, is_active, applicable_category, target_sku,
+       created_at, updated_at";
 
 const fn default_true() -> bool {
     true
@@ -118,8 +123,8 @@ impl PromoRepo {
             r"INSERT INTO promo_codes
                   (code, description, discount_type, discount_value, min_order_amount,
                    max_discount_amount, max_uses, max_uses_per_customer, valid_from,
-                   valid_until, is_active, applicable_category)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                   valid_until, is_active, applicable_category, target_sku)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                RETURNING {PROMO_COLUMNS}"
         );
         sqlx::query_as::<_, PromoCodeRow>(&query)
@@ -135,6 +140,7 @@ impl PromoRepo {
             .bind(input.valid_until)
             .bind(input.is_active)
             .bind(input.applicable_category)
+            .bind(input.target_sku)
             .fetch_one(&self.pool)
             .await
     }
@@ -238,6 +244,7 @@ impl PromoRepo {
                   valid_until              = COALESCE($10, valid_until),
                   is_active                = COALESCE($11, is_active),
                   applicable_category      = COALESCE($12, applicable_category),
+                  target_sku               = COALESCE($13, target_sku),
                   updated_at               = NOW()
                WHERE id = $1
                RETURNING {PROMO_COLUMNS}"
@@ -255,6 +262,7 @@ impl PromoRepo {
             .bind(input.valid_until)
             .bind(input.is_active)
             .bind(input.applicable_category)
+            .bind(input.target_sku)
             .fetch_one(&self.pool)
             .await
     }
@@ -333,6 +341,14 @@ pub struct PromoValidation {
     pub discount_amount: Decimal,
     /// Whether the code grants free shipping.
     pub free_shipping: bool,
+    /// Optional error code for programmatic handling by callers.
+    pub error_code: Option<String>,
+    /// Product name of the free-gift target item (for error messages).
+    pub gift_product_name: Option<String>,
+    /// Variant name of the free-gift target item (for error messages).
+    pub gift_variant_name: Option<String>,
+    /// SKU of the free-gift target item (for error messages).
+    pub gift_sku: Option<String>,
 }
 
 impl PromoValidation {
@@ -343,6 +359,10 @@ impl PromoValidation {
             error: Some(reason.into()),
             discount_amount: Decimal::ZERO,
             free_shipping: false,
+            error_code: None,
+            gift_product_name: None,
+            gift_variant_name: None,
+            gift_sku: None,
         }
     }
 
@@ -353,6 +373,30 @@ impl PromoValidation {
             error: None,
             discount_amount,
             free_shipping,
+            error_code: None,
+            gift_product_name: None,
+            gift_variant_name: None,
+            gift_sku: None,
+        }
+    }
+
+    /// Build an invalid free-gift result with structured metadata.
+    pub fn invalid_free_gift(
+        reason: impl Into<String>,
+        error_code: impl Into<String>,
+        product_name: Option<String>,
+        variant_name: Option<String>,
+        sku: Option<String>,
+    ) -> Self {
+        Self {
+            valid: false,
+            error: Some(reason.into()),
+            discount_amount: Decimal::ZERO,
+            free_shipping: false,
+            error_code: Some(error_code.into()),
+            gift_product_name: product_name,
+            gift_variant_name: variant_name,
+            gift_sku: sku,
         }
     }
 }
@@ -362,14 +406,21 @@ impl PromoValidation {
 /// Encapsulates every business rule (active, date window, usage caps,
 /// minimum spend, category restriction, discount-type math) so the HTTP
 /// layer and any future call-site share one source of truth.
+///
+/// For `free_gift` promos, `target_sku_price` must contain the unit price of
+/// the target item found in the cart. If `None`, the target item is missing.
+/// `gift_names` provides human-readable product/variant/SKU names for error
+/// messages.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_promo(
     code: &PromoCodeRow,
     order_subtotal: Decimal,
-    shipping_cost: Decimal,
+    _shipping_cost: Decimal,
     total_uses: i64,
     customer_uses: i64,
     order_category: Option<&str>,
+    target_sku_price: Option<Decimal>,
+    gift_names: Option<(String, String, String)>,
 ) -> PromoValidation {
     if !code.is_active {
         return PromoValidation::invalid("Promo code is no longer active");
@@ -395,13 +446,6 @@ pub fn validate_promo(
         return PromoValidation::invalid("Promo code usage limit reached for this customer");
     }
 
-    if order_subtotal < code.min_order_amount {
-        return PromoValidation::invalid(format!(
-            "Minimum order amount of {} not met",
-            code.min_order_amount
-        ));
-    }
-
     if let (Some(category), Some(required)) = (order_category, code.applicable_category.as_deref())
         && category != required
     {
@@ -409,35 +453,92 @@ pub fn validate_promo(
     }
 
     match code.discount_type.as_str() {
-        "percentage" => {
-            if code.discount_value < Decimal::ZERO || code.discount_value > Decimal::new(100, 0) {
-                return PromoValidation::invalid("Invalid percentage discount");
-            }
-            let mut discount = order_subtotal * code.discount_value / Decimal::new(100, 0);
-            if let Some(cap) = code.max_discount_amount
-                && discount > cap
-            {
-                discount = cap;
-            }
-            if discount > order_subtotal {
-                discount = order_subtotal;
-            }
-            PromoValidation::valid(discount, false)
-        }
-        "fixed_amount" => {
-            let mut discount = code.discount_value;
-            if discount > order_subtotal {
-                discount = order_subtotal;
-            }
-            PromoValidation::valid(discount, false)
-        }
-        "free_shipping" => {
-            // Value is ignored; the shipping cost itself is the discount.
-            let _ = shipping_cost;
-            PromoValidation::valid(Decimal::ZERO, true)
-        }
+        "percentage" => apply_percentage_discount(code, order_subtotal),
+        "fixed_amount" => apply_fixed_discount(code, order_subtotal),
+        "free_shipping" => apply_free_shipping(code, order_subtotal),
+        "free_gift" => apply_free_gift(code, order_subtotal, target_sku_price, gift_names),
         other => PromoValidation::invalid(format!("Unknown discount type: {other}")),
     }
+}
+
+fn apply_percentage_discount(code: &PromoCodeRow, order_subtotal: Decimal) -> PromoValidation {
+    if order_subtotal < code.min_order_amount {
+        return PromoValidation::invalid(format!(
+            "Minimum order amount of {} not met",
+            code.min_order_amount
+        ));
+    }
+    if code.discount_value < Decimal::ZERO || code.discount_value > Decimal::new(100, 0) {
+        return PromoValidation::invalid("Invalid percentage discount");
+    }
+    let mut discount = order_subtotal * code.discount_value / Decimal::new(100, 0);
+    if let Some(cap) = code.max_discount_amount
+        && discount > cap
+    {
+        discount = cap;
+    }
+    if discount > order_subtotal {
+        discount = order_subtotal;
+    }
+    PromoValidation::valid(discount, false)
+}
+
+fn apply_fixed_discount(code: &PromoCodeRow, order_subtotal: Decimal) -> PromoValidation {
+    if order_subtotal < code.min_order_amount {
+        return PromoValidation::invalid(format!(
+            "Minimum order amount of {} not met",
+            code.min_order_amount
+        ));
+    }
+    let mut discount = code.discount_value;
+    if discount > order_subtotal {
+        discount = order_subtotal;
+    }
+    PromoValidation::valid(discount, false)
+}
+
+fn apply_free_shipping(code: &PromoCodeRow, order_subtotal: Decimal) -> PromoValidation {
+    if order_subtotal < code.min_order_amount {
+        return PromoValidation::invalid(format!(
+            "Minimum order amount of {} not met",
+            code.min_order_amount
+        ));
+    }
+    PromoValidation::valid(Decimal::ZERO, true)
+}
+
+fn apply_free_gift(
+    code: &PromoCodeRow,
+    order_subtotal: Decimal,
+    target_sku_price: Option<Decimal>,
+    gift_names: Option<(String, String, String)>,
+) -> PromoValidation {
+    let Some((product_name, variant_name, sku)) = gift_names else {
+        return PromoValidation::invalid("Free gift promo is missing product information");
+    };
+    let Some(target_price) = target_sku_price else {
+        return PromoValidation::invalid_free_gift(
+            format!("Add {product_name} {variant_name} to your cart to use this code"),
+            "missing_free_gift",
+            Some(product_name),
+            Some(variant_name),
+            Some(sku),
+        );
+    };
+    if order_subtotal < code.min_order_amount {
+        return PromoValidation::invalid_free_gift(
+            format!(
+                "Order subtotal must be at least {} to use this code",
+                code.min_order_amount
+            ),
+            "subtotal_too_low",
+            Some(product_name),
+            Some(variant_name),
+            Some(sku),
+        );
+    }
+    // Cap the discount at one unit of the target item.
+    PromoValidation::valid(target_price.min(order_subtotal), false)
 }
 
 #[cfg(test)]
@@ -459,6 +560,28 @@ mod tests {
         max_discount: Option<Decimal>,
         category: Option<&str>,
     ) -> PromoCodeRow {
+        make_code_with_target_sku(
+            discount_type,
+            discount_value,
+            max_uses,
+            max_uses_per_customer,
+            min_order,
+            max_discount,
+            category,
+            None,
+        )
+    }
+
+    fn make_code_with_target_sku(
+        discount_type: &str,
+        discount_value: Decimal,
+        max_uses: Option<i32>,
+        max_uses_per_customer: i32,
+        min_order: Decimal,
+        max_discount: Option<Decimal>,
+        category: Option<&str>,
+        target_sku: Option<&str>,
+    ) -> PromoCodeRow {
         PromoCodeRow {
             id: Uuid::new_v4(),
             code: "SAVE10".into(),
@@ -473,6 +596,7 @@ mod tests {
             valid_until: None,
             is_active: true,
             applicable_category: category.map(str::to_string),
+            target_sku: target_sku.map(str::to_string),
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
@@ -481,7 +605,7 @@ mod tests {
     #[test]
     fn percentage_discount_basic() {
         let code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(100, 2));
         assert!(!v.free_shipping);
@@ -498,7 +622,7 @@ mod tests {
             Some(Decimal::new(200, 2)),
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(200, 2));
     }
@@ -514,7 +638,7 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(500, 2));
     }
@@ -530,7 +654,7 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(1000, 2));
     }
@@ -553,6 +677,8 @@ mod tests {
             0,
             0,
             None,
+            None,
+            None,
         );
         assert!(v.valid);
         assert!(v.free_shipping);
@@ -563,7 +689,7 @@ mod tests {
     fn rejects_inactive() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.is_active = false;
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(!v.valid);
     }
 
@@ -571,7 +697,7 @@ mod tests {
     fn rejects_expired() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.valid_until = Some(Utc::now() - Duration::hours(1));
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(!v.valid);
     }
 
@@ -579,7 +705,7 @@ mod tests {
     fn rejects_not_yet_valid() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.valid_from = Utc::now() + Duration::days(1);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(!v.valid);
     }
 
@@ -594,14 +720,14 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 100, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 100, 0, None, None, None);
         assert!(!v.valid);
     }
 
     #[test]
     fn rejects_per_customer_exceeded() {
         let code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 1, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 1, None, None, None);
         assert!(!v.valid);
     }
 
@@ -616,7 +742,7 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(!v.valid);
     }
 
@@ -638,6 +764,8 @@ mod tests {
             0,
             0,
             Some("accessories"),
+            None,
+            None,
         );
         assert!(!v.valid);
     }
@@ -660,6 +788,8 @@ mod tests {
             0,
             0,
             Some("peptides"),
+            None,
+            None,
         );
         assert!(v.valid);
     }
@@ -667,7 +797,7 @@ mod tests {
     #[test]
     fn unknown_discount_type_invalid() {
         let code = make_code("bogus", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None);
+        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
         assert!(!v.valid);
     }
 
@@ -690,5 +820,97 @@ mod tests {
         assert!(v.valid);
         assert!(v.free_shipping);
         assert_eq!(v.discount_amount, Decimal::new(5, 0));
+    }
+
+    #[test]
+    fn free_gift_missing_target_item() {
+        let code = make_code_with_target_sku(
+            "free_gift",
+            Decimal::ZERO,
+            None,
+            1,
+            Decimal::new(1000, 2),
+            None,
+            None,
+            Some("WATER-10ML"),
+        );
+        let v = validate_promo(
+            &code,
+            Decimal::new(1200, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            Some((
+                "Bacteriostatic Water".to_string(),
+                "10ml".to_string(),
+                "WATER-10ML".to_string(),
+            )),
+        );
+        assert!(!v.valid);
+        assert_eq!(v.error_code.as_deref(), Some("missing_free_gift"));
+        assert!(v.error.as_deref().unwrap().contains("Bacteriostatic Water"));
+    }
+
+    #[test]
+    fn free_gift_subtotal_too_low() {
+        let code = make_code_with_target_sku(
+            "free_gift",
+            Decimal::ZERO,
+            None,
+            1,
+            Decimal::new(1000, 2),
+            None,
+            None,
+            Some("WATER-10ML"),
+        );
+        let v = validate_promo(
+            &code,
+            Decimal::new(900, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            Some(Decimal::new(300, 2)),
+            Some((
+                "Bacteriostatic Water".to_string(),
+                "10ml".to_string(),
+                "WATER-10ML".to_string(),
+            )),
+        );
+        assert!(!v.valid);
+        assert_eq!(v.error_code.as_deref(), Some("subtotal_too_low"));
+    }
+
+    #[test]
+    fn free_gift_valid() {
+        let code = make_code_with_target_sku(
+            "free_gift",
+            Decimal::ZERO,
+            None,
+            1,
+            Decimal::new(1000, 2),
+            None,
+            None,
+            Some("WATER-10ML"),
+        );
+        let v = validate_promo(
+            &code,
+            Decimal::new(1200, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            Some(Decimal::new(300, 2)),
+            Some((
+                "Bacteriostatic Water".to_string(),
+                "10ml".to_string(),
+                "WATER-10ML".to_string(),
+            )),
+        );
+        assert!(v.valid);
+        assert_eq!(v.discount_amount, Decimal::new(300, 2));
+        assert!(!v.free_shipping);
     }
 }

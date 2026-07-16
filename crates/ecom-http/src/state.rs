@@ -13,7 +13,6 @@ use crate::adapters::{
 use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
-use crate::services::stock_service::StockService;
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
@@ -21,6 +20,7 @@ use crate::ports::{
     RefundPort, ReviewPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
     UserPort, WallidPort, WishlistPort,
 };
+use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
 use ecom_core::BrandConfig;
 use ecom_db::repositories::EmailLogRepo;

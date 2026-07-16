@@ -149,7 +149,10 @@ fn api_v1() -> Router<AppState> {
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))
         .route("/health/diagnostics", get(health::diagnostics))
-        .route("/health/circuit-breakers", get(health::circuit_breaker_status))
+        .route(
+            "/health/circuit-breakers",
+            get(health::circuit_breaker_status),
+        )
         // Tenant config (public, no auth)
         .route("/tenant/config", get(tenant_config::tenant_config))
         // Auth
@@ -243,7 +246,10 @@ fn api_v1() -> Router<AppState> {
         .route("/payments/{id}/stream", get(payments::payment_stream))
         // FENA Bank Transfer (ENABLED — open banking payments)
         .route("/fena/payment/create", post(fena::create_payment))
-        .route("/fena/payment/verify/{order_id}", post(fena::verify_payment))
+        .route(
+            "/fena/payment/verify/{order_id}",
+            post(fena::verify_payment),
+        )
         .route("/fena/status/{order_id}", get(fena::get_status))
         .route("/fena/webhook", post(fena::webhook))
         // Bacs Direct Debit (provider-agnostic DD bureau integration)
