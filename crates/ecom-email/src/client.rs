@@ -45,6 +45,8 @@ pub struct EmailClient {
     api_url: String,
     /// Optional channel for logging send events to a DB consumer.
     log_tx: Option<EmailLogSender>,
+    /// BCC recipients (sent on every email for marketing follow-up).
+    bcc: Option<Vec<String>>,
 }
 
 /// Resend API request body.
@@ -58,6 +60,8 @@ struct SendEmailRequest {
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<Vec<Attachment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bcc: Option<Vec<String>>,
 }
 
 /// A file attachment (base64-encoded by the Resend API consumer).
@@ -106,6 +110,7 @@ impl EmailClient {
             from_name,
             api_url: "https://api.resend.com".to_string(),
             log_tx: None,
+            bcc: None,
         }
     }
 
@@ -127,6 +132,8 @@ impl EmailClient {
             .unwrap_or_else(|_| "https://api.resend.com".to_string());
         let mut client = Self::new(api_key, from_email, from_name);
         client.api_url = api_url;
+        // BCC on every email (for Trustpilot review follow-up, etc.)
+        client.bcc = std::env::var("EMAIL_BCC").ok().map(|addr| vec![addr]);
         Ok(client)
     }
 
@@ -162,6 +169,7 @@ impl EmailClient {
             html: html.to_string(),
             text: None,
             attachments: Some(attachments),
+            bcc: self.bcc.clone(),
         };
         self.dispatch(to, subject, body).await
     }
@@ -187,6 +195,7 @@ impl EmailClient {
             html: html.to_string(),
             text: text.map(String::from),
             attachments: None,
+            bcc: self.bcc.clone(),
         };
 
         self.dispatch(to, subject, body).await
