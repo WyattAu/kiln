@@ -1022,6 +1022,7 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
     let data = ecom_email::templates::PaymentReceivedData {
         first_name: info.first_name,
         order_number: info.order_number.clone(),
+        order_token: info.secure_token.clone(),
         coin: "Direct Debit".to_string(),
         amount: format!("{}", info.total),
         gbp_total: format!("{}", info.total),

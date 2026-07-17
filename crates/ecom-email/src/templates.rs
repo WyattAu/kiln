@@ -259,6 +259,8 @@ pub struct PaymentReceivedData {
     pub shipping: String,
     /// Number of confirmations received.
     pub confirmations: i32,
+    /// Secure token for the public order lookup URL.
+    pub order_token: String,
 }
 
 /// Data for the order delivered email.

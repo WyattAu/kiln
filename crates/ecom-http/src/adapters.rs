@@ -360,7 +360,7 @@ impl OrderPort for OrderAdapter {
     async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String, Decimal, String)>, sqlx::Error> {
+    ) -> Result<Option<(Uuid, String, String, String, Decimal, String, String)>, sqlx::Error> {
         self.repo.find_brief_by_payment_id(payment_id).await
     }
     async fn mark_paid_by_payment_id_if_pending(

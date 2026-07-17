@@ -442,17 +442,17 @@ impl PaymentPoller {
             tracing::info!(payment_id = %payment_id, "Order marked as paid");
             // Hoist the 6-tuple destructure once so both the `send_payment_received`
             // call and the invoice-spawn locale lookup share the same owned values.
-            // Tuple shape from `find_brief_by_payment_id` (M2):
-            // (order_id, order_number, email, first_name, shipping_cost, locale).
+            // Tuple shape from `find_brief_by_payment_id`:
+            // (order_id, order_number, email, first_name, shipping_cost, locale, secure_token).
             if let (
                 Some(notifications),
                 Some(payment),
-                Some((order_id_val, order_number, email, first_name, shipping_cost, locale)),
+                Some((order_id_val, order_number, email, first_name, shipping_cost, locale, order_token)),
             ) = (
                 &self.notifications,
                 &payment_info,
-                order_info.as_ref().map(|(id, on, em, fn_, sc, loc)| {
-                    (*id, on.clone(), em.clone(), fn_.clone(), *sc, loc.clone())
+                order_info.as_ref().map(|(id, on, em, fn_, sc, loc, tok)| {
+                    (*id, on.clone(), em.clone(), fn_.clone(), *sc, loc.clone(), tok.clone())
                 }),
             ) {
                 let (pay_id, coin, amount, confirmations) = payment;
@@ -467,6 +467,7 @@ impl PaymentPoller {
                         &amount.to_string(),
                         &shipping_cost.to_string(),
                         *confirmations,
+                        &order_token,
                         &locale,
                     )
                     .await;

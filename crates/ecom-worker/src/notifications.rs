@@ -217,6 +217,7 @@ impl NotificationService {
         gbp_total: &str,
         shipping: &str,
         confirmations: i32,
+        order_token: &str,
         locale: &str,
     ) -> Result<()> {
         let data = templates::PaymentReceivedData {
@@ -227,6 +228,7 @@ impl NotificationService {
             gbp_total: gbp_total.to_string(),
             shipping: shipping.to_string(),
             confirmations,
+            order_token: order_token.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());
