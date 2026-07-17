@@ -24,6 +24,6 @@
   <p>{{ t(key="payment_received_processing", lang=global.locale) }}</p>
 
   <p>
-    <a href="{{ global.base_url }}" class="btn">{{ t(key="button_view_status", lang=global.locale) }}</a>
+    <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
   </p>
 {% endblock %}

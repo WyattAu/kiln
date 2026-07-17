@@ -64,6 +64,7 @@ pub async fn confirm_payment(
             gbp_total: format!("{}", order.total),
             shipping: format!("{}", order.shipping_cost),
             confirmations: 1,
+            order_token: order.secure_token.to_string(),
         };
 
         match state.render_email(

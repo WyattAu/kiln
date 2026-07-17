@@ -78,6 +78,8 @@ pub struct OrderEmailInfo {
     pub total: Decimal,
     /// Shipping cost.
     pub shipping_cost: Decimal,
+    /// Secure token for the public order lookup URL.
+    pub secure_token: String,
 }
 
 #[derive(Clone)]
@@ -734,7 +736,7 @@ impl SubscriptionRepo {
         order_id: Uuid,
     ) -> Result<Option<OrderEmailInfo>, sqlx::Error> {
         sqlx::query_as::<_, OrderEmailInfo>(
-            "SELECT order_number, email, first_name, total, shipping_cost FROM orders WHERE id = $1",
+            "SELECT order_number, email, first_name, total, shipping_cost, secure_token::TEXT AS secure_token FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
+
 #[derive(Debug, Deserialize)]
 pub struct CreateFenaPaymentRequest {
     pub order_id: Uuid,
@@ -144,6 +145,13 @@ pub async fn create_payment(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found or already paid".into()))?;
 
+    let order = state
+        .order_repo()
+        .find_by_id(order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    let order_token = order.secure_token;
+
     let (fena_payment_id, checkout_url) = if config.fena_api_key.is_empty() {
         return Err(CoreError::Internal(anyhow::anyhow!(
             "Pay by Bank is not configured. Please use Cryptocurrency or Direct Debit."
@@ -189,7 +197,7 @@ pub async fn create_payment(
                 "customerEmail": "",
                 "customerName": "",
                 "items": [],
-                "customRedirectUrl": format!("{}/payment/fena/complete?order_id={}", config.public_base_url, order_id),
+                "customRedirectUrl": format!("{}/payment/fena/complete?order_id={}&token={}", config.public_base_url, order_id, order_token),
             }))
             .send()
             .await
