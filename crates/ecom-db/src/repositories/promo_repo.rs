@@ -349,6 +349,10 @@ pub struct PromoValidation {
     pub gift_variant_name: Option<String>,
     /// SKU of the free-gift target item (for error messages).
     pub gift_sku: Option<String>,
+    /// Variant ID of the free-gift target item (for add-to-cart CTAs).
+    pub gift_variant_id: Option<Uuid>,
+    /// Unit price of the free-gift target item (for add-to-cart CTAs).
+    pub gift_price: Option<Decimal>,
 }
 
 impl PromoValidation {
@@ -363,6 +367,8 @@ impl PromoValidation {
             gift_product_name: None,
             gift_variant_name: None,
             gift_sku: None,
+            gift_variant_id: None,
+            gift_price: None,
         }
     }
 
@@ -377,6 +383,8 @@ impl PromoValidation {
             gift_product_name: None,
             gift_variant_name: None,
             gift_sku: None,
+            gift_variant_id: None,
+            gift_price: None,
         }
     }
 
@@ -387,6 +395,8 @@ impl PromoValidation {
         product_name: Option<String>,
         variant_name: Option<String>,
         sku: Option<String>,
+        variant_id: Option<Uuid>,
+        price: Option<Decimal>,
     ) -> Self {
         Self {
             valid: false,
@@ -397,6 +407,8 @@ impl PromoValidation {
             gift_product_name: product_name,
             gift_variant_name: variant_name,
             gift_sku: sku,
+            gift_variant_id: variant_id,
+            gift_price: price,
         }
     }
 }
@@ -409,8 +421,8 @@ impl PromoValidation {
 ///
 /// For `free_gift` promos, `target_sku_price` must contain the unit price of
 /// the target item found in the cart. If `None`, the target item is missing.
-/// `gift_names` provides human-readable product/variant/SKU names for error
-/// messages.
+/// `gift_names` provides human-readable product/variant/SKU names, the
+/// variant ID, and the unit price for add-to-cart CTAs.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_promo(
     code: &PromoCodeRow,
@@ -420,7 +432,7 @@ pub fn validate_promo(
     customer_uses: i64,
     order_category: Option<&str>,
     target_sku_price: Option<Decimal>,
-    gift_names: Option<(String, String, String)>,
+    gift_names: Option<(String, String, String, Uuid, Decimal)>,
 ) -> PromoValidation {
     if !code.is_active {
         return PromoValidation::invalid("Promo code is no longer active");
@@ -511,9 +523,9 @@ fn apply_free_gift(
     code: &PromoCodeRow,
     order_subtotal: Decimal,
     target_sku_price: Option<Decimal>,
-    gift_names: Option<(String, String, String)>,
+    gift_names: Option<(String, String, String, Uuid, Decimal)>,
 ) -> PromoValidation {
-    let Some((product_name, variant_name, sku)) = gift_names else {
+    let Some((product_name, variant_name, sku, variant_id, unit_price)) = gift_names else {
         return PromoValidation::invalid("Free gift promo is missing product information");
     };
     let Some(target_price) = target_sku_price else {
@@ -523,6 +535,8 @@ fn apply_free_gift(
             Some(product_name),
             Some(variant_name),
             Some(sku),
+            Some(variant_id),
+            Some(unit_price),
         );
     };
     if order_subtotal < code.min_order_amount {
@@ -535,6 +549,8 @@ fn apply_free_gift(
             Some(product_name),
             Some(variant_name),
             Some(sku),
+            Some(variant_id),
+            Some(unit_price),
         );
     }
     // Cap the discount at one unit of the target item.
@@ -846,6 +862,8 @@ mod tests {
                 "Bacteriostatic Water".to_string(),
                 "10ml".to_string(),
                 "WATER-10ML".to_string(),
+                Uuid::new_v4(),
+                Decimal::new(300, 2),
             )),
         );
         assert!(!v.valid);
@@ -877,6 +895,8 @@ mod tests {
                 "Bacteriostatic Water".to_string(),
                 "10ml".to_string(),
                 "WATER-10ML".to_string(),
+                Uuid::new_v4(),
+                Decimal::new(300, 2),
             )),
         );
         assert!(!v.valid);
@@ -907,6 +927,8 @@ mod tests {
                 "Bacteriostatic Water".to_string(),
                 "10ml".to_string(),
                 "WATER-10ML".to_string(),
+                Uuid::new_v4(),
+                Decimal::new(300, 2),
             )),
         );
         assert!(v.valid);

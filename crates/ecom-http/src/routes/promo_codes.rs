@@ -26,6 +26,19 @@ use crate::state::AppState;
 /// Allowed discount types.
 const VALID_DISCOUNT_TYPES: &[&str] = &["percentage", "fixed_amount", "free_shipping", "free_gift"];
 
+/// Ensure `free_gift` promo codes have a non-empty `target_sku`.
+fn validate_free_gift_target_sku(
+    discount_type: &str,
+    target_sku: Option<&str>,
+) -> Result<(), CoreError> {
+    if discount_type == "free_gift" && target_sku.unwrap_or("").trim().is_empty() {
+        return Err(CoreError::BadRequest(
+            "target_sku is required for free_gift promos".into(),
+        ));
+    }
+    Ok(())
+}
+
 // ── Public validation ───────────────────────────────────────────────
 
 /// A single cart item submitted for promo validation.
@@ -57,6 +70,8 @@ pub struct PromoValidationResponse {
     pub gift_product_name: Option<String>,
     pub gift_variant_name: Option<String>,
     pub gift_sku: Option<String>,
+    pub gift_variant_id: Option<Uuid>,
+    pub gift_price: Option<Decimal>,
 }
 
 /// POST /api/v1/orders/validate-promo — validate a promo code against a cart.
@@ -87,6 +102,8 @@ pub async fn validate_promo_code(
             gift_product_name: None,
             gift_variant_name: None,
             gift_sku: None,
+            gift_variant_id: None,
+            gift_price: None,
         })));
     };
 
@@ -129,19 +146,21 @@ pub async fn validate_promo_code(
         gift_product_name: result.gift_product_name,
         gift_variant_name: result.gift_variant_name,
         gift_sku: result.gift_sku,
+        gift_variant_id: result.gift_variant_id,
+        gift_price: result.gift_price,
     })))
 }
 
 /// Resolve the target SKU for a `free_gift` promo from the submitted cart items.
 ///
-/// Returns `Some(price)` and human-readable names when the target item is
-/// present in the cart, otherwise returns `None` plus the names needed for
-/// the error message.
+/// Returns `Some(price)` and human-readable names plus the variant ID and
+/// unit price when the target item is present in the cart, otherwise returns
+/// `None` for the price plus the names/ID/price needed for the error message / CTA.
 async fn resolve_free_gift_target(
     state: &AppState,
     code: &PromoCodeRow,
     items: &[ValidatePromoItem],
-) -> Result<(Option<Decimal>, Option<(String, String, String)>), CoreError> {
+) -> Result<(Option<Decimal>, Option<(String, String, String, Uuid, Decimal)>), CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
@@ -162,17 +181,19 @@ async fn resolve_free_gift_target(
             v.product_name.clone(),
             v.name.clone(),
             v.sku.clone(),
+            v.id,
+            v.price,
         )
     });
 
-    Ok(if let Some((price, product_name, variant_name, sku)) = found {
-        (Some(price), Some((product_name, variant_name, sku)))
+    Ok(if let Some((price, product_name, variant_name, sku, variant_id, unit_price)) = found {
+        (Some(price), Some((product_name, variant_name, sku, variant_id, unit_price)))
     } else {
         // Fallback: look up the target variant directly so we can still
-        // return product/variant names in the error message.
+        // return product/variant names and price in the error message.
         let target = state.product_repo().find_variant_by_sku(target_sku).await?;
         if let Some(v) = target {
-            (None, Some((v.product_name, v.name, v.sku)))
+            (None, Some((v.product_name, v.name, v.sku, v.id, v.price)))
         } else {
             (None, None)
         }
@@ -244,6 +265,7 @@ pub async fn create_promo_code(
             "percentage discount_value cannot exceed 100".into(),
         ));
     }
+    validate_free_gift_target_sku(&body.discount_type, body.target_sku.as_deref())?;
 
     // Reject duplicate codes up front.
     if state.promo_repo().find_by_code(&body.code).await?.is_some() {
@@ -308,7 +330,26 @@ pub async fn update_promo_code(
         ));
     }
 
-    let row = state.promo_repo().update(id, body).await?;
+    let repo = state.promo_repo();
+    let existing = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Promo code not found".into()))?;
+
+    let future_type = body
+        .discount_type
+        .as_deref()
+        .unwrap_or(&existing.discount_type);
+    let future_sku = body
+        .target_sku
+        .as_ref()
+        .map(|s| s.trim())
+        .or(existing.target_sku.as_deref())
+        .unwrap_or("");
+
+    validate_free_gift_target_sku(future_type, Some(future_sku))?;
+
+    let row = repo.update(id, body).await?;
     tracing::info!(promo_id = %id, "Promo code updated");
     Ok(Json(ApiResponse::ok(row)))
 }
@@ -342,6 +383,22 @@ mod tests {
         assert!(VALID_DISCOUNT_TYPES.contains(&"free_shipping"));
         assert!(VALID_DISCOUNT_TYPES.contains(&"free_gift"));
         assert_eq!(VALID_DISCOUNT_TYPES.len(), 4);
+    }
+
+    #[test]
+    fn free_gift_requires_target_sku() {
+        assert!(validate_free_gift_target_sku("free_gift", None).is_err());
+        assert!(validate_free_gift_target_sku("free_gift", Some("")).is_err());
+        assert!(validate_free_gift_target_sku("free_gift", Some("   ")).is_err());
+        assert!(validate_free_gift_target_sku("free_gift", Some("WATER-10ML")).is_ok());
+    }
+
+    #[test]
+    fn non_free_gift_ignores_target_sku() {
+        for dtype in ["percentage", "fixed_amount", "free_shipping"] {
+            assert!(validate_free_gift_target_sku(dtype, None).is_ok());
+            assert!(validate_free_gift_target_sku(dtype, Some("")).is_ok());
+        }
     }
 
     #[test]
@@ -390,6 +447,8 @@ mod tests {
             gift_product_name: Some("Peptide Blend".into()),
             gift_variant_name: Some("10mg".into()),
             gift_sku: Some("PEP-BLEND-10".into()),
+            gift_variant_id: Some(Uuid::new_v4()),
+            gift_price: Some(Decimal::new(999, 2)),
         };
         let json = serde_json::to_value(&response).expect("serialize response");
         assert_eq!(json["valid"], true);

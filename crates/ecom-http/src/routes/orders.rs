@@ -522,12 +522,13 @@ struct PromoApplication {
 /// Resolve the target SKU for a `free_gift` promo from the order line items.
 ///
 /// Returns `Some(price)` when the target item is present in the cart,
-/// otherwise `None`. Also returns human-readable names for error messages.
+/// otherwise `None`. Also returns human-readable names, the variant ID, and
+/// the unit price for error messages / CTAs.
 async fn resolve_free_gift_target_for_order(
     state: &AppState,
     code: &PromoCodeRow,
     body: &CreateOrderRequest,
-) -> Result<(Option<Decimal>, Option<(String, String, String)>), CoreError> {
+) -> Result<(Option<Decimal>, Option<(String, String, String, Uuid, Decimal)>), CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
@@ -542,14 +543,20 @@ async fn resolve_free_gift_target_for_order(
         if v.sku == target_sku {
             return Ok((
                 Some(v.price),
-                Some((v.product_name.clone(), v.name.clone(), v.sku.clone())),
+                Some((
+                    v.product_name.clone(),
+                    v.name.clone(),
+                    v.sku.clone(),
+                    v.id,
+                    v.price,
+                )),
             ));
         }
     }
 
     // Fallback: look up target variant for error message names.
     if let Some(v) = state.product_repo().find_variant_by_sku(target_sku).await? {
-        return Ok((None, Some((v.product_name, v.name, v.sku))));
+        return Ok((None, Some((v.product_name, v.name, v.sku, v.id, v.price))));
     }
 
     Ok((None, None))
