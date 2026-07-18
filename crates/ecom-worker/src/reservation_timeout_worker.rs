@@ -80,15 +80,15 @@ impl ReservationTimeoutWorker {
               AND (
                   -- Card/bank payments: 30 min timeout
                   (o.payment_method IN ('stripe', 'fena', 'wallid', 'gocardless_ibp', 'bacs_dd', 'paypal')
-                   AND o.created_at < NOW() - make_interval(mins => $1))
+                   AND o.created_at < NOW() - make_interval(mins => $1::int))
                   OR
                   -- Crypto: 120 min timeout (blockchain confirmations)
                   (o.payment_method = 'crypto'
-                   AND o.created_at < NOW() - make_interval(mins => $2))
+                   AND o.created_at < NOW() - make_interval(mins => $2::int))
                   OR
                   -- Direct Debit: 6-day timeout (charge takes 5 working days)
                   (o.payment_method = 'gocardless'
-                   AND o.created_at < NOW() - make_interval(mins => $3))
+                   AND o.created_at < NOW() - make_interval(mins => $3::int))
               )",
         )
         .bind(self.config.card_timeout_mins)

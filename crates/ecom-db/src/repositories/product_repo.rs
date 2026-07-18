@@ -682,7 +682,7 @@ impl ProductRepo {
             r"SELECT id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url
                FROM product_variants
               WHERE product_id = ANY($1)
-              ORDER BY product_id, position",
+              ORDER BY product_id, mass NULLS LAST, name",
         )
         .bind(product_ids)
         .fetch_all(&self.pool)
