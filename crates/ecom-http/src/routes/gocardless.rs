@@ -1025,9 +1025,15 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         order_token: info.secure_token.clone(),
         coin: "Direct Debit".to_string(),
         amount: format!("{}", info.total),
+        subtotal: format!("{}", info.total),
+        promo_code: String::new(),
+        promo_discount: "0.00".to_string(),
+        subtotal_after_promo: format!("{}", info.total),
         gbp_total: format!("{}", info.total),
         shipping: format!("{}", info.shipping_cost),
+        currency: "GBP".to_string(),
         confirmations: 1,
+        items: vec![],
     };
 
     let html_result = state.render_email(

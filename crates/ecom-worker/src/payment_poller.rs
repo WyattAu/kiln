@@ -456,6 +456,7 @@ impl PaymentPoller {
                 }),
             ) {
                 let (pay_id, coin, amount, confirmations) = payment;
+                let gbp_total = &amount.to_string();
                 let _ = notifications
                     .send_payment_received(
                         *pay_id,
@@ -463,11 +464,17 @@ impl PaymentPoller {
                         &first_name,
                         &order_number,
                         coin,
-                        &amount.to_string(),
-                        &amount.to_string(),
+                        gbp_total,
+                        gbp_total,           // subtotal (crypto path: same as total)
+                        "",                  // promo_code
+                        "0.00",              // promo_discount
+                        gbp_total,           // subtotal_after_promo
+                        gbp_total,           // gbp_total
                         &shipping_cost.to_string(),
+                        "GBP",               // currency
                         *confirmations,
                         &order_token,
+                        vec![],              // items (empty for crypto poller path)
                         &locale,
                     )
                     .await;

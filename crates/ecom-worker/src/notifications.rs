@@ -214,10 +214,16 @@ impl NotificationService {
         order_number: &str,
         coin: &str,
         amount: &str,
+        subtotal: &str,
+        promo_code: &str,
+        promo_discount: &str,
+        subtotal_after_promo: &str,
         gbp_total: &str,
         shipping: &str,
+        currency: &str,
         confirmations: i32,
         order_token: &str,
+        items: Vec<templates::OrderItemData>,
         locale: &str,
     ) -> Result<()> {
         let data = templates::PaymentReceivedData {
@@ -225,10 +231,16 @@ impl NotificationService {
             order_number: order_number.to_string(),
             coin: coin.to_string(),
             amount: amount.to_string(),
+            subtotal: subtotal.to_string(),
+            promo_code: promo_code.to_string(),
+            promo_discount: promo_discount.to_string(),
+            subtotal_after_promo: subtotal_after_promo.to_string(),
             gbp_total: gbp_total.to_string(),
             shipping: shipping.to_string(),
+            currency: currency.to_string(),
             confirmations,
             order_token: order_token.to_string(),
+            items,
         };
 
         let globals = self.globals.with_locale(locale.to_string());

@@ -23,6 +23,7 @@ use crate::state::AppState;
 ///
 /// Returns an error only if the DB update fails catastrophically. Email
 /// and invoice failures are logged as warnings, not propagated.
+#[allow(clippy::too_many_lines)]
 pub async fn confirm_payment(
     state: &AppState,
     order_id: Uuid,
@@ -56,15 +57,59 @@ pub async fn confirm_payment(
 
     // ── Send payment received email ────────────────────────────────
     if let Some(sender) = state.email_sender() {
+        // Fetch order items for the email breakdown.
+        let items: Vec<ecom_email::templates::OrderItemData> = match state
+            .order_repo()
+            .get_items(order_id)
+            .await
+        {
+            Ok(rows) => {
+                rows.into_iter()
+                    .map(|i| {
+                        let line_total =
+                            i.price * rust_decimal::Decimal::from(i.quantity);
+                        ecom_email::templates::OrderItemData {
+                            product_name: i.product_name,
+                            variant_name: i.variant_name,
+                            price: format!("{0:.2}", i.price),
+                            quantity: i.quantity,
+                            line_total: format!("{line_total:.2}"),
+                        }
+                    })
+                    .collect()
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    order_id = %order_id,
+                    "confirm_payment: failed to fetch order items for email"
+                );
+                vec![]
+            }
+        };
+
+        let subtotal = order.subtotal;
+        let shipping = order.shipping_cost;
+        let total = order.total;
+        // Compute promo discount: if subtotal + shipping > total, there was a discount.
+        let promo_discount = (subtotal + shipping - total).max(rust_decimal::Decimal::ZERO);
+        let subtotal_after_promo = subtotal - promo_discount;
+
         let data = ecom_email::templates::PaymentReceivedData {
             first_name: order.first_name.clone(),
             order_number: order.order_number.clone(),
             coin: provider.to_string(),
-            amount: format!("{}", order.total),
-            gbp_total: format!("{}", order.total),
-            shipping: format!("{}", order.shipping_cost),
+            amount: format!("{total:.2}"),
+            subtotal: format!("{subtotal:.2}"),
+            promo_code: String::new(), // Populated when promo info is available on the order
+            promo_discount: format!("{promo_discount:.2}"),
+            subtotal_after_promo: format!("{subtotal_after_promo:.2}"),
+            shipping: format!("{shipping:.2}"),
+            gbp_total: format!("{total:.2}"),
+            currency: "GBP".to_string(),
             confirmations: 1,
             order_token: order.secure_token.to_string(),
+            items,
         };
 
         match state.render_email(

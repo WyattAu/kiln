@@ -249,18 +249,30 @@ pub struct PaymentReceivedData {
     pub first_name: String,
     /// Order number.
     pub order_number: String,
-    /// Coin used for payment.
+    /// Payment provider / coin label (e.g. "Bank Transfer", "BTC").
     pub coin: String,
-    /// Amount paid in crypto.
+    /// Amount paid (provider-specific).
     pub amount: String,
-    /// Order total in GBP.
-    pub gbp_total: String,
+    /// Order subtotal (before promo) in GBP.
+    pub subtotal: String,
+    /// Promo code applied, if any (empty string if none).
+    pub promo_code: String,
+    /// Discount amount from promo in GBP ("0.00" if none).
+    pub promo_discount: String,
+    /// Subtotal after promo discount (`subtotal` - `promo_discount`) in GBP.
+    pub subtotal_after_promo: String,
     /// Shipping cost in GBP.
     pub shipping: String,
+    /// Order total in GBP (final amount paid).
+    pub gbp_total: String,
+    /// ISO 4217 currency code (e.g. "GBP").
+    pub currency: String,
     /// Number of confirmations received.
     pub confirmations: i32,
     /// Secure token for the public order lookup URL.
     pub order_token: String,
+    /// Line items breakdown.
+    pub items: Vec<OrderItemData>,
 }
 
 /// Data for the order delivered email.
@@ -1025,6 +1037,8 @@ mod tests {
             "label_price",
             "label_product",
             "label_amount",
+            "label_promo_discount",
+            "label_subtotal_after_promo",
             // 6 buttons
             "button_view_order",
             "button_track_package",
