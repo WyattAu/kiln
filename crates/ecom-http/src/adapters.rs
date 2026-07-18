@@ -8,7 +8,8 @@ use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort,
+    SeoRedirectPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
     UserPort, WallidPort, WishlistPort,
 };
 use async_trait::async_trait;
@@ -20,11 +21,13 @@ use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
     CustomerGroupRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo,
     NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
-    PurchaseOrderRepo, RefundRepo, ReviewRepo, ShippingRepo, StripeRepo, SubscriptionRepo, TaxRepo,
+    PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
+    SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StripeRepo, SubscriptionRepo, TaxRepo,
     TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo, audit_repo, batch_repo,
     blog_repo, customer_group_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
     gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
-    po_repo, product_repo, promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo,
+    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
+    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
     subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 use rust_decimal::Decimal;
@@ -2383,5 +2386,197 @@ impl EmailLogPort for EmailLogAdapter {
         id: Uuid,
     ) -> Result<Option<email_log_repo::EmailLogRow>, sqlx::Error> {
         self.repo.find_by_id(id).await
+    }
+}
+
+// ── SEO redirects ──────────────────────────────────────────────────
+
+pub struct SeoRedirectAdapter {
+    pub repo: SeoRedirectRepo,
+}
+
+impl SeoRedirectAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: SeoRedirectRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl SeoRedirectPort for SeoRedirectAdapter {
+    async fn lookup(
+        &self,
+        source_path: &str,
+    ) -> Result<Option<seo_redirect_repo::SeoRedirectRow>, sqlx::Error> {
+        self.repo.lookup(source_path).await
+    }
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_redirect_repo::SeoRedirectRow>, i64), sqlx::Error> {
+        self.repo.list(limit, offset).await
+    }
+    async fn insert(
+        &self,
+        input: &seo_redirect_repo::CreateSeoRedirect,
+    ) -> Result<seo_redirect_repo::SeoRedirectRow, sqlx::Error> {
+        self.repo.insert(input).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_redirect_repo::UpdateSeoRedirect,
+    ) -> Result<seo_redirect_repo::SeoRedirectRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn bulk_insert(
+        &self,
+        redirects: &[seo_redirect_repo::CreateSeoRedirect],
+    ) -> Result<u64, sqlx::Error> {
+        self.repo.bulk_insert(redirects).await
+    }
+}
+
+// ── SEO backlinks ──────────────────────────────────────────────────
+
+pub struct SeoBacklinkAdapter {
+    pub repo: SeoBacklinkRepo,
+}
+
+impl SeoBacklinkAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: SeoBacklinkRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl SeoBacklinkPort for SeoBacklinkAdapter {
+    async fn insert(
+        &self,
+        input: &seo_backlink_repo::CreateSeoBacklink,
+    ) -> Result<seo_backlink_repo::SeoBacklinkRow, sqlx::Error> {
+        self.repo.insert(input).await
+    }
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &seo_backlink_repo::BacklinkFilter,
+    ) -> Result<(Vec<seo_backlink_repo::SeoBacklinkRow>, i64), sqlx::Error> {
+        self.repo.list(limit, offset, filter).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_backlink_repo::UpdateSeoBacklink,
+    ) -> Result<seo_backlink_repo::SeoBacklinkRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete(id).await
+    }
+    async fn stats(&self) -> Result<seo_backlink_repo::SeoBacklinkStats, sqlx::Error> {
+        self.repo.stats().await
+    }
+}
+
+// ── SEO internal links ─────────────────────────────────────────────
+
+pub struct SeoInternalLinkAdapter {
+    pub repo: SeoInternalLinkRepo,
+}
+
+impl SeoInternalLinkAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: SeoInternalLinkRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl SeoInternalLinkPort for SeoInternalLinkAdapter {
+    async fn get_for_source(
+        &self,
+        source_type: &str,
+        source_slug: &str,
+    ) -> Result<Vec<seo_internal_link_repo::SeoInternalLinkRow>, sqlx::Error> {
+        self.repo.get_for_source(source_type, source_slug).await
+    }
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_internal_link_repo::SeoInternalLinkRow>, i64), sqlx::Error> {
+        self.repo.list(limit, offset).await
+    }
+    async fn insert(
+        &self,
+        input: &seo_internal_link_repo::CreateSeoInternalLink,
+    ) -> Result<seo_internal_link_repo::SeoInternalLinkRow, sqlx::Error> {
+        self.repo.insert(input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete(id).await
+    }
+}
+
+// ── SEO glossary ───────────────────────────────────────────────────
+
+pub struct SeoGlossaryAdapter {
+    pub repo: SeoGlossaryRepo,
+}
+
+impl SeoGlossaryAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: SeoGlossaryRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl SeoGlossaryPort for SeoGlossaryAdapter {
+    async fn get_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<seo_glossary_repo::SeoGlossaryRow>, sqlx::Error> {
+        self.repo.get_by_slug(slug).await
+    }
+    async fn list_published(
+        &self,
+        category: Option<&str>,
+    ) -> Result<Vec<seo_glossary_repo::SeoGlossaryRow>, sqlx::Error> {
+        self.repo.list_published(category).await
+    }
+    async fn list_all(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_glossary_repo::SeoGlossaryRow>, i64), sqlx::Error> {
+        self.repo.list_all(limit, offset).await
+    }
+    async fn insert(
+        &self,
+        input: &seo_glossary_repo::CreateSeoGlossary,
+    ) -> Result<seo_glossary_repo::SeoGlossaryRow, sqlx::Error> {
+        self.repo.insert(input).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_glossary_repo::UpdateSeoGlossary,
+    ) -> Result<seo_glossary_repo::SeoGlossaryRow, sqlx::Error> {
+        self.repo.update(id, input).await
+    }
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete(id).await
     }
 }

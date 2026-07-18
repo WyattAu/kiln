@@ -16,8 +16,9 @@ use ecom_db::repositories::{
     CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
     email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
     notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, shipping_repo, stripe_repo, subscription_repo, tax_repo,
-    tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
+    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1288,4 +1289,106 @@ pub trait WallidPort: Send + Sync {
         payer_name: Option<&str>,
     ) -> Result<bool, sqlx::Error>;
     async fn mark_failed(&self, wallid_payment_id: &str) -> Result<bool, sqlx::Error>;
+}
+
+// ── SEO redirects ─────────────────────────────────────────────────
+
+#[async_trait]
+pub trait SeoRedirectPort: Send + Sync {
+    async fn lookup(
+        &self,
+        source_path: &str,
+    ) -> Result<Option<seo_redirect_repo::SeoRedirectRow>, sqlx::Error>;
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_redirect_repo::SeoRedirectRow>, i64), sqlx::Error>;
+    async fn insert(
+        &self,
+        input: &seo_redirect_repo::CreateSeoRedirect,
+    ) -> Result<seo_redirect_repo::SeoRedirectRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_redirect_repo::UpdateSeoRedirect,
+    ) -> Result<seo_redirect_repo::SeoRedirectRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn bulk_insert(
+        &self,
+        redirects: &[seo_redirect_repo::CreateSeoRedirect],
+    ) -> Result<u64, sqlx::Error>;
+}
+
+// ── SEO backlinks ────────────────────────────────────────────────
+
+#[async_trait]
+pub trait SeoBacklinkPort: Send + Sync {
+    async fn insert(
+        &self,
+        input: &seo_backlink_repo::CreateSeoBacklink,
+    ) -> Result<seo_backlink_repo::SeoBacklinkRow, sqlx::Error>;
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &seo_backlink_repo::BacklinkFilter,
+    ) -> Result<(Vec<seo_backlink_repo::SeoBacklinkRow>, i64), sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_backlink_repo::UpdateSeoBacklink,
+    ) -> Result<seo_backlink_repo::SeoBacklinkRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn stats(&self) -> Result<seo_backlink_repo::SeoBacklinkStats, sqlx::Error>;
+}
+
+// ── SEO internal links ───────────────────────────────────────────
+
+#[async_trait]
+pub trait SeoInternalLinkPort: Send + Sync {
+    async fn get_for_source(
+        &self,
+        source_type: &str,
+        source_slug: &str,
+    ) -> Result<Vec<seo_internal_link_repo::SeoInternalLinkRow>, sqlx::Error>;
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_internal_link_repo::SeoInternalLinkRow>, i64), sqlx::Error>;
+    async fn insert(
+        &self,
+        input: &seo_internal_link_repo::CreateSeoInternalLink,
+    ) -> Result<seo_internal_link_repo::SeoInternalLinkRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
+}
+
+// ── SEO glossary ─────────────────────────────────────────────────
+
+#[async_trait]
+pub trait SeoGlossaryPort: Send + Sync {
+    async fn get_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<seo_glossary_repo::SeoGlossaryRow>, sqlx::Error>;
+    async fn list_published(
+        &self,
+        category: Option<&str>,
+    ) -> Result<Vec<seo_glossary_repo::SeoGlossaryRow>, sqlx::Error>;
+    async fn list_all(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<seo_glossary_repo::SeoGlossaryRow>, i64), sqlx::Error>;
+    async fn insert(
+        &self,
+        input: &seo_glossary_repo::CreateSeoGlossary,
+    ) -> Result<seo_glossary_repo::SeoGlossaryRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        input: &seo_glossary_repo::UpdateSeoGlossary,
+    ) -> Result<seo_glossary_repo::SeoGlossaryRow, sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
 }

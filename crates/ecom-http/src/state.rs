@@ -7,6 +7,7 @@ use crate::adapters::{
     CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter,
     GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter,
     PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter,
+    SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter, SeoRedirectAdapter,
     ShippingAdapter, StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter,
     UserAdapter, WallidAdapter, WishlistAdapter,
 };
@@ -17,7 +18,8 @@ use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort,
+    SeoRedirectPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
     UserPort, WallidPort, WishlistPort,
 };
 use crate::services::stock_service::StockService;
@@ -75,6 +77,10 @@ pub struct AppState {
     customer_groups: Arc<dyn CustomerGroupPort>,
     wallid: Arc<dyn WallidPort>,
     email_log: Arc<dyn EmailLogPort>,
+    seo_redirects: Arc<dyn SeoRedirectPort>,
+    seo_backlinks: Arc<dyn SeoBacklinkPort>,
+    seo_internal_links: Arc<dyn SeoInternalLinkPort>,
+    seo_glossary: Arc<dyn SeoGlossaryPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
 }
@@ -143,6 +149,10 @@ impl AppState {
             email_log: Arc::new(EmailLogAdapter {
                 repo: EmailLogRepo::new(pool.clone()),
             }),
+            seo_redirects: Arc::new(SeoRedirectAdapter::new(pool.clone())),
+            seo_backlinks: Arc::new(SeoBacklinkAdapter::new(pool.clone())),
+            seo_internal_links: Arc::new(SeoInternalLinkAdapter::new(pool.clone())),
+            seo_glossary: Arc::new(SeoGlossaryAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -462,6 +472,30 @@ impl AppState {
     #[must_use]
     pub fn email_log_repo(&self) -> &Arc<dyn EmailLogPort> {
         &self.email_log
+    }
+
+    /// Get the SEO redirect port.
+    #[must_use]
+    pub fn seo_redirect_repo(&self) -> &Arc<dyn SeoRedirectPort> {
+        &self.seo_redirects
+    }
+
+    /// Get the SEO backlink port.
+    #[must_use]
+    pub fn seo_backlink_repo(&self) -> &Arc<dyn SeoBacklinkPort> {
+        &self.seo_backlinks
+    }
+
+    /// Get the SEO internal link port.
+    #[must_use]
+    pub fn seo_internal_link_repo(&self) -> &Arc<dyn SeoInternalLinkPort> {
+        &self.seo_internal_links
+    }
+
+    /// Get the SEO glossary port.
+    #[must_use]
+    pub fn seo_glossary_repo(&self) -> &Arc<dyn SeoGlossaryPort> {
+        &self.seo_glossary
     }
 
     /// Get the circuit breaker registry (for payment provider resilience).
