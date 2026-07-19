@@ -21,7 +21,7 @@ mod redis_impl {
     #[derive(Clone)]
     pub struct RedisRateLimiter {
         pool: Pool,
-        max_requests: usize,
+        pub max_requests: usize,
         window_duration: Duration,
     }
 
