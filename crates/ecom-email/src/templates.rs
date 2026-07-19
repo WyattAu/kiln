@@ -6,12 +6,39 @@
 //! [`EmailGlobals`] and accessed in templates as `{{ global.<field> }}`.
 
 use anyhow::{Context, Result};
-use ecom_core::brand_config::{BrandConfig, PaymentConfig};
+use ecom_core::brand_config::{BrandConfig, NavLink, PaymentConfig};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 use tera::Tera;
 
 use crate::i18n;
+
+/// A navigation link for the email header nav bar.
+///
+/// Mirrors [`ecom_core::brand_config::NavLink`] but with absolute URLs
+/// (resolved against `base_url` at build time) so the template can render
+/// them directly without URL-join logic.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailNavLink {
+    /// Display label (e.g. "Products").
+    pub label: String,
+    /// Absolute URL (e.g. `<https://kingstonpeptides.com/products>`).
+    pub url: String,
+}
+
+/// Join a brand base URL with a relative path, handling trailing slashes.
+///
+/// `base` may or may not end with `/`; `path` may or may not start with `/`.
+/// Absolute URLs (starting with `http://` or `https://`) are returned as-is.
+#[must_use]
+fn format_absolute_url(base: &str, path: &str) -> String {
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return path.to_string();
+    }
+    let base = base.trim_end_matches('/');
+    let path = path.strip_prefix('/').unwrap_or(path);
+    format!("{base}/{path}")
+}
 
 /// Template name constants.
 pub mod template_names {
@@ -78,6 +105,21 @@ pub struct EmailGlobals {
     /// for any missing key. Set per-email via [`EmailGlobals::with_locale`].
     pub locale: String,
 
+    /// Customer support email (e.g. "info@kingstonpeptides.com").
+    /// Empty = don't render the support-contact line.
+    pub contact_email: String,
+    /// Absolute Terms of Service URL (e.g. `<https://kingstonpeptides.com/terms>`).
+    pub terms_url: String,
+    /// Absolute Privacy Policy URL.
+    pub privacy_url: String,
+    /// Absolute Returns / Refund Policy URL.
+    pub refund_url: String,
+    /// Absolute Cookie Policy URL.
+    pub cookies_url: String,
+    /// Header navigation links (Homepage, Products, About, Blog, …)
+    /// rendered as a horizontal nav bar under the logo.
+    pub nav_links: Vec<EmailNavLink>,
+
     /// Allowlist of locales vetted for customer-facing email rendering.
     /// Populated from `brand.localization.email_enabled_locales` at startup.
     /// `with_locale` passes through locales inside this set verbatim;
@@ -122,6 +164,17 @@ impl EmailGlobals {
             brand.brand.legal_name.clone()
         };
 
+        // Resolve header nav links to absolute URLs for the email nav bar.
+        let nav_links: Vec<EmailNavLink> = brand
+            .navigation
+            .header
+            .iter()
+            .map(|NavLink { label, href }| EmailNavLink {
+                label: label.clone(),
+                url: format_absolute_url(&base_url, href),
+            })
+            .collect();
+
         Self {
             brand_name: brand.brand.name.clone(),
             legal_name,
@@ -130,6 +183,12 @@ impl EmailGlobals {
             footer_text: email.footer_text.clone(),
             company_number: legal.company_number.clone(),
             registered_office,
+            contact_email: contact.email.clone(),
+            terms_url: format_absolute_url(&base_url, &legal.terms_url),
+            privacy_url: format_absolute_url(&base_url, &legal.privacy_url),
+            refund_url: format_absolute_url(&base_url, &legal.refund_url),
+            cookies_url: format_absolute_url(&base_url, &legal.cookies_url),
+            nav_links,
             base_url,
             payment_hint: payment_methods_hint(&brand.payments),
             locale,
@@ -742,7 +801,18 @@ mod tests {
             base_url: "https://acme.example.com".into(),
             payment_hint: "Pay using Bank Transfer, or Cryptocurrency.".into(),
             locale: "en".into(),
-            // M6 sentinel — same as `BrandConfig::default()
+            contact_email: "info@acme.example.com".into(),
+            terms_url: "https://acme.example.com/terms".into(),
+            privacy_url: "https://acme.example.com/privacy".into(),
+            refund_url: "https://acme.example.com/returns".into(),
+            cookies_url: "https://acme.example.com/cookies".into(),
+            nav_links: vec![
+                EmailNavLink { label: "Homepage".into(), url: "https://acme.example.com".into() },
+                EmailNavLink { label: "Products".into(), url: "https://acme.example.com/products".into() },
+                EmailNavLink { label: "About".into(), url: "https://acme.example.com/about".into() },
+                EmailNavLink { label: "Blog".into(), url: "https://acme.example.com/blog".into() },
+            ],
+            // M6 sentinel — same as `BrandConfig::default()`
             // .localization.email_enabled_locales`. Tests that exercise
             // `with_locale` directly should override this when they want
             // to assert the clamp path.
@@ -1047,9 +1117,10 @@ mod tests {
             .cloned()
             .collect();
 
-        // Iterate over every child template (skip base; it has no `t()` calls
-        // on hardcoded English and is covered by `render_base_with_globals`).
-        for (name, _) in RAW_TEMPLATES.iter().filter(|(n, _)| *n != "base") {
+        // Iterate over every child template. We include base in the loop now
+        // because base.html uses `t()` for footer legal links (Terms, Privacy,
+        // Returns, Cookies). Missing keys would surface as `[key]` in output.
+        for (name, _) in RAW_TEMPLATES.iter() {
             let html = render(name, &data, &globals)
                 .unwrap_or_else(|e| panic!("{name} failed to render: {e}"));
             for key in &english_keys {

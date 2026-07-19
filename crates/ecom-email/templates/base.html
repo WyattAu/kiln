@@ -43,8 +43,14 @@
     .success-icon { font-size: 48px; text-align: center; color: #166534; margin: 16px 0; }
     .success { color: #166534; font-weight: 600; }
     .muted-note { color: #6b7280; font-size: 14px; margin-top: 16px; }
+    .nav-bar { background: #f9fafb; border-bottom: 1px solid #e5e7eb; padding: 10px 24px; text-align: center; }
+    .nav-bar a { display: inline-block; margin: 0 12px; color: #4b5563; font-size: 13px; text-decoration: none; }
+    .nav-bar a:hover { color: {{ global.accent_color }}; }
     .footer { padding: 24px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; }
     .footer p { margin: 4px 0; line-height: 1.5; }
+    .footer-links { margin: 8px 0; }
+    .footer-links a { color: #6b7280; text-decoration: none; margin: 0 6px; }
+    .footer-links a:hover { color: {{ global.accent_color }}; }
     {% block extra_styles %}{% endblock %}
   </style>
 </head>
@@ -56,16 +62,32 @@
   <div class="container">
     <div class="header">
       {% if global.logo_url %}
-        <img src="{{ global.logo_url }}" alt="{{ global.brand_name }}" style="display:block;max-width:180px;height:auto;margin:0 auto;" width="180">
+        <a href="{{ global.base_url }}"><img src="{{ global.logo_url }}" alt="{{ global.brand_name }}" style="display:block;max-width:180px;height:auto;margin:0 auto;border:0;text-decoration:none;" width="180"></a>
       {% else %}
         <h1 class="wordmark">{{ global.brand_name }}</h1>
       {% endif %}
     </div>
+    {% if global.nav_links %}
+    <div class="nav-bar">
+      {% for link in global.nav_links %}
+        <a href="{{ link.url }}">{{ link.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
     <div class="content">
       {% block content %}{% endblock %}
     </div>
     <div class="footer">
       {% if global.footer_text %}<p>{{ global.footer_text }}</p>{% endif %}
+      <div class="footer-links">
+        <a href="{{ global.terms_url }}">{{ t(key="footer_link_terms", lang=global.locale) }}</a>
+        &middot;
+        <a href="{{ global.privacy_url }}">{{ t(key="footer_link_privacy", lang=global.locale) }}</a>
+        &middot;
+        <a href="{{ global.refund_url }}">{{ t(key="footer_link_returns", lang=global.locale) }}</a>
+        &middot;
+        <a href="{{ global.cookies_url }}">{{ t(key="footer_link_cookies", lang=global.locale) }}</a>
+      </div>
       <p>&copy; {{ now() | date(format="%Y") }} {{ global.brand_name }}.</p>
       {% if global.legal_name %}<p style="margin:4px 0 0;">{{ global.legal_name }}{% if global.company_number %} &middot; Company No. {{ global.company_number }}{% endif %}{% if global.registered_office %} &middot; {{ global.registered_office }}{% endif %}</p>{% endif %}
     </div>

@@ -175,7 +175,15 @@
     "refund_rejected_error_info": "If you believe this is an error or would like to provide additional information, please reply to this email and our team will be happy to review your case again.",
     "refund_requested_title": "New Refund Request",
     "refund_requested_intro": "A customer has requested a refund.",
-    "refund_requested_message_title": "Customer message"
+    "refund_requested_message_title": "Customer message",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Questions about your order? Contact us at {email}. Please include your order number in the subject line, e.g. 'Order enquiry - {order_number}'.",
+    "next_steps_shipping": "You'll receive a shipping confirmation email with tracking details once your order has been dispatched.",
+    "footer_link_terms": "Terms",
+    "footer_link_privacy": "Privacy",
+    "footer_link_returns": "Returns",
+    "footer_link_cookies": "Cookies"
   },
 
   "de": {
@@ -237,7 +245,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Ihr Abonnement wurde pausiert.",
-    "subscription_cancelled_message": "Ihr Abonnement wurde gekündigt."
+    "subscription_cancelled_message": "Ihr Abonnement wurde gekündigt.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Fragen zu Ihrer Bestellung? Kontaktieren Sie uns unter {email}. Bitte geben Sie Ihre Bestellnummer im Betreff an, z.B. 'Bestellanfrage - {order_number}'.",
+    "next_steps_shipping": "Sie erhalten eine Versandbestätigung per E-Mail mit Sendungsverfolgungsdetails, sobald Ihre Bestellung versandt wurde.",
+    "footer_link_terms": "AGB",
+    "footer_link_privacy": "Datenschutz",
+    "footer_link_returns": "Rücksendungen",
+    "footer_link_cookies": "Cookies"
   },
 
   "fr": {
@@ -299,7 +315,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Votre abonnement a été mis en pause.",
-    "subscription_cancelled_message": "Votre abonnement a été annulé."
+    "subscription_cancelled_message": "Votre abonnement a été annulé.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Des questions sur votre commande ? Contactez-nous à {email}. Veuillez inclure votre numéro de commande dans l'objet, par ex. 'Demande de commande - {order_number}'.",
+    "next_steps_shipping": "Vous recevrez un e-mail de confirmation d'expédition avec les détails de suivi dès que votre commande aura été expédiée.",
+    "footer_link_terms": "Conditions",
+    "footer_link_privacy": "Confidentialité",
+    "footer_link_returns": "Retours",
+    "footer_link_cookies": "Cookies"
   },
 
   "sv": {
@@ -361,7 +385,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Din prenumeration har pausats.",
-    "subscription_cancelled_message": "Din prenumeration har avbrutits."
+    "subscription_cancelled_message": "Din prenumeration har avbrutits.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Frågor om din beställning? Kontakta oss på {email}. Inkludera ditt beställningsnummer i ämnesraden, t.ex. 'Beställningsförfrågan - {order_number}'.",
+    "next_steps_shipping": "Du får ett e-postmeddelande med leveransbekräftelse och spårningsuppgifter när din beställning har skickats.",
+    "footer_link_terms": "Villkor",
+    "footer_link_privacy": "Integritet",
+    "footer_link_returns": "Returer",
+    "footer_link_cookies": "Kakor"
   },
 
   "da": {
@@ -423,7 +455,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Dit abonnement er sat på pause.",
-    "subscription_cancelled_message": "Dit abonnement er annulleret."
+    "subscription_cancelled_message": "Dit abonnement er annulleret.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Spørgsmål til din ordre? Kontakt os på {email}. Inkludér dit ordrenummer i emnefeltet, f.eks. 'Ordreforespørgsel - {order_number}'.",
+    "next_steps_shipping": "Du modtager en e-mail med forsendelsesbekræftelse og sporingsdetaljer, når din ordre er blevet afsendt.",
+    "footer_link_terms": "Vilkår",
+    "footer_link_privacy": "Privatliv",
+    "footer_link_returns": "Returneringer",
+    "footer_link_cookies": "Cookies"
   },
 
   "es": {
@@ -485,7 +525,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Tu suscripción ha sido pausada.",
-    "subscription_cancelled_message": "Tu suscripción ha sido cancelada."
+    "subscription_cancelled_message": "Tu suscripción ha sido cancelada.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "¿Tienes preguntas sobre tu pedido? Contáctanos en {email}. Incluye tu número de pedido en el asunto, por ej. 'Consulta de pedido - {order_number}'.",
+    "next_steps_shipping": "Recibirás un correo de confirmación de envío con los detalles de seguimiento una vez que tu pedido haya sido enviado.",
+    "footer_link_terms": "Términos",
+    "footer_link_privacy": "Privacidad",
+    "footer_link_returns": "Devoluciones",
+    "footer_link_cookies": "Cookies"
   },
 
   "fi": {
@@ -547,7 +595,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Tilauksesi on keskeytetty.",
-    "subscription_cancelled_message": "Tilauksesi on peruutettu."
+    "subscription_cancelled_message": "Tilauksesi on peruutettu.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Kysymyksiä tilauksestasi? Ota yhteyttä osoitteeseen {email}. Liitä tilausnumerosi otsikkoon, esim. 'Tilauskysely - {order_number}'.",
+    "next_steps_shipping": "Saat lähetyksen vahvistussähköpostin seurantatietoineen kun tilauksesi on lähetetty.",
+    "footer_link_terms": "Ehdot",
+    "footer_link_privacy": "Yksityisyys",
+    "footer_link_returns": "Palautukset",
+    "footer_link_cookies": "Evästeet"
   },
 
   "it": {
@@ -609,7 +665,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Il tuo abbonamento è stato messo in pausa.",
-    "subscription_cancelled_message": "Il tuo abbonamento è stato annullato."
+    "subscription_cancelled_message": "Il tuo abbonamento è stato annullato.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Domande sul tuo ordine? Contattaci all'indirizzo {email}. Includi il numero d'ordine nell'oggetto, ad es. 'Richiesta ordine - {order_number}'.",
+    "next_steps_shipping": "Riceverai un'email di conferma spedizione con i dettagli di tracciamento una volta che il tuo ordine sarà stato spedito.",
+    "footer_link_terms": "Termini",
+    "footer_link_privacy": "Privacy",
+    "footer_link_returns": "Resi",
+    "footer_link_cookies": "Cookie"
   },
 
   "nl": {
@@ -671,7 +735,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Uw abonnement is gepauzeerd.",
-    "subscription_cancelled_message": "Uw abonnement is geannuleerd."
+    "subscription_cancelled_message": "Uw abonnement is geannuleerd.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Vragen over uw bestelling? Neem contact met ons op via {email}. Vermeld uw bestelnummer in de onderwerpregel, bijv. 'Bestelvraag - {order_number}'.",
+    "next_steps_shipping": "U ontvangt een e-mail met verzendbevestiging en traceringsgegevens zodra uw bestelling is verzonden.",
+    "footer_link_terms": "Voorwaarden",
+    "footer_link_privacy": "Privacy",
+    "footer_link_returns": "Retouren",
+    "footer_link_cookies": "Cookies"
   },
 
   "no": {
@@ -733,7 +805,15 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Abonnementet ditt er pauset.",
-    "subscription_cancelled_message": "Abonnementet ditt er avbrutt."
+    "subscription_cancelled_message": "Abonnementet ditt er avbrutt.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Spørsmål om din ordre? Kontakt oss på {email}. Inkluder ordrenummeret ditt i emnefeltet, f.eks. 'Ordreforespørsel - {order_number}'.",
+    "next_steps_shipping": "Du mottar en e-post med forsendelsesbekreftelse og sporingdetaljer når ordren din er sendt.",
+    "footer_link_terms": "Vilkår",
+    "footer_link_privacy": "Personvern",
+    "footer_link_returns": "Returer",
+    "footer_link_cookies": "Cookies"
   },
 
   "pl": {
@@ -795,6 +875,14 @@
 
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Twoja subskrypcja została wstrzymana.",
-    "subscription_cancelled_message": "Twoja subskrypcja została anulowana."
+    "subscription_cancelled_message": "Twoja subskrypcja została anulowana.",
+
+    "_comment_other": "Other",
+    "support_contact_line": "Pytania o zamówienie? Skontaktuj się z nami pod adresem {email}. Podaj numer zamówienia w temacie, np. 'Zapytanie o zamówienie - {order_number}'.",
+    "next_steps_shipping": "Otrzymasz e-mail z potwierdzeniem wysyłki i danymi do śledzenia, gdy Twoje zamówienie zostanie wysłane.",
+    "footer_link_terms": "Warunki",
+    "footer_link_privacy": "Prywatność",
+    "footer_link_returns": "Zwroty",
+    "footer_link_cookies": "Pliki cookie"
   }
 }

@@ -101,8 +101,17 @@
   {% endif %}
 
   <p>{{ t(key="payment_received_processing", lang=global.locale) }}</p>
+  <p class="muted-note">
+    {{ t(key="next_steps_shipping", lang=global.locale) }}
+  </p>
 
   <p>
     <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
   </p>
+
+  {% if global.contact_email %}
+  <p class="muted-note">
+    {{ t(key="support_contact_line", lang=global.locale, email=global.contact_email, order_number=order_number) }}
+  </p>
+  {% endif %}
 {% endblock %}
