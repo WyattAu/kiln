@@ -1424,8 +1424,6 @@ pub struct VariantBatchRow {
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
     pub variant_id: Uuid,
-    #[allow(dead_code)]
-    pub product_id_fk: Uuid,
     pub variant_name: String,
     pub sku: String,
     pub price: Decimal,

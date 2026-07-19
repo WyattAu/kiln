@@ -152,8 +152,6 @@ pub async fn address_lookup(
 pub struct CreateShipmentRequest {
     pub order_id: Uuid,
     pub carrier: String,
-    #[allow(dead_code)]
-    pub service: String,
     pub tracking_number: String,
 }
 

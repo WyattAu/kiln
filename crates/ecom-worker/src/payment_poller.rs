@@ -629,13 +629,6 @@ impl PaymentPoller {
         Ok(None)
     }
 
-    /// Check native ETH balance/transfers via Etherscan.
-    #[allow(dead_code)]
-    async fn check_eth_native(&self, address: &str) -> Result<Option<TxInfo>> {
-        self.check_etherscan(address, "txlist", None, &self.config.etherscan_api_url)
-            .await
-    }
-
     /// Check native ETH at a specific explorer URL.
     async fn check_eth_native_at(
         &self,
