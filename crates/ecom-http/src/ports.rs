@@ -14,9 +14,9 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
-    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo,
+    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
     tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
@@ -1391,4 +1391,49 @@ pub trait SeoGlossaryPort: Send + Sync {
         input: &seo_glossary_repo::UpdateSeoGlossary,
     ) -> Result<seo_glossary_repo::SeoGlossaryRow, sqlx::Error>;
     async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
+}
+
+// ── Customer Management ──────────────────────────────────────────
+
+#[async_trait]
+pub trait CustomerPort: Send + Sync {
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &customer_repo::CustomerFilter,
+    ) -> Result<(Vec<customer_repo::CustomerRow>, i64), sqlx::Error>;
+    async fn get(&self, user_id: Uuid) -> Result<Option<customer_repo::CustomerRow>, sqlx::Error>;
+    async fn get_orders(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<customer_repo::CustomerOrderSummary>, sqlx::Error>;
+    async fn update_metadata(
+        &self,
+        user_id: Uuid,
+        input: &customer_repo::UpdateCustomerMetadata,
+    ) -> Result<customer_repo::CustomerMetadataRow, sqlx::Error>;
+    async fn refresh_metadata(&self, email: &str) -> Result<(), sqlx::Error>;
+}
+
+#[async_trait]
+pub trait StockAdjustmentPort: Send + Sync {
+    async fn create(
+        &self,
+        input: &customer_repo::CreateStockAdjustment,
+        adjusted_by: Option<Uuid>,
+    ) -> Result<customer_repo::StockAdjustmentRow, sqlx::Error>;
+    async fn list_by_variant(
+        &self,
+        variant_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<customer_repo::StockAdjustmentRow>, sqlx::Error>;
+    async fn list_all(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<customer_repo::StockAdjustmentRow>, i64), sqlx::Error>;
 }
