@@ -130,22 +130,22 @@ pub async fn serve_upload(AxumPath(path): AxumPath<String>) -> impl IntoResponse
     )
 }
 
+/// Metrics endpoint — admin only. Returns Prometheus exposition format.
+async fn metrics_handler(_auth: crate::middleware::auth::RequireAdmin) -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        crate::metrics_registry::gather_metrics(),
+    )
+}
+
 #[allow(clippy::too_many_lines)]
 fn api_v1() -> Router<AppState> {
     Router::new()
-        // Metrics (Prometheus exposition format)
-        .route(
-            "/metrics",
-            get(|| async {
-                (
-                    [(
-                        axum::http::header::CONTENT_TYPE,
-                        "text/plain; version=0.0.4",
-                    )],
-                    crate::metrics_registry::gather_metrics(),
-                )
-            }),
-        )
+        // Metrics (Prometheus exposition format) — admin only
+        .route("/metrics", get(metrics_handler))
         // Health
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))

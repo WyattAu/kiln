@@ -39,9 +39,6 @@ pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
     let config = state.config();
     Json(json!({
         "wallet_configured": !config.wallet_mnemonic.is_empty(),
-        "wallet_mnemonic_length": config.wallet_mnemonic.len(),
-        "wallet_mnemonic_word_count": config.wallet_mnemonic.split_whitespace().count(),
-        "wallet_mnemonic_first_word": config.wallet_mnemonic.split_whitespace().next().unwrap_or("(empty)"),
         "wallet_active": state.wallet().is_some(),
         "email_configured": !config.admin_email.is_empty(),
         "cors_origins": config.cors_origins,
@@ -54,7 +51,10 @@ pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
 ///
 /// Returns the current state of all payment provider circuit breakers.
 /// Useful for monitoring and debugging payment failures.
-pub async fn circuit_breaker_status(State(state): State<AppState>) -> Json<Value> {
+pub async fn circuit_breaker_status(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+) -> Json<Value> {
     let cb = state.circuit_breakers();
     Json(json!({
         "fena": cb.for_provider("fena").map(CircuitBreaker::state_str),
