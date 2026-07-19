@@ -48,9 +48,20 @@ pub type Catalog = HashMap<String, HashMap<String, String>>;
 ///
 /// Parsing the JSON into a nested `HashMap` is cheap (~tens of KB), so we
 /// keep the whole thing in memory rather than lazy-loading per locale.
+///
+/// Keys prefixed with `_` (e.g. `_comment`) are stripped at load time so
+/// the file can carry human-readable section headers without polluting the
+/// runtime catalog or the translation-fallback chain.
 pub static MESSAGES: LazyLock<Catalog> = LazyLock::new(|| {
     let raw = include_str!("messages.json");
-    serde_json::from_str(raw).expect("Failed to parse i18n messages.json — check the JSON syntax")
+    let mut catalog: Catalog =
+        serde_json::from_str(raw).expect("Failed to parse i18n messages.json — check the JSON syntax");
+    // Drop documentation-only keys (`_comment` section headers, etc.) so
+    // they never surface via `lookup`, `subject`, or the parity tests.
+    for messages in catalog.values_mut() {
+        messages.retain(|key, _| !key.starts_with('_'));
+    }
+    catalog
 });
 
 /// Look up a translation with the fallback chain: `locale → "en" → "[{key}]"`.
@@ -243,6 +254,23 @@ mod tests {
                 english.contains_key(k),
                 "English catalog missing required key: {k}"
             );
+        }
+    }
+
+    #[test]
+    fn catalog_strips_underscore_prefixed_documentation_keys() {
+        // The `_comment_*` section headers in messages.json are documentation
+        // only and must NOT appear in the runtime catalog. If this test
+        // fails, the load-time filter in `MESSAGES` was removed or bypassed,
+        // and `_comment_*` values would leak into `lookup` / `subject`.
+        for (locale, messages) in MESSAGES.iter() {
+            for key in messages.keys() {
+                assert!(
+                    !key.starts_with('_'),
+                    "Locale `{locale}` still contains documentation key `{key}` \
+                     — the `_`-prefix filter in MESSAGES is missing"
+                );
+            }
         }
     }
 }
