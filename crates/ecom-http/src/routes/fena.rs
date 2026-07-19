@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-
 #[derive(Debug, Deserialize)]
 pub struct CreateFenaPaymentRequest {
     pub order_id: Uuid,
@@ -117,7 +116,11 @@ pub async fn verify_payment(
 
         // Use unified payment confirmation pipeline (idempotent, sends
         // payment-received email + branded invoice).
-        let _ = crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
+        if let Err(e) =
+            crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await
+        {
+            tracing::error!(error = %e, order_id = %order_id, "Fena confirm_payment failed");
+        }
     } else if is_paid {
         tracing::debug!(order_id = %order_id, "Fena payment already processed — idempotent skip");
     }

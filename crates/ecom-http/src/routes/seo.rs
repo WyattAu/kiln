@@ -1,5 +1,5 @@
-use axum::extract::{Path, Query, State};
 use axum::Json;
+use axum::extract::{Path, Query, State};
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
@@ -175,7 +175,9 @@ pub async fn backlink_stats(
         .stats()
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
-    Ok(Json(ApiResponse::ok(serde_json::json!({ "data": summary }))))
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "data": summary }),
+    )))
 }
 
 // ── SEO Internal Links ───────────────────────────────────────────

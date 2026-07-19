@@ -109,7 +109,9 @@ impl SeoBacklinkRepo {
             format!("WHERE {}", conditions.join(" AND "))
         };
 
-        let query = format!("SELECT {COLUMNS} FROM seo_backlinks {where_clause} ORDER BY created_at DESC LIMIT $1 OFFSET $2");
+        let query = format!(
+            "SELECT {COLUMNS} FROM seo_backlinks {where_clause} ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+        );
 
         let mut q = sqlx::query_as::<_, SeoBacklinkRow>(&query)
             .bind(limit)
@@ -143,7 +145,11 @@ impl SeoBacklinkRepo {
         Ok((items, total))
     }
 
-    pub async fn update(&self, id: Uuid, input: &UpdateSeoBacklink) -> Result<SeoBacklinkRow, sqlx::Error> {
+    pub async fn update(
+        &self,
+        id: Uuid,
+        input: &UpdateSeoBacklink,
+    ) -> Result<SeoBacklinkRow, sqlx::Error> {
         sqlx::query_as::<_, SeoBacklinkRow>(&format!(
             "UPDATE seo_backlinks SET status = COALESCE($2, status), anchor_text = COALESCE($3, anchor_text), da_score = COALESCE($4, da_score), last_checked = COALESCE($5, last_checked), updated_at = now() WHERE id = $1 RETURNING {COLUMNS}"
         ))

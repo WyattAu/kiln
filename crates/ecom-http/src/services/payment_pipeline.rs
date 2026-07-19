@@ -58,16 +58,12 @@ pub async fn confirm_payment(
     // ── Send payment received email ────────────────────────────────
     if let Some(sender) = state.email_sender() {
         // Fetch order items for the email breakdown.
-        let items: Vec<ecom_email::templates::OrderItemData> = match state
-            .order_repo()
-            .get_items(order_id)
-            .await
-        {
-            Ok(rows) => {
-                rows.into_iter()
+        let items: Vec<ecom_email::templates::OrderItemData> =
+            match state.order_repo().get_items(order_id).await {
+                Ok(rows) => rows
+                    .into_iter()
                     .map(|i| {
-                        let line_total =
-                            i.price * rust_decimal::Decimal::from(i.quantity);
+                        let line_total = i.price * rust_decimal::Decimal::from(i.quantity);
                         ecom_email::templates::OrderItemData {
                             product_name: i.product_name,
                             variant_name: i.variant_name,
@@ -76,17 +72,16 @@ pub async fn confirm_payment(
                             line_total: format!("{line_total:.2}"),
                         }
                     })
-                    .collect()
-            }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    order_id = %order_id,
-                    "confirm_payment: failed to fetch order items for email"
-                );
-                vec![]
-            }
-        };
+                    .collect(),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        order_id = %order_id,
+                        "confirm_payment: failed to fetch order items for email"
+                    );
+                    vec![]
+                }
+            };
 
         let subtotal = order.subtotal;
         let shipping = order.shipping_cost;

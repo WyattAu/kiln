@@ -43,6 +43,7 @@ mod promo_codes;
 mod purchase_orders;
 mod refunds;
 mod reviews;
+mod seo;
 mod shipping;
 mod stock;
 mod stripe;
@@ -50,7 +51,6 @@ mod subscriptions;
 mod tax;
 mod tenant_config;
 mod tier_pricing_calc;
-mod seo;
 mod wallid;
 mod wishlist;
 
@@ -679,21 +679,51 @@ fn api_v1() -> Router<AppState> {
         )
         // ── SEO Infrastructure ─────────────────────────────────────
         // Admin: redirect management
-        .route("/admin/seo/redirects", get(seo::list_redirects).post(seo::create_redirect))
-        .route("/admin/seo/redirects/bulk", post(seo::bulk_insert_redirects))
-        .route("/admin/seo/redirects/{id}", put(seo::update_redirect).delete(seo::delete_redirect))
+        .route(
+            "/admin/seo/redirects",
+            get(seo::list_redirects).post(seo::create_redirect),
+        )
+        .route(
+            "/admin/seo/redirects/bulk",
+            post(seo::bulk_insert_redirects),
+        )
+        .route(
+            "/admin/seo/redirects/{id}",
+            put(seo::update_redirect).delete(seo::delete_redirect),
+        )
         // Admin: backlink management
-        .route("/admin/seo/backlinks", get(seo::list_backlinks).post(seo::create_backlink))
+        .route(
+            "/admin/seo/backlinks",
+            get(seo::list_backlinks).post(seo::create_backlink),
+        )
         .route("/admin/seo/backlinks/stats", get(seo::backlink_stats))
-        .route("/admin/seo/backlinks/{id}", put(seo::update_backlink).delete(seo::delete_backlink))
+        .route(
+            "/admin/seo/backlinks/{id}",
+            put(seo::update_backlink).delete(seo::delete_backlink),
+        )
         // Admin: internal link management
-        .route("/admin/seo/internal-links", get(seo::list_internal_links).post(seo::create_internal_link))
-        .route("/admin/seo/internal-links/{id}", delete(seo::delete_internal_link))
+        .route(
+            "/admin/seo/internal-links",
+            get(seo::list_internal_links).post(seo::create_internal_link),
+        )
+        .route(
+            "/admin/seo/internal-links/{id}",
+            delete(seo::delete_internal_link),
+        )
         // Admin: glossary management
-        .route("/admin/seo/glossary", get(seo::list_glossary_all).post(seo::create_glossary_term))
-        .route("/admin/seo/glossary/{id}", put(seo::update_glossary_term).delete(seo::delete_glossary_term))
+        .route(
+            "/admin/seo/glossary",
+            get(seo::list_glossary_all).post(seo::create_glossary_term),
+        )
+        .route(
+            "/admin/seo/glossary/{id}",
+            put(seo::update_glossary_term).delete(seo::delete_glossary_term),
+        )
         // Public: internal links (for frontend to fetch related links)
-        .route("/seo/internal-links/{source_type}/{source_slug}", get(seo::get_links_for_source))
+        .route(
+            "/seo/internal-links/{source_type}/{source_slug}",
+            get(seo::get_links_for_source),
+        )
         // Public: glossary
         .route("/seo/glossary", get(seo::list_glossary_published))
         .route("/seo/glossary/{slug}", get(seo::get_glossary_term))

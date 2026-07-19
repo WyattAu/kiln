@@ -157,7 +157,7 @@ impl StockService {
         }
 
         // Recalculate display stock after reservation.
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             r"UPDATE product_variants SET stock = (
                 SELECT COALESCE(SUM(b.remaining_quantity), 0)
                 FROM batches b
@@ -167,7 +167,10 @@ impl StockService {
         )
         .bind(variant_id)
         .execute(&self.pool)
-        .await?;
+        .await
+        {
+            tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate display stock after reservation");
+        }
 
         tracing::info!(
             order_id = %order_id,
@@ -216,7 +219,7 @@ impl StockService {
             .await?;
 
             // Recalculate display stock.
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 r"UPDATE product_variants SET stock = (
                     SELECT COALESCE(SUM(b.remaining_quantity), 0)
                     FROM batches b
@@ -226,7 +229,10 @@ impl StockService {
             )
             .bind(variant_id)
             .execute(&self.pool)
-            .await?;
+            .await
+            {
+                tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate display stock after release");
+            }
         }
 
         tracing::info!(

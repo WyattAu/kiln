@@ -297,7 +297,9 @@ impl BatchRepo {
         .await?;
 
         // Recalculate derived stock for all variants (batch is source of truth).
-        let _ = self.recalculate_variant_stock().await;
+        if let Err(e) = self.recalculate_variant_stock().await {
+            tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
+        }
         Ok(row)
     }
 
@@ -366,7 +368,9 @@ impl BatchRepo {
         .fetch_one(&self.pool)
         .await?;
 
-        let _ = self.recalculate_variant_stock().await;
+        if let Err(e) = self.recalculate_variant_stock().await {
+            tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
+        }
         Ok(row)
     }
 
@@ -406,7 +410,9 @@ impl BatchRepo {
         .await?;
         let deleted = r.rows_affected() > 0;
         if deleted {
-            let _ = self.recalculate_variant_stock().await;
+            if let Err(e) = self.recalculate_variant_stock().await {
+                tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
+            }
         }
         Ok(deleted)
     }
@@ -478,7 +484,9 @@ impl BatchRepo {
         .await?;
 
         // Status changes (e.g. active → expired/quarantined) affect derived stock.
-        let _ = self.recalculate_variant_stock().await;
+        if let Err(e) = self.recalculate_variant_stock().await {
+            tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
+        }
         Ok(row)
     }
 

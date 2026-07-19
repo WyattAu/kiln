@@ -53,7 +53,11 @@ impl SeoInternalLinkRepo {
         .await
     }
 
-    pub async fn list(&self, limit: i64, offset: i64) -> Result<(Vec<SeoInternalLinkRow>, i64), sqlx::Error> {
+    pub async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SeoInternalLinkRow>, i64), sqlx::Error> {
         let items = sqlx::query_as::<_, SeoInternalLinkRow>(&format!(
             "SELECT {COLUMNS} FROM seo_internal_links ORDER BY created_at DESC LIMIT $1 OFFSET $2"
         ))
@@ -67,7 +71,10 @@ impl SeoInternalLinkRepo {
         Ok((items, total.0))
     }
 
-    pub async fn insert(&self, input: &CreateSeoInternalLink) -> Result<SeoInternalLinkRow, sqlx::Error> {
+    pub async fn insert(
+        &self,
+        input: &CreateSeoInternalLink,
+    ) -> Result<SeoInternalLinkRow, sqlx::Error> {
         sqlx::query_as::<_, SeoInternalLinkRow>(&format!(
             "INSERT INTO seo_internal_links (source_type, source_slug, target_type, target_slug, anchor_text, position) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (source_type, source_slug, target_type, target_slug) WHERE is_active = true DO UPDATE SET anchor_text = $5, position = $6 RETURNING {COLUMNS}"
         ))

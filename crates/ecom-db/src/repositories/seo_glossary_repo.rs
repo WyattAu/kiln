@@ -59,7 +59,10 @@ impl SeoGlossaryRepo {
         .await
     }
 
-    pub async fn list_published(&self, category: Option<&str>) -> Result<Vec<SeoGlossaryRow>, sqlx::Error> {
+    pub async fn list_published(
+        &self,
+        category: Option<&str>,
+    ) -> Result<Vec<SeoGlossaryRow>, sqlx::Error> {
         if let Some(cat) = category {
             sqlx::query_as::<_, SeoGlossaryRow>(&format!(
                 "SELECT {COLUMNS} FROM seo_glossary WHERE is_published = true AND category = $1 ORDER BY term ASC"
@@ -76,7 +79,11 @@ impl SeoGlossaryRepo {
         }
     }
 
-    pub async fn list_all(&self, limit: i64, offset: i64) -> Result<(Vec<SeoGlossaryRow>, i64), sqlx::Error> {
+    pub async fn list_all(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SeoGlossaryRow>, i64), sqlx::Error> {
         let items = sqlx::query_as::<_, SeoGlossaryRow>(&format!(
             "SELECT {COLUMNS} FROM seo_glossary ORDER BY term ASC LIMIT $1 OFFSET $2"
         ))
@@ -104,7 +111,11 @@ impl SeoGlossaryRepo {
         .await
     }
 
-    pub async fn update(&self, id: Uuid, input: &UpdateSeoGlossary) -> Result<SeoGlossaryRow, sqlx::Error> {
+    pub async fn update(
+        &self,
+        id: Uuid,
+        input: &UpdateSeoGlossary,
+    ) -> Result<SeoGlossaryRow, sqlx::Error> {
         sqlx::query_as::<_, SeoGlossaryRow>(&format!(
             "UPDATE seo_glossary SET term = COALESCE($2, term), definition = COALESCE($3, definition), category = COALESCE($4, category), related_products = COALESCE($5, related_products), related_terms = COALESCE($6, related_terms), is_published = COALESCE($7, is_published), updated_at = now() WHERE id = $1 RETURNING {COLUMNS}"
         ))

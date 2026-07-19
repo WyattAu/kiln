@@ -18,9 +18,9 @@ use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
     EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort,
-    SeoRedirectPort, ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
-    UserPort, WallidPort, WishlistPort,
+    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
+    ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort,
+    WishlistPort,
 };
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;

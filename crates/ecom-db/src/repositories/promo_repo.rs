@@ -621,7 +621,16 @@ mod tests {
     #[test]
     fn percentage_discount_basic() {
         let code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(100, 2));
         assert!(!v.free_shipping);
@@ -638,7 +647,16 @@ mod tests {
             Some(Decimal::new(200, 2)),
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(200, 2));
     }
@@ -654,7 +672,16 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(500, 2));
     }
@@ -670,7 +697,16 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(v.valid);
         assert_eq!(v.discount_amount, Decimal::new(1000, 2));
     }
@@ -705,7 +741,16 @@ mod tests {
     fn rejects_inactive() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.is_active = false;
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
@@ -713,7 +758,16 @@ mod tests {
     fn rejects_expired() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.valid_until = Some(Utc::now() - Duration::hours(1));
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
@@ -721,7 +775,16 @@ mod tests {
     fn rejects_not_yet_valid() {
         let mut code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
         code.valid_from = Utc::now() + Duration::days(1);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
@@ -736,14 +799,32 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 100, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            100,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
     #[test]
     fn rejects_per_customer_exceeded() {
         let code = make_code("percentage", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 1, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            1,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
@@ -758,7 +839,16 @@ mod tests {
             None,
             None,
         );
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 
@@ -813,7 +903,16 @@ mod tests {
     #[test]
     fn unknown_discount_type_invalid() {
         let code = make_code("bogus", pct(10), None, 1, Decimal::ZERO, None, None);
-        let v = validate_promo(&code, Decimal::new(1000, 2), Decimal::ZERO, 0, 0, None, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(1000, 2),
+            Decimal::ZERO,
+            0,
+            0,
+            None,
+            None,
+            None,
+        );
         assert!(!v.valid);
     }
 

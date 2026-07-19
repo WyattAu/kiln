@@ -160,7 +160,13 @@ async fn resolve_free_gift_target(
     state: &AppState,
     code: &PromoCodeRow,
     items: &[ValidatePromoItem],
-) -> Result<(Option<Decimal>, Option<(String, String, String, Uuid, Decimal)>), CoreError> {
+) -> Result<
+    (
+        Option<Decimal>,
+        Option<(String, String, String, Uuid, Decimal)>,
+    ),
+    CoreError,
+> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
@@ -186,18 +192,23 @@ async fn resolve_free_gift_target(
         )
     });
 
-    Ok(if let Some((price, product_name, variant_name, sku, variant_id, unit_price)) = found {
-        (Some(price), Some((product_name, variant_name, sku, variant_id, unit_price)))
-    } else {
-        // Fallback: look up the target variant directly so we can still
-        // return product/variant names and price in the error message.
-        let target = state.product_repo().find_variant_by_sku(target_sku).await?;
-        if let Some(v) = target {
-            (None, Some((v.product_name, v.name, v.sku, v.id, v.price)))
+    Ok(
+        if let Some((price, product_name, variant_name, sku, variant_id, unit_price)) = found {
+            (
+                Some(price),
+                Some((product_name, variant_name, sku, variant_id, unit_price)),
+            )
         } else {
-            (None, None)
-        }
-    })
+            // Fallback: look up the target variant directly so we can still
+            // return product/variant names and price in the error message.
+            let target = state.product_repo().find_variant_by_sku(target_sku).await?;
+            if let Some(v) = target {
+                (None, Some((v.product_name, v.name, v.sku, v.id, v.price)))
+            } else {
+                (None, None)
+            }
+        },
+    )
 }
 
 // ── Admin: list ─────────────────────────────────────────────────────
@@ -431,8 +442,14 @@ mod tests {
         }"#;
         let req: ValidatePromoRequest = serde_json::from_str(json).expect("parse request");
         assert_eq!(req.items.len(), 2);
-        assert_eq!(req.items[0].variant_id, "11111111-1111-1111-1111-111111111111");
-        assert_eq!(req.items[1].variant_id, "22222222-2222-2222-2222-222222222222");
+        assert_eq!(
+            req.items[0].variant_id,
+            "11111111-1111-1111-1111-111111111111"
+        );
+        assert_eq!(
+            req.items[1].variant_id,
+            "22222222-2222-2222-2222-222222222222"
+        );
     }
 
     #[test]

@@ -528,7 +528,13 @@ async fn resolve_free_gift_target_for_order(
     state: &AppState,
     code: &PromoCodeRow,
     body: &CreateOrderRequest,
-) -> Result<(Option<Decimal>, Option<(String, String, String, Uuid, Decimal)>), CoreError> {
+) -> Result<
+    (
+        Option<Decimal>,
+        Option<(String, String, String, Uuid, Decimal)>,
+    ),
+    CoreError,
+> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;

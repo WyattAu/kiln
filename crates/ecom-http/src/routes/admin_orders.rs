@@ -431,7 +431,9 @@ pub async fn release_stock(
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("Stock release failed: {e}")))?;
 
     // Also cancel the order so abandoned-cart worker doesn't email about it.
-    let _ = state.order_repo().cancel(id).await;
+    if let Err(e) = state.order_repo().cancel(id).await {
+        tracing::error!(error = %e, order_id = %id, "Admin cancel order failed");
+    }
 
     tracing::info!(order_id = %id, "Stock reservation released and order cancelled via admin escape hatch");
 

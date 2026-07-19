@@ -232,12 +232,15 @@ pub async fn webhook(
                 .find_by_intent_id(payment_intent_id)
                 .await?
             {
-                let _ = crate::services::payment_pipeline::confirm_payment(
+                if let Err(e) = crate::services::payment_pipeline::confirm_payment(
                     &state,
                     payment.order_id,
                     "Stripe",
                 )
-                .await;
+                .await
+                {
+                    tracing::error!(error = %e, order_id = %payment.order_id, "Stripe confirm_payment failed");
+                }
             }
         }
         "payment_intent.payment_failed" => {

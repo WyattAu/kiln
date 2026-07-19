@@ -278,12 +278,15 @@ pub async fn webhook(
                     // Idempotency: only process if order is pending
                     if order_is_pending(&state, payment.order_id).await? {
                         // Use unified payment confirmation pipeline.
-                        let _ = crate::services::payment_pipeline::confirm_payment(
+                        if let Err(e) = crate::services::payment_pipeline::confirm_payment(
                             &state,
                             payment.order_id,
                             "Wallid",
                         )
-                        .await;
+                        .await
+                        {
+                            tracing::error!(error = %e, order_id = %payment.order_id, "Wallid confirm_payment failed");
+                        }
                     }
                 }
             }

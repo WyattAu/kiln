@@ -349,12 +349,15 @@ impl PaymentPoller {
                 );
                 // Mark the payment as failed so it's visible to admin,
                 // instead of sitting in "confirming" forever.
-                let _ = sqlx::query(
+                if let Err(e) = sqlx::query(
                     "UPDATE payments SET status = 'failed', updated_at = now() WHERE id = $1",
                 )
                 .bind(payment.id)
                 .execute(&self.pool)
-                .await;
+                .await
+                {
+                    tracing::error!(error = %e, payment_id = %payment.id, "Failed to mark underpayment as failed");
+                }
                 // Release stock reservation since payment is effectively failed.
                 let order_id: Option<(Uuid,)> =
                     sqlx::query_as("SELECT order_id FROM payments WHERE id = $1")
@@ -447,12 +450,28 @@ impl PaymentPoller {
             if let (
                 Some(notifications),
                 Some(payment),
-                Some((order_id_val, order_number, email, first_name, shipping_cost, locale, order_token)),
+                Some((
+                    order_id_val,
+                    order_number,
+                    email,
+                    first_name,
+                    shipping_cost,
+                    locale,
+                    order_token,
+                )),
             ) = (
                 &self.notifications,
                 &payment_info,
                 order_info.as_ref().map(|(id, on, em, fn_, sc, loc, tok)| {
-                    (*id, on.clone(), em.clone(), fn_.clone(), *sc, loc.clone(), tok.clone())
+                    (
+                        *id,
+                        on.clone(),
+                        em.clone(),
+                        fn_.clone(),
+                        *sc,
+                        loc.clone(),
+                        tok.clone(),
+                    )
                 }),
             ) {
                 let (pay_id, coin, amount, confirmations) = payment;
@@ -465,16 +484,16 @@ impl PaymentPoller {
                         &order_number,
                         coin,
                         gbp_total,
-                        gbp_total,           // subtotal (crypto path: same as total)
-                        "",                  // promo_code
-                        "0.00",              // promo_discount
-                        gbp_total,           // subtotal_after_promo
-                        gbp_total,           // gbp_total
+                        gbp_total, // subtotal (crypto path: same as total)
+                        "",        // promo_code
+                        "0.00",    // promo_discount
+                        gbp_total, // subtotal_after_promo
+                        gbp_total, // gbp_total
                         &shipping_cost.to_string(),
-                        "GBP",               // currency
+                        "GBP", // currency
                         *confirmations,
                         &order_token,
-                        vec![],              // items (empty for crypto poller path)
+                        vec![], // items (empty for crypto poller path)
                         &locale,
                     )
                     .await;
@@ -1230,23 +1249,29 @@ async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
     .unwrap_or_default();
 
     for (batch_id, variant_id, quantity) in &assignments {
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
         )
         .bind(quantity)
         .bind(batch_id)
         .execute(pool)
-        .await;
+        .await
+        {
+            tracing::error!(error = %e, batch_id = %batch_id, "Failed to restore batch remaining_quantity");
+        }
 
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
         )
         .bind(order_id)
         .bind(batch_id)
         .execute(pool)
-        .await;
+        .await
+        {
+            tracing::error!(error = %e, order_id = %order_id, "Failed to clear order_items batch_id");
+        }
 
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             r"UPDATE product_variants SET stock = (
                 SELECT COALESCE(SUM(b.remaining_quantity), 0)
                 FROM batches b WHERE b.product_variant_id = $1
@@ -1255,7 +1280,10 @@ async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
         )
         .bind(variant_id)
         .execute(pool)
-        .await;
+        .await
+        {
+            tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate variant stock");
+        }
     }
 
     if !assignments.is_empty() {

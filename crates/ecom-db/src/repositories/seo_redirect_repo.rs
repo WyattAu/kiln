@@ -56,7 +56,11 @@ impl SeoRedirectRepo {
         .await
     }
 
-    pub async fn list(&self, limit: i64, offset: i64) -> Result<(Vec<SeoRedirectRow>, i64), sqlx::Error> {
+    pub async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SeoRedirectRow>, i64), sqlx::Error> {
         let items = sqlx::query_as::<_, SeoRedirectRow>(&format!(
             "SELECT {COLUMNS} FROM seo_redirects ORDER BY created_at DESC LIMIT $1 OFFSET $2"
         ))
@@ -82,7 +86,11 @@ impl SeoRedirectRepo {
         .await
     }
 
-    pub async fn update(&self, id: Uuid, input: &UpdateSeoRedirect) -> Result<SeoRedirectRow, sqlx::Error> {
+    pub async fn update(
+        &self,
+        id: Uuid,
+        input: &UpdateSeoRedirect,
+    ) -> Result<SeoRedirectRow, sqlx::Error> {
         sqlx::query_as::<_, SeoRedirectRow>(&format!(
             "UPDATE seo_redirects SET target_path = COALESCE($2, target_path), status_code = COALESCE($3, status_code), is_active = COALESCE($4, is_active), notes = COALESCE($5, notes), updated_at = now() WHERE id = $1 RETURNING {COLUMNS}"
         ))
