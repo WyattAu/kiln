@@ -59,7 +59,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(root_handler))
         .route("/health", get(health::health))
-        .route("/health/diagnostics", get(health::diagnostics))
         .route("/uploads/{*path}", get(serve_upload))
         .route("/og/{slug}", get(og_image::og_image))
         .nest("/api/v1", api_v1())
@@ -149,11 +148,6 @@ fn api_v1() -> Router<AppState> {
         // Health
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))
-        .route("/health/diagnostics", get(health::diagnostics))
-        .route(
-            "/health/circuit-breakers",
-            get(health::circuit_breaker_status),
-        )
         // Tenant config (public, no auth)
         .route("/tenant/config", get(tenant_config::tenant_config))
         // Auth
@@ -553,6 +547,12 @@ fn api_v1() -> Router<AppState> {
         )
         // Admin Audit
         .route("/admin/audit", get(audit::list_audit))
+        // System diagnostics (admin only)
+        .route("/admin/health/diagnostics", get(health::diagnostics))
+        .route(
+            "/admin/health/circuit-breakers",
+            get(health::circuit_breaker_status),
+        )
         // Admin Email Log
         .route("/admin/emails", get(admin_emails::list_emails))
         .route("/admin/emails/{id}", get(admin_emails::get_email))
