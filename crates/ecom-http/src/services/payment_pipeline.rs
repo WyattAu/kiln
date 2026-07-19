@@ -90,9 +90,15 @@ pub async fn confirm_payment(
         let promo_discount = (subtotal + shipping - total).max(rust_decimal::Decimal::ZERO);
         let subtotal_after_promo = subtotal - promo_discount;
 
+        let order_date_display = order.created_at.format("%d %b %Y").to_string();
+        let shipping_address_display =
+            ecom_email::templates::format_shipping_address(order.shipping_address.as_ref());
+        let payment_method_key = ecom_email::templates::payment_method_key(&order.payment_method);
+
         let data = ecom_email::templates::PaymentReceivedData {
             first_name: order.first_name.clone(),
             order_number: order.order_number.clone(),
+            order_date: order_date_display,
             coin: provider.to_string(),
             amount: format!("{total:.2}"),
             subtotal: format!("{subtotal:.2}"),
@@ -105,6 +111,8 @@ pub async fn confirm_payment(
             confirmations: 1,
             order_token: order.secure_token.to_string(),
             items,
+            shipping_address: shipping_address_display,
+            payment_method_key,
         };
 
         match state.render_email(

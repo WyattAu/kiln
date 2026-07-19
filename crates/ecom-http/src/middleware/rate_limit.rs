@@ -42,7 +42,7 @@ mod redis_impl {
         /// 3. ZCARD key — count remaining entries
         /// 4. EXPIRE key window_seconds — set TTL for automatic cleanup
         /// 5. If count >= max_requests — reject and calculate retry_after
-        pub async fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
+        pub(crate) async fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
             let mut conn = self
                 .pool
                 .get()
@@ -117,7 +117,7 @@ impl DashMapRateLimiter {
         }
     }
 
-    pub fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
+    pub(crate) fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
         let now = std::time::Instant::now();
         let mut timestamps = self.windows.entry(key.to_string()).or_default();
         timestamps.retain(|t| now.duration_since(*t) < self.window_duration);
@@ -140,7 +140,7 @@ impl DashMapRateLimiter {
 }
 
 /// Rate limiter that transparently uses Redis when available,
-/// falls back to DashMap when Redis is unavailable.
+/// falls back to `DashMap` when Redis is unavailable.
 #[derive(Clone)]
 pub enum RateLimiter {
     #[cfg(feature = "redis-rate-limit")]
@@ -215,7 +215,7 @@ impl RateLimiter {
         Self::with_redis(10, Duration::from_secs(60), redis_pool)
     }
 
-    pub fn max_requests(&self) -> usize {
+    pub const fn max_requests(&self) -> usize {
         match self {
             #[cfg(feature = "redis-rate-limit")]
             Self::Redis(r) => r.max_requests,
@@ -223,7 +223,8 @@ impl RateLimiter {
         }
     }
 
-    /// Cleanup stale entries (only needed for DashMap backend).
+    /// Cleanup stale entries (only needed for `DashMap` backend).
+    #[allow(irrefutable_let_patterns)]
     pub fn cleanup(&self) {
         if let Self::DashMap(d) = self {
             let now = std::time::Instant::now();
@@ -234,6 +235,7 @@ impl RateLimiter {
         }
     }
 
+    #[allow(clippy::unused_async)]
     async fn check(&self, key: &str) -> Result<(), RateLimitResponse> {
         match self {
             #[cfg(feature = "redis-rate-limit")]
@@ -345,7 +347,7 @@ where
 }
 
 #[derive(Debug)]
-struct RateLimitResponse {
+pub(crate) struct RateLimitResponse {
     retry_after: u64,
 }
 
@@ -385,7 +387,7 @@ mod tests {
     use std::thread;
 
     fn make_limiter(max: usize, dur: Duration) -> RateLimiter {
-        RateLimiter::new(max, dur, None)
+        RateLimiter::new(max, dur)
     }
 
     #[test]

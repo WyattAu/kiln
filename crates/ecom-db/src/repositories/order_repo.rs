@@ -390,15 +390,42 @@ impl OrderRepo {
 
     // ── Worker methods (called by payment_poller) ────────────────────
 
-    /// Find order info `(id, order_number, email, first_name, shipping_cost, locale, secure_token)`
-    /// by a crypto payment id. The locale is used by the payment poller to render
-    /// the customer's email in their language.
+    /// Find order info `(id, order_number, email, first_name, shipping_cost, locale,
+    /// secure_token, created_at, shipping_address)` by a crypto payment id. The locale is
+    /// used by the payment poller to render the customer's email in their language.
     pub async fn find_brief_by_payment_id(
         &self,
         payment_id: Uuid,
-    ) -> Result<Option<(Uuid, String, String, String, Decimal, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String, String, Decimal, String, String)>(
-            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost, o.locale, o.secure_token::TEXT
+    ) -> Result<
+        Option<(
+            Uuid,
+            String,
+            String,
+            String,
+            Decimal,
+            String,
+            String,
+            DateTime<Utc>,
+            Option<serde_json::Value>,
+        )>,
+        sqlx::Error,
+    > {
+        sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                String,
+                String,
+                String,
+                Decimal,
+                String,
+                String,
+                DateTime<Utc>,
+                Option<serde_json::Value>,
+            ),
+        >(
+            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost, o.locale,
+                      o.secure_token::TEXT, o.created_at, o.shipping_address
                FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.id = $1",
         )
         .bind(payment_id)

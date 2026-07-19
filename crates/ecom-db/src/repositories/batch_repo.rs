@@ -409,10 +409,8 @@ impl BatchRepo {
         .execute(&self.pool)
         .await?;
         let deleted = r.rows_affected() > 0;
-        if deleted {
-            if let Err(e) = self.recalculate_variant_stock().await {
-                tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
-            }
+        if deleted && let Err(e) = self.recalculate_variant_stock().await {
+            tracing::error!(error = %e, "Failed to recalculate variant stock after batch operation");
         }
         Ok(deleted)
     }

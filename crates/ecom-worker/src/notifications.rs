@@ -76,21 +76,27 @@ impl NotificationService {
         email: &str,
         first_name: &str,
         order_number: &str,
+        order_date: &str,
         total: &str,
         shipping: &str,
         item_count: usize,
         items: Vec<templates::OrderItemData>,
         order_token: &str,
         locale: &str,
+        shipping_address: Option<String>,
+        payment_method_key: &str,
     ) -> Result<()> {
         let data = templates::OrderConfirmationData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
+            order_date: order_date.to_string(),
             total: total.to_string(),
             shipping: shipping.to_string(),
             item_count,
             items,
             order_token: order_token.to_string(),
+            shipping_address,
+            payment_method_key: payment_method_key.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());
@@ -212,6 +218,7 @@ impl NotificationService {
         email: &str,
         first_name: &str,
         order_number: &str,
+        order_date: &str,
         coin: &str,
         amount: &str,
         subtotal: &str,
@@ -225,10 +232,13 @@ impl NotificationService {
         order_token: &str,
         items: Vec<templates::OrderItemData>,
         locale: &str,
+        shipping_address: Option<String>,
+        payment_method_key: &str,
     ) -> Result<()> {
         let data = templates::PaymentReceivedData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
+            order_date: order_date.to_string(),
             coin: coin.to_string(),
             amount: amount.to_string(),
             subtotal: subtotal.to_string(),
@@ -241,6 +251,8 @@ impl NotificationService {
             confirmations,
             order_token: order_token.to_string(),
             items,
+            shipping_address,
+            payment_method_key: payment_method_key.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());

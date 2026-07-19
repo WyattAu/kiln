@@ -316,6 +316,9 @@ async fn create_order_inner(
         shipping,
         discount_amount,
         total,
+        now,
+        body.shipping_address.clone(),
+        &body.payment_method,
     )
     .await;
 
@@ -596,6 +599,9 @@ async fn send_order_confirmation_email(
     shipping: Decimal,
     _discount: Decimal,
     order_total: Decimal,
+    created_at: chrono::DateTime<chrono::Utc>,
+    shipping_address: Option<serde_json::Value>,
+    payment_method: &str,
 ) {
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
@@ -610,6 +616,10 @@ async fn send_order_confirmation_email(
 
     let total_display = format!("{order_total}");
     let shipping_display = format!("{shipping}");
+    let order_date_display = created_at.format("%d %b %Y").to_string();
+    let shipping_address_display =
+        ecom_email::templates::format_shipping_address(shipping_address.as_ref());
+    let payment_method_key = ecom_email::templates::payment_method_key(payment_method);
 
     if let Some(notifications) = state.notifications() {
         let token_str = token.to_string();
@@ -619,12 +629,15 @@ async fn send_order_confirmation_email(
                 &body.email,
                 &body.first_name,
                 order_number,
+                &order_date_display,
                 &total_display,
                 &shipping_display,
                 items_email.len(),
                 items_email,
                 &token_str,
                 &body.locale,
+                shipping_address_display.clone(),
+                &payment_method_key,
             )
             .await
         {
@@ -636,11 +649,14 @@ async fn send_order_confirmation_email(
         let data = OrderConfirmationData {
             first_name: body.first_name.clone(),
             order_number: order_number.to_string(),
+            order_date: order_date_display.clone(),
             total: total_display.clone(),
             shipping: shipping_display,
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
+            shipping_address: shipping_address_display,
+            payment_method_key: payment_method_key.clone(),
         };
 
         // Render the template if email globals are configured; otherwise

@@ -6,6 +6,17 @@
 
   <p class="order-number">{{ t(key="order_confirmation_order_label", lang=global.locale, order_number=order_number) }}</p>
 
+  <table class="meta-table" style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280; width: 40%;">{{ t(key="label_order_date", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ order_date }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_payment_method", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key=payment_method_key, lang=global.locale) }}</td>
+    </tr>
+  </table>
+
   {% if item_count == 1 %}
     <p>{{ t(key="order_confirmation_you_ordered_singular", lang=global.locale, count=item_count) }}</p>
   {% else %}
@@ -44,6 +55,17 @@
   <p>
     <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
   </p>
+
+  {% if shipping_address %}
+  <table style="width: 100%; border-collapse: collapse; margin: 24px 0; background: #f9fafb; border-radius: 8px;">
+    <tr>
+      <td style="padding: 16px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_shipping_address", lang=global.locale) }}</p>
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5;">{{ shipping_address | linebreaksbr }}</p>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
 
   <p class="muted-note">
     {{ t(key="order_confirmation_payment_intro", lang=global.locale) }}

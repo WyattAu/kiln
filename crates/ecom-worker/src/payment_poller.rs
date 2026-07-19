@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use ecom_core::enums::PaymentStatus;
 use ecom_db::repositories::order_repo::OrderRepo;
 use ecom_db::repositories::payment_repo::{PaymentRepo, PendingPayment};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -171,6 +172,24 @@ pub struct TxInfo {
     /// Amount received (in smallest unit: satoshis for BTC, wei for ETH, token units for ERC-20).
     pub value: String,
 }
+
+/// Order summary tuple used when sending the crypto payment-received email.
+///
+/// Fields mirror the columns selected by
+/// `OrderRepo::find_brief_by_payment_id`:
+/// `(id, order_number, email, first_name, shipping_cost, locale, secure_token,
+/// created_at, shipping_address)`.
+type OrderBrief = (
+    Uuid,
+    String,
+    String,
+    String,
+    Decimal,
+    String,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    Option<serde_json::Value>,
+);
 
 /// The payment polling worker.
 #[derive(Clone)]
@@ -427,6 +446,54 @@ impl PaymentPoller {
         Ok(())
     }
 
+    /// Send the payment-received email for a confirmed crypto payment.
+    ///
+    /// `payment` is `(id, coin, amount, confirmations)` from the payments repo.
+    /// `order` is the 9-tuple returned by `OrderRepo::find_brief_by_payment_id`:
+    /// `(id, order_number, email, first_name, shipping_cost, locale, secure_token,
+    /// created_at, shipping_address)`.
+    async fn send_crypto_payment_received(
+        &self,
+        notifications: &NotificationService,
+        payment: &(Uuid, String, Decimal, i32),
+        order: &OrderBrief,
+    ) {
+        let (pay_id, coin, amount, confirmations) = payment;
+        let (_, order_number, email, first_name, shipping_cost, locale, order_token, created_at, shipping_address) = order;
+        let gbp_total = &amount.to_string();
+        let order_date_display = created_at.format("%d %b %Y").to_string();
+        let shipping_address_display =
+            ecom_email::templates::format_shipping_address(shipping_address.as_ref());
+        let payment_method_key = ecom_email::templates::payment_method_key("crypto");
+        if let Err(e) = notifications
+            .send_payment_received(
+                *pay_id,
+                email,
+                first_name,
+                order_number,
+                &order_date_display,
+                coin,
+                gbp_total,
+                gbp_total, // subtotal (crypto path: same as total)
+                "",        // promo_code
+                "0.00",    // promo_discount
+                gbp_total, // subtotal_after_promo
+                gbp_total, // gbp_total
+                &shipping_cost.to_string(),
+                "GBP", // currency
+                *confirmations,
+                order_token,
+                vec![], // items (empty for crypto poller path)
+                locale,
+                shipping_address_display,
+                &payment_method_key,
+            )
+            .await
+        {
+            tracing::error!(error = %e, payment_id = %pay_id, "Failed to send crypto payment-received email");
+        }
+    }
+
     async fn mark_order_paid(&self, payment_id: Uuid) -> Result<()> {
         let payment_repo = PaymentRepo::new(self.pool.clone());
         let order_repo = OrderRepo::new(self.pool.clone());
@@ -443,10 +510,11 @@ impl PaymentPoller {
 
         if affected > 0 {
             tracing::info!(payment_id = %payment_id, "Order marked as paid");
-            // Hoist the 6-tuple destructure once so both the `send_payment_received`
+            // Hoist the destructure once so both the `send_payment_received`
             // call and the invoice-spawn locale lookup share the same owned values.
             // Tuple shape from `find_brief_by_payment_id`:
-            // (order_id, order_number, email, first_name, shipping_cost, locale, secure_token).
+            // (order_id, order_number, email, first_name, shipping_cost, locale,
+            // secure_token, created_at, shipping_address).
             if let (
                 Some(notifications),
                 Some(payment),
@@ -458,51 +526,44 @@ impl PaymentPoller {
                     shipping_cost,
                     locale,
                     order_token,
+                    created_at,
+                    shipping_address,
                 )),
             ) = (
                 &self.notifications,
                 &payment_info,
-                order_info.as_ref().map(|(id, on, em, fn_, sc, loc, tok)| {
-                    (
-                        *id,
-                        on.clone(),
-                        em.clone(),
-                        fn_.clone(),
-                        *sc,
-                        loc.clone(),
-                        tok.clone(),
-                    )
-                }),
+                order_info
+                    .as_ref()
+                    .map(|(id, on, em, fn_, sc, loc, tok, cat, sa)| {
+                        (
+                            *id,
+                            on.clone(),
+                            em.clone(),
+                            fn_.clone(),
+                            *sc,
+                            loc.clone(),
+                            tok.clone(),
+                            *cat,
+                            sa.clone(),
+                        )
+                    }),
             ) {
-                let (pay_id, coin, amount, confirmations) = payment;
-                let gbp_total = &amount.to_string();
-                let _ = notifications
-                    .send_payment_received(
-                        *pay_id,
-                        &email,
-                        &first_name,
-                        &order_number,
-                        coin,
-                        gbp_total,
-                        gbp_total, // subtotal (crypto path: same as total)
-                        "",        // promo_code
-                        "0.00",    // promo_discount
-                        gbp_total, // subtotal_after_promo
-                        gbp_total, // gbp_total
-                        &shipping_cost.to_string(),
-                        "GBP", // currency
-                        *confirmations,
-                        &order_token,
-                        vec![], // items (empty for crypto poller path)
-                        &locale,
-                    )
+                let order_tuple = (
+                    order_id_val,
+                    order_number,
+                    email,
+                    first_name,
+                    shipping_cost,
+                    locale.clone(),
+                    order_token,
+                    created_at,
+                    shipping_address,
+                );
+                self.send_crypto_payment_received(notifications, payment, &order_tuple)
                     .await;
 
                 // Deliver the branded invoice if configured (idempotent).
                 if let Some(invoice_sender) = &self.invoice_sender {
-                    // `_order_id: Uuid` is `Copy` (the destructure above produced owned
-                    // values, not references), so copy directly — `*_order_id` would try
-                    // to deref a non-reference and fail with E0614.
                     let order_id = order_id_val;
                     let pool = self.pool.clone();
                     let invoice_sender = Arc::clone(invoice_sender);

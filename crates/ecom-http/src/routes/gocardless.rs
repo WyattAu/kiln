@@ -1019,9 +1019,15 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         return;
     };
 
+    let order_date_display = info.created_at.format("%d %b %Y").to_string();
+    let shipping_address_display =
+        ecom_email::templates::format_shipping_address(info.shipping_address.as_ref());
+    let payment_method_key = ecom_email::templates::payment_method_key(&info.payment_method);
+
     let data = ecom_email::templates::PaymentReceivedData {
         first_name: info.first_name,
         order_number: info.order_number.clone(),
+        order_date: order_date_display,
         order_token: info.secure_token.clone(),
         coin: "Direct Debit".to_string(),
         amount: format!("{}", info.total),
@@ -1034,6 +1040,8 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         currency: "GBP".to_string(),
         confirmations: 1,
         items: vec![],
+        shipping_address: shipping_address_display,
+        payment_method_key,
     };
 
     let html_result = state.render_email(

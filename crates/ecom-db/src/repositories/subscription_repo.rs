@@ -80,6 +80,12 @@ pub struct OrderEmailInfo {
     pub shipping_cost: Decimal,
     /// Secure token for the public order lookup URL.
     pub secure_token: String,
+    /// Order creation timestamp.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Shipping address JSON.
+    pub shipping_address: Option<serde_json::Value>,
+    /// Payment method identifier.
+    pub payment_method: String,
 }
 
 #[derive(Clone)]
@@ -736,7 +742,7 @@ impl SubscriptionRepo {
         order_id: Uuid,
     ) -> Result<Option<OrderEmailInfo>, sqlx::Error> {
         sqlx::query_as::<_, OrderEmailInfo>(
-            "SELECT order_number, email, first_name, total, shipping_cost, secure_token::TEXT AS secure_token FROM orders WHERE id = $1",
+            "SELECT order_number, email, first_name, total, shipping_cost, secure_token::TEXT AS secure_token, created_at, shipping_address, payment_method FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

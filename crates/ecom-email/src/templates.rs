@@ -215,6 +215,8 @@ pub struct OrderConfirmationData {
     pub first_name: String,
     /// Order number (e.g. KP-20240101-0001).
     pub order_number: String,
+    /// Order date, pre-formatted for display.
+    pub order_date: String,
     /// Order total in GBP.
     pub total: String,
     /// Shipping cost in GBP.
@@ -225,6 +227,10 @@ pub struct OrderConfirmationData {
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup URL.
     pub order_token: String,
+    /// Formatted shipping address (multi-line), if available.
+    pub shipping_address: Option<String>,
+    /// Translation key for the payment method label.
+    pub payment_method_key: String,
 }
 
 /// Simplified order item for email display.
@@ -249,6 +255,8 @@ pub struct PaymentReceivedData {
     pub first_name: String,
     /// Order number.
     pub order_number: String,
+    /// Order date, pre-formatted for display.
+    pub order_date: String,
     /// Payment provider / coin label (e.g. "Bank Transfer", "BTC").
     pub coin: String,
     /// Amount paid (provider-specific).
@@ -273,6 +281,10 @@ pub struct PaymentReceivedData {
     pub order_token: String,
     /// Line items breakdown.
     pub items: Vec<OrderItemData>,
+    /// Formatted shipping address (multi-line), if available.
+    pub shipping_address: Option<String>,
+    /// Translation key for the payment method label.
+    pub payment_method_key: String,
 }
 
 /// Data for the order delivered email.
@@ -637,6 +649,60 @@ pub fn build_tera() -> Result<Tera> {
 static CACHED_TERA: LazyLock<Tera> =
     LazyLock::new(|| build_tera().expect("Failed to parse email templates at startup"));
 
+/// Format a shipping address JSON object into a multi-line string.
+///
+/// Accepts either the canonical backend keys (`line1`, `line2`, `city`,
+/// `region`, `postal_code`, `country`) or the frontend checkout form keys
+/// (`county`, `postcode`). Returns `None` when the input is missing or
+/// contains no address components.
+#[must_use]
+pub fn format_shipping_address(address: Option<&serde_json::Value>) -> Option<String> {
+    let obj = address?;
+    let mut parts = Vec::new();
+
+    let line1 = obj.get("line1").and_then(|v| v.as_str());
+    let line2 = obj.get("line2").and_then(|v| v.as_str());
+    let city = obj.get("city").and_then(|v| v.as_str());
+    let region = obj
+        .get("region")
+        .or_else(|| obj.get("county"))
+        .and_then(|v| v.as_str());
+    let postal_code = obj
+        .get("postal_code")
+        .or_else(|| obj.get("postcode"))
+        .and_then(|v| v.as_str());
+    let country = obj.get("country").and_then(|v| v.as_str());
+
+    for value in [line1, line2, city, region, postal_code, country] {
+        if let Some(v) = value.filter(|s| !s.trim().is_empty()) {
+            parts.push(v.trim().to_string());
+        }
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+/// Map a raw payment-method identifier to a translation key that can be
+/// passed into templates and resolved via the `t()` function.
+#[must_use]
+pub fn payment_method_key(method: &str) -> String {
+    match method {
+        "crypto" => "method_crypto",
+        "gocardless" => "method_direct_debit",
+        "stripe" => "method_card",
+        "paypal" => "method_paypal",
+        _ => {
+            tracing::warn!(payment_method = %method, "Unknown payment method; falling back to bank_transfer label");
+            "method_bank_transfer"
+        }
+    }
+    .to_string()
+}
+
 /// Render a template with the given per-template data and brand-wide globals.
 ///
 /// `data` is any `Serialize` value; its fields are exposed as top-level
@@ -738,11 +804,14 @@ mod tests {
         let data = serde_json::json!({
             "first_name": "Jane",
             "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
             "total": "10.00",
             "shipping": "3.00",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
+            "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
+            "payment_method_key": "method_crypto",
         });
         let html =
             render("order_confirmation", &data, &globals).expect("order_confirmation must render");
@@ -906,11 +975,14 @@ mod tests {
         let data = serde_json::json!({
             "first_name": "Alice",
             "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
             "total": "10.00",
             "shipping": "3.00",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
+            "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
+            "payment_method_key": "method_crypto",
             "coin": "BTC",
             "amount": "0.00012345",
             "gbp_total": "10.00",
@@ -942,6 +1014,9 @@ mod tests {
             "buyer_email": "alice@example.com",
             "buyer_address": "42 Wonderland\nLondon\nEC2 2BB",
             "subtotal": "29.99",
+            "promo_code": "",
+            "promo_discount": "0.00",
+            "subtotal_after_promo": "29.99",
             "tax_rate": "0",
             "tax_amount": "0",
             "tax_display": "VAT",
