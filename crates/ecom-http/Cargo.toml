@@ -79,6 +79,7 @@ redis = { workspace = true, optional = true }
 default = []
 redis-cache = ["fred"]
 redis-queue = ["deadpool-redis", "redis"]
+redis-rate-limit = ["deadpool-redis", "redis"]
 
 [lints]
 workspace = true
