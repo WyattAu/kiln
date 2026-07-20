@@ -81,14 +81,12 @@ pub async fn submit_review(
 
     // Resolve identity: JWT auth or order token fallback
     let user_uuid: Option<Uuid> = match auth.0 {
-        Some(user) => {
-            Some(Uuid::parse_str(&user.user_id)
-                .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?)
-        }
+        Some(user) => Some(
+            Uuid::parse_str(&user.user_id)
+                .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?,
+        ),
         None => {
-            let token = body
-                .order_token
-                .ok_or(CoreError::Unauthorized)?;
+            let token = body.order_token.ok_or(CoreError::Unauthorized)?;
             let order_repo = state.order_repo();
             let order = order_repo
                 .find_by_token(token)
@@ -128,9 +126,7 @@ pub async fn submit_review(
 
     // Check for duplicate (skipped for anonymous order-token reviews)
     if let Some(uid) = user_uuid {
-        let existing = repo
-            .find_existing_review(product_id, order_id, uid)
-            .await?;
+        let existing = repo.find_existing_review(product_id, order_id, uid).await?;
         if existing.is_some() {
             return Err(CoreError::Conflict(
                 "You have already reviewed this product for this order".into(),

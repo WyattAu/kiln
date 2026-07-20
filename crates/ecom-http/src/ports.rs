@@ -13,13 +13,13 @@ use uuid::Uuid;
 use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
-    CreateOrderInput, activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo,
-    blog_repo, customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo,
-    fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo,
-    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
-    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
-    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
-    workflow_repo,
+    CreateOrderInput, activity_feed_repo, address_repo, alert_repo, api_key_repo, audit_repo,
+    batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo, feature_flag_repo,
+    fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
+    payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
+    seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo,
+    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo,
+    wishlist_repo, workflow_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1556,4 +1556,30 @@ pub trait ActivityFeedPort: Send + Sync {
         &self,
         since: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error>;
+}
+
+// ── API Key Management ──────────────────────────────────────────
+
+#[async_trait]
+pub trait ApiKeyPort: Send + Sync {
+    async fn create(
+        &self,
+        input: &api_key_repo::CreateApiKey,
+        user_id: Option<Uuid>,
+    ) -> Result<(api_key_repo::ApiKeyRow, String), sqlx::Error>;
+    async fn list(&self) -> Result<Vec<api_key_repo::ApiKeyRow>, sqlx::Error>;
+    async fn revoke(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn usage_stats(
+        &self,
+        key_id: Uuid,
+    ) -> Result<api_key_repo::ApiKeyUsageStats, sqlx::Error>;
+    async fn log_usage(
+        &self,
+        key_id: Uuid,
+        endpoint: &str,
+        method: &str,
+        status_code: i32,
+        response_time_ms: Option<i32>,
+    ) -> Result<(), sqlx::Error>;
 }
