@@ -6,11 +6,11 @@
 
 use crate::ports::{
     AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
-    EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
+    CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
     RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
-    ShippingPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort,
-    WishlistPort,
+    ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    UserPort, WallidPort, WishlistPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -19,16 +19,17 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
-    CustomerGroupRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo, LoyaltyRepo,
-    NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
+    CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo,
+    LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
     PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
-    SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StripeRepo, SubscriptionRepo, TaxRepo,
-    TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo, audit_repo, batch_repo,
-    blog_repo, customer_group_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
-    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
-    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
-    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
-    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
+    SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo,
+    audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo,
+    feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
+    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
+    review_repo, seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
+    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
+    wallid_repo, wishlist_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -2591,5 +2592,90 @@ impl SeoGlossaryPort for SeoGlossaryAdapter {
     }
     async fn delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.delete(id).await
+    }
+}
+
+// ── Customer Management ──────────────────────────────────────────
+
+pub struct CustomerAdapter {
+    pub repo: CustomerRepo,
+}
+
+impl CustomerAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: CustomerRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl CustomerPort for CustomerAdapter {
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &customer_repo::CustomerFilter,
+    ) -> Result<(Vec<customer_repo::CustomerRow>, i64), sqlx::Error> {
+        self.repo.list(limit, offset, filter).await
+    }
+    async fn get(&self, user_id: Uuid) -> Result<Option<customer_repo::CustomerRow>, sqlx::Error> {
+        self.repo.get(user_id).await
+    }
+    async fn get_orders(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<customer_repo::CustomerOrderSummary>, sqlx::Error> {
+        self.repo.get_orders(user_id, limit, offset).await
+    }
+    async fn update_metadata(
+        &self,
+        user_id: Uuid,
+        input: &customer_repo::UpdateCustomerMetadata,
+    ) -> Result<customer_repo::CustomerMetadataRow, sqlx::Error> {
+        self.repo.update_metadata(user_id, input).await
+    }
+    async fn refresh_metadata(&self, email: &str) -> Result<(), sqlx::Error> {
+        self.repo.refresh_metadata(email).await
+    }
+}
+
+pub struct StockAdjustmentAdapter {
+    pub repo: StockAdjustmentRepo,
+}
+
+impl StockAdjustmentAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: StockAdjustmentRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl StockAdjustmentPort for StockAdjustmentAdapter {
+    async fn create(
+        &self,
+        input: &customer_repo::CreateStockAdjustment,
+        adjusted_by: Option<Uuid>,
+    ) -> Result<customer_repo::StockAdjustmentRow, sqlx::Error> {
+        self.repo.create(input, adjusted_by).await
+    }
+    async fn list_by_variant(
+        &self,
+        variant_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<customer_repo::StockAdjustmentRow>, sqlx::Error> {
+        self.repo.list_by_variant(variant_id, limit, offset).await
+    }
+    async fn list_all(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<customer_repo::StockAdjustmentRow>, i64), sqlx::Error> {
+        self.repo.list_all(limit, offset).await
     }
 }

@@ -27,6 +27,7 @@ mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
 mod contact;
+mod customers;
 mod fena;
 mod gdpr;
 mod gocardless;
@@ -727,4 +728,19 @@ fn api_v1() -> Router<AppState> {
         // Public: glossary
         .route("/seo/glossary", get(seo::list_glossary_published))
         .route("/seo/glossary/{slug}", get(seo::get_glossary_term))
+        // ── Customer Management ─────────────────────────────────────
+        .route("/admin/customers", get(customers::list_customers))
+        .route(
+            "/admin/customers/{id}",
+            get(customers::get_customer).patch(customers::update_customer_metadata),
+        )
+        .route(
+            "/admin/customers/{id}/orders",
+            get(customers::get_customer_orders),
+        )
+        // ── Stock Adjustments ───────────────────────────────────────
+        .route(
+            "/admin/inventory/adjustments",
+            get(customers::list_stock_adjustments).post(customers::create_stock_adjustment),
+        )
 }
