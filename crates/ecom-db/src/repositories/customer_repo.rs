@@ -119,7 +119,7 @@ impl CustomerRepo {
         };
 
         let query = format!(
-            "SELECT u.id, u.email, u.first_name, u.last_name, u.role,
+            "SELECT u.id, u.email, u.first_name, u.last_name, u.role::text,
                     COALESCE(cm.total_orders, 0) as total_orders,
                     COALESCE(cm.total_spend, 0) as total_spend,
                     cm.first_order_at, cm.last_order_at,
