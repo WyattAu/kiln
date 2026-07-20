@@ -5,10 +5,10 @@
 //! binary wires the real repository.
 
 use crate::ports::{
-    AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort,
-    CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort,
-    LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
-    PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
+    ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
+    CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
+    FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort,
+    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
     SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
     SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
 };
@@ -18,18 +18,19 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
-    AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
-    CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo,
-    LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
-    PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
-    SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
-    SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, WorkflowRepo,
-    address_repo, alert_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
-    customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo,
-    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
-    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
-    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
+    ActivityFeedRepo, AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo,
+    CreateOrderInput, CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo,
+    FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo,
+    ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo,
+    SeoGlossaryRepo, SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo,
+    StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo,
+    WorkflowRepo, activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
+    customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
+    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
+    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
+    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
+    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    workflow_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -2830,5 +2831,52 @@ impl WorkflowPort for WorkflowAdapter {
         trigger_event: &str,
     ) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error> {
         self.repo.get_enabled_for_trigger(trigger_event).await
+    }
+}
+
+// ── Activity Feed ────────────────────────────────────────────────
+
+pub struct ActivityFeedAdapter {
+    pub repo: ActivityFeedRepo,
+}
+
+impl ActivityFeedAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: ActivityFeedRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl ActivityFeedPort for ActivityFeedAdapter {
+    async fn log(
+        &self,
+        input: &activity_feed_repo::CreateActivityEntry,
+    ) -> Result<activity_feed_repo::ActivityFeedRow, sqlx::Error> {
+        self.repo.log(input).await
+    }
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<activity_feed_repo::ActivityFeedRow>, i64), sqlx::Error> {
+        self.repo.list(limit, offset).await
+    }
+    async fn list_for_entity(
+        &self,
+        entity_type: &str,
+        entity_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error> {
+        self.repo
+            .list_for_entity(entity_type, entity_id, limit)
+            .await
+    }
+    async fn recent(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error> {
+        self.repo.recent(since).await
     }
 }

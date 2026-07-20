@@ -1,3 +1,4 @@
+pub mod activity_feed_repo;
 pub mod address_repo;
 pub mod alert_repo;
 pub mod analytics_repo;
@@ -38,6 +39,7 @@ pub mod wallid_repo;
 pub mod wishlist_repo;
 pub mod workflow_repo;
 
+pub use activity_feed_repo::ActivityFeedRepo;
 pub use address_repo::AddressRepo;
 pub use alert_repo::AlertRepo;
 pub use analytics_repo::AnalyticsRepo;

@@ -3,23 +3,23 @@
 use std::sync::Arc;
 
 use crate::adapters::{
-    AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter,
-    CatalogAdapter, CustomerAdapter, CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter,
-    FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter,
-    PayPalAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter,
-    ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter,
-    SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter, StripeAdapter,
-    SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
+    ActivityFeedAdapter, AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter,
+    BatchAdapter, BlogAdapter, CatalogAdapter, CustomerAdapter, CustomerGroupAdapter,
+    EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter,
+    NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter,
+    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter,
+    SeoInternalLinkAdapter, SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter,
+    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
     WishlistAdapter, WorkflowAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
 use crate::ports::{
-    AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort,
-    CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort,
-    LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
-    PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
+    ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
+    CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
+    FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort,
+    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
     SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
     SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
 };
@@ -86,6 +86,7 @@ pub struct AppState {
     stock_adjustments: Arc<dyn StockAdjustmentPort>,
     alerts: Arc<dyn AlertPort>,
     workflows: Arc<dyn WorkflowPort>,
+    activity_feed: Arc<dyn ActivityFeedPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
 }
@@ -162,6 +163,7 @@ impl AppState {
             stock_adjustments: Arc::new(StockAdjustmentAdapter::new(pool.clone())),
             alerts: Arc::new(AlertAdapter::new(pool.clone())),
             workflows: Arc::new(WorkflowAdapter::new(pool.clone())),
+            activity_feed: Arc::new(ActivityFeedAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -529,6 +531,12 @@ impl AppState {
     #[must_use]
     pub fn workflow_repo(&self) -> &Arc<dyn WorkflowPort> {
         &self.workflows
+    }
+
+    /// Get the activity feed port.
+    #[must_use]
+    pub fn activity_feed_repo(&self) -> &Arc<dyn ActivityFeedPort> {
+        &self.activity_feed
     }
 
     /// Get the circuit breaker registry (for payment provider resilience).

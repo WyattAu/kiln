@@ -13,10 +13,10 @@ use uuid::Uuid;
 use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
-    CreateOrderInput, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
-    customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
-    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
-    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
+    CreateOrderInput, activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo,
+    blog_repo, customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo,
+    fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo,
+    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
     seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
     subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
     workflow_repo,
@@ -1531,4 +1531,29 @@ pub trait WorkflowPort: Send + Sync {
         &self,
         trigger_event: &str,
     ) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error>;
+}
+
+// ── Activity Feed (Real-Time Collaboration) ──────────────────────
+
+#[async_trait]
+pub trait ActivityFeedPort: Send + Sync {
+    async fn log(
+        &self,
+        input: &activity_feed_repo::CreateActivityEntry,
+    ) -> Result<activity_feed_repo::ActivityFeedRow, sqlx::Error>;
+    async fn list(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<activity_feed_repo::ActivityFeedRow>, i64), sqlx::Error>;
+    async fn list_for_entity(
+        &self,
+        entity_type: &str,
+        entity_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error>;
+    async fn recent(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error>;
 }

@@ -9,6 +9,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 
+mod activity;
 mod admin_batches;
 mod admin_blog_posts;
 mod admin_emails;
@@ -771,5 +772,12 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/workflows/executions",
             get(workflows::list_workflow_executions),
+        )
+        // ── Activity Feed (Real-Time) ───────────────────────────────
+        .route("/admin/activity", get(activity::list_activity))
+        .route("/admin/activity/recent", get(activity::recent_activity))
+        .route(
+            "/admin/activity/{entity_type}/{entity_id}",
+            get(activity::list_entity_activity),
         )
 }
