@@ -10,7 +10,7 @@ use crate::adapters::{
     ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter,
     SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter, StripeAdapter,
     SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
-    WishlistAdapter,
+    WishlistAdapter, WorkflowAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
@@ -21,7 +21,7 @@ use crate::ports::{
     LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
     PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
     SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
-    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
 };
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
@@ -85,6 +85,7 @@ pub struct AppState {
     customers: Arc<dyn CustomerPort>,
     stock_adjustments: Arc<dyn StockAdjustmentPort>,
     alerts: Arc<dyn AlertPort>,
+    workflows: Arc<dyn WorkflowPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
 }
@@ -160,6 +161,7 @@ impl AppState {
             customers: Arc::new(CustomerAdapter::new(pool.clone())),
             stock_adjustments: Arc::new(StockAdjustmentAdapter::new(pool.clone())),
             alerts: Arc::new(AlertAdapter::new(pool.clone())),
+            workflows: Arc::new(WorkflowAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -521,6 +523,12 @@ impl AppState {
     #[must_use]
     pub fn alert_repo(&self) -> &Arc<dyn AlertPort> {
         &self.alerts
+    }
+
+    /// Get the workflow automation port.
+    #[must_use]
+    pub fn workflow_repo(&self) -> &Arc<dyn WorkflowPort> {
+        &self.workflows
     }
 
     /// Get the circuit breaker registry (for payment provider resilience).

@@ -56,6 +56,7 @@ mod tenant_config;
 mod tier_pricing_calc;
 mod wallid;
 mod wishlist;
+mod workflows;
 
 /// Build the top-level router with all routes.
 pub fn routes() -> Router<AppState> {
@@ -758,4 +759,17 @@ fn api_v1() -> Router<AppState> {
         // ── Export ───────────────────────────────────────────────────
         .route("/admin/export/products", get(export::export_products))
         .route("/admin/export/customers", get(export::export_customers))
+        // ── Workflow Automation ─────────────────────────────────────
+        .route(
+            "/admin/workflows/rules",
+            get(workflows::list_workflow_rules).post(workflows::create_workflow_rule),
+        )
+        .route(
+            "/admin/workflows/rules/{id}",
+            put(workflows::update_workflow_rule).delete(workflows::delete_workflow_rule),
+        )
+        .route(
+            "/admin/workflows/executions",
+            get(workflows::list_workflow_executions),
+        )
 }

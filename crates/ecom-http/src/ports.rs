@@ -19,6 +19,7 @@ use ecom_db::repositories::{
     po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
     seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
     subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    workflow_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1487,4 +1488,47 @@ pub trait AlertPort: Send + Sync {
         &self,
         metric: &str,
     ) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error>;
+}
+
+// ── Workflow Automation ──────────────────────────────────────────
+
+#[async_trait]
+pub trait WorkflowPort: Send + Sync {
+    async fn list_rules(&self) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error>;
+    async fn get_rule(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<workflow_repo::WorkflowRuleRow>, sqlx::Error>;
+    async fn create_rule(
+        &self,
+        input: &workflow_repo::CreateWorkflowRule,
+        created_by: Option<Uuid>,
+    ) -> Result<workflow_repo::WorkflowRuleRow, sqlx::Error>;
+    async fn update_rule(
+        &self,
+        id: Uuid,
+        input: &workflow_repo::UpdateWorkflowRule,
+    ) -> Result<workflow_repo::WorkflowRuleRow, sqlx::Error>;
+    async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn log_execution(
+        &self,
+        rule_id: Uuid,
+        rule_name: &str,
+        trigger_event: &str,
+        entity_type: Option<&str>,
+        entity_id: Option<Uuid>,
+        executed: i32,
+        failed: i32,
+        status: &str,
+        error: Option<&str>,
+    ) -> Result<workflow_repo::WorkflowExecutionRow, sqlx::Error>;
+    async fn list_executions(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<workflow_repo::WorkflowExecutionRow>, i64), sqlx::Error>;
+    async fn get_enabled_for_trigger(
+        &self,
+        trigger_event: &str,
+    ) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error>;
 }

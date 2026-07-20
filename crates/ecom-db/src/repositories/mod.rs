@@ -36,6 +36,7 @@ pub mod tier_pricing_repo;
 pub mod user_repo;
 pub mod wallid_repo;
 pub mod wishlist_repo;
+pub mod workflow_repo;
 
 pub use address_repo::AddressRepo;
 pub use alert_repo::AlertRepo;
@@ -74,3 +75,4 @@ pub use tier_pricing_repo::TierPricingRepo;
 pub use user_repo::UserRepo;
 pub use wallid_repo::WallidRepo;
 pub use wishlist_repo::WishlistRepo;
+pub use workflow_repo::WorkflowRepo;

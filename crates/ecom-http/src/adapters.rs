@@ -10,7 +10,7 @@ use crate::ports::{
     LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
     PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
     SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
-    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -23,13 +23,13 @@ use ecom_db::repositories::{
     LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
     PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
     SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
-    SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo,
-    alert_repo, audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo,
-    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, WorkflowRepo,
+    address_repo, alert_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
+    customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo,
+    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
-    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -2747,5 +2747,88 @@ impl AlertPort for AlertAdapter {
         metric: &str,
     ) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error> {
         self.repo.get_enabled_rules_for_metric(metric).await
+    }
+}
+
+// ── Workflow Automation ──────────────────────────────────────────
+
+pub struct WorkflowAdapter {
+    pub repo: WorkflowRepo,
+}
+
+impl WorkflowAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: WorkflowRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl WorkflowPort for WorkflowAdapter {
+    async fn list_rules(&self) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error> {
+        self.repo.list_rules().await
+    }
+    async fn get_rule(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<workflow_repo::WorkflowRuleRow>, sqlx::Error> {
+        self.repo.get_rule(id).await
+    }
+    async fn create_rule(
+        &self,
+        input: &workflow_repo::CreateWorkflowRule,
+        created_by: Option<Uuid>,
+    ) -> Result<workflow_repo::WorkflowRuleRow, sqlx::Error> {
+        self.repo.create_rule(input, created_by).await
+    }
+    async fn update_rule(
+        &self,
+        id: Uuid,
+        input: &workflow_repo::UpdateWorkflowRule,
+    ) -> Result<workflow_repo::WorkflowRuleRow, sqlx::Error> {
+        self.repo.update_rule(id, input).await
+    }
+    async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_rule(id).await
+    }
+    async fn log_execution(
+        &self,
+        rule_id: Uuid,
+        rule_name: &str,
+        trigger_event: &str,
+        entity_type: Option<&str>,
+        entity_id: Option<Uuid>,
+        executed: i32,
+        failed: i32,
+        status: &str,
+        error: Option<&str>,
+    ) -> Result<workflow_repo::WorkflowExecutionRow, sqlx::Error> {
+        self.repo
+            .log_execution(
+                rule_id,
+                rule_name,
+                trigger_event,
+                entity_type,
+                entity_id,
+                executed,
+                failed,
+                status,
+                error,
+            )
+            .await
+    }
+    async fn list_executions(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<workflow_repo::WorkflowExecutionRow>, i64), sqlx::Error> {
+        self.repo.list_executions(limit, offset).await
+    }
+    async fn get_enabled_for_trigger(
+        &self,
+        trigger_event: &str,
+    ) -> Result<Vec<workflow_repo::WorkflowRuleRow>, sqlx::Error> {
+        self.repo.get_enabled_for_trigger(trigger_event).await
     }
 }
