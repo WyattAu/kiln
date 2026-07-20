@@ -1,4 +1,5 @@
 pub mod address_repo;
+pub mod alert_repo;
 pub mod analytics_repo;
 pub mod audit_repo;
 pub mod bacs_dd_repo;
@@ -37,6 +38,7 @@ pub mod wallid_repo;
 pub mod wishlist_repo;
 
 pub use address_repo::AddressRepo;
+pub use alert_repo::AlertRepo;
 pub use analytics_repo::AnalyticsRepo;
 pub use audit_repo::AuditRepo;
 pub use bacs_dd_repo::BacsDdRepo;

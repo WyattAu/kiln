@@ -5,12 +5,12 @@
 //! binary wires the real repository.
 
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
-    CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
-    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
-    ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
-    UserPort, WallidPort, WishlistPort,
+    AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort,
+    CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort,
+    LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
+    PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
+    SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
+    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -18,18 +18,18 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
-    AddressRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
+    AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo, CreateOrderInput,
     CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, GdprRepo,
     LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
     PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
     SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
     SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, address_repo,
-    audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo,
-    feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
-    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
-    review_repo, seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
-    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
-    wallid_repo, wishlist_repo,
+    alert_repo, audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo,
+    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
+    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -2677,5 +2677,75 @@ impl StockAdjustmentPort for StockAdjustmentAdapter {
         offset: i64,
     ) -> Result<(Vec<customer_repo::StockAdjustmentRow>, i64), sqlx::Error> {
         self.repo.list_all(limit, offset).await
+    }
+}
+
+// ── Alerting ─────────────────────────────────────────────────────
+
+pub struct AlertAdapter {
+    pub repo: AlertRepo,
+}
+
+impl AlertAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: AlertRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl AlertPort for AlertAdapter {
+    async fn list_rules(&self) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error> {
+        self.repo.list_rules().await
+    }
+    async fn get_rule(&self, id: Uuid) -> Result<Option<alert_repo::AlertRuleRow>, sqlx::Error> {
+        self.repo.get_rule(id).await
+    }
+    async fn create_rule(
+        &self,
+        input: &alert_repo::CreateAlertRule,
+        created_by: Option<Uuid>,
+    ) -> Result<alert_repo::AlertRuleRow, sqlx::Error> {
+        self.repo.create_rule(input, created_by).await
+    }
+    async fn update_rule(
+        &self,
+        id: Uuid,
+        input: &alert_repo::UpdateAlertRule,
+    ) -> Result<alert_repo::AlertRuleRow, sqlx::Error> {
+        self.repo.update_rule(id, input).await
+    }
+    async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_rule(id).await
+    }
+    async fn log_trigger(
+        &self,
+        rule_id: Uuid,
+        rule_name: &str,
+        metric: &str,
+        threshold: rust_decimal::Decimal,
+        actual: rust_decimal::Decimal,
+        channel: &str,
+        status: &str,
+    ) -> Result<alert_repo::AlertHistoryRow, sqlx::Error> {
+        self.repo
+            .log_trigger(
+                rule_id, rule_name, metric, threshold, actual, channel, status,
+            )
+            .await
+    }
+    async fn list_history(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<alert_repo::AlertHistoryRow>, i64), sqlx::Error> {
+        self.repo.list_history(limit, offset).await
+    }
+    async fn get_enabled_rules_for_metric(
+        &self,
+        metric: &str,
+    ) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error> {
+        self.repo.get_enabled_rules_for_metric(metric).await
     }
 }

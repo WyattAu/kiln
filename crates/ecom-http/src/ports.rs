@@ -13,12 +13,12 @@ use uuid::Uuid;
 use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
-    CreateOrderInput, address_repo, audit_repo, batch_repo, blog_repo, customer_group_repo,
-    customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo, gdpr_repo,
-    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
-    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
-    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
+    CreateOrderInput, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
+    customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
+    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
+    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
+    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
+    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1449,4 +1449,42 @@ pub trait StockAdjustmentPort: Send + Sync {
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<customer_repo::StockAdjustmentRow>, i64), sqlx::Error>;
+}
+
+// ── Alerting ─────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait AlertPort: Send + Sync {
+    async fn list_rules(&self) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error>;
+    async fn get_rule(&self, id: Uuid) -> Result<Option<alert_repo::AlertRuleRow>, sqlx::Error>;
+    async fn create_rule(
+        &self,
+        input: &alert_repo::CreateAlertRule,
+        created_by: Option<Uuid>,
+    ) -> Result<alert_repo::AlertRuleRow, sqlx::Error>;
+    async fn update_rule(
+        &self,
+        id: Uuid,
+        input: &alert_repo::UpdateAlertRule,
+    ) -> Result<alert_repo::AlertRuleRow, sqlx::Error>;
+    async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    async fn log_trigger(
+        &self,
+        rule_id: Uuid,
+        rule_name: &str,
+        metric: &str,
+        threshold: rust_decimal::Decimal,
+        actual: rust_decimal::Decimal,
+        channel: &str,
+        status: &str,
+    ) -> Result<alert_repo::AlertHistoryRow, sqlx::Error>;
+    async fn list_history(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<alert_repo::AlertHistoryRow>, i64), sqlx::Error>;
+    async fn get_enabled_rules_for_metric(
+        &self,
+        metric: &str,
+    ) -> Result<Vec<alert_repo::AlertRuleRow>, sqlx::Error>;
 }

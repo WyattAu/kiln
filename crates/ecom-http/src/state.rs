@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use crate::adapters::{
-    AddressAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter, CatalogAdapter,
-    CustomerAdapter, CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter, FenaAdapter,
-    FraudAdapter, GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter,
+    AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter, BatchAdapter, BlogAdapter,
+    CatalogAdapter, CustomerAdapter, CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter,
+    FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter,
     PayPalAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter,
     ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter,
     SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter, StripeAdapter,
@@ -16,12 +16,12 @@ use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
 use crate::ports::{
-    AddressPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort, CustomerGroupPort,
-    CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort, LoyaltyPort,
-    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
-    ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
-    UserPort, WallidPort, WishlistPort,
+    AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort, CatalogPort,
+    CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, GdprPort,
+    LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
+    PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
+    SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
+    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
 };
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
@@ -84,6 +84,7 @@ pub struct AppState {
     seo_glossary: Arc<dyn SeoGlossaryPort>,
     customers: Arc<dyn CustomerPort>,
     stock_adjustments: Arc<dyn StockAdjustmentPort>,
+    alerts: Arc<dyn AlertPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
 }
@@ -158,6 +159,7 @@ impl AppState {
             seo_glossary: Arc::new(SeoGlossaryAdapter::new(pool.clone())),
             customers: Arc::new(CustomerAdapter::new(pool.clone())),
             stock_adjustments: Arc::new(StockAdjustmentAdapter::new(pool.clone())),
+            alerts: Arc::new(AlertAdapter::new(pool.clone())),
             pool,
             config,
             brand_config,
@@ -513,6 +515,12 @@ impl AppState {
     #[must_use]
     pub fn stock_adjustment_repo(&self) -> &Arc<dyn StockAdjustmentPort> {
         &self.stock_adjustments
+    }
+
+    /// Get the alert port.
+    #[must_use]
+    pub fn alert_repo(&self) -> &Arc<dyn AlertPort> {
+        &self.alerts
     }
 
     /// Get the circuit breaker registry (for payment provider resilience).

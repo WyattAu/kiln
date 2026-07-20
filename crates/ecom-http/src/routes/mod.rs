@@ -20,6 +20,7 @@ mod admin_pricing;
 mod admin_products;
 mod admin_subscriptions;
 mod affiliates;
+mod alerts;
 mod analytics;
 mod audit;
 mod auth;
@@ -743,4 +744,14 @@ fn api_v1() -> Router<AppState> {
             "/admin/inventory/adjustments",
             get(customers::list_stock_adjustments).post(customers::create_stock_adjustment),
         )
+        // ── Alerting ────────────────────────────────────────────────
+        .route(
+            "/admin/alerts/rules",
+            get(alerts::list_alert_rules).post(alerts::create_alert_rule),
+        )
+        .route(
+            "/admin/alerts/rules/{id}",
+            put(alerts::update_alert_rule).delete(alerts::delete_alert_rule),
+        )
+        .route("/admin/alerts/history", get(alerts::list_alert_history))
 }
