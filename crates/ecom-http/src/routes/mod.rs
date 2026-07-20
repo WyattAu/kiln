@@ -23,6 +23,7 @@ mod admin_subscriptions;
 mod affiliates;
 mod alerts;
 mod analytics;
+mod analytics_enhanced;
 mod audit;
 mod auth;
 mod bacs_dd;
@@ -779,5 +780,26 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/activity/{entity_type}/{entity_id}",
             get(activity::list_entity_activity),
+        )
+        // ── Enhanced Analytics ────────────────────────────────────
+        .route(
+            "/admin/analytics/cohort",
+            get(analytics_enhanced::cohort_analysis),
+        )
+        .route(
+            "/admin/analytics/channels",
+            get(analytics_enhanced::revenue_by_channel),
+        )
+        .route(
+            "/admin/analytics/ltv",
+            get(analytics_enhanced::ltv_distribution),
+        )
+        .route(
+            "/admin/analytics/forecast",
+            get(analytics_enhanced::revenue_forecast),
+        )
+        .route(
+            "/admin/analytics/anomalies",
+            get(analytics_enhanced::anomaly_detection),
         )
 }
