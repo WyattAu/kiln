@@ -58,6 +58,13 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
         self.repo.list_active(page, limit).await
     }
+    async fn list_active_summary(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error> {
+        self.repo.list_active_summary(page, limit).await
+    }
     async fn list_all(
         &self,
         page: i64,
@@ -128,6 +135,23 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
         self.repo
             .search_with_filters(
+                query, category, min_price, max_price, sort_by, page, per_page,
+            )
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn search_with_filters_summary(
+        &self,
+        query: Option<&str>,
+        category: Option<&str>,
+        min_price: Option<f64>,
+        max_price: Option<f64>,
+        sort_by: Option<&str>,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error> {
+        self.repo
+            .search_with_filters_summary(
                 query, category, min_price, max_price, sort_by, page, per_page,
             )
             .await

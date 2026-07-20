@@ -31,6 +31,11 @@ pub trait CatalogPort: Send + Sync {
         page: i64,
         limit: i64,
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    async fn list_active_summary(
+        &self,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error>;
     async fn list_all(
         &self,
         page: i64,
@@ -81,6 +86,17 @@ pub trait CatalogPort: Send + Sync {
         page: i64,
         per_page: i64,
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn search_with_filters_summary(
+        &self,
+        query: Option<&str>,
+        category: Option<&str>,
+        min_price: Option<f64>,
+        max_price: Option<f64>,
+        sort_by: Option<&str>,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<product_repo::ProductRow>, sqlx::Error>;
     async fn exists(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn list_variants_by_product(

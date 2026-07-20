@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
-    ProductRow, ProductSummary, ProductWithVariants, SearchSuggestion, VariantRow,
+    ProductListItem, ProductRow, ProductSummary, ProductWithVariants, SearchSuggestion, VariantRow,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -13,32 +14,79 @@ use crate::state::AppState;
 
 const LIST_TTL: Duration = Duration::from_secs(60);
 const PRODUCT_TTL: Duration = Duration::from_secs(300);
+const SUGGEST_TTL: Duration = Duration::from_secs(60);
 
-/// GET /api/v1/products - public product listing
+/// Build a `Cache-Control` + `Vary` header pair for the public listing
+/// endpoints.
+///
+/// Anonymous listing responses are edge-cacheable for 60 s with a 30 s
+/// `stale-while-revalidate` window — the Cloudflare Cache Rule for these
+/// paths uses these values, so backend and edge stay in sync. If the
+/// request carries an `Authorization` header (admin tooling, future
+/// authenticated callers, future order-history prefetches), emit
+/// `private, no-store` so a shared edge entry never serves authenticated
+/// data to anonymous callers and vice versa.
+fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    if request_headers.contains_key("authorization") {
+        out.insert(
+            HeaderName::from_static("cache-control"),
+            HeaderValue::from_static("private, no-store, max-age=0"),
+        );
+    } else {
+        out.insert(
+            HeaderName::from_static("cache-control"),
+            HeaderValue::from_static("public, max-age=15, s-maxage=60, stale-while-revalidate=30"),
+        );
+    }
+    out.insert(
+        HeaderName::from_static("vary"),
+        HeaderValue::from_static("Authorization, Accept-Encoding"),
+    );
+    out
+}
+
+/// GET /api/v1/products - public product listing (slim payload + edge cacheable).
+///
+/// Returns [`ProductListItem`] rows (drops heavy text/JSON columns that the
+/// homepage and catalog grids do not render — see
+/// `crates/db/src/repositories/product_repo.rs::ProductListItem`). Cache
+/// headers are emitted via `listing_response_headers`; a Cloudflare Cache
+/// Rule for this path is the edge-cache of record (see
+/// `docs/architecture/FRONTEND_AUDIT.md` for the deploy instructions).
 pub async fn list_products(
     State(state): State<AppState>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    request_headers: HeaderMap,
+) -> Result<(HeaderMap, Json<PaginatedResponse<ProductListItem>>), CoreError> {
     let cache = state.cache();
     let cache_key = format!("products:list:{}:{}", params.page(), params.per_page());
+    let headers = listing_response_headers(&request_headers);
 
-    if let Some((products, total)) = cache.get::<(Vec<ProductRow>, u64)>(&cache_key).await {
-        return Ok(Json(PaginatedResponse::new(products, total, &params)));
+    if let Some((products, total)) = cache.get::<(Vec<ProductListItem>, u64)>(&cache_key).await {
+        return Ok((
+            headers,
+            Json(PaginatedResponse::new(products, total, &params)),
+        ));
     }
 
     let repo = state.product_repo();
     let (products, total) = match repo
-        .list_active(i64::from(params.page()), i64::from(params.per_page()))
+        .list_active_summary(i64::from(params.page()), i64::from(params.per_page()))
         .await
     {
         Ok(result) => result,
         Err(e) => {
             tracing::warn!(error = ?e, "list_products: DB query failed — trying stale cache");
-            if let Some((products, total)) =
-                cache.get_stale::<(Vec<ProductRow>, u64)>(&cache_key).await
+            if let Some((products, total)) = cache
+                .get_stale::<(Vec<ProductListItem>, u64)>(&cache_key)
+                .await
             {
                 tracing::warn!("list_products: serving stale cache as fallback");
-                return Ok(Json(PaginatedResponse::new(products, total, &params)));
+                return Ok((
+                    headers,
+                    Json(PaginatedResponse::new(products, total, &params)),
+                ));
             }
             return Err(CoreError::Internal(anyhow::anyhow!(e)));
         }
@@ -49,7 +97,10 @@ pub async fn list_products(
         .set(&cache_key, &(products.clone(), total), LIST_TTL)
         .await;
 
-    Ok(Json(PaginatedResponse::new(products, total, &params)))
+    Ok((
+        headers,
+        Json(PaginatedResponse::new(products, total, &params)),
+    ))
 }
 
 // ── Future-merge note: /products/search + /products/suggest ──────────────
@@ -107,27 +158,33 @@ pub async fn list_products(
 pub async fn search_products(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    request_headers: HeaderMap,
+) -> Result<(HeaderMap, Json<PaginatedResponse<ProductListItem>>), CoreError> {
     let page = i64::from(params.page.unwrap_or(1).max(1));
     let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
+
+    let pagination = PaginationParams {
+        page: Some(u32::try_from(page).unwrap_or(1)),
+        per_page: Some(u32::try_from(per_page).unwrap_or(20)),
+    };
 
     let cache = state.cache();
     let cache_key = format!(
         "products:search:{:?}:{page}:{per_page}:{:?}:{:?}:{:?}:{:?}",
         params.q, params.category, params.sort, params.min_price, params.max_price
     );
+    let headers = listing_response_headers(&request_headers);
 
-    if let Some((products, total)) = cache.get::<(Vec<ProductRow>, u64)>(&cache_key).await {
-        let pagination = PaginationParams {
-            page: Some(u32::try_from(page).unwrap_or(1)),
-            per_page: Some(u32::try_from(per_page).unwrap_or(20)),
-        };
-        return Ok(Json(PaginatedResponse::new(products, total, &pagination)));
+    if let Some((products, total)) = cache.get::<(Vec<ProductListItem>, u64)>(&cache_key).await {
+        return Ok((
+            headers,
+            Json(PaginatedResponse::new(products, total, &pagination)),
+        ));
     }
 
     let repo = state.product_repo();
-    let (products, total) = repo
-        .search_with_filters(
+    let (products, total) = match repo
+        .search_with_filters_summary(
             params.q.as_deref(),
             params.category.as_deref(),
             params.min_price,
@@ -136,18 +193,34 @@ pub async fn search_products(
             page,
             per_page,
         )
-        .await?;
+        .await
+    {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::warn!(error = ?e, "search_products: DB query failed — trying stale cache");
+            if let Some((products, total)) = cache
+                .get_stale::<(Vec<ProductListItem>, u64)>(&cache_key)
+                .await
+            {
+                tracing::warn!("search_products: serving stale cache as fallback");
+                return Ok((
+                    headers,
+                    Json(PaginatedResponse::new(products, total, &pagination)),
+                ));
+            }
+            return Err(CoreError::Internal(anyhow::anyhow!(e)));
+        }
+    };
     let total = total.cast_unsigned();
 
     cache
         .set(&cache_key, &(products.clone(), total), LIST_TTL)
         .await;
 
-    let pagination = PaginationParams {
-        page: Some(u32::try_from(page).unwrap_or(1)),
-        per_page: Some(u32::try_from(per_page).unwrap_or(20)),
-    };
-    Ok(Json(PaginatedResponse::new(products, total, &pagination)))
+    Ok((
+        headers,
+        Json(PaginatedResponse::new(products, total, &pagination)),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,14 +243,34 @@ pub async fn search_suggestions(
 ) -> Result<Json<ApiResponse<Vec<SearchSuggestion>>>, CoreError> {
     let query_str = params
         .q
-        .ok_or_else(|| CoreError::BadRequest("Query parameter 'q' required".into()))?;
+        .ok_or_else(|| CoreError::BadRequest("Query parameter 'q' required".into()))?
+        .trim()
+        .to_string();
 
-    if query_str.len() < 2 {
+    if query_str.chars().count() < 2 {
         return Ok(Json(ApiResponse::ok(vec![])));
+    }
+
+    // Normalize q for cache key (trim + lowercase + cap at 64 chars) so
+    // keystroke variations like "BPC" vs "bpc" or trailing-space variants
+    // share the same DashMap entry.
+    let normalized_q = query_str.to_lowercase();
+    let normalized_q = if normalized_q.chars().count() > 64 {
+        normalized_q.chars().take(64).collect::<String>()
+    } else {
+        normalized_q
+    };
+    let cache_key = format!("products:suggest:{normalized_q}");
+
+    let cache = state.cache();
+    if let Some(cached) = cache.get::<Vec<SearchSuggestion>>(&cache_key).await {
+        return Ok(Json(ApiResponse::ok(cached)));
     }
 
     let repo = state.product_repo();
     let suggestions = repo.search_suggest(&query_str, 5).await?;
+
+    cache.set(&cache_key, &suggestions, SUGGEST_TTL).await;
 
     Ok(Json(ApiResponse::ok(suggestions)))
 }
