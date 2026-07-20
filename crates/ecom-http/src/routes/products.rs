@@ -14,7 +14,6 @@ use crate::state::AppState;
 
 const LIST_TTL: Duration = Duration::from_secs(60);
 const PRODUCT_TTL: Duration = Duration::from_secs(300);
-const SUGGEST_TTL: Duration = Duration::from_secs(60);
 
 /// Build a `Cache-Control` + `Vary` header pair for the public listing
 /// endpoints.
@@ -251,26 +250,15 @@ pub async fn search_suggestions(
         return Ok(Json(ApiResponse::ok(vec![])));
     }
 
-    // Normalize q for cache key (trim + lowercase + cap at 64 chars) so
-    // keystroke variations like "BPC" vs "bpc" or trailing-space variants
-    // share the same DashMap entry.
-    let normalized_q = query_str.to_lowercase();
-    let normalized_q = if normalized_q.chars().count() > 64 {
-        normalized_q.chars().take(64).collect::<String>()
-    } else {
-        normalized_q
-    };
-    let cache_key = format!("products:suggest:{normalized_q}");
-
-    let cache = state.cache();
-    if let Some(cached) = cache.get::<Vec<SearchSuggestion>>(&cache_key).await {
-        return Ok(Json(ApiResponse::ok(cached)));
-    }
+    // No in-mem cache: at ~50 visits/day the cold-cache rate is dominant
+    // and a DashMap wrapper adds complexity without yield. The DB pg_trgm
+    // query is already fast (~5-20ms). Re-introduce caching when traffic
+    // exceeds ~200 visits/day or the DB query path regresses.
+    // See docs/PERFORMANCE_IMPLEMENTATION_REPORT_2026_07_20 §5.3 for the
+    // audit rationale.
 
     let repo = state.product_repo();
     let suggestions = repo.search_suggest(&query_str, 5).await?;
-
-    cache.set(&cache_key, &suggestions, SUGGEST_TTL).await;
 
     Ok(Json(ApiResponse::ok(suggestions)))
 }
