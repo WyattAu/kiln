@@ -795,10 +795,6 @@ fn api_v1() -> Router<AppState> {
             get(analytics_enhanced::ltv_distribution),
         )
         .route(
-            "/admin/analytics/forecast",
-            get(analytics_enhanced::revenue_forecast),
-        )
-        .route(
             "/admin/analytics/anomalies",
             get(analytics_enhanced::anomaly_detection),
         )
