@@ -807,10 +807,22 @@ mod tests {
             refund_url: "https://acme.example.com/returns".into(),
             cookies_url: "https://acme.example.com/cookies".into(),
             nav_links: vec![
-                EmailNavLink { label: "Homepage".into(), url: "https://acme.example.com".into() },
-                EmailNavLink { label: "Products".into(), url: "https://acme.example.com/products".into() },
-                EmailNavLink { label: "About".into(), url: "https://acme.example.com/about".into() },
-                EmailNavLink { label: "Blog".into(), url: "https://acme.example.com/blog".into() },
+                EmailNavLink {
+                    label: "Homepage".into(),
+                    url: "https://acme.example.com".into(),
+                },
+                EmailNavLink {
+                    label: "Products".into(),
+                    url: "https://acme.example.com/products".into(),
+                },
+                EmailNavLink {
+                    label: "About".into(),
+                    url: "https://acme.example.com/about".into(),
+                },
+                EmailNavLink {
+                    label: "Blog".into(),
+                    url: "https://acme.example.com/blog".into(),
+                },
             ],
             // M6 sentinel — same as `BrandConfig::default()`
             // .localization.email_enabled_locales`. Tests that exercise

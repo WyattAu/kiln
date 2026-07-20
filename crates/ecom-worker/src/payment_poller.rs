@@ -459,7 +459,17 @@ impl PaymentPoller {
         order: &OrderBrief,
     ) {
         let (pay_id, coin, amount, confirmations) = payment;
-        let (_, order_number, email, first_name, shipping_cost, locale, order_token, created_at, shipping_address) = order;
+        let (
+            _,
+            order_number,
+            email,
+            first_name,
+            shipping_cost,
+            locale,
+            order_token,
+            created_at,
+            shipping_address,
+        ) = order;
         let gbp_total = &amount.to_string();
         let order_date_display = created_at.format("%d %b %Y").to_string();
         let shipping_address_display =

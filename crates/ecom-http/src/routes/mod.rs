@@ -29,6 +29,7 @@ mod batch_lookup;
 mod blog_posts;
 mod contact;
 mod customers;
+mod export;
 mod fena;
 mod gdpr;
 mod gocardless;
@@ -754,4 +755,7 @@ fn api_v1() -> Router<AppState> {
             put(alerts::update_alert_rule).delete(alerts::delete_alert_rule),
         )
         .route("/admin/alerts/history", get(alerts::list_alert_history))
+        // ── Export ───────────────────────────────────────────────────
+        .route("/admin/export/products", get(export::export_products))
+        .route("/admin/export/customers", get(export::export_customers))
 }

@@ -54,8 +54,8 @@ pub type Catalog = HashMap<String, HashMap<String, String>>;
 /// runtime catalog or the translation-fallback chain.
 pub static MESSAGES: LazyLock<Catalog> = LazyLock::new(|| {
     let raw = include_str!("messages.json");
-    let mut catalog: Catalog =
-        serde_json::from_str(raw).expect("Failed to parse i18n messages.json — check the JSON syntax");
+    let mut catalog: Catalog = serde_json::from_str(raw)
+        .expect("Failed to parse i18n messages.json — check the JSON syntax");
     // Drop documentation-only keys (`_comment` section headers, etc.) so
     // they never surface via `lookup`, `subject`, or the parity tests.
     for messages in catalog.values_mut() {
