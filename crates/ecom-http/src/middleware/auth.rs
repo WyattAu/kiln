@@ -118,6 +118,27 @@ fn extract_cookie<'a>(cookie_header: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// Optional auth — extracts user if authenticated, returns None otherwise.
+/// Use when a handler can accept both authenticated and unauthenticated requests.
+#[derive(Debug, Clone)]
+pub struct MaybeUser(pub Option<AuthUser>);
+
+impl<S> FromRequestParts<S> for MaybeUser
+where
+    S: Send + Sync,
+    Config: FromRef<S>,
+{
+    type Rejection = CoreError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match AuthUser::from_request_parts(parts, state).await {
+            Ok(user) => Ok(MaybeUser(Some(user))),
+            Err(CoreError::Unauthorized) => Ok(MaybeUser(None)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// Constant-time string comparison to prevent timing attacks.
 fn timing_safe_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {

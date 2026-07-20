@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::middleware::auth::{AuthUser, RequireAdmin};
+use crate::middleware::auth::{AuthUser, MaybeUser, RequireAdmin};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +58,9 @@ pub struct SubmitReviewRequest {
     pub title: Option<String>,
     pub body: Option<String>,
     pub images: Option<Vec<String>>,
+    /// Order secure token — alternative auth for unauthenticated users.
+    /// Validated against the order identified by the path param.
+    pub order_token: Option<Uuid>,
 }
 
 /// POST /api/v1/orders/:id/review - submit a review for an order.
@@ -65,7 +68,7 @@ pub struct SubmitReviewRequest {
 /// Checks for verified purchase by validating the order belongs to the user
 /// and has a completed status before allowing the review.
 pub async fn submit_review(
-    auth: AuthUser,
+    auth: MaybeUser,
     State(state): State<AppState>,
     Path(order_id): Path<Uuid>,
     Json(body): Json<SubmitReviewRequest>,
@@ -76,11 +79,31 @@ pub async fn submit_review(
         ));
     }
 
-    let user_uuid = Uuid::parse_str(&auth.user_id)
-        .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?;
+    // Resolve identity: JWT auth or order token fallback
+    let user_uuid: Option<Uuid> = match auth.0 {
+        Some(user) => {
+            Some(Uuid::parse_str(&user.user_id)
+                .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?)
+        }
+        None => {
+            let token = body
+                .order_token
+                .ok_or(CoreError::Unauthorized)?;
+            let order_repo = state.order_repo();
+            let order = order_repo
+                .find_by_token(token)
+                .await?
+                .ok_or(CoreError::Unauthorized)?;
+            if order.id != order_id {
+                return Err(CoreError::Unauthorized);
+            }
+            None
+        }
+    };
+
     let repo = state.review_repo();
 
-    // Verify order belongs to this user and is completed
+    // Verify order is completed
     let order = repo
         .get_order_for_review(order_id)
         .await?
@@ -103,15 +126,16 @@ pub async fn submit_review(
     // Get the product_id from the first variant
     let product_id: Uuid = repo.get_product_id_for_variant(items[0]).await?;
 
-    // Check if user already reviewed this product for this order
-    let existing = repo
-        .find_existing_review(product_id, order_id, user_uuid)
-        .await?;
-
-    if existing.is_some() {
-        return Err(CoreError::Conflict(
-            "You have already reviewed this product for this order".into(),
-        ));
+    // Check for duplicate (skipped for anonymous order-token reviews)
+    if let Some(uid) = user_uuid {
+        let existing = repo
+            .find_existing_review(product_id, order_id, uid)
+            .await?;
+        if existing.is_some() {
+            return Err(CoreError::Conflict(
+                "You have already reviewed this product for this order".into(),
+            ));
+        }
     }
 
     let images_value = body
@@ -120,7 +144,7 @@ pub async fn submit_review(
 
     let review = repo
         .create(
-            Some(user_uuid),
+            user_uuid,
             CreateReview {
                 product_id,
                 order_id: Some(order_id),
