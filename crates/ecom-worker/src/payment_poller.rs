@@ -34,45 +34,36 @@ mod token_contracts {
         match (coin, network) {
             // USDT
             ("usdt", "ethereum" | "mainnet" | "") => Some(ETH_USDT),
-            ("usdt", "bsc") => Some(BSC_USDT),
-            ("usdt", "polygon") => Some(POLYGON_USDT),
-            ("usdt", "arbitrum") => Some(ARBITRUM_USDT),
-            ("usdt", "avalanche") => Some(AVALANCHE_USDT),
             ("usdt", "base") => Some(BASE_USDT),
-            ("usdt", "optimism") => Some(OPTIMISM_USDT),
-            ("usdt", "linea") => Some(LINEA_USDT),
+            ("usdt", "arbitrum") => Some(ARBITRUM_USDT),
+            ("usdt", "xlayer") => Some(XLAYER_USDT),
             // USDC
             ("usdc", "ethereum" | "mainnet" | "") => Some(ETH_USDC),
-            ("usdc", "bsc") => Some(BSC_USDC),
-            ("usdc", "polygon") => Some(POLYGON_USDC),
-            ("usdc", "arbitrum") => Some(ARBITRUM_USDC),
-            ("usdc", "avalanche") => Some(AVALANCHE_USDC),
             ("usdc", "base") => Some(BASE_USDC),
-            ("usdc", "optimism") => Some(OPTIMISM_USDC),
-            ("usdc", "linea") => Some(LINEA_USDC),
+            ("usdc", "arbitrum") => Some(ARBITRUM_USDC),
+            // DAI
+            ("dai", "ethereum" | "mainnet" | "") => Some(ETH_DAI),
+            ("dai", "base") => Some(BASE_DAI),
+            ("dai", "arbitrum") => Some(ARBITRUM_DAI),
             _ => None,
         }
     }
 
-    // USDT contracts
+    // USDT contracts per network
     pub const ETH_USDT: &str = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
-    pub const BSC_USDT: &str = "0x55d398326f99059fF775485246999027B3197955";
-    pub const POLYGON_USDT: &str = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F";
+    pub const BASE_USDT: &str = "0xfde4C96c8593536E31F229A893bFBd1F5dBA0953";
     pub const ARBITRUM_USDT: &str = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9";
-    pub const AVALANCHE_USDT: &str = "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7";
-    pub const BASE_USDT: &str = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
-    pub const OPTIMISM_USDT: &str = "0x94b008aA00579c1307B0EF2c499aD98a8ceB58nE";
-    pub const LINEA_USDT: &str = "0x176211869cA2b568f2A7D4EE941E073a821EE1ff";
+    pub const XLAYER_USDT: &str = "0xe8a831be494c57586057b6dba130615121568e6e";
 
-    // USDC contracts
+    // USDC contracts per network
     pub const ETH_USDC: &str = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
-    pub const BSC_USDC: &str = "0x8AC76A51cc950d9822D68b83fE1Ad97B32Cd580d";
-    pub const POLYGON_USDC: &str = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
-    pub const ARBITRUM_USDC: &str = "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8";
-    pub const AVALANCHE_USDC: &str = "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E";
     pub const BASE_USDC: &str = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-    pub const OPTIMISM_USDC: &str = "0x0b2C639c533813f4Aa9D7837CAf62453D4967562";
-    pub const LINEA_USDC: &str = "0x176211869cA2b568f2A7D4EE941E073a821EE1ff";
+    pub const ARBITRUM_USDC: &str = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+
+    // DAI contracts per network
+    pub const ETH_DAI: &str = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+    pub const BASE_DAI: &str = "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb";
+    pub const ARBITRUM_DAI: &str = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
 }
 
 /// Solana mainnet SPL token mint addresses.
@@ -282,25 +273,12 @@ impl PaymentPoller {
     #[allow(clippy::too_many_lines)]
     async fn check_payment(&self, payment: &PendingPayment) -> Result<()> {
         let tx_info = match payment.coin.as_str() {
-            "btc" => {
-                self.check_utxo_address(&payment.payment_address, false)
-                    .await?
-            }
-            "lbtc" | "lusdt" => {
-                self.check_utxo_address(&payment.payment_address, true)
-                    .await?
-            }
-            "eth" | "usdt" | "usdc" => {
+            "eth" | "usdt" | "usdc" | "dai" => {
                 // Route to correct explorer based on network
                 let explorer_url = match payment.network.as_str() {
-                    "bsc" => "https://api.bscscan.com/api",
-                    "polygon" => "https://api.polygonscan.com/api",
-                    "arbitrum" => "https://api.arbiscan.io/api",
                     "base" => "https://api.basescan.org/api",
-                    "linea" => "https://api.lineascan.build/api",
-                    "optimism" => "https://api-optimistic.etherscan.io/api",
-                    "zksync" => "https://block-explorer-api.mainnet.zksync.io/api",
-                    "avalanche" => "https://api.snowtrace.io/api",
+                    "arbitrum" => "https://api.arbiscan.io/api",
+                    "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url, // default: ethereum mainnet
                 };
                 match payment.coin.as_str() {
@@ -308,7 +286,7 @@ impl PaymentPoller {
                         self.check_eth_native_at(&payment.payment_address, explorer_url)
                             .await?
                     }
-                    "usdt" | "usdc" => {
+                    "usdt" | "usdc" | "dai" => {
                         // Look up the correct contract for this coin + network.
                         let contract =
                             token_contracts::get_contract(&payment.coin, &payment.network);
@@ -326,16 +304,6 @@ impl PaymentPoller {
                     }
                     _ => None,
                 }
-            }
-            "tron" => self.check_tron_address(&payment.payment_address).await?,
-            "sol" => self.check_sol_native(&payment.payment_address).await?,
-            "sol_usdt" | "sol_usdc" => {
-                let mint = if payment.coin == "sol_usdt" {
-                    SOL_USDT_MINT
-                } else {
-                    SOL_USDC_MINT
-                };
-                self.check_sol_spl(&payment.payment_address, mint).await?
             }
             coin => {
                 tracing::warn!(coin = %coin, "Unsupported coin for verification");

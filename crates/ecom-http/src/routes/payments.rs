@@ -24,111 +24,76 @@ const PAYMENT_EXPIRY_MINUTES: i64 = 60;
 pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
     Json(ApiResponse::ok(vec![
         CoinInfo {
-            id: "btc".into(),
-            label: "Bitcoin".into(),
-            symbol: "BTC".into(),
-            confirmations: 3,
-            networks: vec!["bitcoin".into()],
-            network_names: vec!["Bitcoin".into()],
-            gas_cost_gbp: "~0.05",
-        },
-        CoinInfo {
             id: "eth".into(),
             label: "Ethereum".into(),
             symbol: "ETH".into(),
-            confirmations: 12,
+            confirmations: 1,
             networks: vec![
                 "ethereum".into(),
-                "bsc".into(),
-                "polygon".into(),
-                "arbitrum".into(),
                 "base".into(),
-                "linea".into(),
+                "arbitrum".into(),
+                "xlayer".into(),
             ],
             network_names: vec![
                 "Ethereum".into(),
-                "BSC".into(),
-                "Polygon".into(),
-                "Arbitrum".into(),
                 "Base".into(),
-                "Linea".into(),
+                "Arbitrum".into(),
+                "XLayer".into(),
             ],
-            gas_cost_gbp: "~0.01-15",
+            gas_cost_gbp: "~0.01-2.50",
         },
         CoinInfo {
             id: "usdt".into(),
             label: "Tether".into(),
             symbol: "USDT".into(),
-            confirmations: 12,
+            confirmations: 1,
             networks: vec![
                 "ethereum".into(),
-                "bsc".into(),
-                "polygon".into(),
-                "arbitrum".into(),
                 "base".into(),
-                "linea".into(),
-                "tron".into(),
+                "arbitrum".into(),
+                "xlayer".into(),
             ],
             network_names: vec![
                 "Ethereum".into(),
-                "BSC".into(),
-                "Polygon".into(),
-                "Arbitrum".into(),
                 "Base".into(),
-                "Linea".into(),
-                "Tron".into(),
+                "Arbitrum".into(),
+                "XLayer".into(),
             ],
-            gas_cost_gbp: "~0.001-15",
+            gas_cost_gbp: "~0.01-2.50",
         },
         CoinInfo {
             id: "usdc".into(),
             label: "USD Coin".into(),
             symbol: "USDC".into(),
-            confirmations: 12,
+            confirmations: 1,
             networks: vec![
                 "ethereum".into(),
-                "bsc".into(),
-                "polygon".into(),
-                "arbitrum".into(),
                 "base".into(),
-                "linea".into(),
+                "arbitrum".into(),
             ],
             network_names: vec![
                 "Ethereum".into(),
-                "BSC".into(),
-                "Polygon".into(),
-                "Arbitrum".into(),
                 "Base".into(),
-                "Linea".into(),
+                "Arbitrum".into(),
             ],
-            gas_cost_gbp: "~0.001-15",
+            gas_cost_gbp: "~0.01-2.50",
         },
         CoinInfo {
-            id: "sol".into(),
-            label: "Solana".into(),
-            symbol: "SOL".into(),
-            confirmations: 32,
-            networks: vec!["solana".into()],
-            network_names: vec!["Solana Mainnet".into()],
-            gas_cost_gbp: "~0.0005",
-        },
-        CoinInfo {
-            id: "sol_usdt".into(),
-            label: "Tether (Solana)".into(),
-            symbol: "USDT".into(),
-            confirmations: 32,
-            networks: vec!["solana".into()],
-            network_names: vec!["Solana Mainnet".into()],
-            gas_cost_gbp: "~0.0005",
-        },
-        CoinInfo {
-            id: "sol_usdc".into(),
-            label: "USD Coin (Solana)".into(),
-            symbol: "USDC".into(),
-            confirmations: 32,
-            networks: vec!["solana".into()],
-            network_names: vec!["Solana Mainnet".into()],
-            gas_cost_gbp: "~0.0005",
+            id: "dai".into(),
+            label: "Dai".into(),
+            symbol: "DAI".into(),
+            confirmations: 1,
+            networks: vec![
+                "ethereum".into(),
+                "base".into(),
+                "arbitrum".into(),
+            ],
+            network_names: vec![
+                "Ethereum".into(),
+                "Base".into(),
+                "Arbitrum".into(),
+            ],
+            gas_cost_gbp: "~0.01-2.50",
         },
     ]))
 }
@@ -189,17 +154,9 @@ pub async fn create_payment(
     let expires_at = chrono::Utc::now() + chrono::Duration::minutes(PAYMENT_EXPIRY_MINUTES);
 
     // Fetch current exchange rate and convert GBP total to crypto amount.
-    // For BTC/LBTC, we use the BTC/GBP rate; for ETH, the ETH/GBP rate;
-    // for stablecoins (USDT, USDC, LUSDT), we convert GBP to USD equivalent.
+    // For ETH, we use the ETH/GBP rate. For stablecoins (USDT, USDC, DAI),
+    // we convert GBP to USD equivalent.
     let (crypto_amount, exchange_rate) = match coin {
-        CryptoCoin::Btc | CryptoCoin::Lbtc => {
-            let rate = exchange_rates::fetch_btc_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
-        }
         CryptoCoin::Eth => {
             let rate = exchange_rates::fetch_eth_gbp_rate().await?;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
@@ -208,16 +165,8 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        CryptoCoin::Sol => {
-            let rate = exchange_rates::fetch_sol_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
-        }
         _ => {
-            // Stablecoins (USDT, USDC, LUSDT, SOL_USDT, SOL_USDC): 1:1 with USD
+            // Stablecoins (USDT, USDC, DAI): 1:1 with USD
             let gbp_usd = gbp_to_usd().await;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) * gbp_usd;
             (

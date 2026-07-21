@@ -76,30 +76,20 @@ impl fmt::Display for PaymentStatus {
 #[allow(missing_docs)]
 #[non_exhaustive]
 pub enum CryptoCoin {
-    Btc,
     Eth,
     Usdt,
     Usdc,
-    Lbtc,
-    Lusdt,
-    Sol,
-    SolUsdt,
-    SolUsdc,
+    Dai,
 }
 
 impl FromStr for CryptoCoin {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "btc" => Ok(Self::Btc),
             "eth" => Ok(Self::Eth),
             "usdt" => Ok(Self::Usdt),
             "usdc" => Ok(Self::Usdc),
-            "lbtc" => Ok(Self::Lbtc),
-            "lusdt" => Ok(Self::Lusdt),
-            "sol" => Ok(Self::Sol),
-            "sol_usdt" => Ok(Self::SolUsdt),
-            "sol_usdc" => Ok(Self::SolUsdc),
+            "dai" => Ok(Self::Dai),
             other => Err(format!("Unknown crypto coin: {other}")),
         }
     }
@@ -108,15 +98,10 @@ impl FromStr for CryptoCoin {
 impl fmt::Display for CryptoCoin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
-            Self::Btc => "btc",
             Self::Eth => "eth",
             Self::Usdt => "usdt",
             Self::Usdc => "usdc",
-            Self::Lbtc => "lbtc",
-            Self::Lusdt => "lusdt",
-            Self::Sol => "sol",
-            Self::SolUsdt => "sol_usdt",
-            Self::SolUsdc => "sol_usdc",
+            Self::Dai => "dai",
         };
         write!(f, "{s}")
     }
@@ -126,10 +111,9 @@ impl CryptoCoin {
     /// Required blockchain confirmations before a payment is considered complete.
     pub const fn required_confirmations(&self) -> i32 {
         match self {
-            Self::Btc | Self::Lbtc | Self::Lusdt => 3,
-            Self::Eth | Self::Usdt | Self::Usdc => 12,
-            // Solana: ~400ms slots, "confirmed" (~32 slots) is sufficient.
-            Self::Sol | Self::SolUsdt | Self::SolUsdc => 32,
+            // L2s use 1 confirmation; L1 uses 12. We default to 1 since the
+            // network field determines the actual chain.
+            Self::Eth | Self::Usdt | Self::Usdc | Self::Dai => 1,
         }
     }
 
@@ -137,15 +121,10 @@ impl CryptoCoin {
     #[must_use]
     pub const fn label(&self) -> &'static str {
         match self {
-            Self::Btc => "Bitcoin",
             Self::Eth => "Ethereum",
             Self::Usdt => "Tether (ERC-20)",
             Self::Usdc => "USD Coin (ERC-20)",
-            Self::Lbtc => "Liquid Bitcoin",
-            Self::Lusdt => "Liquid Tether",
-            Self::Sol => "Solana",
-            Self::SolUsdt => "Tether (SPL)",
-            Self::SolUsdc => "USD Coin (SPL)",
+            Self::Dai => "Dai (ERC-20)",
         }
     }
 }
