@@ -43,9 +43,9 @@ pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
             gas_cost_gbp: "~0.01-2.50",
         },
         CoinInfo {
-            id: "usdt".into(),
-            label: "Tether".into(),
-            symbol: "USDT".into(),
+            id: "erc20".into(),
+            label: "Any ERC-20 Token".into(),
+            symbol: "ERC-20".into(),
             confirmations: 1,
             networks: vec![
                 "ethereum".into(),
@@ -58,40 +58,6 @@ pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
                 "Base".into(),
                 "Arbitrum".into(),
                 "XLayer".into(),
-            ],
-            gas_cost_gbp: "~0.01-2.50",
-        },
-        CoinInfo {
-            id: "usdc".into(),
-            label: "USD Coin".into(),
-            symbol: "USDC".into(),
-            confirmations: 1,
-            networks: vec![
-                "ethereum".into(),
-                "base".into(),
-                "arbitrum".into(),
-            ],
-            network_names: vec![
-                "Ethereum".into(),
-                "Base".into(),
-                "Arbitrum".into(),
-            ],
-            gas_cost_gbp: "~0.01-2.50",
-        },
-        CoinInfo {
-            id: "dai".into(),
-            label: "Dai".into(),
-            symbol: "DAI".into(),
-            confirmations: 1,
-            networks: vec![
-                "ethereum".into(),
-                "base".into(),
-                "arbitrum".into(),
-            ],
-            network_names: vec![
-                "Ethereum".into(),
-                "Base".into(),
-                "Arbitrum".into(),
             ],
             gas_cost_gbp: "~0.01-2.50",
         },

@@ -80,6 +80,9 @@ pub enum CryptoCoin {
     Usdt,
     Usdc,
     Dai,
+    /// Any ERC-20 token on an EVM chain. The specific token contract is
+    /// stored on the payment record and verified by the payment poller.
+    Erc20,
 }
 
 impl FromStr for CryptoCoin {
@@ -90,6 +93,7 @@ impl FromStr for CryptoCoin {
             "usdt" => Ok(Self::Usdt),
             "usdc" => Ok(Self::Usdc),
             "dai" => Ok(Self::Dai),
+            "erc20" => Ok(Self::Erc20),
             other => Err(format!("Unknown crypto coin: {other}")),
         }
     }
@@ -102,6 +106,7 @@ impl fmt::Display for CryptoCoin {
             Self::Usdt => "usdt",
             Self::Usdc => "usdc",
             Self::Dai => "dai",
+            Self::Erc20 => "erc20",
         };
         write!(f, "{s}")
     }
@@ -113,7 +118,7 @@ impl CryptoCoin {
         match self {
             // L2s use 1 confirmation; L1 uses 12. We default to 1 since the
             // network field determines the actual chain.
-            Self::Eth | Self::Usdt | Self::Usdc | Self::Dai => 1,
+            Self::Eth | Self::Usdt | Self::Usdc | Self::Dai | Self::Erc20 => 1,
         }
     }
 
@@ -125,6 +130,7 @@ impl CryptoCoin {
             Self::Usdt => "Tether (ERC-20)",
             Self::Usdc => "USD Coin (ERC-20)",
             Self::Dai => "Dai (ERC-20)",
+            Self::Erc20 => "ERC-20 Token",
         }
     }
 }

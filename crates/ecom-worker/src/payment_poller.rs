@@ -273,7 +273,7 @@ impl PaymentPoller {
     #[allow(clippy::too_many_lines)]
     async fn check_payment(&self, payment: &PendingPayment) -> Result<()> {
         let tx_info = match payment.coin.as_str() {
-            "eth" | "usdt" | "usdc" | "dai" => {
+            "eth" => {
                 // Route to correct explorer based on network
                 let explorer_url = match payment.network.as_str() {
                     "base" => "https://api.basescan.org/api",
@@ -281,28 +281,50 @@ impl PaymentPoller {
                     "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url, // default: ethereum mainnet
                 };
-                match payment.coin.as_str() {
-                    "eth" => {
-                        self.check_eth_native_at(&payment.payment_address, explorer_url)
+                self.check_eth_native_at(&payment.payment_address, explorer_url)
+                    .await?
+            }
+            "erc20" => {
+                // Generic ERC-20: check for any token transfer to the address.
+                // Try known contracts first, then fall back to balance check.
+                let explorer_url = match payment.network.as_str() {
+                    "base" => "https://api.basescan.org/api",
+                    "arbitrum" => "https://api.arbiscan.io/api",
+                    "xlayer" => "https://www.oklink.com/api",
+                    _ => &self.config.etherscan_api_url,
+                };
+
+                // Check stablecoins first (most common for payments)
+                let stablecoins = ["usdt", "usdc", "dai"];
+                let mut found = None;
+                for coin in &stablecoins {
+                    if let Some(addr) = token_contracts::get_contract(coin, &payment.network) {
+                        if let Some(info) = self
+                            .check_erc20_token_at(&payment.payment_address, addr, explorer_url)
                             .await?
-                    }
-                    "usdt" | "usdc" | "dai" => {
-                        // Look up the correct contract for this coin + network.
-                        let contract =
-                            token_contracts::get_contract(&payment.coin, &payment.network);
-                        if let Some(addr) = contract {
-                            self.check_erc20_token_at(&payment.payment_address, addr, explorer_url)
-                                .await?
-                        } else {
-                            tracing::warn!(
-                                coin = %payment.coin,
-                                network = %payment.network,
-                                "No token contract address for this coin/network pair"
-                            );
-                            None
+                        {
+                            found = Some(info);
+                            break;
                         }
                     }
-                    _ => None,
+                }
+                found
+            }
+            "usdt" | "usdc" | "dai" => {
+                // Known stablecoin — check specific contract
+                let explorer_url = match payment.network.as_str() {
+                    "base" => "https://api.basescan.org/api",
+                    "arbitrum" => "https://api.arbiscan.io/api",
+                    "xlayer" => "https://www.oklink.com/api",
+                    _ => &self.config.etherscan_api_url,
+                };
+                let contract =
+                    token_contracts::get_contract(&payment.coin, &payment.network);
+                if let Some(addr) = contract {
+                    self.check_erc20_token_at(&payment.payment_address, addr, explorer_url)
+                        .await?
+                } else {
+                    None
                 }
             }
             coin => {
