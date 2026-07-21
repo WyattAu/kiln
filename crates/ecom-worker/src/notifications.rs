@@ -21,7 +21,7 @@
 
 use anyhow::{Context, Result};
 use ecom_email::i18n;
-use ecom_email::templates::{self, EmailGlobals};
+use ecom_email::templates::{self, DEFAULT_ORDER_EMAIL_CURRENCY, EmailGlobals};
 use std::sync::Arc;
 
 use crate::email_queue::EmailSender;
@@ -97,6 +97,7 @@ impl NotificationService {
             order_token: order_token.to_string(),
             shipping_address,
             payment_method_key: payment_method_key.to_string(),
+            currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());

@@ -13,6 +13,16 @@ use tera::Tera;
 
 use crate::i18n;
 
+/// ISO 4217 currency code emitted on every transactional amount whose
+/// template does not yet derive currency from a per-customer context.
+///
+/// The brand currently sells in GBP only (no multi-currency selection in
+/// checkout today). When multi-currency lands, callers should pass the
+/// `currency` field from the order/payment instead of relying on this
+/// constant. Defined here so `OrderConfirmationData` always renders a
+/// non-empty currency code and the tfoot totals remain well-formed.
+pub const DEFAULT_ORDER_EMAIL_CURRENCY: &str = "GBP";
+
 /// A navigation link for the email header nav bar.
 ///
 /// Mirrors [`ecom_core::brand_config::NavLink`] but with absolute URLs
@@ -290,6 +300,9 @@ pub struct OrderConfirmationData {
     pub shipping_address: Option<String>,
     /// Translation key for the payment method label.
     pub payment_method_key: String,
+    /// ISO 4217 currency code (e.g. "GBP"). Rendered alongside every amount
+    /// total in the template footer.
+    pub currency: String,
 }
 
 /// Simplified order item for email display.
@@ -714,6 +727,15 @@ static CACHED_TERA: LazyLock<Tera> =
 /// `region`, `postal_code`, `country`) or the frontend checkout form keys
 /// (`county`, `postcode`). Returns `None` when the input is missing or
 /// contains no address components.
+///
+/// **Template contract** (kept in sync with the rendering rules below):
+/// the returned string joins non-empty parts with `\n`. Templates rely on
+/// `white-space: pre-line` (in `order_confirmation.html` and
+/// `payment_received.html`) to render those newlines as real line breaks.
+/// If the join character here changes, update the two templates in lockstep
+/// — `pre-line` would silently collapse everything to one line, and
+/// switching back to `| linebreaksbr` would re-trigger the
+/// `<br>`-as-literal bug under Tera autoescape.
 #[must_use]
 pub fn format_shipping_address(address: Option<&serde_json::Value>) -> Option<String> {
     let obj = address?;
@@ -894,6 +916,7 @@ mod tests {
             "order_token": "abc123",
             "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
             "payment_method_key": "method_crypto",
+            "currency": "GBP",
         });
         let html =
             render("order_confirmation", &data, &globals).expect("order_confirmation must render");
@@ -1132,7 +1155,7 @@ mod tests {
         // Iterate over every child template. We include base in the loop now
         // because base.html uses `t()` for footer legal links (Terms, Privacy,
         // Returns, Cookies). Missing keys would surface as `[key]` in output.
-        for (name, _) in RAW_TEMPLATES.iter() {
+        for (name, _) in RAW_TEMPLATES {
             let html = render(name, &data, &globals)
                 .unwrap_or_else(|e| panic!("{name} failed to render: {e}"));
             for key in &english_keys {

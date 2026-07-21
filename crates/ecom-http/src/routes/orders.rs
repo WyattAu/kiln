@@ -8,7 +8,7 @@ use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::AppliedPromo;
 use ecom_db::repositories::product_repo::VariantForOrder;
 use ecom_db::repositories::promo_repo::{PromoCodeRow, validate_promo};
-use ecom_email::templates::{OrderConfirmationData, OrderItemData};
+use ecom_email::templates::{DEFAULT_ORDER_EMAIL_CURRENCY, OrderConfirmationData, OrderItemData};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -657,6 +657,7 @@ async fn send_order_confirmation_email(
             order_token: token_str,
             shipping_address: shipping_address_display,
             payment_method_key: payment_method_key.clone(),
+            currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
         };
 
         // Render the template if email globals are configured; otherwise

@@ -36,18 +36,18 @@
       <tr>
         <td>{{ item.product_name }} ({{ item.variant_name }})</td>
         <td>{{ item.quantity }}</td>
-        <td>{{ item.line_total }}</td>
+        <td>{{ item.line_total }} {{ currency }}</td>
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
       <tr>
         <td colspan="2">{{ t(key="label_shipping", lang=global.locale) }}</td>
-        <td>{{ shipping }}</td>
+        <td>{{ shipping }} {{ currency }}</td>
       </tr>
       <tr class="total-row">
         <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
-        <td>{{ total }}</td>
+        <td>{{ total }} {{ currency }}</td>
       </tr>
     </tfoot>
   </table>
@@ -61,7 +61,15 @@
     <tr>
       <td style="padding: 16px;">
         <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_shipping_address", lang=global.locale) }}</p>
-        <p style="margin: 0; color: #1a1a2e; line-height: 1.5;">{{ shipping_address | linebreaksbr }}</p>
+        {# `format_shipping_address` joins with `\n`. `white-space: pre-line`
+           collapses runs of spaces but preserves newline breaks, so address
+           lines render as separate lines. We deliberately do NOT use
+           `| linebreaksbr` here — Tera's autoescape (enabled in
+           `build_tera()`) would render the resulting `<br>` as the literal
+           text `&lt;br&gt;`. CSS-only rendering avoids that pitfall and
+           keeps user-controlled address bytes auto-escaped (XSS-safe).
+           Mirrors `invoice.html`'s `seller_address` / `buyer_address`. #}
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5; white-space: pre-line;">{{ shipping_address }}</p>
       </td>
     </tr>
   </table>
