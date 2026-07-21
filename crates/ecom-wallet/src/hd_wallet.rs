@@ -338,7 +338,9 @@ impl HdWallet {
     pub fn derive_address(&self, coin: &str, index: u32) -> Result<DerivedAddress> {
         match coin.to_lowercase().as_str() {
             "btc" => self.derive_btc_address(index),
-            "eth" | "usdt" | "usdc" => {
+            "eth" | "usdt" | "usdc" | "dai" | "erc20" => {
+                // All EVM tokens use the same ETH derivation path (BIP44 m/44'/60'/0'/0/n).
+                // The specific token contract is identified at the payment verification layer.
                 let mut addr = self.derive_eth_address(index)?;
                 addr.coin = coin.to_lowercase();
                 Ok(addr)
