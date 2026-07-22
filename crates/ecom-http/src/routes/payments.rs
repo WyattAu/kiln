@@ -121,7 +121,11 @@ pub async fn create_payment(
 
     // Fetch current exchange rate and convert GBP total to crypto amount.
     // For ETH, we use the ETH/GBP rate. For stablecoins (USDT, USDC, DAI),
-    // we convert GBP to USD equivalent.
+    // we convert GBP to USD equivalent. For non-stablecoin ERC-20 tokens
+    // (like OKB, LINK, etc.), we use the GBP amount directly — the user
+    // sends the equivalent value in the token.
+    let stablecoins = ["usdt", "usdc", "dai"];
+    let is_stablecoin = stablecoins.contains(&coin.to_string().as_str());
     let (crypto_amount, exchange_rate) = match coin {
         CryptoCoin::Eth => {
             let rate = exchange_rates::fetch_eth_gbp_rate().await?;
@@ -131,12 +135,21 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        _ => {
-            // Stablecoins (USDT, USDC, DAI): 1:1 with USD
+        _ if is_stablecoin => {
+            // Stablecoins: 1:1 with USD
             let gbp_usd = gbp_to_usd().await;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) * gbp_usd;
             (
                 Decimal::from_str(&format!("{amount:.2}")).unwrap_or(total),
+                Decimal::from(1),
+            )
+        }
+        _ => {
+            // Non-stablecoin ERC-20 (OKB, LINK, UNI, etc.):
+            // Don't convert to token units — just pass the GBP total.
+            // The frontend will show "Send £X.XX worth of [TOKEN]".
+            (
+                total,
                 Decimal::from(1),
             )
         }
