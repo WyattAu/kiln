@@ -328,9 +328,9 @@ impl BatchRepo {
                endotoxin_coa_url = CASE WHEN $14 = '' THEN NULL ELSE COALESCE($14, endotoxin_coa_url) END,
                lot_number = CASE WHEN $15 = '' THEN NULL ELSE COALESCE($15, lot_number) END,
                test_methods = COALESCE($16::jsonb, test_methods),
-                certificates = COALESCE($17::jsonb, certificates),
-                product_variant_id = COALESCE($18, product_variant_id),
-                updated_at = now()
+               certificates = COALESCE($17::jsonb, certificates),
+               product_variant_id = COALESCE($18, product_variant_id),
+               updated_at = now()
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
