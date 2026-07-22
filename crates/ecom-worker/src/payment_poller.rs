@@ -32,7 +32,7 @@ mod token_contracts {
     /// Returns the Ethereum mainnet address as fallback.
     pub fn get_contract(coin: &str, network: &str) -> Option<&'static str> {
         match (coin, network) {
-            // USDT
+            // USDT (native)
             ("usdt", "ethereum" | "mainnet" | "") => Some(ETH_USDT),
             ("usdt", "base") => Some(BASE_USDT),
             ("usdt", "arbitrum") => Some(ARBITRUM_USDT),
@@ -49,11 +49,31 @@ mod token_contracts {
         }
     }
 
+    /// Get ALL known token contracts for a network (for generic ERC-20 verification).
+    /// Returns a list of contract addresses to check for incoming transfers.
+    pub fn get_all_contracts(network: &str) -> Vec<&'static str> {
+        let mut contracts = Vec::new();
+        // Check all known stablecoins for this network
+        for coin in &["usdt", "usdc", "dai"] {
+            if let Some(addr) = get_contract(coin, network) {
+                contracts.push(addr);
+            }
+        }
+        // XLayer: also check USDT0 (bridged from Ethereum)
+        if network == "xlayer" {
+            contracts.push(XLAYER_USDT0);
+        }
+        contracts
+    }
+
     // USDT contracts per network
     pub const ETH_USDT: &str = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
     pub const BASE_USDT: &str = "0xfde4C96c8593536E31F229A893bFBd1F5dBA0953";
     pub const ARBITRUM_USDT: &str = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9";
     pub const XLAYER_USDT: &str = "0xe8a831be494c57586057b6dba130615121568e6e";
+
+    // USDT0 (bridged from Ethereum via OKX Bridge)
+    pub const XLAYER_USDT0: &str = "0x4e11f7f2f7e0db920605658a3da07986e5571c8e";
 
     // USDC contracts per network
     pub const ETH_USDC: &str = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
@@ -286,7 +306,7 @@ impl PaymentPoller {
             }
             "erc20" => {
                 // Generic ERC-20: check for any token transfer to the address.
-                // Try known contracts first, then fall back to balance check.
+                // Check ALL known contracts for this network (includes native + bridged tokens).
                 let explorer_url = match payment.network.as_str() {
                     "base" => "https://api.basescan.org/api",
                     "arbitrum" => "https://api.arbiscan.io/api",
@@ -294,18 +314,15 @@ impl PaymentPoller {
                     _ => &self.config.etherscan_api_url,
                 };
 
-                // Check stablecoins first (most common for payments)
-                let stablecoins = ["usdt", "usdc", "dai"];
+                let contracts = token_contracts::get_all_contracts(&payment.network);
                 let mut found = None;
-                for coin in &stablecoins {
-                    if let Some(addr) = token_contracts::get_contract(coin, &payment.network) {
-                        if let Some(info) = self
-                            .check_erc20_token_at(&payment.payment_address, addr, explorer_url)
-                            .await?
-                        {
-                            found = Some(info);
-                            break;
-                        }
+                for addr in &contracts {
+                    if let Some(info) = self
+                        .check_erc20_token_at(&payment.payment_address, addr, explorer_url)
+                        .await?
+                    {
+                        found = Some(info);
+                        break;
                     }
                 }
                 found
