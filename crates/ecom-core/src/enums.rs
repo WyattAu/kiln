@@ -76,13 +76,29 @@ impl fmt::Display for PaymentStatus {
 #[allow(missing_docs)]
 #[non_exhaustive]
 pub enum CryptoCoin {
+    // ── EVM ─────────────────────────────────────────────────
     Eth,
+    Bnb,
+    // ── Stablecoins (cross-chain) ────────────────────────────
     Usdt,
     Usdc,
     Dai,
-    /// Any ERC-20 token on an EVM chain. The specific token contract is
-    /// stored on the payment record and verified by the payment poller.
+    /// Any ERC-20/BEP-20 token. Contract address stored on payment record.
     Erc20,
+    // ── Bitcoin ──────────────────────────────────────────────
+    Btc,
+    /// Liquid Network Bitcoin ( confidential asset).
+    Lbtc,
+    /// Liquid Network Tether.
+    Lusdt,
+    // ── Solana ───────────────────────────────────────────────
+    Sol,
+    /// Any SPL token. Mint address stored on payment record.
+    Spl,
+    // ── Tron ─────────────────────────────────────────────────
+    Trx,
+    /// Any TRC-20 token. Contract address stored on payment record.
+    Trc20,
 }
 
 impl FromStr for CryptoCoin {
@@ -90,10 +106,18 @@ impl FromStr for CryptoCoin {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "eth" => Ok(Self::Eth),
+            "bnb" => Ok(Self::Bnb),
             "usdt" => Ok(Self::Usdt),
             "usdc" => Ok(Self::Usdc),
             "dai" => Ok(Self::Dai),
-            "erc20" => Ok(Self::Erc20),
+            "erc20" | "bep20" => Ok(Self::Erc20),
+            "btc" => Ok(Self::Btc),
+            "lbtc" => Ok(Self::Lbtc),
+            "lusdt" => Ok(Self::Lusdt),
+            "sol" => Ok(Self::Sol),
+            "spl" => Ok(Self::Spl),
+            "trx" => Ok(Self::Trx),
+            "trc20" => Ok(Self::Trc20),
             other => Err(format!("Unknown crypto coin: {other}")),
         }
     }
@@ -103,10 +127,18 @@ impl fmt::Display for CryptoCoin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             Self::Eth => "eth",
+            Self::Bnb => "bnb",
             Self::Usdt => "usdt",
             Self::Usdc => "usdc",
             Self::Dai => "dai",
             Self::Erc20 => "erc20",
+            Self::Btc => "btc",
+            Self::Lbtc => "lbtc",
+            Self::Lusdt => "lusdt",
+            Self::Sol => "sol",
+            Self::Spl => "spl",
+            Self::Trx => "trx",
+            Self::Trc20 => "trc20",
         };
         write!(f, "{s}")
     }
@@ -116,9 +148,14 @@ impl CryptoCoin {
     /// Required blockchain confirmations before a payment is considered complete.
     pub const fn required_confirmations(&self) -> i32 {
         match self {
-            // L2s use 1 confirmation; L1 uses 12. We default to 1 since the
-            // network field determines the actual chain.
-            Self::Eth | Self::Usdt | Self::Usdc | Self::Dai | Self::Erc20 => 1,
+            // EVM chains: 1 for L2s, 12 for L1
+            Self::Eth | Self::Bnb | Self::Usdt | Self::Usdc | Self::Dai | Self::Erc20 => 1,
+            // Bitcoin: 3 confirmations
+            Self::Btc | Self::Lbtc | Self::Lusdt => 3,
+            // Solana: 32 for finalized
+            Self::Sol | Self::Spl => 32,
+            // Tron: 19 confirmations
+            Self::Trx | Self::Trc20 => 19,
         }
     }
 
@@ -127,10 +164,18 @@ impl CryptoCoin {
     pub const fn label(&self) -> &'static str {
         match self {
             Self::Eth => "Ethereum",
-            Self::Usdt => "Tether (ERC-20)",
-            Self::Usdc => "USD Coin (ERC-20)",
-            Self::Dai => "Dai (ERC-20)",
+            Self::Bnb => "BNB",
+            Self::Usdt => "Tether",
+            Self::Usdc => "USD Coin",
+            Self::Dai => "Dai",
             Self::Erc20 => "ERC-20 Token",
+            Self::Btc => "Bitcoin",
+            Self::Lbtc => "Liquid Bitcoin",
+            Self::Lusdt => "Liquid Tether",
+            Self::Sol => "Solana",
+            Self::Spl => "SPL Token",
+            Self::Trx => "Tron",
+            Self::Trc20 => "TRC-20 Token",
         }
     }
 }

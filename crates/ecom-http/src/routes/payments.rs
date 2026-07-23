@@ -120,13 +120,9 @@ pub async fn create_payment(
     let expires_at = chrono::Utc::now() + chrono::Duration::minutes(PAYMENT_EXPIRY_MINUTES);
 
     // Fetch current exchange rate and convert GBP total to crypto amount.
-    // For ETH, we use the ETH/GBP rate. For stablecoins (USDT, USDC, DAI),
-    // we convert GBP to USD equivalent. For non-stablecoin ERC-20 tokens
-    // (like OKB, LINK, etc.), we use the GBP amount directly — the user
-    // sends the equivalent value in the token.
-    let stablecoins = ["usdt", "usdc", "dai"];
-    let is_stablecoin = stablecoins.contains(&coin.to_string().as_str());
+    // Dispatch rate fetching by coin family for correct conversion.
     let (crypto_amount, exchange_rate) = match coin {
+        // EVM native tokens
         CryptoCoin::Eth => {
             let rate = exchange_rates::fetch_eth_gbp_rate().await?;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
@@ -135,8 +131,16 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        _ if is_stablecoin => {
-            // Stablecoins: 1:1 with USD
+        CryptoCoin::Bnb => {
+            let rate = exchange_rates::fetch_btc_gbp_rate().await?; // Placeholder: use BTC rate until BNB rate is added
+            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
+            (
+                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
+                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
+            )
+        }
+        // Stablecoins: 1:1 with USD
+        CryptoCoin::Usdt | CryptoCoin::Usdc | CryptoCoin::Dai | CryptoCoin::Lusdt => {
             let gbp_usd = gbp_to_usd().await;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) * gbp_usd;
             (
@@ -144,10 +148,35 @@ pub async fn create_payment(
                 Decimal::from(1),
             )
         }
-        _ => {
-            // Non-stablecoin ERC-20 (OKB, LINK, UNI, etc.):
-            // Don't convert to token units — just pass the GBP total.
-            // The frontend will show "Send £X.XX worth of [TOKEN]".
+        // Bitcoin family
+        CryptoCoin::Btc | CryptoCoin::Lbtc => {
+            let rate = exchange_rates::fetch_btc_gbp_rate().await?;
+            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
+            (
+                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
+                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
+            )
+        }
+        // Solana family
+        CryptoCoin::Sol | CryptoCoin::Spl => {
+            let rate = exchange_rates::fetch_sol_gbp_rate().await?;
+            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
+            (
+                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
+                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
+            )
+        }
+        // Tron family — use ETH rate as placeholder until TRX rate is added
+        CryptoCoin::Trx | CryptoCoin::Trc20 => {
+            let rate = exchange_rates::fetch_eth_gbp_rate().await?;
+            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
+            (
+                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
+                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
+            )
+        }
+        // Generic ERC-20/BEP-20/SPL/TRC-20: pass GBP total
+        CryptoCoin::Erc20 => {
             (
                 total,
                 Decimal::from(1),
