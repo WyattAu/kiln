@@ -22,6 +22,8 @@ const CACHE_TTL_SECS: i64 = 300;
 const FALLBACK_BTC_GBP: f64 = 75_000.0;
 const FALLBACK_ETH_GBP: f64 = 3_000.0;
 const FALLBACK_SOL_GBP: f64 = 150.0;
+const FALLBACK_BNB_GBP: f64 = 500.0;
+const FALLBACK_TRX_GBP: f64 = 0.10;
 const FALLBACK_GBP_USD: f64 = 1.27;
 
 #[derive(Debug, Clone)]
@@ -99,6 +101,16 @@ pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
     fetch_rate("sol_gbp", "solana", "gbp", FALLBACK_SOL_GBP).await
 }
 
+/// Fetch BNB/GBP exchange rate from CoinGecko.
+pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
+    fetch_rate("bnb_gbp", "binancecoin", "gbp", FALLBACK_BNB_GBP).await
+}
+
+/// Fetch TRX/GBP exchange rate from CoinGecko.
+pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
+    fetch_rate("trx_gbp", "tron", "gbp", FALLBACK_TRX_GBP).await
+}
+
 /// Fetch GBP/USD exchange rate from CoinGecko (used for stablecoin pricing).
 pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
     fetch_rate("gbp_usd", "bitcoin", "gbp", FALLBACK_GBP_USD)
@@ -152,6 +164,8 @@ pub async fn get_all_rates() -> serde_json::Value {
     let btc = fetch_btc_gbp_rate().await.unwrap_or(FALLBACK_BTC_GBP);
     let eth = fetch_eth_gbp_rate().await.unwrap_or(FALLBACK_ETH_GBP);
     let sol = fetch_sol_gbp_rate().await.unwrap_or(FALLBACK_SOL_GBP);
+    let bnb = fetch_bnb_gbp_rate().await.unwrap_or(FALLBACK_BNB_GBP);
+    let trx = fetch_trx_gbp_rate().await.unwrap_or(FALLBACK_TRX_GBP);
     let gbp_usd = gbp_to_usd().await;
     let stable_gbp = if gbp_usd > 0.0 {
         1.0 / gbp_usd
@@ -163,6 +177,8 @@ pub async fn get_all_rates() -> serde_json::Value {
         "BTC_GBP": btc,
         "ETH_GBP": eth,
         "SOL_GBP": sol,
+        "BNB_GBP": bnb,
+        "TRX_GBP": trx,
         "USDT_GBP": stable_gbp,
         "USDC_GBP": stable_gbp,
         "LBTC_GBP": btc,

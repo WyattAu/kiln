@@ -132,7 +132,7 @@ pub async fn create_payment(
             )
         }
         CryptoCoin::Bnb => {
-            let rate = exchange_rates::fetch_btc_gbp_rate().await?; // Placeholder: use BTC rate until BNB rate is added
+            let rate = exchange_rates::fetch_bnb_gbp_rate().await?;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
             (
                 Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
@@ -166,9 +166,9 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        // Tron family — use ETH rate as placeholder until TRX rate is added
+        // Tron family
         CryptoCoin::Trx | CryptoCoin::Trc20 => {
-            let rate = exchange_rates::fetch_eth_gbp_rate().await?;
+            let rate = exchange_rates::fetch_trx_gbp_rate().await?;
             let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
             (
                 Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
@@ -177,6 +177,13 @@ pub async fn create_payment(
         }
         // Generic ERC-20/BEP-20/SPL/TRC-20: pass GBP total
         CryptoCoin::Erc20 => {
+            (
+                total,
+                Decimal::from(1),
+            )
+        }
+        // Catch-all for non-exhaustive enum (future variants)
+        _ => {
             (
                 total,
                 Decimal::from(1),
