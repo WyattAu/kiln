@@ -344,6 +344,31 @@ impl PaymentPoller {
                     None
                 }
             }
+            // ── Bitcoin (UTXO) ──────────────────────────────────
+            "btc" => {
+                self.check_utxo_address(&payment.payment_address, false)
+                    .await?
+            }
+            "lbtc" => {
+                self.check_utxo_address(&payment.payment_address, true)
+                    .await?
+            }
+            // ── Solana ──────────────────────────────────────────
+            "sol" => {
+                self.check_sol_native(&payment.payment_address)
+                    .await?
+            }
+            "spl" => {
+                // SPL token — check for any SPL transfer
+                // The ATA address is the payment address for SPL tokens
+                self.check_sol_spl(&payment.payment_address, "")
+                    .await?
+            }
+            // ── Tron ────────────────────────────────────────────
+            "trx" | "trc20" => {
+                self.check_tron_address(&payment.payment_address)
+                    .await?
+            }
             coin => {
                 tracing::warn!(coin = %coin, "Unsupported coin for verification");
                 None
