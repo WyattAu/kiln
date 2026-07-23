@@ -56,6 +56,7 @@ pub struct PublicBlogPostDetail {
     pub canonical_url: Option<String>,
     pub published_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl From<BlogPostRow> for PublicBlogPostDetail {
@@ -73,6 +74,7 @@ impl From<BlogPostRow> for PublicBlogPostDetail {
             canonical_url: row.canonical_url,
             published_at: row.published_at,
             created_at: row.created_at,
+            updated_at: row.updated_at,
         }
     }
 }
