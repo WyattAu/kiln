@@ -145,6 +145,30 @@ pub async fn confirm_payment(
         tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send invoice");
     }
 
+    // ── Send Telegram notification ─────────────────────────────────
+    let config = state.config();
+    if let (Some(bot_token), Some(chat_id)) = (&config.telegram_bot_token, &config.telegram_chat_id) {
+        if !bot_token.is_empty() && !chat_id.is_empty() {
+            let items: Vec<(String, i32)> = items
+                .iter()
+                .map(|i| (i.product_name.clone(), i.quantity))
+                .collect();
+            if let Err(e) = crate::services::telegram::notify_new_order(
+                bot_token,
+                chat_id,
+                &order.order_number,
+                &order.email,
+                &items,
+                &format!("{:.2}", order.total),
+                provider,
+            )
+            .await
+            {
+                tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send Telegram notification");
+            }
+        }
+    }
+
     // Record metrics
     let total_f64: f64 = order.total.try_into().unwrap_or(0.0);
     crate::metrics_registry::record_order_created(provider, total_f64);

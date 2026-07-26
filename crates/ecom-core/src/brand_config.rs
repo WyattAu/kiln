@@ -1778,6 +1778,14 @@ pub struct ServerSecrets {
     /// Admin notification email (for contact form submissions).
     #[serde(default)]
     pub admin_email: String,
+
+    /// Telegram bot token (from @BotFather).
+    #[serde(default)]
+    pub telegram_bot_token: String,
+
+    /// Telegram chat ID (from @userinfobot).
+    #[serde(default)]
+    pub telegram_chat_id: String,
 }
 
 // ═══════════════════════════════════════════════════════════════
