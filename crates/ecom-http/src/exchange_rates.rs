@@ -236,3 +236,4 @@ mod tests {
         assert!(rate < 2.0, "GBP/USD should be < 2.0");
     }
 }
+// Redeploy for fresh exchange rates
