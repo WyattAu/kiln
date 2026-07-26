@@ -32,12 +32,13 @@ struct CachedRate {
     fetched_at: DateTime<Utc>,
 }
 
-/// Fetch a rate from cache, CoinGecko, then Binance as fallback.
+/// Fetch a rate from cache, CoinGecko, Binance, then Kraken as fallback.
 async fn fetch_rate(
     cache_key: &str,
     coingecko_id: &str,
     vs: &str,
     binance_pair: &str,
+    kraken_pair: Option<&str>,
     fallback: f64,
 ) -> Result<f64, anyhow::Error> {
     if let Some(cached) = RATES_CACHE.get(cache_key)
@@ -64,7 +65,7 @@ async fn fetch_rate(
             }
         }
         Err(e) => {
-            tracing::warn!(error = %e, "CoinGecko unreachable for {cache_key}, trying Binance");
+            tracing::warn!(error = %e, "CoinGecko unreachable for {cache_key}");
         }
     }
 
@@ -86,11 +87,41 @@ async fn fetch_rate(
             }
         }
         Err(e) => {
-            tracing::warn!(error = %e, "Binance unreachable for {cache_key}, using fallback");
+            tracing::warn!(error = %e, "Binance unreachable for {cache_key}");
         }
     }
 
-    // Source 3: Hardcoded fallback
+    // Source 3: Kraken (public API, no auth required)
+    if let Some(pair) = kraken_pair {
+        let kraken_url = format!(
+            "https://api.kraken.com/0/public/Ticker?pair={pair}"
+        );
+        match HTTP_CLIENT.get(&kraken_url).send().await {
+            Ok(resp) => {
+                if let Ok(body) = resp.json::<serde_json::Value>().await {
+                    if let Some(result) = body.get("result") {
+                        // Kraken returns result with the pair name as key
+                        if let Some((_, ticker)) = result.as_object().and_then(|m| m.iter().next()) {
+                            if let Some(price) = ticker
+                                .get("c")
+                                .and_then(|c| c.get(0))
+                                .and_then(serde_json::Value::as_f64)
+                            {
+                                tracing::info!(cache_key, price, "Kraken rate fetched");
+                                cache_rate(cache_key, price);
+                                return Ok(price);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Kraken unreachable for {cache_key}");
+            }
+        }
+    }
+
+    // Source 4: Hardcoded fallback
     tracing::warn!(cache_key, fallback, "All sources failed, using fallback");
     cache_rate(cache_key, fallback);
     Ok(fallback)
@@ -108,22 +139,22 @@ fn cache_rate(key: &str, rate: f64) {
 
 /// Fetch BTC/GBP exchange rate.
 pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("btc_gbp", "bitcoin", "gbp", "BTCGBP", FALLBACK_BTC_GBP).await
+    fetch_rate("btc_gbp", "bitcoin", "gbp", "BTCGBP", Some("XXBTZGBP"), FALLBACK_BTC_GBP).await
 }
 
 /// Fetch ETH/GBP exchange rate.
 pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("eth_gbp", "ethereum", "gbp", "ETHGBP", FALLBACK_ETH_GBP).await
+    fetch_rate("eth_gbp", "ethereum", "gbp", "ETHGBP", Some("XETHZGBP"), FALLBACK_ETH_GBP).await
 }
 
 /// Fetch SOL/GBP exchange rate.
 pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("sol_gbp", "solana", "gbp", "SOLGBP", FALLBACK_SOL_GBP).await
+    fetch_rate("sol_gbp", "solana", "gbp", "SOLGBP", Some("SOLGBP"), FALLBACK_SOL_GBP).await
 }
 
 /// Fetch BNB/GBP exchange rate.
 pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("bnb_gbp", "binancecoin", "gbp", "BNBGBP", FALLBACK_BNB_GBP).await
+    fetch_rate("bnb_gbp", "binancecoin", "gbp", "BNBGBP", None, FALLBACK_BNB_GBP).await
 }
 
 /// Fetch TRX/GBP exchange rate.
