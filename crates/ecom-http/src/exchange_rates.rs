@@ -4,10 +4,10 @@ use dashmap::DashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-/// Shared HTTP client with 5-second timeout for CoinGecko calls.
+/// Shared HTTP client with 8-second timeout for exchange rate API calls.
 static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
         .build()
         .expect("Failed to create HTTP client")
 });
@@ -32,11 +32,12 @@ struct CachedRate {
     fetched_at: DateTime<Utc>,
 }
 
-/// Fetch a rate from cache or CoinGecko.
+/// Fetch a rate from cache, CoinGecko, then Binance as fallback.
 async fn fetch_rate(
     cache_key: &str,
     coingecko_id: &str,
     vs: &str,
+    binance_pair: &str,
     fallback: f64,
 ) -> Result<f64, anyhow::Error> {
     if let Some(cached) = RATES_CACHE.get(cache_key)
@@ -45,35 +46,54 @@ async fn fetch_rate(
         return Ok(cached.rate);
     }
 
+    // Source 1: CoinGecko
     let url = format!(
         "https://api.coingecko.com/api/v3/simple/price?ids={coingecko_id}&vs_currencies={vs}"
     );
-    let resp = match HTTP_CLIENT.get(&url).send().await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(error = %e, "CoinGecko unreachable, using fallback {cache_key}");
-            cache_rate(cache_key, fallback);
-            return Ok(fallback);
+    match HTTP_CLIENT.get(&url).send().await {
+        Ok(resp) => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(rate) = body
+                    .get(coingecko_id)
+                    .and_then(|v| v.get(vs))
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    cache_rate(cache_key, rate);
+                    return Ok(rate);
+                }
+            }
         }
-    };
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(v) => v,
         Err(e) => {
-            tracing::warn!(error = %e, "CoinGecko parse failed, using fallback {cache_key}");
-            cache_rate(cache_key, fallback);
-            return Ok(fallback);
+            tracing::warn!(error = %e, "CoinGecko unreachable for {cache_key}, trying Binance");
         }
-    };
+    }
 
-    let rate = body
-        .get(coingecko_id)
-        .and_then(|v| v.get(vs))
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(fallback);
+    // Source 2: Binance (no auth required for public ticker)
+    let binance_url = format!(
+        "https://api.binance.com/api/v3/ticker/price?symbol={binance_pair}"
+    );
+    match HTTP_CLIENT.get(&binance_url).send().await {
+        Ok(resp) => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(rate) = body
+                    .get("price")
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    tracing::info!(cache_key, rate, "Binance rate fetched");
+                    cache_rate(cache_key, rate);
+                    return Ok(rate);
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Binance unreachable for {cache_key}, using fallback");
+        }
+    }
 
-    cache_rate(cache_key, rate);
-    Ok(rate)
+    // Source 3: Hardcoded fallback
+    tracing::warn!(cache_key, fallback, "All sources failed, using fallback");
+    cache_rate(cache_key, fallback);
+    Ok(fallback)
 }
 
 fn cache_rate(key: &str, rate: f64) {
@@ -86,53 +106,79 @@ fn cache_rate(key: &str, rate: f64) {
     );
 }
 
-/// Fetch BTC/GBP exchange rate from CoinGecko.
+/// Fetch BTC/GBP exchange rate.
 pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("btc_gbp", "bitcoin", "gbp", FALLBACK_BTC_GBP).await
+    fetch_rate("btc_gbp", "bitcoin", "gbp", "BTCGBP", FALLBACK_BTC_GBP).await
 }
 
-/// Fetch ETH/GBP exchange rate from CoinGecko.
+/// Fetch ETH/GBP exchange rate.
 pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("eth_gbp", "ethereum", "gbp", FALLBACK_ETH_GBP).await
+    fetch_rate("eth_gbp", "ethereum", "gbp", "ETHGBP", FALLBACK_ETH_GBP).await
 }
 
-/// Fetch SOL/GBP exchange rate from CoinGecko.
+/// Fetch SOL/GBP exchange rate.
 pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("sol_gbp", "solana", "gbp", FALLBACK_SOL_GBP).await
+    fetch_rate("sol_gbp", "solana", "gbp", "SOLGBP", FALLBACK_SOL_GBP).await
 }
 
-/// Fetch BNB/GBP exchange rate from CoinGecko.
+/// Fetch BNB/GBP exchange rate.
 pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("bnb_gbp", "binancecoin", "gbp", FALLBACK_BNB_GBP).await
+    fetch_rate("bnb_gbp", "binancecoin", "gbp", "BNBGBP", FALLBACK_BNB_GBP).await
 }
 
-/// Fetch TRX/GBP exchange rate from CoinGecko.
+/// Fetch TRX/GBP exchange rate.
+/// TRXGBP doesn't exist on Binance, so we derive from TRXBTC * BTCGBP.
 pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("trx_gbp", "tron", "gbp", FALLBACK_TRX_GBP).await
+    if let Some(cached) = RATES_CACHE.get("trx_gbp")
+        && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
+    {
+        return Ok(cached.rate);
+    }
+
+    // Source 1: CoinGecko
+    let url = "https://api.coingecko.com/api/v3/simple/price?ids=tron&vs_currencies=gbp";
+    match HTTP_CLIENT.get(url).send().await {
+        Ok(resp) => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(rate) = body
+                    .get("tron")
+                    .and_then(|v| v.get("gbp"))
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    cache_rate("trx_gbp", rate);
+                    return Ok(rate);
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "CoinGecko TRX/GBP failed, deriving from Binance TRXBTC * BTCGBP");
+        }
+    }
+
+    // Source 2: Derive from TRXBTC * BTCGBP on Binance
+    let trxbtc = fetch_binance_price("TRXBTC").await;
+    let btcgbp = fetch_binance_price("BTCGBP").await;
+    if let (Some(trx_btc), Some(btc_gbp)) = (trxbtc, btcgbp) {
+        let rate = trx_btc * btc_gbp;
+        cache_rate("trx_gbp", rate);
+        return Ok(rate);
+    }
+
+    tracing::warn!(fallback = FALLBACK_TRX_GBP, "All TRX/GBP sources failed");
+    cache_rate("trx_gbp", FALLBACK_TRX_GBP);
+    Ok(FALLBACK_TRX_GBP)
 }
 
-/// Fetch GBP/USD exchange rate from CoinGecko (used for stablecoin pricing).
+/// Fetch GBP/USD exchange rate (used for stablecoin pricing).
+/// Derives from CoinGecko BTC/GBP and BTC/USD (same-source ratio = accurate).
 pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("gbp_usd", "bitcoin", "gbp", FALLBACK_GBP_USD)
-        .await
-        .map(|btc_gbp| {
-            // We derive GBP/USD from BTC: if BTC is X GBP and Y USD, then GBP/USD = Y/X
-            // But simpler: just use a direct GBP/USD fetch
-            btc_gbp // placeholder — we'll fetch properly below
-        })
-        .or_else(|_| Ok(FALLBACK_GBP_USD))
-}
-
-/// Fetch real-time GBP/USD rate. Falls back to constant if API fails.
-pub async fn gbp_to_usd() -> f64 {
-    // Try cache first
     if let Some(cached) = RATES_CACHE.get("gbp_usd_direct")
         && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
     {
-        return cached.rate;
+        return Ok(cached.rate);
     }
 
-    // Fetch BTC price in both GBP and USD, derive GBP/USD
+    // CoinGecko: derive from BTC in both currencies (same source = accurate ratio)
     let url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=gbp,usd";
     match HTTP_CLIENT.get(url).send().await {
         Ok(resp) => {
@@ -148,15 +194,32 @@ pub async fn gbp_to_usd() -> f64 {
                 {
                     let rate = usd / gbp;
                     cache_rate("gbp_usd_direct", rate);
-                    return rate;
+                    return Ok(rate);
                 }
             }
         }
         Err(e) => {
-            tracing::warn!(error = %e, "Failed to fetch GBP/USD rate, using fallback");
+            tracing::warn!(error = %e, "CoinGecko GBP/USD fetch failed, using fallback");
         }
     }
-    FALLBACK_GBP_USD
+
+    Ok(FALLBACK_GBP_USD)
+}
+
+/// Helper: fetch a single price from Binance public ticker.
+async fn fetch_binance_price(symbol: &str) -> Option<f64> {
+    let url = format!("https://api.binance.com/api/v3/ticker/price?symbol={symbol}");
+    match HTTP_CLIENT.get(&url).send().await {
+        Ok(resp) => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                body.get("price")
+                    .and_then(serde_json::Value::as_f64)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
 }
 
 /// Get all exchange rates (cached or fresh).
@@ -166,7 +229,7 @@ pub async fn get_all_rates() -> serde_json::Value {
     let sol = fetch_sol_gbp_rate().await.unwrap_or(FALLBACK_SOL_GBP);
     let bnb = fetch_bnb_gbp_rate().await.unwrap_or(FALLBACK_BNB_GBP);
     let trx = fetch_trx_gbp_rate().await.unwrap_or(FALLBACK_TRX_GBP);
-    let gbp_usd = gbp_to_usd().await;
+    let gbp_usd = fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD);
     let stable_gbp = if gbp_usd > 0.0 {
         1.0 / gbp_usd
     } else {
@@ -189,9 +252,14 @@ pub async fn get_all_rates() -> serde_json::Value {
 }
 
 /// Legacy constant for backward compatibility (used in payments.rs).
-/// Prefer `gbp_to_usd()` for live rates.
+/// Prefer `fetch_gbp_usd_rate()` for live rates.
 pub async fn gbp_to_usd_rate() -> f64 {
-    gbp_to_usd().await
+    fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD)
+}
+
+/// Compatibility alias for `fetch_gbp_usd_rate()` (used in payments.rs import).
+pub async fn gbp_to_usd() -> f64 {
+    fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD)
 }
 
 #[cfg(test)]
@@ -231,9 +299,9 @@ mod tests {
 
     #[tokio::test]
     async fn gbp_to_usd_is_reasonable() {
-        let rate = gbp_to_usd().await;
+        let rate = fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD);
         assert!(rate > 1.0, "GBP/USD should be > 1.0");
         assert!(rate < 2.0, "GBP/USD should be < 2.0");
     }
 }
-// Redeploy for fresh exchange rates
+
