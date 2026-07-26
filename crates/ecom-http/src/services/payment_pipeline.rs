@@ -56,32 +56,33 @@ pub async fn confirm_payment(
     );
 
     // ── Send payment received email ────────────────────────────────
+    // Fetch order items once — used by both email and Telegram.
+    let order_items: Vec<ecom_email::templates::OrderItemData> =
+        match state.order_repo().get_items(order_id).await {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|i| {
+                    let line_total = i.price * rust_decimal::Decimal::from(i.quantity);
+                    ecom_email::templates::OrderItemData {
+                        product_name: i.product_name,
+                        variant_name: i.variant_name,
+                        price: format!("{0:.2}", i.price),
+                        quantity: i.quantity,
+                        line_total: format!("{line_total:.2}"),
+                    }
+                })
+                .collect(),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    order_id = %order_id,
+                    "confirm_payment: failed to fetch order items"
+                );
+                vec![]
+            }
+        };
+
     if let Some(sender) = state.email_sender() {
-        // Fetch order items for the email breakdown.
-        let items: Vec<ecom_email::templates::OrderItemData> =
-            match state.order_repo().get_items(order_id).await {
-                Ok(rows) => rows
-                    .into_iter()
-                    .map(|i| {
-                        let line_total = i.price * rust_decimal::Decimal::from(i.quantity);
-                        ecom_email::templates::OrderItemData {
-                            product_name: i.product_name,
-                            variant_name: i.variant_name,
-                            price: format!("{0:.2}", i.price),
-                            quantity: i.quantity,
-                            line_total: format!("{line_total:.2}"),
-                        }
-                    })
-                    .collect(),
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        order_id = %order_id,
-                        "confirm_payment: failed to fetch order items for email"
-                    );
-                    vec![]
-                }
-            };
 
         let subtotal = order.subtotal;
         let shipping = order.shipping_cost;
@@ -110,7 +111,7 @@ pub async fn confirm_payment(
             currency: "GBP".to_string(),
             confirmations: 1,
             order_token: order.secure_token.to_string(),
-            items,
+            items: order_items.clone(),
             shipping_address: shipping_address_display,
             payment_method_key,
         };
@@ -146,26 +147,26 @@ pub async fn confirm_payment(
     }
 
     // ── Send Telegram notification ─────────────────────────────────
-    let config = state.config();
-    if let (Some(bot_token), Some(chat_id)) = (&config.telegram_bot_token, &config.telegram_chat_id) {
-        if !bot_token.is_empty() && !chat_id.is_empty() {
-            let items: Vec<(String, i32)> = items
-                .iter()
-                .map(|i| (i.product_name.clone(), i.quantity))
-                .collect();
-            if let Err(e) = crate::services::telegram::notify_new_order(
-                bot_token,
-                chat_id,
-                &order.order_number,
-                &order.email,
-                &items,
-                &format!("{:.2}", order.total),
-                provider,
-            )
-            .await
-            {
-                tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send Telegram notification");
-            }
+    let brand = state.brand_config();
+    if !brand.server.telegram_bot_token.is_empty() && !brand.server.telegram_chat_id.is_empty() {
+        let bot_token = &brand.server.telegram_bot_token;
+        let chat_id = &brand.server.telegram_chat_id;
+        let items: Vec<(String, i32)> = order_items
+            .iter()
+            .map(|i| (i.product_name.clone(), i.quantity))
+            .collect();
+        if let Err(e) = crate::services::telegram::notify_new_order(
+            bot_token,
+            chat_id,
+            &order.order_number,
+            &order.email,
+            &items,
+            &format!("{:.2}", order.total),
+            provider,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send Telegram notification");
         }
     }
 
