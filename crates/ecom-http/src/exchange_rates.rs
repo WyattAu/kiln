@@ -15,6 +15,9 @@ static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 /// Cached exchange rates.
 static RATES_CACHE: LazyLock<DashMap<String, CachedRate>> = LazyLock::new(DashMap::new);
 
+/// Cached all-rates response from CF Worker.
+static ALL_RATES_CACHE: LazyLock<DashMap<String, CachedAllRates>> = LazyLock::new(DashMap::new);
+
 /// Cache time-to-live in seconds (5 minutes).
 const CACHE_TTL_SECS: i64 = 300;
 
@@ -33,7 +36,26 @@ struct CachedRate {
     fetched_at: DateTime<Utc>,
 }
 
-/// Fetch a rate from cache, CoinGecko, Binance, then Kraken as fallback.
+#[derive(Debug, Clone)]
+struct CachedAllRates {
+    rate_json: serde_json::Value,
+    fetched_at: DateTime<Utc>,
+}
+
+/// Primary source: Cloudflare Worker proxy (works from any network).
+/// Fallback: direct CoinGecko -> Binance -> Kraken -> hardcoded.
+async fn fetch_rate_from_worker() -> Result<serde_json::Value, anyhow::Error> {
+    let url = "https://exchange-rates.kentresearch.workers.dev";
+    let resp = HTTP_CLIENT.get(url).send().await?;
+    let body: serde_json::Value = resp.json().await?;
+    if body.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        Ok(body)
+    } else {
+        anyhow::bail!("Worker returned success=false")
+    }
+}
+
+/// Fetch a rate from cache, CF Worker, CoinGecko, Binance, then Kraken.
 async fn fetch_rate(
     cache_key: &str,
     coingecko_id: &str,
@@ -256,6 +278,34 @@ async fn fetch_binance_price(symbol: &str) -> Option<f64> {
 
 /// Get all exchange rates (cached or fresh).
 pub async fn get_all_rates() -> serde_json::Value {
+    // Check local cache first
+    if let Some(cached) = ALL_RATES_CACHE.get("all")
+        && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
+    {
+        return cached.rate_json.clone();
+    }
+
+    // Source 1: CF Worker proxy (works from any network including Render)
+    match fetch_rate_from_worker().await {
+        Ok(worker_data) => {
+            if let Some(data) = worker_data.get("data") {
+                tracing::info!("Exchange rates fetched from CF Worker");
+                ALL_RATES_CACHE.insert(
+                    "all".to_string(),
+                    CachedAllRates {
+                        rate_json: data.clone(),
+                        fetched_at: Utc::now(),
+                    },
+                );
+                return data.clone();
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "CF Worker unreachable, falling back to direct APIs");
+        }
+    }
+
+    // Source 2: Direct APIs (fallback if CF Worker is down)
     let btc = fetch_btc_gbp_rate().await.unwrap_or(FALLBACK_BTC_GBP);
     let eth = fetch_eth_gbp_rate().await.unwrap_or(FALLBACK_ETH_GBP);
     let sol = fetch_sol_gbp_rate().await.unwrap_or(FALLBACK_SOL_GBP);
@@ -268,7 +318,7 @@ pub async fn get_all_rates() -> serde_json::Value {
         1.0 / FALLBACK_GBP_USD
     };
 
-    serde_json::json!({
+    let result = serde_json::json!({
         "BTC_GBP": btc,
         "ETH_GBP": eth,
         "SOL_GBP": sol,
@@ -280,7 +330,17 @@ pub async fn get_all_rates() -> serde_json::Value {
         "LUSDT_GBP": stable_gbp,
         "GBP_USD": gbp_usd,
         "updated_at": Utc::now().to_rfc3339(),
-    })
+    });
+
+    ALL_RATES_CACHE.insert(
+        "all".to_string(),
+        CachedAllRates {
+            rate_json: result.clone(),
+            fetched_at: Utc::now(),
+        },
+    );
+
+    result
 }
 
 /// Legacy constant for backward compatibility (used in payments.rs).
