@@ -16,6 +16,7 @@ use std::time::Duration as StdDuration;
 use tokio::time;
 
 use crate::email_queue::EmailSender;
+use crate::feature_check::is_cycle_enabled;
 
 /// Configuration for the abandoned cart worker.
 #[derive(Debug, Clone)]
@@ -90,10 +91,20 @@ impl AbandonedCartWorker {
 
     /// Execute one abandoned cart recovery cycle.
     pub async fn run_cycle(&self) -> Result<u64> {
+        // Cheap pre-check first: dev / CI instances that never wired up the
+        // email sender must not hit the DB just to bail out.
         let Some(ref sender) = self.sender else {
             tracing::debug!("No email sender configured, skipping abandoned cart cycle");
             return Ok(0);
         };
+
+        // Feature gate: respect the admin-panel toggle on
+        // `feature_overrides.feature_key = 'abandoned_cart'`. Compiled
+        // default is `true` so a missing row is permissive.
+        if !is_cycle_enabled(&self.pool, "abandoned_cart", true).await? {
+            tracing::info!("Abandoned cart emails disabled via feature flag, skipping cycle");
+            return Ok(0);
+        }
 
         let cutoff = Utc::now() - Duration::hours(self.config.abandonment_hours);
 

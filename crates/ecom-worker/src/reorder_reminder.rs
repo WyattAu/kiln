@@ -18,6 +18,7 @@ use std::time::Duration as StdDuration;
 use tokio::time;
 
 use crate::email_queue::EmailSender;
+use crate::feature_check::is_cycle_enabled;
 
 /// Configuration for the reorder reminder worker.
 #[derive(Debug, Clone)]
@@ -85,10 +86,20 @@ impl ReorderReminderWorker {
 
     /// Execute one reorder reminder cycle.
     pub async fn run_cycle(&self) -> Result<u64> {
+        // Cheap pre-check first: dev / CI instances that never wired up the
+        // email sender must not hit the DB just to bail out.
         let Some(ref sender) = self.sender else {
             tracing::debug!("No email sender configured, skipping reorder reminder cycle");
             return Ok(0);
         };
+
+        // Feature gate: respect the admin-panel toggle on
+        // `feature_overrides.feature_key = 'reorder_reminders'`. Compiled
+        // default is `true` so a missing row is permissive.
+        if !is_cycle_enabled(&self.pool, "reorder_reminders", true).await? {
+            tracing::info!("Reorder reminder emails disabled via feature flag, skipping cycle");
+            return Ok(0);
+        }
 
         let repo = OrderRepo::new(self.pool.clone());
         let candidates = repo.find_reorder_candidates().await?;

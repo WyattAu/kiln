@@ -1,0 +1,149 @@
+# AGENTS.md — ecom-engine
+
+Shared Rust e-commerce engine. Workspace of 6 crates consumed by brand repos via git dependency.
+
+## Crate Map
+
+| Crate | What it owns | Depends on |
+|-------|-------------|------------|
+| `ecom-core` | Domain types, errors, money, IDs, pagination, BrandConfig | — |
+| `ecom-db` | Postgres repos, migrations, schema patches | ecom-core |
+| `ecom-http` | Axum routes, middleware, ports, adapters, state, config | all others |
+| `ecom-wallet` | HD wallet (BIP32/39, BTC/ETH/SOL/Tron), WASM target | — |
+| `ecom-email` | Resend client, Tera templates | ecom-core |
+| `ecom-worker` | Background workers, job queue, invoice gen, email queue | ecom-core, ecom-db, ecom-email |
+
+`ecom-http` is the top-level integration crate — it imports everything else.
+
+## Build & Verify
+
+```bash
+# Required order: fmt → clippy → test
+cargo fmt --check --all
+cargo clippy --workspace -- -D warnings
+cargo nextest run --workspace --lib --locked   # unit tests only (--lib skips integration)
+
+# Single crate
+cargo nextest run -p ecom-core --lib
+cargo nextest run -p ecom-http --lib -- products  # filter by test name
+
+# Release build (fat LTO, single codegen unit — slow but final)
+cargo build --release --workspace --locked
+```
+
+**CI runs in `ghcr.io/wyattau/runner-images/rust-node:2.0.0`** — if your local toolchain differs, check that container for exact versions.
+
+## Lint Configuration
+
+Workspace-level in `Cargo.toml`:
+- `clippy::all` = **deny**, `pedantic` = warn, `nursery` = warn
+- `unsafe_code` = **deny** (no unsafe anywhere)
+- `missing_docs` = warn (but `ecom-db` and `ecom-http` `#![allow(missing_docs)]`)
+
+`module_name_repetitions`, `multiple_crate_versions`, `missing_errors_doc`, `must_use_candidate` are allowed.
+
+## Testing
+
+- **nextest** is the test runner (not `cargo test`). CI uses `--locked`.
+- **insta** for snapshot tests (JSON + redactions). Snapshots live in `snapshots/` dirs.
+- **proptest** for property-based tests (in `ecom-core`).
+- **wiremock** for HTTP mock servers (in `ecom-http`).
+- **`SQLX_OFFLINE=true`** is set in CI — sqlx compile-time query checks use offline data from `.sqlx/`.
+- Miri runs only on `ecom-core` (`cargo +nightly miri test -p ecom-core --lib`).
+
+## Architecture: Ports & Adapters
+
+Hexagonal architecture. Route handlers never touch repos directly:
+
+1. **Port traits** (`ecom-http/src/ports.rs`) — one `async_trait` per repo, mirrors repo method signatures.
+2. **Adapters** (`ecom-http/src/adapters.rs`) — thin wrappers that delegate to concrete repos.
+3. **Repositories** (`ecom-db/src/repositories/`) — SQLx queries, one file per entity.
+4. **AppState** holds `Arc<dyn XxxPort>` for each port. Adapters are wired in `AppState::build_state()`.
+
+When adding a new entity: create repo → port trait → adapter → add to `AppState` + `adapters.rs` + `ports.rs`.
+
+## Database
+
+- **SQLx** with Postgres. Migrations in `ecom-db/migrations/` (74 files, timestamp-prefixed).
+- `sqlx::migrate!("./migrations")` runs on startup via `ecom_db::run_migrations()`.
+- **Schema patches** (`ecom_db::apply_schema_patches()`) run after migrations — emergency `IF NOT EXISTS` DDL for columns that migration checksum mismatches may have blocked.
+- Materialized views exist (`mv_sales_velocity`, `mv_product_co_purchases`) — refresh with `REFRESH MATERIALIZED VIEW CONCURRENTLY`.
+
+### Migration naming
+
+Timestamps: `1700000000_create_enums.sql`, `1700000021_enhance_reviews.sql`. New migrations must use a timestamp newer than the latest file.
+
+### Schema drift runbook
+
+If you see `column "X" does not exist` errors at runtime but the migration file exists in git, check `_sqlx_migrations` — the migration may not have been applied. See `docs/runbooks/pg-migration-drift-2026-07-18.md` for the full procedure.
+
+## Money
+
+**Always use `ecom_core::Money` (wraps `rust_decimal::Decimal`).** Never use `f64` for currency. `Money` provides `checked_add`, `checked_sub`, `percentage_of`, `from_pence`/`to_pence`.
+
+## Error Handling
+
+`CoreError` (`ecom-core/src/errors.rs`) is the unified error type. It implements `IntoResponse` for Axum — return it directly from handlers. Variants: `NotFound`, `Validation`, `Conflict`, `Unauthorized`, `Forbidden`, `BadRequest`, `Internal`. Maps `sqlx::Error::RowNotFound` → `NotFound`, unique violation `23505` → `Conflict`.
+
+## Config
+
+All env vars read once at startup via `clap::Parser` (`ecom-http/src/config.rs`). Custom `Debug` impl redacts secrets. Required: `DATABASE_URL`, `JWT_SECRET`. Optional with defaults: `PORT` (4000), `CORS_ORIGINS`, `SENTRY_DSN`, `WALLET_MNEMONIC`, `REDIS_URL`.
+
+### Env vars NOT captured by Config
+
+These are read ad-hoc via `std::env::var()` at runtime — NOT in the `Config` struct:
+- `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `RESEND_API_URL`, `EMAIL_BCC` (`ecom-email/src/client.rs`)
+- `OTEL_EXPORTER_OTLP_ENDPOINT` (`ecom-http/src/telemetry.rs`)
+- `REDIS_URL` in worker fallback (`ecom-worker/src/job_queue.rs`)
+
+If adding new env vars, prefer the `Config` struct for consistency.
+
+## Feature Flags (Cargo features)
+
+`ecom-http` has optional Redis features:
+- `redis-cache` — Fred-based cache
+- `redis-queue` — deadpool-redis job queue
+- `redis-rate-limit` — deadpool-redis rate limiting
+
+`ecom-wallet` has `wasm` feature for browser/WASM target (cdylib crate type).
+
+## Services
+
+`ecom-http/src/services/` contains domain services that live between routes and ports:
+- `stock_service.rs` — FIFO batch stock reservation with atomic decrement
+- `batch_service.rs` — Batch lifecycle management
+- `fraud_engine.rs` — Points-based fraud scoring (thresholds: low <30, medium 30-59, high ≥60)
+
+## Workers
+
+`ecom-worker` exports 17 worker modules. **Workers are NOT started by this workspace** — brand repos `tokio::spawn(worker.run())` in their main binary. Each worker has a `Config` struct with `interval_secs` and a `run()` method using `tokio::time::interval`.
+
+Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_cart_worker` (1h), `invoice_generator`, `email_queue`, `job_queue` (Redis-backed with retry + dead letter).
+
+## Streaming
+
+`GET /api/v1/payments/{id}/stream` — SSE endpoint. Polls payment DB every 5s, emits `status` events on state change. Uses `async_stream::stream` + `axum::response::sse`.
+
+## Code Style
+
+- Rust edition **2024**, `rust-version = "1.85"`.
+- `.rustfmt.toml`: `style_edition = "2024"` only.
+- `deny.toml` enforces license allowlist (no copyleft in deps) and ignores two known advisory false positives.
+- `time` crate pinned to `=0.3.49` — cookie 0.18.1 breaks with 0.3.50+. Do not upgrade without checking axum-extra compatibility.
+
+## CI Pipeline (Forgejo)
+
+`lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage and miri are `continue-on-error: true`.
+
+## Gotchas
+
+- The `time` crate pin (`=0.3.49`) is intentional — see workspace `Cargo.toml` comment.
+- `ecom-db::run_migrations()` swallows checksum-mismatch and lock-timeout errors — these are non-fatal in production due to concurrent deploys.
+- `ecom-db::apply_schema_patches()` is a large `IF NOT EXISTS` DDL list — it's a safety net, not the primary migration path.
+- Route file: `ecom-http/src/routes/mod.rs` has 805 lines of route registration. Use `grep` to find where a handler is mounted.
+- `ecom-wallet` compiles to both `cdylib` (WASM) and `rlib` (native) — don't break the WASM target.
+- Brand repos depend on this workspace via git. Breaking changes here break downstream.
+- **Hexagonal boundary leaks**: `admin_orders.rs:310` calls `OrderRepo::new()` directly (invoice PDF handler). `bacs_dd.rs:38,92` calls `BacsDdRepo::new()` directly — there is no `BacsDdPort` or `BacsDdAdapter`. If adding new entities, always go through ports/adapters. If fixing these, add the missing port/adapter.
+- **Two ID macros**: `newtype_uuid!` (`types.rs`, v7/`Uuid::now_v7()`, adds `Ord`) and `define_id!` (`ids.rs`, v4/`Uuid::new_v4()`, adds `From<&$name>`). They generate different APIs. New ID types should use whichever is appropriate — or reconcile them.
+- **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files.
+- **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.

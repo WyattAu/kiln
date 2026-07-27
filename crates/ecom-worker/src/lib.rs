@@ -1,6 +1,7 @@
 //! Background worker: payment polling, subscription billing, cleanup tasks, email queue.
 
 pub mod abandoned_cart_worker;
+pub mod feature_check;
 pub mod affiliate_worker;
 pub mod batch_expiry_worker;
 pub mod capi_worker;
