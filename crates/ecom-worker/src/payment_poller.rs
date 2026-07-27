@@ -73,7 +73,7 @@ mod token_contracts {
     pub const XLAYER_USDT: &str = "0xe8a831be494c57586057b6dba130615121568e6e";
 
     // USDT0 (bridged from Ethereum via OKX Bridge)
-    pub const XLAYER_USDT0: &str = "0x4e11f7f2f7e0db920605658a3da07986e5571c8e";
+    pub const XLAYER_USDT0: &str = "0x779Ded0c9e1022225f8E0630b35a9b54bE713736";
 
     // USDC contracts per network
     pub const ETH_USDC: &str = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
