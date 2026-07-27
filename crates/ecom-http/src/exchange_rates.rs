@@ -18,13 +18,14 @@ static RATES_CACHE: LazyLock<DashMap<String, CachedRate>> = LazyLock::new(DashMa
 /// Cache time-to-live in seconds (5 minutes).
 const CACHE_TTL_SECS: i64 = 300;
 
-/// Fallback rates when CoinGecko is unreachable. Updated periodically.
-const FALLBACK_BTC_GBP: f64 = 75_000.0;
-const FALLBACK_ETH_GBP: f64 = 3_000.0;
-const FALLBACK_SOL_GBP: f64 = 150.0;
-const FALLBACK_BNB_GBP: f64 = 500.0;
-const FALLBACK_TRX_GBP: f64 = 0.10;
-const FALLBACK_GBP_USD: f64 = 1.27;
+/// Fallback rates when all exchange APIs are unreachable (Render blocks outbound crypto APIs).
+/// Updated manually to realistic market values.
+const FALLBACK_BTC_GBP: f64 = 48_900.0;
+const FALLBACK_ETH_GBP: f64 = 1_460.0;
+const FALLBACK_SOL_GBP: f64 = 57.0;
+const FALLBACK_BNB_GBP: f64 = 267.0;
+const FALLBACK_TRX_GBP: f64 = 0.027;
+const FALLBACK_GBP_USD: f64 = 1.335;
 
 #[derive(Debug, Clone)]
 struct CachedRate {
