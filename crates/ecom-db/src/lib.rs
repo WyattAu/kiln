@@ -378,6 +378,27 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         ON CONFLICT (country_code) DO NOTHING",
         // Refresh the co-purchase view (harmless first-run failure is tolerated below).
         "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_product_co_purchases",
+        // ── v7 multi-currency FX lock columns (from 1785612000_orders_fx_lock) ──
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS display_currency CHAR(3) NOT NULL DEFAULT 'GBP'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS display_total NUMERIC(10,2) NOT NULL DEFAULT 0.00",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fx_rate_locked NUMERIC(14,6) NOT NULL DEFAULT 1.0",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fx_rate_locked_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fx_rate_source TEXT NOT NULL DEFAULT 'ecb_14:15+boe_16:00'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fx_rate_lock_expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + INTERVAL '30 minutes'",
+        "CREATE INDEX IF NOT EXISTS idx_orders_fx_lock_expires ON orders(fx_rate_lock_expires_at)",
+        "ALTER TABLE orders DROP CONSTRAINT IF EXISTS display_currency_supported",
+        "ALTER TABLE orders ADD CONSTRAINT display_currency_supported CHECK (display_currency IN ('GBP','EUR','USD','SEK'))",
+        // fx_rates_snapshot table (from 1785612001_fx_rates_snapshot)
+        "CREATE TABLE IF NOT EXISTS fx_rates_snapshot (
+            source TEXT NOT NULL,
+            base_currency CHAR(3) NOT NULL,
+            quote_currency CHAR(3) NOT NULL,
+            rate NUMERIC(14,6) NOT NULL,
+            as_of DATE NOT NULL,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (source, base_currency, quote_currency, as_of)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_fx_rates_lookup ON fx_rates_snapshot (quote_currency, as_of DESC)",
     ];
 
     for sql in patches {

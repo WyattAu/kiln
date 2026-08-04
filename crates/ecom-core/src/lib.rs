@@ -18,6 +18,7 @@ pub mod brand_config;
 pub mod enums;
 pub mod errors;
 pub mod filter;
+pub mod fx;
 pub mod ids;
 pub mod money;
 pub mod order_status;
@@ -28,6 +29,9 @@ pub use api::{ApiError, ApiErrorDetail, ApiResponse};
 pub use brand_config::BrandConfig;
 pub use enums::*;
 pub use errors::CoreError;
+pub use fx::{
+    FX_DEFAULT_SOURCE, FX_DRIFT_TOLERANCE_BPS, FX_LOCK_WINDOW_SECONDS, exceeds_fx_tolerance,
+};
 pub use ids::*;
 pub use money::Money;
 pub use order_status::{OrderStatus, TransitionError};

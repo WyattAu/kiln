@@ -335,8 +335,7 @@ impl PaymentPoller {
                     "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url,
                 };
-                let contract =
-                    token_contracts::get_contract(&payment.coin, &payment.network);
+                let contract = token_contracts::get_contract(&payment.coin, &payment.network);
                 if let Some(addr) = contract {
                     self.check_erc20_token_at(&payment.payment_address, addr, explorer_url)
                         .await?
@@ -354,21 +353,14 @@ impl PaymentPoller {
                     .await?
             }
             // ── Solana ──────────────────────────────────────────
-            "sol" => {
-                self.check_sol_native(&payment.payment_address)
-                    .await?
-            }
+            "sol" => self.check_sol_native(&payment.payment_address).await?,
             "spl" => {
                 // SPL token — check for any SPL transfer
                 // The ATA address is the payment address for SPL tokens
-                self.check_sol_spl(&payment.payment_address, "")
-                    .await?
+                self.check_sol_spl(&payment.payment_address, "").await?
             }
             // ── Tron ────────────────────────────────────────────
-            "trx" | "trc20" => {
-                self.check_tron_address(&payment.payment_address)
-                    .await?
-            }
+            "trx" | "trc20" => self.check_tron_address(&payment.payment_address).await?,
             coin => {
                 tracing::warn!(coin = %coin, "Unsupported coin for verification");
                 None

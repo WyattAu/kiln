@@ -7,6 +7,7 @@
 //! `promo_code_usages` row, `affiliate_referrals` row) are recorded in the
 //! **same transaction** as the order insert — atomic by construction.
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -69,6 +70,20 @@ pub struct CreateOrderInput<'a> {
     /// column to pick the right translation catalog.
     pub locale: &'a str,
 
+    // ── FX lock (v7 multi-currency) ─────────────────────────────
+    /// Customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`).
+    pub display_currency: &'a str,
+    /// Display total in `display_currency` (GBP total × locked rate).
+    pub display_total: Decimal,
+    /// Locked GBP→display rate at `OrderCreate`.
+    pub fx_rate_locked: Decimal,
+    /// When the rate was locked.
+    pub fx_rate_locked_at: DateTime<Utc>,
+    /// Rate-source identifier (e.g. `ecb_14:15+boe_16:00`).
+    pub fx_rate_source: &'a str,
+    /// When the 30-minute lock expires.
+    pub fx_rate_lock_expires_at: DateTime<Utc>,
+
     // ── Line items ──────────────────────────────────────────────────
     /// Order line items: `(variant_id, product_name, variant_name, price, quantity)`.
     pub items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
@@ -90,7 +105,7 @@ impl<'a> CreateOrderInput<'a> {
     /// defaulting promo and referral to `None`. Useful while migrating
     /// older call sites incrementally.
     #[allow(clippy::too_many_arguments)]
-    pub const fn from_legacy(
+    pub fn from_legacy(
         order_number: &'a str,
         email: &'a str,
         first_name: &'a str,
@@ -123,6 +138,12 @@ impl<'a> CreateOrderInput<'a> {
             user_id,
             payment_method,
             locale: "en",
+            display_currency: "GBP",
+            display_total: total,
+            fx_rate_locked: Decimal::ONE,
+            fx_rate_locked_at: Utc::now(),
+            fx_rate_source: "ecb_14:15+boe_16:00",
+            fx_rate_lock_expires_at: Utc::now() + chrono::Duration::minutes(30),
             items,
             applied_promo: None,
             referral_code: None,

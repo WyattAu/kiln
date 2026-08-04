@@ -33,6 +33,7 @@ mod contact;
 mod customers;
 mod export;
 mod fena;
+mod fx;
 mod gdpr;
 mod gocardless;
 mod health;
@@ -204,6 +205,7 @@ fn api_v1() -> Router<AppState> {
             post(promo_codes::validate_promo_code),
         )
         .route("/orders/lookup", post(orders::lookup_order))
+        .route("/orders/preview", post(fx::preview_order))
         .route("/orders/{token}", get(orders::get_order_by_token))
         // Customer Order History (requires auth)
         .route("/orders/history", get(orders::order_history))
@@ -243,6 +245,7 @@ fn api_v1() -> Router<AppState> {
         .route("/payments", post(payments::create_payment))
         .route("/payments/coins", get(payments::list_coins))
         .route("/payments/rates", get(payments::get_rates))
+        .route("/fx/rates", get(fx::get_fx_rates))
         .route("/payments/{id}", get(payments::get_payment))
         .route("/payments/{id}/stream", get(payments::payment_stream))
         // FENA Bank Transfer (ENABLED — open banking payments)

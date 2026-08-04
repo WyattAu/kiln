@@ -15,11 +15,11 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, activity_feed_repo, address_repo, alert_repo, api_key_repo, audit_repo,
     batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo, feature_flag_repo,
-    fena_repo, fraud_repo, gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo,
-    payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo,
-    seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo,
-    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo,
-    wishlist_repo, workflow_repo,
+    fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
+    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
+    review_repo, seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
+    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
+    wallid_repo, wishlist_repo, workflow_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -1598,4 +1598,17 @@ pub trait ApiKeyPort: Send + Sync {
         status_code: i32,
         response_time_ms: Option<i32>,
     ) -> Result<(), sqlx::Error>;
+}
+
+// ── FX Rates ──────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait FxRatesPort: Send + Sync {
+    async fn find_today(
+        &self,
+        quote_currency: &str,
+    ) -> Result<Option<fx_rates_repo::FxRateRow>, sqlx::Error>;
+    async fn upsert(&self, row: &fx_rates_repo::NewFxRateRow<'_>) -> Result<(), sqlx::Error>;
+    async fn list_today(&self) -> Result<Vec<fx_rates_repo::FxRateRow>, sqlx::Error>;
+    async fn last_fetched(&self) -> Result<Option<DateTime<Utc>>, sqlx::Error>;
 }

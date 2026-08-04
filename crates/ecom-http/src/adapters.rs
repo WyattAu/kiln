@@ -7,10 +7,11 @@
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
     CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
-    FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort,
-    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
-    SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
-    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
+    FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort,
+    PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
+    SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    WorkflowPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -20,17 +21,17 @@ use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     ActivityFeedRepo, AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo,
     CreateOrderInput, CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo,
-    FraudRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo,
-    ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo,
-    SeoGlossaryRepo, SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo,
-    StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo,
-    WorkflowRepo, activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
-    customer_group_repo, customer_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo,
-    gdpr_repo, loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
-    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
-    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
-    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
-    workflow_repo,
+    FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo,
+    PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo,
+    SeoBacklinkRepo, SeoGlossaryRepo, SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo,
+    StockAdjustmentRepo, StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo,
+    WallidRepo, WishlistRepo, WorkflowRepo, activity_feed_repo, address_repo, alert_repo,
+    audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo,
+    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
+    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -2902,5 +2903,38 @@ impl ActivityFeedPort for ActivityFeedAdapter {
         since: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<activity_feed_repo::ActivityFeedRow>, sqlx::Error> {
         self.repo.recent(since).await
+    }
+}
+
+// ── FX Rates ──────────────────────────────────────────────────────
+
+pub struct FxRatesAdapter {
+    repo: FxRatesRepo,
+}
+
+impl FxRatesAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: FxRatesRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl FxRatesPort for FxRatesAdapter {
+    async fn find_today(
+        &self,
+        quote_currency: &str,
+    ) -> Result<Option<fx_rates_repo::FxRateRow>, sqlx::Error> {
+        self.repo.find_today(quote_currency).await
+    }
+    async fn upsert(&self, row: &fx_rates_repo::NewFxRateRow<'_>) -> Result<(), sqlx::Error> {
+        self.repo.upsert(row).await
+    }
+    async fn list_today(&self) -> Result<Vec<fx_rates_repo::FxRateRow>, sqlx::Error> {
+        self.repo.list_today().await
+    }
+    async fn last_fetched(&self) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+        self.repo.last_fetched().await
     }
 }

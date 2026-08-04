@@ -1779,7 +1779,7 @@ pub struct ServerSecrets {
     #[serde(default)]
     pub admin_email: String,
 
-    /// Telegram bot token (from @BotFather).
+    /// Telegram bot token (from `@BotFather`).
     #[serde(default)]
     pub telegram_bot_token: String,
 

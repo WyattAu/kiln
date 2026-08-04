@@ -1,7 +1,6 @@
 //! Background worker: payment polling, subscription billing, cleanup tasks, email queue.
 
 pub mod abandoned_cart_worker;
-pub mod feature_check;
 pub mod affiliate_worker;
 pub mod batch_expiry_worker;
 pub mod capi_worker;
@@ -9,6 +8,8 @@ pub mod data_retention;
 pub mod dynamic_pricing;
 pub mod email_marketing_worker;
 pub mod email_queue;
+pub mod feature_check;
+pub mod fx_rate_refresh;
 pub mod invoice_generator;
 pub mod invoice_sender;
 pub mod job_queue;
@@ -25,6 +26,7 @@ pub use capi_worker::{CapiConfig, CapiWorker};
 pub use data_retention::DataRetentionWorker;
 pub use dynamic_pricing::{DynamicPricingConfig, DynamicPricingWorker};
 pub use email_queue::{EmailQueue, EmailSender};
+pub use fx_rate_refresh::{FxRateRefreshConfig, FxRateRefreshWorker};
 pub use invoice_generator::{InvoiceData, InvoiceLineItem};
 pub use invoice_sender::{BrandInfo, InvoiceSender, SharedInvoiceSender, assemble_invoice_data};
 pub use job_queue::JobQueue;

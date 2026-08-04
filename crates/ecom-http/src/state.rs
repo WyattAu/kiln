@@ -5,12 +5,12 @@ use std::sync::Arc;
 use crate::adapters::{
     ActivityFeedAdapter, AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter,
     BatchAdapter, BlogAdapter, CatalogAdapter, CustomerAdapter, CustomerGroupAdapter,
-    EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, GdprAdapter, LoyaltyAdapter,
-    NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter,
-    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter,
-    SeoInternalLinkAdapter, SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter,
-    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
-    WishlistAdapter, WorkflowAdapter,
+    EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, FxRatesAdapter, GdprAdapter,
+    LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter,
+    PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter,
+    SeoGlossaryAdapter, SeoInternalLinkAdapter, SeoRedirectAdapter, ShippingAdapter,
+    StockAdjustmentAdapter, StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter,
+    UserAdapter, WallidAdapter, WishlistAdapter, WorkflowAdapter,
 };
 use crate::cache::CacheLayer;
 use crate::circuit_breaker::CircuitBreakerRegistry;
@@ -18,10 +18,11 @@ use crate::config::Config;
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
     CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
-    FraudPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort,
-    PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort,
-    SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
-    SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort, WorkflowPort,
+    FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort,
+    PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
+    SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort,
+    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
+    WorkflowPort,
 };
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
@@ -64,6 +65,7 @@ pub struct AppState {
     audit: Arc<dyn AuditPort>,
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
+    fx_rates: Arc<dyn FxRatesPort>,
     purchase_orders: Arc<dyn PurchaseOrderPort>,
     promo_codes: Arc<dyn PromoPort>,
     tax_rates: Arc<dyn TaxPort>,
@@ -139,6 +141,7 @@ impl AppState {
             audit: Arc::new(AuditAdapter::new(pool.clone())),
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
+            fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
             tax_rates: Arc::new(TaxAdapter::new(pool.clone())),
@@ -381,6 +384,12 @@ impl AppState {
     #[must_use]
     pub fn fena_repo(&self) -> &Arc<dyn FenaPort> {
         &self.fena
+    }
+
+    /// Get the FX rates port.
+    #[must_use]
+    pub fn fx_rates_repo(&self) -> &Arc<dyn FxRatesPort> {
+        &self.fx_rates
     }
 
     /// Get the address port.

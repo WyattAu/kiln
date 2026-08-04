@@ -93,16 +93,11 @@ async fn fetch_rate(
     }
 
     // Source 2: Binance (no auth required for public ticker)
-    let binance_url = format!(
-        "https://api.binance.com/api/v3/ticker/price?symbol={binance_pair}"
-    );
+    let binance_url = format!("https://api.binance.com/api/v3/ticker/price?symbol={binance_pair}");
     match HTTP_CLIENT.get(&binance_url).send().await {
         Ok(resp) => {
             if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(rate) = body
-                    .get("price")
-                    .and_then(serde_json::Value::as_f64)
-                {
+                if let Some(rate) = body.get("price").and_then(serde_json::Value::as_f64) {
                     tracing::info!(cache_key, rate, "Binance rate fetched");
                     cache_rate(cache_key, rate);
                     return Ok(rate);
@@ -116,15 +111,14 @@ async fn fetch_rate(
 
     // Source 3: Kraken (public API, no auth required)
     if let Some(pair) = kraken_pair {
-        let kraken_url = format!(
-            "https://api.kraken.com/0/public/Ticker?pair={pair}"
-        );
+        let kraken_url = format!("https://api.kraken.com/0/public/Ticker?pair={pair}");
         match HTTP_CLIENT.get(&kraken_url).send().await {
             Ok(resp) => {
                 if let Ok(body) = resp.json::<serde_json::Value>().await {
                     if let Some(result) = body.get("result") {
                         // Kraken returns result with the pair name as key
-                        if let Some((_, ticker)) = result.as_object().and_then(|m| m.iter().next()) {
+                        if let Some((_, ticker)) = result.as_object().and_then(|m| m.iter().next())
+                        {
                             if let Some(price) = ticker
                                 .get("c")
                                 .and_then(|c| c.get(0))
@@ -162,22 +156,54 @@ fn cache_rate(key: &str, rate: f64) {
 
 /// Fetch BTC/GBP exchange rate.
 pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("btc_gbp", "bitcoin", "gbp", "BTCGBP", Some("XXBTZGBP"), FALLBACK_BTC_GBP).await
+    fetch_rate(
+        "btc_gbp",
+        "bitcoin",
+        "gbp",
+        "BTCGBP",
+        Some("XXBTZGBP"),
+        FALLBACK_BTC_GBP,
+    )
+    .await
 }
 
 /// Fetch ETH/GBP exchange rate.
 pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("eth_gbp", "ethereum", "gbp", "ETHGBP", Some("XETHZGBP"), FALLBACK_ETH_GBP).await
+    fetch_rate(
+        "eth_gbp",
+        "ethereum",
+        "gbp",
+        "ETHGBP",
+        Some("XETHZGBP"),
+        FALLBACK_ETH_GBP,
+    )
+    .await
 }
 
 /// Fetch SOL/GBP exchange rate.
 pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("sol_gbp", "solana", "gbp", "SOLGBP", Some("SOLGBP"), FALLBACK_SOL_GBP).await
+    fetch_rate(
+        "sol_gbp",
+        "solana",
+        "gbp",
+        "SOLGBP",
+        Some("SOLGBP"),
+        FALLBACK_SOL_GBP,
+    )
+    .await
 }
 
 /// Fetch BNB/GBP exchange rate.
 pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
-    fetch_rate("bnb_gbp", "binancecoin", "gbp", "BNBGBP", None, FALLBACK_BNB_GBP).await
+    fetch_rate(
+        "bnb_gbp",
+        "binancecoin",
+        "gbp",
+        "BNBGBP",
+        None,
+        FALLBACK_BNB_GBP,
+    )
+    .await
 }
 
 /// Fetch TRX/GBP exchange rate.
@@ -266,8 +292,7 @@ async fn fetch_binance_price(symbol: &str) -> Option<f64> {
     match HTTP_CLIENT.get(&url).send().await {
         Ok(resp) => {
             if let Ok(body) = resp.json::<serde_json::Value>().await {
-                body.get("price")
-                    .and_then(serde_json::Value::as_f64)
+                body.get("price").and_then(serde_json::Value::as_f64)
             } else {
                 None
             }
@@ -396,4 +421,3 @@ mod tests {
         assert!(rate < 2.0, "GBP/USD should be < 2.0");
     }
 }
-

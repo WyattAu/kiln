@@ -221,6 +221,50 @@ async fn create_order_inner(
     );
 
     // ── Phase 7: Build input & persist atomically ────────────────
+    //
+    // v7 FX lock: resolve the customer's chosen display currency against
+    // today's snapshot. GBP orders get identity values; non-GBP orders
+    // fail with a 422 if no rate has been fetched for that currency today.
+    let display_currency = body
+        .chosen_display_currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("GBP")
+        .to_uppercase();
+    if !matches!(display_currency.as_str(), "GBP" | "EUR" | "USD" | "SEK") {
+        return Err(CoreError::Validation(format!(
+            "Unsupported display currency: {display_currency}"
+        )));
+    }
+    let (display_total, fx_rate_locked, fx_rate_locked_at, fx_rate_lock_expires_at, fx_rate_source) =
+        if display_currency == "GBP" {
+            (
+                total,
+                Decimal::ONE,
+                now,
+                now + chrono::Duration::seconds(ecom_core::fx::FX_LOCK_WINDOW_SECONDS),
+                ecom_core::fx::FX_DEFAULT_SOURCE.to_string(),
+            )
+        } else {
+            let snapshot = state
+                .fx_rates_repo()
+                .find_today(&display_currency)
+                .await?
+                .ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "No FX rate available for {display_currency} today. Please try again later."
+                    ))
+                })?;
+            (
+                (total * snapshot.rate).round_dp(2),
+                snapshot.rate,
+                snapshot.fetched_at,
+                now + chrono::Duration::seconds(ecom_core::fx::FX_LOCK_WINDOW_SECONDS),
+                snapshot.source,
+            )
+        };
+
     let items_for_repo: Vec<(Uuid, &str, &str, Decimal, i32)> = order_items_data
         .iter()
         .map(|(v, qty)| {
@@ -250,6 +294,12 @@ async fn create_order_inner(
         user_id,
         payment_method: &body.payment_method,
         locale: &body.locale,
+        display_currency: &display_currency,
+        display_total,
+        fx_rate_locked,
+        fx_rate_locked_at,
+        fx_rate_source: &fx_rate_source,
+        fx_rate_lock_expires_at,
         items: &items_for_repo,
         applied_promo: applied_promo.map(|p| AppliedPromo {
             promo_code_id: p.promo_code_id,
@@ -795,6 +845,10 @@ pub struct CreateOrderRequest {
     /// keep working.
     #[serde(default = "default_locale")]
     pub locale: String,
+    /// v7: customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`).
+    /// Locks the FX rate at `OrderCreate` for 30 minutes. Defaults to `GBP`.
+    #[serde(default)]
+    pub chosen_display_currency: Option<String>,
 }
 
 /// Default locale when the client doesn't send one. Matches the
@@ -1059,6 +1113,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            chosen_display_currency: None,
         };
 
         assert!(validate_order_request(&mk("AU")).is_err());
@@ -1087,6 +1142,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            chosen_display_currency: None,
         };
         assert!(validate_order_request(&body).is_err());
     }
@@ -1109,6 +1165,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            chosen_display_currency: None,
         };
         assert_eq!(extract_country(&body), "GB");
     }
@@ -1131,6 +1188,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            chosen_display_currency: None,
         };
         assert_eq!(extract_country(&body), "DE");
     }

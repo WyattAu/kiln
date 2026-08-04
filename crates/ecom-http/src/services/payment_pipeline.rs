@@ -42,6 +42,52 @@ pub async fn confirm_payment(
         return Ok(false);
     }
 
+    // ── v7 FX drift tolerance check ────────────────────────────────
+    // Non-GBP orders locked an FX rate at OrderCreate. Before confirming
+    // the payment, re-read today's snapshot and reject with 409 if the
+    // live rate drifted beyond ±2% of the locked rate. GBP orders (rate
+    // 1.0) trivially pass; orders with no snapshot today fail open.
+    if order.display_currency != "GBP" {
+        match state
+            .fx_rates_repo()
+            .find_today(&order.display_currency)
+            .await
+        {
+            Ok(Some(snapshot)) => {
+                if ecom_core::fx::exceeds_fx_tolerance(order.fx_rate_locked, snapshot.rate) {
+                    tracing::warn!(
+                        order_id = %order_id,
+                        provider,
+                        currency = %order.display_currency,
+                        locked = %order.fx_rate_locked,
+                        live = %snapshot.rate,
+                        "confirm_payment: FX drift beyond ±2% tolerance — rejecting confirmation"
+                    );
+                    return Err(CoreError::Conflict(
+                        "FX rate drifted beyond ±2% tolerance. Please re-confirm the order.".into(),
+                    ));
+                }
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    order_id = %order_id,
+                    provider,
+                    currency = %order.display_currency,
+                    "confirm_payment: no FX snapshot today — proceeding without drift check"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    order_id = %order_id,
+                    provider,
+                    currency = %order.display_currency,
+                    "confirm_payment: FX lookup failed — proceeding without drift check"
+                );
+            }
+        }
+    }
+
     // ── Mark order as paid ─────────────────────────────────────────
     repo.update_status(order_id, "paid").await.map_err(|e| {
         tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to mark paid");
@@ -83,7 +129,6 @@ pub async fn confirm_payment(
         };
 
     if let Some(sender) = state.email_sender() {
-
         let subtotal = order.subtotal;
         let shipping = order.shipping_cost;
         let total = order.total;

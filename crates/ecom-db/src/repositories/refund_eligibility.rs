@@ -200,6 +200,12 @@ mod tests {
             invoice_number: None,
             invoice_sent_at: None,
             locale: "en".into(),
+            display_currency: "GBP".into(),
+            display_total: total,
+            fx_rate_locked: Decimal::ONE,
+            fx_rate_locked_at: Utc::now(),
+            fx_rate_source: "ecb_14:15+boe_16:00".into(),
+            fx_rate_lock_expires_at: Utc::now(),
         }
     }
 

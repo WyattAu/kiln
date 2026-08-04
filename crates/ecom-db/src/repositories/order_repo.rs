@@ -33,6 +33,19 @@ pub struct OrderRow {
     /// Set by the frontend at order creation; defaults to English via the
     /// migration. Workers read this to pick the right translation catalog.
     pub locale: String,
+    /// Customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`) — the
+    /// FX-lock currency captured at `OrderCreate`.
+    pub display_currency: String,
+    /// Display total in `display_currency` (GBP total × locked rate).
+    pub display_total: Decimal,
+    /// Locked GBP→display rate at `OrderCreate`.
+    pub fx_rate_locked: Decimal,
+    /// When the rate was locked.
+    pub fx_rate_locked_at: DateTime<Utc>,
+    /// Rate-source identifier (e.g. `ecb_14:15+boe_16:00`).
+    pub fx_rate_source: String,
+    /// When the 30-minute lock expires.
+    pub fx_rate_lock_expires_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -76,7 +89,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -95,7 +110,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -118,7 +135,9 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale",
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at",
         )
         .bind(id)
         .bind(status)
@@ -131,7 +150,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -154,7 +175,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -180,7 +203,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -199,7 +224,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -214,7 +241,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -232,7 +261,9 @@ impl OrderRepo {
         let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
               FROM orders";
         let orders = match (status, from_date, to_date) {
             (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
@@ -254,7 +285,9 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale",
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -271,6 +304,7 @@ impl OrderRepo {
     /// or vice versa.
     ///
     /// See [`CreateOrderInput`] for the full parameter contract.
+    #[allow(clippy::too_many_lines)]
     pub async fn create_order_with_items(
         &self,
         input: &CreateOrderInput<'_>,
@@ -288,9 +322,10 @@ impl OrderRepo {
                                   subtotal, shipping_cost, total, secure_token,
                                   shipping_address, billing_address, user_id, payment_method,
                                   promo_code_id, discount_amount, free_shipping, referral_code,
-                                  locale)
+                                  locale, display_currency, display_total, fx_rate_locked,
+                                  fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                       $15, $16, $17, $18, $19)
+                       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -312,6 +347,12 @@ impl OrderRepo {
         .bind(free_shipping)
         .bind(input.referral_code)
         .bind(input.locale)
+        .bind(input.display_currency)
+        .bind(input.display_total)
+        .bind(input.fx_rate_locked)
+        .bind(input.fx_rate_locked_at)
+        .bind(input.fx_rate_source)
+        .bind(input.fx_rate_lock_expires_at)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -611,7 +652,9 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale
+                     invoice_number, invoice_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL

@@ -1,0 +1,68 @@
+//! FX constants and drift-tolerance helpers for the v7 multi-currency plan.
+//!
+//! Mirrors the brand-side `apps/web/src/lib/fx.ts` constants:
+//! `FX_LOCK_WINDOW_MS = 30 * 60 * 1000`, `FX_DRIFT_TOLERANCE_BPS = 200`,
+//! and `FX_DEFAULT_SOURCE = 'ecb_14:15+boe_16:00'`. Update both sides in
+//! tandem when any value changes.
+
+use rust_decimal::Decimal;
+
+/// 30-minute FX rate lock window at `OrderCreate` (seconds).
+pub const FX_LOCK_WINDOW_SECONDS: i64 = 30 * 60;
+
+/// ±2% drift tolerance measured in basis points.
+pub const FX_DRIFT_TOLERANCE_BPS: i64 = 200;
+
+/// Canonical rate-source identifier stamped on orders.
+pub const FX_DEFAULT_SOURCE: &str = "ecb_14:15+boe_16:00";
+
+/// Returns `true` when the live rate has drifted beyond ±2% from the
+/// locked rate.
+///
+/// A zero (or identity) locked rate — e.g. GBP orders where the lock is
+/// `1.0` — trivially passes. Division by zero is guarded.
+#[must_use]
+pub fn exceeds_fx_tolerance(locked: Decimal, live: Decimal) -> bool {
+    if locked.is_zero() {
+        return false;
+    }
+    let tolerance = Decimal::new(FX_DRIFT_TOLERANCE_BPS, 4); // 0.02 = 2% (200 bps)
+    let drift = (live - locked).abs() / locked;
+    drift > tolerance
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dec(s: &str) -> Decimal {
+        s.parse().expect("valid decimal literal")
+    }
+
+    #[test]
+    fn gbp_identity_never_triggers() {
+        assert!(!exceeds_fx_tolerance(Decimal::ONE, Decimal::ONE));
+        assert!(!exceeds_fx_tolerance(Decimal::ONE, dec("1.0199")));
+    }
+
+    #[test]
+    fn within_tolerance_passes() {
+        // 1.17 locked, 1.191 live → +1.79% → inside ±2%.
+        assert!(!exceeds_fx_tolerance(dec("1.17"), dec("1.191")));
+        // 1.17 locked, 1.149 live → −1.79% → inside ±2%.
+        assert!(!exceeds_fx_tolerance(dec("1.17"), dec("1.149")));
+    }
+
+    #[test]
+    fn beyond_tolerance_triggers() {
+        // 1.17 locked, 1.20 live → +2.56% → outside ±2%.
+        assert!(exceeds_fx_tolerance(dec("1.17"), dec("1.20")));
+        // 1.17 locked, 1.14 live → −2.56% → outside ±2%.
+        assert!(exceeds_fx_tolerance(dec("1.17"), dec("1.14")));
+    }
+
+    #[test]
+    fn zero_locked_rate_passes() {
+        assert!(!exceeds_fx_tolerance(Decimal::ZERO, dec("1.20")));
+    }
+}

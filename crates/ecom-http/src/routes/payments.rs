@@ -176,19 +176,9 @@ pub async fn create_payment(
             )
         }
         // Generic ERC-20/BEP-20/SPL/TRC-20: pass GBP total
-        CryptoCoin::Erc20 => {
-            (
-                total,
-                Decimal::from(1),
-            )
-        }
+        CryptoCoin::Erc20 => (total, Decimal::from(1)),
         // Catch-all for non-exhaustive enum (future variants)
-        _ => {
-            (
-                total,
-                Decimal::from(1),
-            )
-        }
+        _ => (total, Decimal::from(1)),
     };
 
     // wallet_address is the merchant's master wallet identifier; payment_address
