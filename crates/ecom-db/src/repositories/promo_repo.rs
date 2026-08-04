@@ -588,6 +588,10 @@ mod tests {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "test helper mirrors PromoCodeRow fields 1:1"
+    )]
     fn make_code_with_target_sku(
         discount_type: &str,
         discount_value: Decimal,

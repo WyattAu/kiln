@@ -168,6 +168,10 @@ pub async fn revenue_forecast(
 // ── Anomaly Detection ────────────────────────────────────────────
 
 /// Detect anomalies in order volume (simple statistical approach).
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "statistical aggregates require f64"
+)]
 pub async fn anomaly_detection(
     _auth: RequireAdmin,
     State(state): State<AppState>,

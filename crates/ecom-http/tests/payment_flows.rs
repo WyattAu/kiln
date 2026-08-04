@@ -149,7 +149,6 @@ async fn fena_status_check_pending_not_paid() {
 
 #[tokio::test]
 async fn circuit_breaker_opens_after_consecutive_failures() {
-    use std::time::Duration;
     let mock_server = MockServer::start().await;
 
     // Return 503 for every request
@@ -240,7 +239,7 @@ fn stock_service_is_clone() {
 fn payment_pipeline_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     // confirm_payment takes &AppState which is already Send + Sync
-    // Just verify the module compiles and types are correct
+    assert_send_sync::<ecom_http::state::AppState>();
 }
 
 // ── Order state machine ────────────────────────────────────────────

@@ -48,7 +48,7 @@ async fn fetch_rate_from_worker() -> Result<serde_json::Value, anyhow::Error> {
     let url = "https://exchange-rates.kentresearch.workers.dev";
     let resp = HTTP_CLIENT.get(url).send().await?;
     let body: serde_json::Value = resp.json().await?;
-    if body.get("success").and_then(|v| v.as_bool()) == Some(true) {
+    if body.get("success").and_then(serde_json::Value::as_bool) == Some(true) {
         Ok(body)
     } else {
         anyhow::bail!("Worker returned success=false")
@@ -76,15 +76,14 @@ async fn fetch_rate(
     );
     match HTTP_CLIENT.get(&url).send().await {
         Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(rate) = body
+            if let Ok(body) = resp.json::<serde_json::Value>().await
+                && let Some(rate) = body
                     .get(coingecko_id)
                     .and_then(|v| v.get(vs))
                     .and_then(serde_json::Value::as_f64)
-                {
-                    cache_rate(cache_key, rate);
-                    return Ok(rate);
-                }
+            {
+                cache_rate(cache_key, rate);
+                return Ok(rate);
             }
         }
         Err(e) => {
@@ -96,12 +95,12 @@ async fn fetch_rate(
     let binance_url = format!("https://api.binance.com/api/v3/ticker/price?symbol={binance_pair}");
     match HTTP_CLIENT.get(&binance_url).send().await {
         Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(rate) = body.get("price").and_then(serde_json::Value::as_f64) {
-                    tracing::info!(cache_key, rate, "Binance rate fetched");
-                    cache_rate(cache_key, rate);
-                    return Ok(rate);
-                }
+            if let Ok(body) = resp.json::<serde_json::Value>().await
+                && let Some(rate) = body.get("price").and_then(serde_json::Value::as_f64)
+            {
+                tracing::info!(cache_key, rate, "Binance rate fetched");
+                cache_rate(cache_key, rate);
+                return Ok(rate);
             }
         }
         Err(e) => {
@@ -114,22 +113,20 @@ async fn fetch_rate(
         let kraken_url = format!("https://api.kraken.com/0/public/Ticker?pair={pair}");
         match HTTP_CLIENT.get(&kraken_url).send().await {
             Ok(resp) => {
-                if let Ok(body) = resp.json::<serde_json::Value>().await {
-                    if let Some(result) = body.get("result") {
-                        // Kraken returns result with the pair name as key
-                        if let Some((_, ticker)) = result.as_object().and_then(|m| m.iter().next())
-                        {
-                            if let Some(price) = ticker
-                                .get("c")
-                                .and_then(|c| c.get(0))
-                                .and_then(serde_json::Value::as_f64)
-                            {
-                                tracing::info!(cache_key, price, "Kraken rate fetched");
-                                cache_rate(cache_key, price);
-                                return Ok(price);
-                            }
-                        }
-                    }
+                // Kraken returns result with the pair name as key
+                if let Ok(body) = resp.json::<serde_json::Value>().await
+                    && let Some((_, ticker)) = body
+                        .get("result")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|m| m.iter().next())
+                    && let Some(price) = ticker
+                        .get("c")
+                        .and_then(|c| c.get(0))
+                        .and_then(serde_json::Value::as_f64)
+                {
+                    tracing::info!(cache_key, price, "Kraken rate fetched");
+                    cache_rate(cache_key, price);
+                    return Ok(price);
                 }
             }
             Err(e) => {
@@ -219,15 +216,14 @@ pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
     let url = "https://api.coingecko.com/api/v3/simple/price?ids=tron&vs_currencies=gbp";
     match HTTP_CLIENT.get(url).send().await {
         Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(rate) = body
+            if let Ok(body) = resp.json::<serde_json::Value>().await
+                && let Some(rate) = body
                     .get("tron")
                     .and_then(|v| v.get("gbp"))
                     .and_then(serde_json::Value::as_f64)
-                {
-                    cache_rate("trx_gbp", rate);
-                    return Ok(rate);
-                }
+            {
+                cache_rate("trx_gbp", rate);
+                return Ok(rate);
             }
         }
         Err(e) => {
@@ -290,13 +286,11 @@ pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
 async fn fetch_binance_price(symbol: &str) -> Option<f64> {
     let url = format!("https://api.binance.com/api/v3/ticker/price?symbol={symbol}");
     match HTTP_CLIENT.get(&url).send().await {
-        Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                body.get("price").and_then(serde_json::Value::as_f64)
-            } else {
-                None
-            }
-        }
+        Ok(resp) => resp
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|body| body.get("price").and_then(serde_json::Value::as_f64)),
         Err(_) => None,
     }
 }

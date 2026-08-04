@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use uuid::Uuid;
 
-use crate::middleware::auth::{RequireAdmin, RequireAdminOrManager};
+use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
 

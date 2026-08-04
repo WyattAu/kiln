@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::middleware::auth::{RequireAdmin, RequireAdminOrManager};
 use crate::state::AppState;
-use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
+use ecom_core::{ApiResponse, CoreError, PaginationParams};
 
 use ecom_db::repositories::customer_repo;
 

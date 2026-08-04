@@ -127,6 +127,10 @@ impl AlertRepo {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "signature mirrors alert_history columns 1:1"
+    )]
     pub async fn log_trigger(
         &self,
         rule_id: Uuid,

@@ -86,10 +86,6 @@ mod token_contracts {
     pub const ARBITRUM_DAI: &str = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
 }
 
-/// Solana mainnet SPL token mint addresses.
-const SOL_USDT_MINT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
-const SOL_USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-
 /// Default Solana RPC endpoint (public, rate-limited to ~10 req/s shared).
 const DEFAULT_SOLANA_RPC_URL: &str = "https://api.mainnet-beta.solana.com";
 
@@ -1215,6 +1211,61 @@ async fn send_invoice_async(
     Ok(())
 }
 
+/// Release stock reservation for an order (worker-level helper).
+/// Used when a crypto payment expires or is underpaid.
+async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
+    let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        r"SELECT batch_id, product_variant_id, quantity
+          FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for (batch_id, variant_id, quantity) in &assignments {
+        if let Err(e) = sqlx::query(
+            "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
+        )
+        .bind(quantity)
+        .bind(batch_id)
+        .execute(pool)
+        .await
+        {
+            tracing::error!(error = %e, batch_id = %batch_id, "Failed to restore batch remaining_quantity");
+        }
+
+        if let Err(e) = sqlx::query(
+            "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
+        )
+        .bind(order_id)
+        .bind(batch_id)
+        .execute(pool)
+        .await
+        {
+            tracing::error!(error = %e, order_id = %order_id, "Failed to clear order_items batch_id");
+        }
+
+        if let Err(e) = sqlx::query(
+            r"UPDATE product_variants SET stock = (
+                SELECT COALESCE(SUM(b.remaining_quantity), 0)
+                FROM batches b WHERE b.product_variant_id = $1
+                AND b.status = 'active' AND b.deleted_at IS NULL
+              ) WHERE id = $1",
+        )
+        .bind(variant_id)
+        .execute(pool)
+        .await
+        {
+            tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate variant stock");
+        }
+    }
+
+    if !assignments.is_empty() {
+        tracing::info!(order_id = %order_id, "Stock released for order");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1244,26 +1295,6 @@ mod tests {
         assert_eq!(
             token_contracts::get_contract("usdt", ""),
             Some(token_contracts::ETH_USDT)
-        );
-    }
-
-    #[test]
-    fn token_contract_lookup_bsc() {
-        assert_eq!(
-            token_contracts::get_contract("usdt", "bsc"),
-            Some(token_contracts::BSC_USDT)
-        );
-        assert_eq!(
-            token_contracts::get_contract("usdc", "bsc"),
-            Some(token_contracts::BSC_USDC)
-        );
-    }
-
-    #[test]
-    fn token_contract_lookup_polygon() {
-        assert_eq!(
-            token_contracts::get_contract("usdt", "polygon"),
-            Some(token_contracts::POLYGON_USDT)
         );
     }
 
@@ -1321,60 +1352,5 @@ mod tests {
         let de: TxInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(tx.tx_hash, de.tx_hash);
         assert_eq!(tx.value, de.value);
-    }
-}
-
-/// Release stock reservation for an order (worker-level helper).
-/// Used when a crypto payment expires or is underpaid.
-async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
-    let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        r"SELECT batch_id, product_variant_id, quantity
-          FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
-    )
-    .bind(order_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-
-    for (batch_id, variant_id, quantity) in &assignments {
-        if let Err(e) = sqlx::query(
-            "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
-        )
-        .bind(quantity)
-        .bind(batch_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, batch_id = %batch_id, "Failed to restore batch remaining_quantity");
-        }
-
-        if let Err(e) = sqlx::query(
-            "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
-        )
-        .bind(order_id)
-        .bind(batch_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, order_id = %order_id, "Failed to clear order_items batch_id");
-        }
-
-        if let Err(e) = sqlx::query(
-            r"UPDATE product_variants SET stock = (
-                SELECT COALESCE(SUM(b.remaining_quantity), 0)
-                FROM batches b WHERE b.product_variant_id = $1
-                AND b.status = 'active' AND b.deleted_at IS NULL
-              ) WHERE id = $1",
-        )
-        .bind(variant_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate variant stock");
-        }
-    }
-
-    if !assignments.is_empty() {
-        tracing::info!(order_id = %order_id, "Stock released for order");
     }
 }

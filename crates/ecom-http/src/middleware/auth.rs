@@ -132,8 +132,8 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         match AuthUser::from_request_parts(parts, state).await {
-            Ok(user) => Ok(MaybeUser(Some(user))),
-            Err(CoreError::Unauthorized) => Ok(MaybeUser(None)),
+            Ok(user) => Ok(Self(Some(user))),
+            Err(CoreError::Unauthorized) => Ok(Self(None)),
             Err(e) => Err(e),
         }
     }

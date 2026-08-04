@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::middleware::auth::{AuthUser, MaybeUser, RequireAdmin};
+use crate::middleware::auth::{MaybeUser, RequireAdmin};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -80,23 +80,22 @@ pub async fn submit_review(
     }
 
     // Resolve identity: JWT auth or order token fallback
-    let user_uuid: Option<Uuid> = match auth.0 {
-        Some(user) => Some(
+    let user_uuid: Option<Uuid> = if let Some(user) = auth.0 {
+        Some(
             Uuid::parse_str(&user.user_id)
                 .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?,
-        ),
-        None => {
-            let token = body.order_token.ok_or(CoreError::Unauthorized)?;
-            let order_repo = state.order_repo();
-            let order = order_repo
-                .find_by_token(token)
-                .await?
-                .ok_or(CoreError::Unauthorized)?;
-            if order.id != order_id {
-                return Err(CoreError::Unauthorized);
-            }
-            None
+        )
+    } else {
+        let token = body.order_token.ok_or(CoreError::Unauthorized)?;
+        let order_repo = state.order_repo();
+        let order = order_repo
+            .find_by_token(token)
+            .await?
+            .ok_or(CoreError::Unauthorized)?;
+        if order.id != order_id {
+            return Err(CoreError::Unauthorized);
         }
+        None
     };
 
     let repo = state.review_repo();

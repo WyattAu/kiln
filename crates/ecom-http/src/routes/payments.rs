@@ -175,9 +175,7 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        // Generic ERC-20/BEP-20/SPL/TRC-20: pass GBP total
-        CryptoCoin::Erc20 => (total, Decimal::from(1)),
-        // Catch-all for non-exhaustive enum (future variants)
+        // Generic ERC-20/BEP-20/SPL/TRC-20 and any future variant: pass GBP total
         _ => (total, Decimal::from(1)),
     };
 

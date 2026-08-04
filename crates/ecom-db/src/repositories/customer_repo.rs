@@ -17,7 +17,7 @@ pub struct CustomerMetadataRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Full customer view joining users + customer_metadata + computed fields.
+/// Full customer view joining `users` + `customer_metadata` + computed fields.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct CustomerRow {
     pub id: Uuid,
@@ -85,21 +85,21 @@ impl CustomerRepo {
         let mut conditions = Vec::new();
         let mut bind_idx = 2usize;
 
-        if let Some(ref search) = filter.search {
+        if filter.search.is_some() {
             bind_idx += 1;
             conditions.push(format!(
                 "(u.email ILIKE '%' || ${bind_idx} || '%' OR u.first_name ILIKE '%' || ${bind_idx} || '%' OR u.last_name ILIKE '%' || ${bind_idx} || '%')"
             ));
         }
-        if let Some(ref tag) = filter.tag {
+        if filter.tag.is_some() {
             bind_idx += 1;
             conditions.push(format!("${bind_idx} = ANY(cm.tags)"));
         }
-        if let Some(min_orders) = filter.min_orders {
+        if filter.min_orders.is_some() {
             bind_idx += 1;
             conditions.push(format!("cm.total_orders >= ${bind_idx}"));
         }
-        if let Some(min_spend) = filter.min_spend {
+        if filter.min_spend.is_some() {
             bind_idx += 1;
             conditions.push(format!("cm.total_spend >= ${bind_idx}"));
         }
@@ -113,7 +113,6 @@ impl CustomerRepo {
         let sort = match filter.sort_by.as_deref() {
             Some("spend") => "cm.total_spend DESC",
             Some("orders") => "cm.total_orders DESC",
-            Some("recent") => "cm.last_order_at DESC NULLS LAST",
             Some("oldest") => "u.created_at ASC",
             _ => "cm.last_order_at DESC NULLS LAST",
         };
@@ -174,7 +173,7 @@ impl CustomerRepo {
 
     /// Get a single customer with metadata.
     pub async fn get(&self, user_id: Uuid) -> Result<Option<CustomerRow>, sqlx::Error> {
-        sqlx::query_as::<_, CustomerRow>(&format!(
+        sqlx::query_as::<_, CustomerRow>(
             "SELECT u.id, u.email, u.first_name, u.last_name, u.role,
                     COALESCE(cm.total_orders, 0) as total_orders,
                     COALESCE(cm.total_spend, 0) as total_spend,
@@ -183,8 +182,8 @@ impl CustomerRepo {
                     cm.notes, u.created_at, u.updated_at
              FROM users u
              LEFT JOIN customer_metadata cm ON u.id = cm.user_id
-             WHERE u.id = $1"
-        ))
+             WHERE u.id = $1",
+        )
         .bind(user_id)
         .fetch_optional(&self.pool)
         .await
@@ -270,7 +269,7 @@ impl CustomerRepo {
     }
 
     /// Get customer segments (saved filter definitions).
-    pub async fn list_segments(&self) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    pub const fn list_segments(&self) -> Result<Vec<serde_json::Value>, sqlx::Error> {
         // For now, return empty - segments can be implemented later
         Ok(vec![])
     }

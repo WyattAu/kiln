@@ -127,7 +127,7 @@ impl DashMapRateLimiter {
             let retry_after = self
                 .window_duration
                 .checked_sub(now.duration_since(oldest))
-                .unwrap_or(Duration::from_secs(60));
+                .unwrap_or(Duration::from_mins(1));
             return Err(RateLimitResponse {
                 retry_after: retry_after.as_secs(),
             });
@@ -184,35 +184,35 @@ impl RateLimiter {
 
     /// General API endpoints: 100 requests / 60 s.
     pub fn default_limiter() -> Self {
-        Self::new(100, Duration::from_secs(60))
+        Self::new(100, Duration::from_mins(1))
     }
 
     /// General API endpoints with optional Redis.
     #[cfg(feature = "redis-rate-limit")]
     pub fn default_limiter_with_redis(redis_pool: Option<deadpool_redis::Pool>) -> Self {
-        Self::with_redis(100, Duration::from_secs(60), redis_pool)
+        Self::with_redis(100, Duration::from_mins(1), redis_pool)
     }
 
     /// Admin endpoints: 500 requests / 60 s.
     pub fn admin_limiter() -> Self {
-        Self::new(500, Duration::from_secs(60))
+        Self::new(500, Duration::from_mins(1))
     }
 
     /// Admin endpoints with optional Redis.
     #[cfg(feature = "redis-rate-limit")]
     pub fn admin_limiter_with_redis(redis_pool: Option<deadpool_redis::Pool>) -> Self {
-        Self::with_redis(500, Duration::from_secs(60), redis_pool)
+        Self::with_redis(500, Duration::from_mins(1), redis_pool)
     }
 
     /// Auth endpoints: 10 requests / 60 s.
     pub fn auth_limiter() -> Self {
-        Self::new(10, Duration::from_secs(60))
+        Self::new(10, Duration::from_mins(1))
     }
 
     /// Auth endpoints with optional Redis.
     #[cfg(feature = "redis-rate-limit")]
     pub fn auth_limiter_with_redis(redis_pool: Option<deadpool_redis::Pool>) -> Self {
-        Self::with_redis(10, Duration::from_secs(60), redis_pool)
+        Self::with_redis(10, Duration::from_mins(1), redis_pool)
     }
 
     pub const fn max_requests(&self) -> usize {
@@ -392,25 +392,25 @@ mod tests {
 
     #[test]
     fn default_limiter_creates_with_correct_limits() {
-        let limiter = make_limiter(100, Duration::from_secs(60));
+        let limiter = make_limiter(100, Duration::from_mins(1));
         assert_eq!(limiter.max_requests(), 100);
     }
 
     #[test]
     fn admin_limiter_creates_with_correct_limits() {
-        let limiter = make_limiter(500, Duration::from_secs(60));
+        let limiter = make_limiter(500, Duration::from_mins(1));
         assert_eq!(limiter.max_requests(), 500);
     }
 
     #[test]
     fn auth_limiter_creates_with_correct_limits() {
-        let limiter = make_limiter(10, Duration::from_secs(60));
+        let limiter = make_limiter(10, Duration::from_mins(1));
         assert_eq!(limiter.max_requests(), 10);
     }
 
     #[test]
     fn new_requests_within_limit_return_ok() {
-        let limiter = make_limiter(5, Duration::from_secs(60));
+        let limiter = make_limiter(5, Duration::from_mins(1));
         let rt = tokio::runtime::Runtime::new().unwrap();
         for _ in 0..5 {
             assert!(rt.block_on(limiter.check("key")).is_ok());
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn requests_exceeding_limit_return_err_with_retry_after() {
-        let limiter = make_limiter(3, Duration::from_secs(60));
+        let limiter = make_limiter(3, Duration::from_mins(1));
         let rt = tokio::runtime::Runtime::new().unwrap();
         for _ in 0..3 {
             rt.block_on(limiter.check("key")).unwrap();
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn different_keys_have_independent_windows() {
-        let limiter = make_limiter(2, Duration::from_secs(60));
+        let limiter = make_limiter(2, Duration::from_mins(1));
         let rt = tokio::runtime::Runtime::new().unwrap();
         assert!(rt.block_on(limiter.check("key_a")).is_ok());
         assert!(rt.block_on(limiter.check("key_a")).is_ok());

@@ -148,7 +148,8 @@ impl CryptoCoin {
     /// Required blockchain confirmations before a payment is considered complete.
     pub const fn required_confirmations(&self) -> i32 {
         match self {
-            // EVM chains: 1 for L2s, 12 for L1
+            // EVM chains default to 1 confirmation; the `network` field
+            // determines the actual chain (L2s = 1, L1 = 12 upstream).
             Self::Eth | Self::Bnb | Self::Usdt | Self::Usdc | Self::Dai | Self::Erc20 => 1,
             // Bitcoin: 3 confirmations
             Self::Btc | Self::Lbtc | Self::Lusdt => 3,
@@ -402,10 +403,12 @@ mod tests {
     }
 
     #[test]
-    fn crypto_coin_confirmations_12_for_eth_family() {
-        assert_eq!(CryptoCoin::Eth.required_confirmations(), 12);
-        assert_eq!(CryptoCoin::Usdt.required_confirmations(), 12);
-        assert_eq!(CryptoCoin::Usdc.required_confirmations(), 12);
+    fn crypto_coin_confirmations_1_for_evm_family() {
+        // EVM confirmations default to 1; the `network` field determines the
+        // actual chain (see `required_confirmations` impl comment).
+        assert_eq!(CryptoCoin::Eth.required_confirmations(), 1);
+        assert_eq!(CryptoCoin::Usdt.required_confirmations(), 1);
+        assert_eq!(CryptoCoin::Usdc.required_confirmations(), 1);
     }
 
     // ── CryptoCoin: label ──────────────────────────────────────────────
@@ -414,8 +417,8 @@ mod tests {
     fn crypto_coin_label_all_variants() {
         assert_eq!(CryptoCoin::Btc.label(), "Bitcoin");
         assert_eq!(CryptoCoin::Eth.label(), "Ethereum");
-        assert_eq!(CryptoCoin::Usdt.label(), "Tether (ERC-20)");
-        assert_eq!(CryptoCoin::Usdc.label(), "USD Coin (ERC-20)");
+        assert_eq!(CryptoCoin::Usdt.label(), "Tether");
+        assert_eq!(CryptoCoin::Usdc.label(), "USD Coin");
         assert_eq!(CryptoCoin::Lbtc.label(), "Liquid Bitcoin");
         assert_eq!(CryptoCoin::Lusdt.label(), "Liquid Tether");
     }

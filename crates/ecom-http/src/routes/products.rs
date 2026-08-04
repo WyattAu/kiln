@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-const LIST_TTL: Duration = Duration::from_secs(60);
-const PRODUCT_TTL: Duration = Duration::from_secs(300);
+const LIST_TTL: Duration = Duration::from_mins(1);
+const PRODUCT_TTL: Duration = Duration::from_mins(5);
 
 /// Build a `Cache-Control` + `Vary` header pair for the public listing
 /// endpoints.

@@ -1485,6 +1485,10 @@ pub trait AlertPort: Send + Sync {
         input: &alert_repo::UpdateAlertRule,
     ) -> Result<alert_repo::AlertRuleRow, sqlx::Error>;
     async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "signature mirrors alert_history columns 1:1"
+    )]
     async fn log_trigger(
         &self,
         rule_id: Uuid,
@@ -1526,6 +1530,10 @@ pub trait WorkflowPort: Send + Sync {
         input: &workflow_repo::UpdateWorkflowRule,
     ) -> Result<workflow_repo::WorkflowRuleRow, sqlx::Error>;
     async fn delete_rule(&self, id: Uuid) -> Result<(), sqlx::Error>;
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "signature mirrors workflow_executions columns 1:1"
+    )]
     async fn log_execution(
         &self,
         rule_id: Uuid,

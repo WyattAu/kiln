@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 /// Per-IP rate limiter for the erasure endpoint: 1 request per hour.
 static ERASURE_RATE_LIMIT: LazyLock<DashMap<String, Instant>> = LazyLock::new(DashMap::new);
-const ERASURE_RATE_LIMIT_DURATION: Duration = Duration::from_secs(3600);
+const ERASURE_RATE_LIMIT_DURATION: Duration = Duration::from_hours(1);
 
 pub async fn order_history(
     _auth: RequireAdmin,

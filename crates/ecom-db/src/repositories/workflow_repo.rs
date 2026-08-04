@@ -124,6 +124,10 @@ impl WorkflowRepo {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "signature mirrors workflow_executions columns 1:1"
+    )]
     pub async fn log_execution(
         &self,
         rule_id: Uuid,

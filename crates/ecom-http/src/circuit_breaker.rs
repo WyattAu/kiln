@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn opens_after_threshold_failures() {
-        let cb = CircuitBreaker::new(3, Duration::from_secs(60));
+        let cb = CircuitBreaker::new(3, Duration::from_mins(1));
         cb.record_failure();
         cb.record_failure();
         assert!(cb.allow()); // Still closed (2 < 3)
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn success_resets_failures() {
-        let cb = CircuitBreaker::new(3, Duration::from_secs(60));
+        let cb = CircuitBreaker::new(3, Duration::from_mins(1));
         cb.record_failure();
         cb.record_failure();
         cb.record_success();
@@ -262,17 +262,17 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let cb = CircuitBreaker::new(5, std::time::Duration::from_secs(60));
+            let cb = CircuitBreaker::new(5, std::time::Duration::from_mins(1));
             let client = reqwest::Client::new();
 
             // First 5 requests: circuit allows, server returns 503
             for i in 0..5 {
                 assert!(cb.allow(), "Circuit should be closed for request {i}");
                 let resp = client.post(format!("{}/create", server.uri())).send().await;
-                if let Ok(r) = &resp {
-                    if r.status().is_server_error() {
-                        cb.record_failure();
-                    }
+                if let Ok(r) = &resp
+                    && r.status().is_server_error()
+                {
+                    cb.record_failure();
                 }
             }
 

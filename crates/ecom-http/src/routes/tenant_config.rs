@@ -9,7 +9,7 @@ use ecom_core::brand_config::{FeatureFlags, PublicBrandConfig};
 
 use crate::state::AppState;
 
-const CONFIG_CACHE_TTL: Duration = Duration::from_secs(60);
+const CONFIG_CACHE_TTL: Duration = Duration::from_mins(1);
 
 /// `GET /api/v1/tenant/config` — public brand configuration for the frontend.
 ///

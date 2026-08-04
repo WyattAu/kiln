@@ -252,7 +252,7 @@ mod tests {
     async fn memory_cache_set_and_get() {
         let cache = CacheLayer::new(None).await;
         cache
-            .set("key1", &"value1".to_string(), Duration::from_secs(60))
+            .set("key1", &"value1".to_string(), Duration::from_mins(1))
             .await;
 
         let result: Option<String> = cache.get("key1").await;
@@ -285,10 +285,10 @@ mod tests {
     async fn memory_cache_overwrite() {
         let cache = CacheLayer::new(None).await;
         cache
-            .set("key1", &"first".to_string(), Duration::from_secs(60))
+            .set("key1", &"first".to_string(), Duration::from_mins(1))
             .await;
         cache
-            .set("key1", &"second".to_string(), Duration::from_secs(60))
+            .set("key1", &"second".to_string(), Duration::from_mins(1))
             .await;
 
         let result: Option<String> = cache.get("key1").await;
@@ -299,13 +299,13 @@ mod tests {
     async fn memory_cache_invalidate_prefix() {
         let cache = CacheLayer::new(None).await;
         cache
-            .set("products:1", &"a".to_string(), Duration::from_secs(60))
+            .set("products:1", &"a".to_string(), Duration::from_mins(1))
             .await;
         cache
-            .set("products:2", &"b".to_string(), Duration::from_secs(60))
+            .set("products:2", &"b".to_string(), Duration::from_mins(1))
             .await;
         cache
-            .set("orders:1", &"c".to_string(), Duration::from_secs(60))
+            .set("orders:1", &"c".to_string(), Duration::from_mins(1))
             .await;
 
         cache.invalidate("products:*").await;
@@ -319,10 +319,10 @@ mod tests {
     async fn memory_cache_invalidate_exact() {
         let cache = CacheLayer::new(None).await;
         cache
-            .set("key1", &"a".to_string(), Duration::from_secs(60))
+            .set("key1", &"a".to_string(), Duration::from_mins(1))
             .await;
         cache
-            .set("key2", &"b".to_string(), Duration::from_secs(60))
+            .set("key2", &"b".to_string(), Duration::from_mins(1))
             .await;
 
         cache.invalidate("key1").await;
@@ -335,7 +335,7 @@ mod tests {
     async fn memory_cache_complex_type() {
         let cache = CacheLayer::new(None).await;
         let data = vec![1, 2, 3, 4, 5];
-        cache.set("list", &data, Duration::from_secs(60)).await;
+        cache.set("list", &data, Duration::from_mins(1)).await;
 
         let result: Option<Vec<i32>> = cache.get("list").await;
         assert_eq!(result, Some(data));
