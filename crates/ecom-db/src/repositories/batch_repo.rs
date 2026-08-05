@@ -418,12 +418,28 @@ impl BatchRepo {
         Ok(deleted)
     }
 
+    /// Per-batch stock allocations for a variant.
+    ///
+    /// The legacy `batch_variant_stocks` table was dropped in migration
+    /// 1700000080 (it was never written to); stock is now derived from the
+    /// `batches` table directly, mirroring `recalculate_variant_stock`'s
+    /// active/non-deleted filter so allocations sum to `product_variants.stock`.
     pub async fn get_variant_stock(
         &self,
         variant_id: Uuid,
     ) -> Result<Vec<BatchVariantStockRow>, sqlx::Error> {
         sqlx::query_as::<_, BatchVariantStockRow>(
-            "SELECT id, batch_id, product_variant_id, quantity_assigned, quantity_remaining, created_at FROM batch_variant_stocks WHERE product_variant_id = $1 ORDER BY created_at",
+            r"SELECT b.id AS id,
+                     b.id AS batch_id,
+                     b.product_variant_id AS product_variant_id,
+                     b.quantity AS quantity_assigned,
+                     b.remaining_quantity AS quantity_remaining,
+                     b.created_at AS created_at
+               FROM batches b
+               WHERE b.product_variant_id = $1
+                 AND b.status = 'active'
+                 AND b.deleted_at IS NULL
+               ORDER BY b.created_at",
         )
         .bind(variant_id)
         .fetch_all(&self.pool)
