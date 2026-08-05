@@ -51,6 +51,11 @@ pub struct CreateOrderInput<'a> {
     pub shipping_cost: Decimal,
     /// Total order value (subtotal + shipping − discount).
     pub total: Decimal,
+    /// Customer opted into the shipping-insurance guarantee at checkout.
+    pub shipping_insurance: bool,
+    /// Insurance fee to snapshot (brand-config `insurance_cost`); zero when
+    /// insurance is not selected. Server-derived, never client-supplied.
+    pub insurance_fee: Decimal,
 
     // ── Security & addresses ────────────────────────────────────────
     /// Secure token for order access (used in URLs).
@@ -132,6 +137,8 @@ impl<'a> CreateOrderInput<'a> {
             subtotal,
             shipping_cost,
             total,
+            shipping_insurance: false,
+            insurance_fee: Decimal::ZERO,
             secure_token,
             shipping_address,
             billing_address,

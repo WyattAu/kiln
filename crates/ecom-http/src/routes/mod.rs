@@ -12,6 +12,7 @@ use axum::{
 mod activity;
 mod admin_batches;
 mod admin_blog_posts;
+mod admin_claims;
 mod admin_emails;
 mod admin_features;
 mod admin_fraud;
@@ -553,6 +554,20 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/refunds/{id}/process",
             post(refunds::process_refund).patch(refunds::process_refund_admin),
+        )
+        // Admin Shipping Claims (insurance guarantee)
+        .route(
+            "/admin/claims",
+            get(admin_claims::list_claims).post(admin_claims::create_claim),
+        )
+        .route("/admin/claims/{id}", get(admin_claims::get_claim))
+        .route(
+            "/admin/claims/{id}/resolve",
+            post(admin_claims::resolve_claim),
+        )
+        .route(
+            "/admin/orders/{order_id}/claims",
+            get(admin_claims::claims_by_order),
         )
         // Admin Audit
         .route("/admin/audit", get(audit::list_audit))

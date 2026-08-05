@@ -195,6 +195,15 @@ async fn create_order_inner(
         .saturating_sub(discount_amount)
         .max(Decimal::ZERO);
 
+    // ── Phase 4b: Shipping insurance (optional, opt-in) ────────────
+    // Fee always comes from brand config, never from the client.
+    let insurance_fee = if body.shipping_insurance {
+        Decimal::from_f64_retain(shipping_config.insurance_cost).unwrap_or_default()
+    } else {
+        Decimal::ZERO
+    };
+    let total = total + insurance_fee;
+
     // ── Phase 5: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
@@ -288,6 +297,8 @@ async fn create_order_inner(
         subtotal,
         shipping_cost: shipping,
         total,
+        shipping_insurance: body.shipping_insurance,
+        insurance_fee,
         secure_token: token,
         shipping_address: body.shipping_address.as_ref(),
         billing_address: body.billing_address.as_ref(),
@@ -365,6 +376,7 @@ async fn create_order_inner(
         subtotal,
         shipping,
         discount_amount,
+        insurance_fee,
         total,
         now,
         body.shipping_address.clone(),
@@ -379,6 +391,8 @@ async fn create_order_inner(
         subtotal,
         shipping,
         discount: discount_amount,
+        insurance_enabled: body.shipping_insurance,
+        insurance_fee,
         total,
         payment_method: body.payment_method.clone(),
     })))
@@ -648,6 +662,7 @@ async fn send_order_confirmation_email(
     _subtotal: Decimal,
     shipping: Decimal,
     _discount: Decimal,
+    insurance_fee: Decimal,
     order_total: Decimal,
     created_at: chrono::DateTime<chrono::Utc>,
     shipping_address: Option<serde_json::Value>,
@@ -666,6 +681,11 @@ async fn send_order_confirmation_email(
 
     let total_display = format!("{order_total}");
     let shipping_display = format!("{shipping}");
+    let insurance_display = if insurance_fee.is_zero() {
+        String::new()
+    } else {
+        format!("{insurance_fee}")
+    };
     let order_date_display = created_at.format("%d %b %Y").to_string();
     let shipping_address_display =
         ecom_email::templates::format_shipping_address(shipping_address.as_ref());
@@ -682,6 +702,7 @@ async fn send_order_confirmation_email(
                 &order_date_display,
                 &total_display,
                 &shipping_display,
+                &insurance_display,
                 items_email.len(),
                 items_email,
                 &token_str,
@@ -702,6 +723,7 @@ async fn send_order_confirmation_email(
             order_date: order_date_display.clone(),
             total: total_display.clone(),
             shipping: shipping_display,
+            insurance_fee: insurance_display,
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
@@ -849,6 +871,11 @@ pub struct CreateOrderRequest {
     /// Locks the FX rate at `OrderCreate` for 30 minutes. Defaults to `GBP`.
     #[serde(default)]
     pub chosen_display_currency: Option<String>,
+    /// Opt-in to the shipping-insurance guarantee. The fee itself is derived
+    /// server-side from brand config (`shipping.insurance_cost`) — the client
+    /// only signals intent; never trust a client-supplied amount.
+    #[serde(default)]
+    pub shipping_insurance: bool,
 }
 
 /// Default locale when the client doesn't send one. Matches the
@@ -896,6 +923,10 @@ pub struct OrderCreated {
     pub shipping: Decimal,
     /// Discount applied from a promo code (zero when none was used).
     pub discount: Decimal,
+    /// Whether the customer opted into shipping insurance.
+    pub insurance_enabled: bool,
+    /// Insurance fee charged (zero when not opted in).
+    pub insurance_fee: Decimal,
     pub total: Decimal,
     pub payment_method: String,
 }
@@ -1055,6 +1086,8 @@ mod tests {
             subtotal: Decimal::new(1000, 2),
             shipping: Decimal::new(300, 2),
             discount: Decimal::new(1000, 2),
+            insurance_enabled: false,
+            insurance_fee: Decimal::ZERO,
             total: Decimal::new(300, 2),
             payment_method: "crypto".into(),
         };
@@ -1114,6 +1147,7 @@ mod tests {
             ref_code: None,
             locale: "en".into(),
             chosen_display_currency: None,
+            shipping_insurance: false,
         };
 
         assert!(validate_order_request(&mk("AU")).is_err());
@@ -1143,6 +1177,7 @@ mod tests {
             ref_code: None,
             locale: "en".into(),
             chosen_display_currency: None,
+            shipping_insurance: false,
         };
         assert!(validate_order_request(&body).is_err());
     }
@@ -1166,6 +1201,7 @@ mod tests {
             ref_code: None,
             locale: "en".into(),
             chosen_display_currency: None,
+            shipping_insurance: false,
         };
         assert_eq!(extract_country(&body), "GB");
     }
@@ -1189,6 +1225,7 @@ mod tests {
             ref_code: None,
             locale: "en".into(),
             chosen_display_currency: None,
+            shipping_insurance: false,
         };
         assert_eq!(extract_country(&body), "DE");
     }
@@ -1216,6 +1253,8 @@ mod snapshot_tests {
             subtotal: Decimal::new(3000, 2),
             shipping: Decimal::new(499, 2),
             discount: Decimal::new(300, 2),
+            insurance_enabled: false,
+            insurance_fee: Decimal::ZERO,
             total: Decimal::new(3199, 2),
             payment_method: "crypto".into(),
         };

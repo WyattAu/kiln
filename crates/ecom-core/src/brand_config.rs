@@ -1368,6 +1368,16 @@ pub struct ShippingConfig {
     pub prohibited_countries: Vec<String>,
     /// Named shipping zones. One should be a catch-all (`countries: None`).
     pub zones: HashMap<String, ZoneConfig>,
+    /// Flat fee (major currency units) for the optional shipping-insurance
+    /// opt-in. Charged once per order when the customer ticks the box.
+    #[serde(default = "default_insurance_cost")]
+    pub insurance_cost: f64,
+    /// Delivery guarantee per zone: max business days before an insured
+    /// order qualifies for refund/reship. Keyed by zone name matching
+    /// [`Self::zones`]. The catch-all zone's value applies to any country
+    /// whose zone is unlisted (defaults to 12).
+    #[serde(default = "default_insurance_delivery_bd")]
+    pub insurance_delivery_bd: HashMap<String, u32>,
 }
 
 impl ShippingConfig {
@@ -1392,6 +1402,38 @@ impl ShippingConfig {
         }
         Decimal::ZERO
     }
+
+    /// Look up the zone name (`uk`, `eu`, `world`, ...) for a country.
+    ///
+    /// 1. Iterates zones with explicit country lists — first match wins.
+    /// 2. Falls back to the catch-all zone (the one with `countries: None`).
+    /// 3. Returns `None` if no zone matches and no catch-all exists.
+    pub fn zone_for_country(&self, country: &str) -> Option<&str> {
+        let upper = country.to_uppercase();
+        for (name, zone) in &self.zones {
+            if let Some(countries) = &zone.countries
+                && countries.iter().any(|c| c.eq_ignore_ascii_case(&upper))
+            {
+                return Some(name);
+            }
+        }
+        self.zones
+            .iter()
+            .find(|(_, zone)| zone.countries.is_none())
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Insurance delivery threshold (business days) for a country.
+    ///
+    /// Resolves the country's zone, then reads that zone's value from
+    /// [`Self::insurance_delivery_bd`]. Unknown country or unlisted zone
+    /// falls back to 12 (safe default: the `RoW` catch-all ships 6–7 BD,
+    /// so 12 = 6–7 + 5 buffer).
+    pub fn insurance_threshold_for_country(&self, country: &str) -> u32 {
+        self.zone_for_country(country)
+            .and_then(|zone| self.insurance_delivery_bd.get(zone).copied())
+            .unwrap_or(12)
+    }
 }
 
 impl Default for ShippingConfig {
@@ -1415,6 +1457,8 @@ impl Default for ShippingConfig {
             free_threshold: default_free_threshold(),
             prohibited_countries: default_prohibited_countries(),
             zones,
+            insurance_cost: default_insurance_cost(),
+            insurance_delivery_bd: default_insurance_delivery_bd(),
         }
     }
 }
@@ -1425,6 +1469,14 @@ const fn default_free_threshold() -> f64 {
 
 fn default_prohibited_countries() -> Vec<String> {
     vec!["AU".to_string(), "NZ".to_string(), "JP".to_string()]
+}
+
+const fn default_insurance_cost() -> f64 {
+    2.5
+}
+
+fn default_insurance_delivery_bd() -> HashMap<String, u32> {
+    HashMap::from([("uk".into(), 8), ("eu".into(), 12), ("world".into(), 12)])
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1910,6 +1962,33 @@ mod tests {
         assert!((shipping.zones["world"].cost - 10.00).abs() < 0.001);
         assert!((shipping.zones["world"].countries.is_none()));
         assert!(shipping.prohibited_countries.contains(&"AU".to_string()));
+    }
+
+    #[test]
+    fn insurance_defaults_match_zone_guarantees() {
+        let shipping = ShippingConfig::default();
+        assert!((shipping.insurance_cost - 2.5).abs() < f64::EPSILON);
+        assert_eq!(shipping.insurance_delivery_bd["uk"], 8);
+        assert_eq!(shipping.insurance_delivery_bd["eu"], 12);
+        assert_eq!(shipping.insurance_delivery_bd["world"], 12);
+    }
+
+    #[test]
+    fn insurance_threshold_resolves_per_zone() {
+        let shipping = ShippingConfig::default();
+        assert_eq!(shipping.insurance_threshold_for_country("GB"), 8);
+        assert_eq!(shipping.insurance_threshold_for_country("gb"), 8);
+        assert_eq!(shipping.insurance_threshold_for_country("DE"), 12);
+        assert_eq!(shipping.insurance_threshold_for_country("US"), 12);
+        assert_eq!(shipping.insurance_threshold_for_country("XX"), 12);
+    }
+
+    #[test]
+    fn zone_for_country_finds_explicit_then_catchall() {
+        let shipping = ShippingConfig::default();
+        assert_eq!(shipping.zone_for_country("GB"), Some("uk"));
+        assert_eq!(shipping.zone_for_country("US"), Some("world"));
+        assert_eq!(shipping.zone_for_country("XX"), Some("world"));
     }
 
     #[test]

@@ -142,6 +142,8 @@ mod tests {
             notes: None,
             subtotal: Decimal::new(total_pence, 2),
             shipping_cost: Decimal::ZERO,
+            insurance_enabled: false,
+            insurance_fee: Decimal::ZERO,
             total: Decimal::new(total_pence, 2),
             status: "pending_payment".into(),
             secure_token: Uuid::new_v4(),

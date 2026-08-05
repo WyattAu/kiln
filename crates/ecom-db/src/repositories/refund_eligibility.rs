@@ -189,6 +189,8 @@ mod tests {
             notes: None,
             subtotal: total,
             shipping_cost: Decimal::ZERO,
+            insurance_enabled: false,
+            insurance_fee: Decimal::ZERO,
             total,
             status: "delivered".into(),
             secure_token: Uuid::new_v4(),

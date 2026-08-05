@@ -207,29 +207,16 @@ pub async fn order_invoice(
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
     let items = repo.get_items(id).await?;
 
-    let shipping_address = order
-        .shipping_address
-        .as_ref()
-        .and_then(|v| v.get("line1").and_then(|l| l.as_str()).map(String::from))
-        .unwrap_or_default();
-    let city = order
-        .shipping_address
-        .as_ref()
-        .and_then(|v| v.get("city").and_then(|c| c.as_str()))
-        .unwrap_or("")
-        .to_string();
-    let postcode = order
-        .shipping_address
-        .as_ref()
-        .and_then(|v| v.get("postcode").and_then(|p| p.as_str()))
-        .unwrap_or("")
-        .to_string();
-    let country = order
-        .shipping_address
-        .as_ref()
-        .and_then(|v| v.get("country").and_then(|c| c.as_str()))
-        .unwrap_or("")
-        .to_string();
+    let sa = order.shipping_address.as_ref();
+    let field = |k: &str| {
+        sa.and_then(|v| v.get(k))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+    };
+    let shipping_address = field("line1").to_string();
+    let city = field("city").to_string();
+    let postcode = field("postcode").to_string();
+    let country = field("country").to_string();
 
     let mut rows = String::new();
     for item in &items {
@@ -275,6 +262,7 @@ pub async fn order_invoice(
     <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Subtotal</th></tr></thead>
     <tbody>{rows}
       <tr class="totals"><td colspan="3">Shipping</td><td class="num">£{shipping}</td></tr>
+      {insurance_row}
       <tr class="totals"><td colspan="3">Total</td><td class="num">£{total}</td></tr>
     </tbody>
   </table>
@@ -287,6 +275,14 @@ pub async fn order_invoice(
         addr = shipping_address,
         city_comma = if city.is_empty() { "" } else { ", " },
         shipping = order.shipping_cost,
+        insurance_row = if order.insurance_enabled {
+            format!(
+                r#"<tr class="totals"><td colspan="3">Shipping Insurance</td><td class="num">£{}</td></tr>"#,
+                order.insurance_fee
+            )
+        } else {
+            String::new()
+        },
         total = order.total,
     );
 

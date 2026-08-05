@@ -115,11 +115,13 @@ pub struct InvoiceData {
     pub subtotal: Decimal,
     /// Shipping cost (net of tax).
     pub shipping_cost: Decimal,
+    /// Shipping-insurance fee (net of tax); zero when not opted in.
+    pub insurance_fee: Decimal,
     /// Applied tax rate, e.g. `0.20` for 20% VAT. `0` for no tax.
     pub tax_rate: Decimal,
     /// Total tax payable.
     pub tax_amount: Decimal,
-    /// Gross total payable (subtotal + shipping + tax).
+    /// Gross total payable (subtotal + shipping + insurance + tax).
     pub total: Decimal,
     /// ISO 4217 currency code, e.g. `GBP`.
     pub currency: String,
@@ -413,6 +415,19 @@ impl Layout {
             ly.y -= 6.0;
             r.text(layer, label, 9.5, label_x, ly.y + 2.0);
             r.text_right(layer, &value, 9.5, value_x, ly.y + 2.0);
+        }
+
+        // Insurance line (only when opted in).
+        if data.insurance_fee > Decimal::ZERO {
+            ly.y -= 6.0;
+            r.text(layer, "Insurance", 9.5, label_x, ly.y + 2.0);
+            r.text_right(
+                layer,
+                &r.money(data.insurance_fee),
+                9.5,
+                value_x,
+                ly.y + 2.0,
+            );
         }
 
         // Tax line (only when there is a tax rate).
@@ -745,6 +760,7 @@ mod tests {
             ],
             subtotal: Decimal::new(9998, 2),
             shipping_cost: Decimal::new(499, 2),
+            insurance_fee: Decimal::ZERO,
             tax_rate: Decimal::new(20, 2),
             tax_amount: Decimal::new(2099, 2),
             total: Decimal::new(12596, 2),

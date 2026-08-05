@@ -14,12 +14,12 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, activity_feed_repo, address_repo, alert_repo, api_key_repo, audit_repo,
-    batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo, feature_flag_repo,
-    fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo, notification_prefs_repo,
-    order_repo, payment_repo, paypal_repo, po_repo, product_repo, promo_repo, refund_repo,
-    review_repo, seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
-    shipping_repo, stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo,
-    wallid_repo, wishlist_repo, workflow_repo,
+    batch_repo, blog_repo, claim_repo, customer_group_repo, customer_repo, email_log_repo,
+    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
+    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -835,6 +835,42 @@ pub trait RefundPort: Send + Sync {
         limit: i64,
     ) -> Result<(Vec<refund_repo::RefundRow>, i64), sqlx::Error>;
     async fn sum_refundable_by_order(&self, order_id: Uuid) -> Result<Decimal, sqlx::Error>;
+}
+
+// ── Shipping claims ─────────────────────────────────────────────────
+
+#[async_trait]
+pub trait ClaimPort: Send + Sync {
+    async fn list(
+        &self,
+        status: Option<&str>,
+    ) -> Result<Vec<claim_repo::ShippingClaimRow>, sqlx::Error>;
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<claim_repo::ShippingClaimRow>, sqlx::Error>;
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<claim_repo::ShippingClaimRow>, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn create(
+        &self,
+        order_id: Uuid,
+        claim_type: &str,
+        requested_remedy: Option<&str>,
+        business_days_delayed: i32,
+        delay_threshold_bd: i32,
+        created_by: &str,
+    ) -> Result<claim_repo::ShippingClaimRow, sqlx::Error>;
+    async fn resolve(
+        &self,
+        id: Uuid,
+        remedy: &str,
+        resolution_note: Option<&str>,
+        resolved_by: &str,
+    ) -> Result<Option<claim_repo::ShippingClaimRow>, sqlx::Error>;
+    async fn count_open_for_order(&self, order_id: Uuid) -> Result<i64, sqlx::Error>;
 }
 
 // ── Addresses ──────────────────────────────────────────────────────

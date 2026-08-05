@@ -16,10 +16,8 @@
     "subject_refund_processed": "Refund Processed - {order_number}",
     "subject_refund_rejected": "Update on your refund request - {order_number}",
     "subject_refund_requested": "New refund request - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hi {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Order",
     "label_quantity": "Quantity",
@@ -45,12 +43,10 @@
     "label_order_date": "Order Date",
     "label_shipping_address": "Shipping Address",
     "label_payment_method": "Payment Method",
-
     "_comment_subscription_labels": "Subscription labels",
     "label_subscription": "Subscription",
     "label_cycle": "Cycle",
     "label_auto_resume_date": "Auto-Resume Date",
-
     "_comment_invoice_labels": "Invoice labels",
     "label_from": "From",
     "label_bill_to": "Bill To",
@@ -63,14 +59,11 @@
     "label_company_no": "Company No.",
     "label_vat_no": "VAT No.",
     "label_from_colon": "From:",
-
     "_comment_shipping_and_tracking_labels": "Shipping & tracking labels",
     "label_carrier": "Carrier: {carrier}",
-
     "_comment_contact_form_labels": "Contact form labels",
     "label_email_colon": "Email:",
     "label_subject_colon": "Subject:",
-
     "_comment_refund_labels": "Refund labels",
     "label_refund_method": "Refund method: {refund_method}",
     "label_method": "Method: {refund_method}",
@@ -78,20 +71,17 @@
     "label_reason": "Reason: {reason}",
     "label_customer": "Customer: {customer_email}",
     "label_category": "Category: {reason_category}",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Cryptocurrency",
     "method_bank_transfer": "Bank Transfer",
     "method_card": "Credit or Debit Card",
     "method_paypal": "PayPal",
     "method_direct_debit": "Direct Debit",
-
     "_comment_status_badges": "Status badges",
     "badge_confirmed": "Confirmed",
     "badge_action_required": "Action Required",
     "badge_paused": "Paused",
     "badge_cancelled": "Cancelled",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "View Your Order",
     "button_view_status": "View Order Status",
@@ -103,7 +93,6 @@
     "button_manage_subscription": "Manage Subscription",
     "button_browse_products": "Browse Products",
     "button_review_admin": "Review in Admin Panel",
-
     "_comment_preheader_preview_text": "Preheader (preview text)",
     "preheader_order_confirmed": "Order {order_number} confirmed",
     "preheader_payment_received": "Payment received for order {order_number}",
@@ -119,31 +108,25 @@
     "preheader_refund_processed": "Your refund has been processed",
     "preheader_refund_update": "Update on your refund request",
     "preheader_new_refund_request": "New refund request - {order_number}",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Thank you for your order!",
     "order_confirmation_order_label": "Order {order_number}",
     "order_confirmation_you_ordered_singular": "You ordered {count} item:",
     "order_confirmation_you_ordered_plural": "You ordered {count} items:",
     "order_confirmation_payment_intro": "To complete your order, please follow the payment instructions on the order page.",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "We've received your payment!",
     "payment_received_processing": "Your order is now being processed and will be shipped within 1-2 business days.",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Great news! Your order {order_number} has been shipped.",
     "order_shipped_tracking_note": "You can also track your order anytime from our website.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Your order has been delivered!",
     "order_delivered_was_delivered": "Order {order_number} was delivered successfully.",
     "order_delivered_thanks": "Thank you for shopping with {brand_name}!",
-
     "_comment_contact_notification_email": "Contact notification email",
     "contact_notification_title": "New Contact Form Submission",
     "contact_notification_intro": "A new message has been submitted through the contact form.",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_invoice_due": "Your subscription is due for renewal.",
     "subscription_invoice_continue": "Your subscription will continue after payment is confirmed.",
@@ -151,18 +134,14 @@
     "subscription_paused_no_further": "Your subscription has been paused and no further orders will be created until you resume.",
     "subscription_cancelled_message": "Your subscription has been cancelled.",
     "subscription_cancelled_no_further": "No further orders will be created for this subscription. You can re-subscribe at any time from the product page.",
-
     "_comment_abandoned_cart_email": "Abandoned cart email",
     "abandoned_cart_intro": "You left some items in your cart. Don't worry — we've saved them for you!",
-
     "_comment_reorder_reminder_email": "Reorder reminder email",
     "reorder_reminder_intro": "It looks like it might be time to reorder your usual:",
     "reorder_reminder_based_on": "Based on your previous orders, your supply may be running low.",
-
     "_comment_invoice_email": "Invoice email",
     "invoice_amounts_in": "All amounts in {currency}.",
     "invoice_full_terms": "Full terms at {terms_url}.",
-
     "_comment_refund_emails": "Refund emails",
     "refund_approved_good_news": "Good news! Your refund request for order {order_number} has been approved.",
     "refund_approved_return_title": "Return Instructions",
@@ -176,16 +155,15 @@
     "refund_requested_title": "New Refund Request",
     "refund_requested_intro": "A customer has requested a refund.",
     "refund_requested_message_title": "Customer message",
-
     "_comment_other": "Other",
     "support_contact_line": "Questions about your order? Contact us at {email}. Please include your order number in the subject line, e.g. 'Order enquiry - {order_number}'.",
     "next_steps_shipping": "You'll receive a shipping confirmation email with tracking details once your order has been dispatched.",
     "footer_link_terms": "Terms",
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Returns",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Shipping Insurance"
   },
-
   "de": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Bestellbestätigung - {order_number}",
@@ -196,10 +174,8 @@
     "subject_subscription_paused": "Abonnement pausiert",
     "subject_subscription_cancelled": "Abonnement gekündigt",
     "subject_abandoned_cart": "Schließen Sie Ihre Bestellung ab - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hallo {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Bestellung",
     "label_order_number": "Bestellnummer",
@@ -215,14 +191,12 @@
     "label_order_date": "Bestelldatum",
     "label_shipping_address": "Lieferadresse",
     "label_payment_method": "Zahlungsmethode",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptowährung",
     "method_bank_transfer": "Banküberweisung",
     "method_card": "Kredit- oder Debitkarte",
     "method_paypal": "PayPal",
     "method_direct_debit": "Lastschrift",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Bestellung ansehen",
     "button_track_package": "Paket verfolgen",
@@ -230,32 +204,26 @@
     "button_complete_order": "Bestellung abschließen",
     "button_reorder_now": "Jetzt erneut bestellen",
     "button_manage_subscription": "Abonnement verwalten",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Vielen Dank für Ihre Bestellung!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Wir haben Ihre Zahlung erhalten!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Großartige Neuigkeiten! Ihre Bestellung {order_number} wurde versandt.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Ihre Bestellung wurde zugestellt!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Ihr Abonnement wurde pausiert.",
     "subscription_cancelled_message": "Ihr Abonnement wurde gekündigt.",
-
     "_comment_other": "Other",
     "support_contact_line": "Fragen zu Ihrer Bestellung? Kontaktieren Sie uns unter {email}. Bitte geben Sie Ihre Bestellnummer im Betreff an, z.B. 'Bestellanfrage - {order_number}'.",
     "next_steps_shipping": "Sie erhalten eine Versandbestätigung per E-Mail mit Sendungsverfolgungsdetails, sobald Ihre Bestellung versandt wurde.",
     "footer_link_terms": "AGB",
     "footer_link_privacy": "Datenschutz",
     "footer_link_returns": "Rücksendungen",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Versicherter Versand"
   },
-
   "fr": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Confirmation de commande - {order_number}",
@@ -266,10 +234,8 @@
     "subject_subscription_paused": "Abonnement en pause",
     "subject_subscription_cancelled": "Abonnement annulé",
     "subject_abandoned_cart": "Finalisez votre commande - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Bonjour {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Commande",
     "label_order_number": "Numéro de commande",
@@ -285,14 +251,12 @@
     "label_order_date": "Date de commande",
     "label_shipping_address": "Adresse de livraison",
     "label_payment_method": "Mode de paiement",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Cryptomonnaie",
     "method_bank_transfer": "Virement bancaire",
     "method_card": "Carte de crédit ou de débit",
     "method_paypal": "PayPal",
     "method_direct_debit": "Prélèvement automatique",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Voir votre commande",
     "button_track_package": "Suivre votre colis",
@@ -300,32 +264,26 @@
     "button_complete_order": "Finaliser votre commande",
     "button_reorder_now": "Commander à nouveau",
     "button_manage_subscription": "Gérer l'abonnement",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Merci pour votre commande !",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Nous avons bien reçu votre paiement !",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Bonne nouvelle ! Votre commande {order_number} a été expédiée.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Votre commande a été livrée !",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Votre abonnement a été mis en pause.",
     "subscription_cancelled_message": "Votre abonnement a été annulé.",
-
     "_comment_other": "Other",
     "support_contact_line": "Des questions sur votre commande ? Contactez-nous à {email}. Veuillez inclure votre numéro de commande dans l'objet, par ex. 'Demande de commande - {order_number}'.",
     "next_steps_shipping": "Vous recevrez un e-mail de confirmation d'expédition avec les détails de suivi dès que votre commande aura été expédiée.",
     "footer_link_terms": "Conditions",
     "footer_link_privacy": "Confidentialité",
     "footer_link_returns": "Retours",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Assurance de livraison"
   },
-
   "sv": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Orderbekräftelse - {order_number}",
@@ -336,10 +294,8 @@
     "subject_subscription_paused": "Prenumeration pausad",
     "subject_subscription_cancelled": "Prenumeration avbruten",
     "subject_abandoned_cart": "Slutför din beställning - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hej {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Beställning",
     "label_order_number": "Beställningsnummer",
@@ -355,14 +311,12 @@
     "label_order_date": "Orderdatum",
     "label_shipping_address": "Leveransadress",
     "label_payment_method": "Betalningsmetod",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptovaluta",
     "method_bank_transfer": "Banköverföring",
     "method_card": "Kredit- eller betalkort",
     "method_paypal": "PayPal",
     "method_direct_debit": "Autogiro",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Visa din beställning",
     "button_track_package": "Spåra ditt paket",
@@ -370,32 +324,26 @@
     "button_complete_order": "Slutför din beställning",
     "button_reorder_now": "Beställ igen",
     "button_manage_subscription": "Hantera prenumeration",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Tack för din beställning!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Vi har tagit emot din betalning!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "God nyhet! Din beställning {order_number} har skickats.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Din beställning har levererats!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Din prenumeration har pausats.",
     "subscription_cancelled_message": "Din prenumeration har avbrutits.",
-
     "_comment_other": "Other",
     "support_contact_line": "Frågor om din beställning? Kontakta oss på {email}. Inkludera ditt beställningsnummer i ämnesraden, t.ex. 'Beställningsförfrågan - {order_number}'.",
     "next_steps_shipping": "Du får ett e-postmeddelande med leveransbekräftelse och spårningsuppgifter när din beställning har skickats.",
     "footer_link_terms": "Villkor",
     "footer_link_privacy": "Integritet",
     "footer_link_returns": "Returer",
-    "footer_link_cookies": "Kakor"
+    "footer_link_cookies": "Kakor",
+    "label_shipping_insurance": "Fraktförsäkring"
   },
-
   "da": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Ordrebekræftelse - {order_number}",
@@ -406,10 +354,8 @@
     "subject_subscription_paused": "Abonnement sat på pause",
     "subject_subscription_cancelled": "Abonnement annulleret",
     "subject_abandoned_cart": "Fuldfør din ordre - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hej {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Ordre",
     "label_order_number": "Ordrenummer",
@@ -425,14 +371,12 @@
     "label_order_date": "Ordredato",
     "label_shipping_address": "Leveringsadresse",
     "label_payment_method": "Betalingsmetode",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptovaluta",
     "method_bank_transfer": "Bankoverførsel",
     "method_card": "Kredit- eller debetkort",
     "method_paypal": "PayPal",
     "method_direct_debit": "Betalingsservice",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Se din ordre",
     "button_track_package": "Spor din pakke",
@@ -440,32 +384,26 @@
     "button_complete_order": "Fuldfør din ordre",
     "button_reorder_now": "Bestil igen",
     "button_manage_subscription": "Administrer abonnement",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Tak for din ordre!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Vi har modtaget din betaling!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Gode nyheder! Din ordre {order_number} er blevet sendt.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Din ordre er blevet leveret!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Dit abonnement er sat på pause.",
     "subscription_cancelled_message": "Dit abonnement er annulleret.",
-
     "_comment_other": "Other",
     "support_contact_line": "Spørgsmål til din ordre? Kontakt os på {email}. Inkludér dit ordrenummer i emnefeltet, f.eks. 'Ordreforespørgsel - {order_number}'.",
     "next_steps_shipping": "Du modtager en e-mail med forsendelsesbekræftelse og sporingsdetaljer, når din ordre er blevet afsendt.",
     "footer_link_terms": "Vilkår",
     "footer_link_privacy": "Privatliv",
     "footer_link_returns": "Returneringer",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Forsendelsesforsikring"
   },
-
   "es": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Confirmación de pedido - {order_number}",
@@ -476,10 +414,8 @@
     "subject_subscription_paused": "Suscripción en pausa",
     "subject_subscription_cancelled": "Suscripción cancelada",
     "subject_abandoned_cart": "Completa tu pedido - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hola {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Pedido",
     "label_order_number": "Número de pedido",
@@ -495,14 +431,12 @@
     "label_order_date": "Fecha del pedido",
     "label_shipping_address": "Dirección de envío",
     "label_payment_method": "Método de pago",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Criptomoneda",
     "method_bank_transfer": "Transferencia bancaria",
     "method_card": "Tarjeta de crédito o débito",
     "method_paypal": "PayPal",
     "method_direct_debit": "Domiciliación bancaria",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Ver tu pedido",
     "button_track_package": "Rastrear tu paquete",
@@ -510,32 +444,26 @@
     "button_complete_order": "Completar tu pedido",
     "button_reorder_now": "Volver a pedir",
     "button_manage_subscription": "Gestionar suscripción",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "¡Gracias por tu pedido!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "¡Hemos recibido tu pago!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "¡Buenas noticias! Tu pedido {order_number} ha sido enviado.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "¡Tu pedido ha sido entregado!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Tu suscripción ha sido pausada.",
     "subscription_cancelled_message": "Tu suscripción ha sido cancelada.",
-
     "_comment_other": "Other",
     "support_contact_line": "¿Tienes preguntas sobre tu pedido? Contáctanos en {email}. Incluye tu número de pedido en el asunto, por ej. 'Consulta de pedido - {order_number}'.",
     "next_steps_shipping": "Recibirás un correo de confirmación de envío con los detalles de seguimiento una vez que tu pedido haya sido enviado.",
     "footer_link_terms": "Términos",
     "footer_link_privacy": "Privacidad",
     "footer_link_returns": "Devoluciones",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Seguro de envío"
   },
-
   "fi": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Tilausvahvistus - {order_number}",
@@ -546,10 +474,8 @@
     "subject_subscription_paused": "Tilaus keskeytetty",
     "subject_subscription_cancelled": "Tilaus peruutettu",
     "subject_abandoned_cart": "Viimeistele tilauksesi - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hei {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Tilaus",
     "label_order_number": "Tilausnumero",
@@ -565,14 +491,12 @@
     "label_order_date": "Tilauspäivä",
     "label_shipping_address": "Toimitusosoite",
     "label_payment_method": "Maksutapa",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptovaluutta",
     "method_bank_transfer": "Tilisiirto",
     "method_card": "Luotto- tai pankkikortti",
     "method_paypal": "PayPal",
     "method_direct_debit": "Suoraveloitus",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Näytä tilauksesi",
     "button_track_package": "Seuraa pakettiasi",
@@ -580,32 +504,26 @@
     "button_complete_order": "Viimeistele tilauksesi",
     "button_reorder_now": "Tilaa uudelleen",
     "button_manage_subscription": "Hallinnoi tilausta",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Kiitos tilauksestasi!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Olemme vastaanottaneet maksusi!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Hyviä uutisia! Tilauksesi {order_number} on lähetetty.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Tilauksesi on toimitettu!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Tilauksesi on keskeytetty.",
     "subscription_cancelled_message": "Tilauksesi on peruutettu.",
-
     "_comment_other": "Other",
     "support_contact_line": "Kysymyksiä tilauksestasi? Ota yhteyttä osoitteeseen {email}. Liitä tilausnumerosi otsikkoon, esim. 'Tilauskysely - {order_number}'.",
     "next_steps_shipping": "Saat lähetyksen vahvistussähköpostin seurantatietoineen kun tilauksesi on lähetetty.",
     "footer_link_terms": "Ehdot",
     "footer_link_privacy": "Yksityisyys",
     "footer_link_returns": "Palautukset",
-    "footer_link_cookies": "Evästeet"
+    "footer_link_cookies": "Evästeet",
+    "label_shipping_insurance": "Toimitusvakuutus"
   },
-
   "it": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Conferma ordine - {order_number}",
@@ -616,10 +534,8 @@
     "subject_subscription_paused": "Abbonamento in pausa",
     "subject_subscription_cancelled": "Abbonamento annullato",
     "subject_abandoned_cart": "Completa il tuo ordine - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Ciao {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Ordine",
     "label_order_number": "Numero d'ordine",
@@ -635,14 +551,12 @@
     "label_order_date": "Data dell'ordine",
     "label_shipping_address": "Indirizzo di spedizione",
     "label_payment_method": "Metodo di pagamento",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Criptovaluta",
     "method_bank_transfer": "Bonifico bancario",
     "method_card": "Carta di credito o debito",
     "method_paypal": "PayPal",
     "method_direct_debit": "Addebito diretto",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Visualizza il tuo ordine",
     "button_track_package": "Traccia il tuo pacco",
@@ -650,32 +564,26 @@
     "button_complete_order": "Completa il tuo ordine",
     "button_reorder_now": "Ordina di nuovo",
     "button_manage_subscription": "Gestisci abbonamento",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Grazie per il tuo ordine!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Abbiamo ricevuto il tuo pagamento!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Ottime notizie! Il tuo ordine {order_number} è stato spedito.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Il tuo ordine è stato consegnato!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Il tuo abbonamento è stato messo in pausa.",
     "subscription_cancelled_message": "Il tuo abbonamento è stato annullato.",
-
     "_comment_other": "Other",
     "support_contact_line": "Domande sul tuo ordine? Contattaci all'indirizzo {email}. Includi il numero d'ordine nell'oggetto, ad es. 'Richiesta ordine - {order_number}'.",
     "next_steps_shipping": "Riceverai un'email di conferma spedizione con i dettagli di tracciamento una volta che il tuo ordine sarà stato spedito.",
     "footer_link_terms": "Termini",
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Resi",
-    "footer_link_cookies": "Cookie"
+    "footer_link_cookies": "Cookie",
+    "label_shipping_insurance": "Assicurazione di spedizione"
   },
-
   "nl": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Bestelbevestiging - {order_number}",
@@ -686,10 +594,8 @@
     "subject_subscription_paused": "Abonnement gepauzeerd",
     "subject_subscription_cancelled": "Abonnement geannuleerd",
     "subject_abandoned_cart": "Voltooi uw bestelling - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Beste {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Bestelling",
     "label_order_number": "Bestelnummer",
@@ -705,14 +611,12 @@
     "label_order_date": "Besteldatum",
     "label_shipping_address": "Verzendadres",
     "label_payment_method": "Betaalmethode",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Cryptocurrency",
     "method_bank_transfer": "Bankoverschrijving",
     "method_card": "Credit- of debetkaart",
     "method_paypal": "PayPal",
     "method_direct_debit": "Automatische incasso",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Bekijk uw bestelling",
     "button_track_package": "Volg uw pakket",
@@ -720,32 +624,26 @@
     "button_complete_order": "Voltooi uw bestelling",
     "button_reorder_now": "Opnieuw bestellen",
     "button_manage_subscription": "Abonnement beheren",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Bedankt voor uw bestelling!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "We hebben uw betaling ontvangen!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Goed nieuws! Uw bestelling {order_number} is verzonden.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Uw bestelling is bezorgd!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Uw abonnement is gepauzeerd.",
     "subscription_cancelled_message": "Uw abonnement is geannuleerd.",
-
     "_comment_other": "Other",
     "support_contact_line": "Vragen over uw bestelling? Neem contact met ons op via {email}. Vermeld uw bestelnummer in de onderwerpregel, bijv. 'Bestelvraag - {order_number}'.",
     "next_steps_shipping": "U ontvangt een e-mail met verzendbevestiging en traceringsgegevens zodra uw bestelling is verzonden.",
     "footer_link_terms": "Voorwaarden",
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Retouren",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Verzekerde verzending"
   },
-
   "no": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Ordrebekreftelse - {order_number}",
@@ -756,10 +654,8 @@
     "subject_subscription_paused": "Abonnement pauset",
     "subject_subscription_cancelled": "Abonnement avbrutt",
     "subject_abandoned_cart": "Fullfør din ordre - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Hei {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Ordre",
     "label_order_number": "Ordrenummer",
@@ -775,14 +671,12 @@
     "label_order_date": "Bestillingsdato",
     "label_shipping_address": "Leveringsadresse",
     "label_payment_method": "Betalingsmåte",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptovaluta",
     "method_bank_transfer": "Bankoverføring",
     "method_card": "Kreditt- eller debetkort",
     "method_paypal": "PayPal",
     "method_direct_debit": "Avtalegiro",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Se din ordre",
     "button_track_package": "Spor pakken din",
@@ -790,32 +684,26 @@
     "button_complete_order": "Fullfør din ordre",
     "button_reorder_now": "Bestill på nytt",
     "button_manage_subscription": "Administrer abonnement",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Takk for din ordre!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Vi har mottatt din betaling!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Gode nyheter! Din ordre {order_number} er sendt.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Din ordre er levert!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Abonnementet ditt er pauset.",
     "subscription_cancelled_message": "Abonnementet ditt er avbrutt.",
-
     "_comment_other": "Other",
     "support_contact_line": "Spørsmål om din ordre? Kontakt oss på {email}. Inkluder ordrenummeret ditt i emnefeltet, f.eks. 'Ordreforespørsel - {order_number}'.",
     "next_steps_shipping": "Du mottar en e-post med forsendelsesbekreftelse og sporingdetaljer når ordren din er sendt.",
     "footer_link_terms": "Vilkår",
     "footer_link_privacy": "Personvern",
     "footer_link_returns": "Returer",
-    "footer_link_cookies": "Cookies"
+    "footer_link_cookies": "Cookies",
+    "label_shipping_insurance": "Fraktforsikring"
   },
-
   "pl": {
     "_comment_email_subject_lines": "Email subject lines",
     "subject_order_confirmation": "Potwierdzenie zamówienia - {order_number}",
@@ -826,10 +714,8 @@
     "subject_subscription_paused": "Subskrypcja wstrzymana",
     "subject_subscription_cancelled": "Subskrypcja anulowana",
     "subject_abandoned_cart": "Dokończ zamówienie - {order_number}",
-
     "_comment_greeting": "Greeting",
     "greeting": "Cześć {first_name},",
-
     "_comment_order_detail_labels": "Order detail labels",
     "label_order": "Zamówienie",
     "label_order_number": "Numer zamówienia",
@@ -845,14 +731,12 @@
     "label_order_date": "Data zamówienia",
     "label_shipping_address": "Adres dostawy",
     "label_payment_method": "Metoda płatności",
-
     "_comment_payment_method_labels": "Payment method labels",
     "method_crypto": "Kryptowaluta",
     "method_bank_transfer": "Przelew bankowy",
     "method_card": "Karta kredytowa lub debetowa",
     "method_paypal": "PayPal",
     "method_direct_debit": "Polecenie zapłaty",
-
     "_comment_call_to_action_buttons": "Call-to-action buttons",
     "button_view_order": "Zobacz zamówienie",
     "button_track_package": "Śledź przesyłkę",
@@ -860,29 +744,24 @@
     "button_complete_order": "Dokończ zamówienie",
     "button_reorder_now": "Zamów ponownie",
     "button_manage_subscription": "Zarządzaj subskrypcją",
-
     "_comment_order_confirmation_email": "Order confirmation email",
     "order_confirmation_thanks": "Dziękujemy za zamówienie!",
-
     "_comment_payment_received_email": "Payment received email",
     "payment_received_we_received": "Otrzymaliśmy Twoją płatność!",
-
     "_comment_order_shipped_email": "Order shipped email",
     "order_shipped_great_news": "Świetne wieści! Twoje zamówienie {order_number} zostało wysłane.",
-
     "_comment_order_delivered_email": "Order delivered email",
     "order_delivered_title": "Twoje zamówienie zostało dostarczone!",
-
     "_comment_subscription_emails": "Subscription emails",
     "subscription_paused_message": "Twoja subskrypcja została wstrzymana.",
     "subscription_cancelled_message": "Twoja subskrypcja została anulowana.",
-
     "_comment_other": "Other",
     "support_contact_line": "Pytania o zamówienie? Skontaktuj się z nami pod adresem {email}. Podaj numer zamówienia w temacie, np. 'Zapytanie o zamówienie - {order_number}'.",
     "next_steps_shipping": "Otrzymasz e-mail z potwierdzeniem wysyłki i danymi do śledzenia, gdy Twoje zamówienie zostanie wysłane.",
     "footer_link_terms": "Warunki",
     "footer_link_privacy": "Prywatność",
     "footer_link_returns": "Zwroty",
-    "footer_link_cookies": "Pliki cookie"
+    "footer_link_cookies": "Pliki cookie",
+    "label_shipping_insurance": "Ubezpieczenie wysyłki"
   }
 }

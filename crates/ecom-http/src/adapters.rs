@@ -6,9 +6,9 @@
 
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
-    CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
-    FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort,
-    PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
+    CatalogPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort,
+    FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
+    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
     SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort,
     StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
     WorkflowPort,
@@ -20,16 +20,16 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     ActivityFeedRepo, AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo,
-    CreateOrderInput, CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo, FenaRepo,
-    FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo,
-    PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo,
+    ClaimRepo, CreateOrderInput, CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo,
+    FenaRepo, FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo,
+    PayPalRepo, PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo,
     SeoBacklinkRepo, SeoGlossaryRepo, SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo,
     StockAdjustmentRepo, StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo,
     WallidRepo, WishlistRepo, WorkflowRepo, activity_feed_repo, address_repo, alert_repo,
-    audit_repo, batch_repo, blog_repo, customer_group_repo, customer_repo, email_log_repo,
-    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    audit_repo, batch_repo, blog_repo, claim_repo, customer_group_repo, customer_repo,
+    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo,
+    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
     tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
@@ -1502,6 +1502,76 @@ impl RefundPort for RefundAdapter {
     }
     async fn sum_refundable_by_order(&self, order_id: Uuid) -> Result<Decimal, sqlx::Error> {
         self.repo.sum_refundable_by_order(order_id).await
+    }
+}
+
+// ── Shipping claims ─────────────────────────────────────────────────
+
+pub struct ClaimAdapter {
+    repo: ClaimRepo,
+}
+
+impl ClaimAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: ClaimRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl ClaimPort for ClaimAdapter {
+    async fn list(
+        &self,
+        status: Option<&str>,
+    ) -> Result<Vec<claim_repo::ShippingClaimRow>, sqlx::Error> {
+        self.repo.list(status).await
+    }
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<claim_repo::ShippingClaimRow>, sqlx::Error> {
+        self.repo.list_by_order(order_id).await
+    }
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<claim_repo::ShippingClaimRow>, sqlx::Error> {
+        self.repo.find_by_id(id).await
+    }
+    async fn create(
+        &self,
+        order_id: Uuid,
+        claim_type: &str,
+        requested_remedy: Option<&str>,
+        business_days_delayed: i32,
+        delay_threshold_bd: i32,
+        created_by: &str,
+    ) -> Result<claim_repo::ShippingClaimRow, sqlx::Error> {
+        self.repo
+            .create(
+                order_id,
+                claim_type,
+                requested_remedy,
+                business_days_delayed,
+                delay_threshold_bd,
+                created_by,
+            )
+            .await
+    }
+    async fn resolve(
+        &self,
+        id: Uuid,
+        remedy: &str,
+        resolution_note: Option<&str>,
+        resolved_by: &str,
+    ) -> Result<Option<claim_repo::ShippingClaimRow>, sqlx::Error> {
+        self.repo
+            .resolve(id, remedy, resolution_note, resolved_by)
+            .await
+    }
+    async fn count_open_for_order(&self, order_id: Uuid) -> Result<i64, sqlx::Error> {
+        self.repo.count_open_for_order(order_id).await
     }
 }
 

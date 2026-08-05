@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::adapters::{
     ActivityFeedAdapter, AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter,
-    BatchAdapter, BlogAdapter, CatalogAdapter, CustomerAdapter, CustomerGroupAdapter,
+    BatchAdapter, BlogAdapter, CatalogAdapter, ClaimAdapter, CustomerAdapter, CustomerGroupAdapter,
     EmailLogAdapter, FeatureFlagAdapter, FenaAdapter, FraudAdapter, FxRatesAdapter, GdprAdapter,
     LoyaltyAdapter, NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter,
     PromoAdapter, PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter,
@@ -17,9 +17,9 @@ use crate::circuit_breaker::CircuitBreakerRegistry;
 use crate::config::Config;
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
-    CatalogPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort, FenaPort,
-    FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort, PayPalPort,
-    PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
+    CatalogPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort,
+    FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
+    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
     SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort,
     StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
     WorkflowPort,
@@ -61,6 +61,7 @@ pub struct AppState {
     analytics: Arc<dyn AnalyticsPort>,
     shipping: Arc<dyn ShippingPort>,
     refunds: Arc<dyn RefundPort>,
+    claims: Arc<dyn ClaimPort>,
     addresses: Arc<dyn AddressPort>,
     audit: Arc<dyn AuditPort>,
     gdpr: Arc<dyn GdprPort>,
@@ -137,6 +138,7 @@ impl AppState {
             analytics: Arc::new(AnalyticsAdapter::new(pool.clone())),
             shipping: Arc::new(ShippingAdapter::new(pool.clone())),
             refunds: Arc::new(RefundAdapter::new(pool.clone())),
+            claims: Arc::new(ClaimAdapter::new(pool.clone())),
             addresses: Arc::new(AddressAdapter::new(pool.clone())),
             audit: Arc::new(AuditAdapter::new(pool.clone())),
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
@@ -378,6 +380,12 @@ impl AppState {
     #[must_use]
     pub fn refund_repo(&self) -> &Arc<dyn RefundPort> {
         &self.refunds
+    }
+
+    /// Get the shipping-claims port.
+    #[must_use]
+    pub fn claim_repo(&self) -> &Arc<dyn ClaimPort> {
+        &self.claims
     }
 
     /// Get the FENA port.

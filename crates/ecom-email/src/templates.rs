@@ -290,6 +290,8 @@ pub struct OrderConfirmationData {
     pub total: String,
     /// Shipping cost in GBP.
     pub shipping: String,
+    /// Insurance fee in GBP (empty when insurance not selected).
+    pub insurance_fee: String,
     /// Number of items in the order.
     pub item_count: usize,
     /// List of item descriptions.
@@ -528,6 +530,8 @@ pub struct InvoiceEmailData {
     pub subtotal: String,
     /// Shipping cost, pre-formatted.
     pub shipping: String,
+    /// Shipping-insurance fee, pre-formatted (empty when not opted in).
+    pub insurance: String,
     /// Tax rate label (e.g. `20%`), or `"0"` when no tax.
     pub tax_rate: String,
     /// Total tax amount, pre-formatted.
@@ -911,6 +915,7 @@ mod tests {
             "order_date": "9 Jan 2026",
             "total": "10.00",
             "shipping": "3.00",
+            "insurance": "",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
@@ -1083,6 +1088,7 @@ mod tests {
             "order_date": "9 Jan 2026",
             "total": "10.00",
             "shipping": "3.00",
+            "insurance": "",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",

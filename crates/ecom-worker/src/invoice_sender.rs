@@ -220,8 +220,9 @@ pub fn assemble_invoice_data(
 
     let subtotal = order.subtotal;
     // Shipping is a separate line on the totals; it is also taxed at the
-    // standard rate per UK/EU rules.
-    let net = subtotal + order.shipping_cost;
+    // standard rate per UK/EU rules. The insurance fee is likewise a separate
+    // taxable line (net of tax) and is included in the gross.
+    let net = subtotal + order.shipping_cost + order.insurance_fee;
     let tax_amount = (net * brand.tax_rate).round_dp(2);
     // Recompute the gross so the invoice is internally consistent even if
     // the stored `total` was stored tax-inclusive.
@@ -254,6 +255,7 @@ pub fn assemble_invoice_data(
         items: line_items,
         subtotal,
         shipping_cost: order.shipping_cost,
+        insurance_fee: order.insurance_fee,
         tax_rate: brand.tax_rate,
         tax_amount,
         total,
@@ -305,6 +307,11 @@ fn render_invoice_html(
             .collect(),
         subtotal: format_money(&data.currency, data.subtotal),
         shipping: format_money(&data.currency, data.shipping_cost),
+        insurance: if data.insurance_fee > Decimal::ZERO {
+            format_money(&data.currency, data.insurance_fee)
+        } else {
+            String::new()
+        },
         tax_rate: tax_pct_label(data.tax_rate),
         tax_amount: format_money(&data.currency, data.tax_amount),
         total: format_money(&data.currency, data.total),
