@@ -1476,7 +1476,7 @@ const fn default_insurance_cost() -> f64 {
 }
 
 fn default_insurance_delivery_bd() -> HashMap<String, u32> {
-    HashMap::from([("uk".into(), 8), ("eu".into(), 12), ("world".into(), 12)])
+    HashMap::from([("uk".into(), 8), ("eu".into(), 10), ("world".into(), 12)])
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1969,7 +1969,7 @@ mod tests {
         let shipping = ShippingConfig::default();
         assert!((shipping.insurance_cost - 2.5).abs() < f64::EPSILON);
         assert_eq!(shipping.insurance_delivery_bd["uk"], 8);
-        assert_eq!(shipping.insurance_delivery_bd["eu"], 12);
+        assert_eq!(shipping.insurance_delivery_bd["eu"], 10);
         assert_eq!(shipping.insurance_delivery_bd["world"], 12);
     }
 
