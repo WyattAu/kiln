@@ -1427,12 +1427,12 @@ impl ShippingConfig {
     ///
     /// Resolves the country's zone, then reads that zone's value from
     /// [`Self::insurance_delivery_bd`]. Unknown country or unlisted zone
-    /// falls back to 12 (safe default: the `RoW` catch-all ships 6–7 BD,
-    /// so 12 = 6–7 + 5 buffer).
+    /// falls back to 14 (safe default: the `RoW` catch-all ships 6–7 BD,
+    /// so 14 = 6–7 + 7 buffer).
     pub fn insurance_threshold_for_country(&self, country: &str) -> u32 {
         self.zone_for_country(country)
             .and_then(|zone| self.insurance_delivery_bd.get(zone).copied())
-            .unwrap_or(12)
+            .unwrap_or(14)
     }
 }
 
@@ -1476,7 +1476,7 @@ const fn default_insurance_cost() -> f64 {
 }
 
 fn default_insurance_delivery_bd() -> HashMap<String, u32> {
-    HashMap::from([("uk".into(), 8), ("eu".into(), 10), ("world".into(), 12)])
+    HashMap::from([("uk".into(), 10), ("eu".into(), 12), ("world".into(), 14)])
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1968,19 +1968,19 @@ mod tests {
     fn insurance_defaults_match_zone_guarantees() {
         let shipping = ShippingConfig::default();
         assert!((shipping.insurance_cost - 2.5).abs() < f64::EPSILON);
-        assert_eq!(shipping.insurance_delivery_bd["uk"], 8);
-        assert_eq!(shipping.insurance_delivery_bd["eu"], 10);
-        assert_eq!(shipping.insurance_delivery_bd["world"], 12);
+        assert_eq!(shipping.insurance_delivery_bd["uk"], 10);
+        assert_eq!(shipping.insurance_delivery_bd["eu"], 12);
+        assert_eq!(shipping.insurance_delivery_bd["world"], 14);
     }
 
     #[test]
     fn insurance_threshold_resolves_per_zone() {
         let shipping = ShippingConfig::default();
-        assert_eq!(shipping.insurance_threshold_for_country("GB"), 8);
-        assert_eq!(shipping.insurance_threshold_for_country("gb"), 8);
-        assert_eq!(shipping.insurance_threshold_for_country("DE"), 12);
-        assert_eq!(shipping.insurance_threshold_for_country("US"), 12);
-        assert_eq!(shipping.insurance_threshold_for_country("XX"), 12);
+        assert_eq!(shipping.insurance_threshold_for_country("GB"), 10);
+        assert_eq!(shipping.insurance_threshold_for_country("gb"), 10);
+        assert_eq!(shipping.insurance_threshold_for_country("DE"), 14);
+        assert_eq!(shipping.insurance_threshold_for_country("US"), 14);
+        assert_eq!(shipping.insurance_threshold_for_country("XX"), 14);
     }
 
     #[test]

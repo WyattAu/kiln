@@ -1,8 +1,8 @@
 //! Business-day arithmetic for the shipping-insurance delay guarantee.
 //!
 //! The insurance guarantee ("refund or reship if your delivery is delayed")
-//! is measured in **business days** (Mon–Fri, UTC) from **order placement**
-//! (`orders.created_at`). This module provides the single source of truth
+//! is measured in **business days** (Mon–Fri, UTC) **after dispatch**
+//! (`shipments.shipped_at`). This module provides the single source of truth
 //! for that computation so the admin claims flow and (future) auto-flag
 //! worker agree on when an order is late.
 //!
@@ -10,7 +10,7 @@
 
 use chrono::{DateTime, Datelike, Utc};
 
-/// Full business days elapsed between `from` (order placement) and `now`.
+/// Full business days elapsed between `from` (dispatch) and `now`.
 ///
 /// ## Semantics
 /// - Counts **Mon–Fri only** (UTC). Weekend days contribute 0.

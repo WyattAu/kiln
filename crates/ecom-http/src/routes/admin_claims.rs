@@ -1,7 +1,8 @@
 //! Admin shipping-claims endpoints.
 //!
 //! Insurance claims are raised when an insured order exceeds its zone
-//! business-day guarantee (UK > `8`, EU > `12`, `RoW` > `12`). Admins raise a claim
+//! business-day guarantee measured after dispatch (UK > `10`, EU > `12`, `RoW` > `14`).
+//! Admins raise a claim
 //! from an order (recording the customer's chosen remedy from emailing
 //! `info@`), then resolve it with the executed remedy — full refund or
 //! reshipment — or deny it. See [`shipping_claims`] migration.
