@@ -30,6 +30,15 @@ pub struct BatchRow {
     pub certificates: Option<serde_json::Value>,
     pub status_history: Option<serde_json::Value>,
     pub deleted_at: Option<DateTime<Utc>>,
+    /// Product display name — populated by the admin list JOIN; `None` elsewhere.
+    #[sqlx(default)]
+    pub product_name: Option<String>,
+    /// Variant display name — populated by the admin list JOIN; `None` elsewhere.
+    #[sqlx(default)]
+    pub variant_name: Option<String>,
+    /// Variant SKU — populated by the admin list JOIN; `None` elsewhere.
+    #[sqlx(default)]
+    pub variant_sku: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,6 +133,7 @@ impl BatchRepo {
         Self { pool }
     }
 
+    #[allow(clippy::too_many_lines)]
     /// Paginated list of batches. `include_deleted=false` (the default) hides
     /// soft-deleted batches and excludes them from the count.
     ///
@@ -147,66 +157,76 @@ impl BatchRepo {
         // $1=search, $2=status, $3=variant, $4=sort_by, $5=sort_order,
         // $6=expiring_soon, $7=missing_purity_coa, $8=low_stock,
         // $9=limit, $10=offset.
-        const LIST_ACTIVE: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
-                    cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                    created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
-                    manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
-             FROM batches \
-             WHERE deleted_at IS NULL \
-               AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
-               AND ($2::text IS NULL OR status::text = $2) \
-               AND ($3::uuid IS NULL OR product_variant_id = $3) \
-               AND ($6::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
-               AND ($7::bool IS NOT TRUE OR purity_coa_url IS NULL) \
-               AND ($8::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity)) \
+        const LIST_ACTIVE: &str = "SELECT b.id, b.batch_number, b.product_variant_id, b.quantity, b.remaining_quantity, \
+                    b.cost_price, b.manufacturing_date, b.expiry_date, b.status::text, b.notes, \
+                    b.created_at, b.updated_at, b.lot_number, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
+                    b.manufacturer, b.manufacturing_facility, b.test_methods, b.certificates, b.status_history, b.deleted_at, \
+                    p.name AS product_name, pv.name AS variant_name, pv.sku AS variant_sku \
+             FROM batches b \
+             JOIN product_variants pv ON pv.id = b.product_variant_id \
+             JOIN products p ON p.id = pv.product_id \
+             WHERE b.deleted_at IS NULL \
+               AND ($1::text IS NULL OR b.batch_number ILIKE '%' || $1 || '%' OR pv.name ILIKE '%' || $1 || '%' OR pv.sku ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%') \
+               AND ($2::text IS NULL OR b.status::text = $2) \
+               AND ($3::uuid IS NULL OR b.product_variant_id = $3) \
+               AND ($6::bool IS NOT TRUE OR (b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+               AND ($7::bool IS NOT TRUE OR b.purity_coa_url IS NULL) \
+               AND ($8::bool IS NOT TRUE OR (b.quantity > 0 AND b.remaining_quantity * 10 < b.quantity)) \
              ORDER BY \
-               CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
-               CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
-               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN expiry_date   END ASC, \
-               CASE WHEN $4='expiry_date'   AND $5='desc' THEN expiry_date   END DESC, \
-               CASE WHEN $4='created_at'    AND $5='asc'  THEN created_at    END ASC, \
-               CASE WHEN $4='created_at'    AND $5='desc' THEN created_at    END DESC, \
-               CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
-               CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
-               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
+               CASE WHEN $4='batch_number'  AND $5='asc'  THEN b.batch_number  END ASC, \
+               CASE WHEN $4='batch_number'  AND $5='desc' THEN b.batch_number  END DESC, \
+               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN b.expiry_date   END ASC, \
+               CASE WHEN $4='expiry_date'   AND $5='desc' THEN b.expiry_date   END DESC, \
+               CASE WHEN $4='created_at'    AND $5='asc'  THEN b.created_at    END ASC, \
+               CASE WHEN $4='created_at'    AND $5='desc' THEN b.created_at    END DESC, \
+               CASE WHEN $4='updated_at'    AND $5='asc'  THEN b.updated_at    END ASC, \
+               CASE WHEN $4='updated_at'    AND $5='desc' THEN b.updated_at    END DESC, \
+               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN b.created_at END DESC \
              LIMIT $9 OFFSET $10";
-        const LIST_ALL: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
-                    cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                    created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
-                    manufacturer, manufacturing_facility, test_methods, certificates, status_history, deleted_at \
-             FROM batches \
-             WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
-               AND ($2::text IS NULL OR status::text = $2) \
-               AND ($3::uuid IS NULL OR product_variant_id = $3) \
-               AND ($6::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
-               AND ($7::bool IS NOT TRUE OR purity_coa_url IS NULL) \
-               AND ($8::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity)) \
+        const LIST_ALL: &str = "SELECT b.id, b.batch_number, b.product_variant_id, b.quantity, b.remaining_quantity, \
+                    b.cost_price, b.manufacturing_date, b.expiry_date, b.status::text, b.notes, \
+                    b.created_at, b.updated_at, b.lot_number, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
+                    b.manufacturer, b.manufacturing_facility, b.test_methods, b.certificates, b.status_history, b.deleted_at, \
+                    p.name AS product_name, pv.name AS variant_name, pv.sku AS variant_sku \
+             FROM batches b \
+             JOIN product_variants pv ON pv.id = b.product_variant_id \
+             JOIN products p ON p.id = pv.product_id \
+             WHERE ($1::text IS NULL OR b.batch_number ILIKE '%' || $1 || '%' OR pv.name ILIKE '%' || $1 || '%' OR pv.sku ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%') \
+               AND ($2::text IS NULL OR b.status::text = $2) \
+               AND ($3::uuid IS NULL OR b.product_variant_id = $3) \
+               AND ($6::bool IS NOT TRUE OR (b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+               AND ($7::bool IS NOT TRUE OR b.purity_coa_url IS NULL) \
+               AND ($8::bool IS NOT TRUE OR (b.quantity > 0 AND b.remaining_quantity * 10 < b.quantity)) \
              ORDER BY \
-               CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
-               CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
-               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN expiry_date   END ASC, \
-               CASE WHEN $4='expiry_date'   AND $5='desc' THEN expiry_date   END DESC, \
-               CASE WHEN $4='created_at'    AND $5='asc'  THEN created_at    END ASC, \
-               CASE WHEN $4='created_at'    AND $5='desc' THEN created_at    END DESC, \
-               CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
-               CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
-               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
+               CASE WHEN $4='batch_number'  AND $5='asc'  THEN b.batch_number  END ASC, \
+               CASE WHEN $4='batch_number'  AND $5='desc' THEN b.batch_number  END DESC, \
+               CASE WHEN $4='expiry_date'   AND $5='asc'  THEN b.expiry_date   END ASC, \
+               CASE WHEN $4='expiry_date'   AND $5='desc' THEN b.expiry_date   END DESC, \
+               CASE WHEN $4='created_at'    AND $5='asc'  THEN b.created_at    END ASC, \
+               CASE WHEN $4='created_at'    AND $5='desc' THEN b.created_at    END DESC, \
+               CASE WHEN $4='updated_at'    AND $5='asc'  THEN b.updated_at    END ASC, \
+               CASE WHEN $4='updated_at'    AND $5='desc' THEN b.updated_at    END DESC, \
+               CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN b.created_at END DESC \
              LIMIT $9 OFFSET $10";
-        const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches \
-                                WHERE deleted_at IS NULL \
-                                  AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
-                                  AND ($2::text IS NULL OR status::text = $2) \
-                                  AND ($3::uuid IS NULL OR product_variant_id = $3) \
-                                  AND ($4::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
-                                  AND ($5::bool IS NOT TRUE OR purity_coa_url IS NULL) \
-                                  AND ($6::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity))";
-        const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches \
-                              WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
-                                AND ($2::text IS NULL OR status::text = $2) \
-                                AND ($3::uuid IS NULL OR product_variant_id = $3) \
-                                AND ($4::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
-                                AND ($5::bool IS NOT TRUE OR purity_coa_url IS NULL) \
-                                AND ($6::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity))";
+        const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches b \
+                                JOIN product_variants pv ON pv.id = b.product_variant_id \
+                                JOIN products p ON p.id = pv.product_id \
+                                WHERE b.deleted_at IS NULL \
+                                  AND ($1::text IS NULL OR b.batch_number ILIKE '%' || $1 || '%' OR pv.name ILIKE '%' || $1 || '%' OR pv.sku ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%') \
+                                  AND ($2::text IS NULL OR b.status::text = $2) \
+                                  AND ($3::uuid IS NULL OR b.product_variant_id = $3) \
+                                  AND ($4::bool IS NOT TRUE OR (b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+                                  AND ($5::bool IS NOT TRUE OR b.purity_coa_url IS NULL) \
+                                  AND ($6::bool IS NOT TRUE OR (b.quantity > 0 AND b.remaining_quantity * 10 < b.quantity))";
+        const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches b \
+                              JOIN product_variants pv ON pv.id = b.product_variant_id \
+                              JOIN products p ON p.id = pv.product_id \
+                              WHERE ($1::text IS NULL OR b.batch_number ILIKE '%' || $1 || '%' OR pv.name ILIKE '%' || $1 || '%' OR pv.sku ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%') \
+                                AND ($2::text IS NULL OR b.status::text = $2) \
+                                AND ($3::uuid IS NULL OR b.product_variant_id = $3) \
+                                AND ($4::bool IS NOT TRUE OR (b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+                                AND ($5::bool IS NOT TRUE OR b.purity_coa_url IS NULL) \
+                                AND ($6::bool IS NOT TRUE OR (b.quantity > 0 AND b.remaining_quantity * 10 < b.quantity))";
 
         let limit = i64::from(pag.per_page());
         let offset = (i64::from(pag.page()) - 1) * limit;
