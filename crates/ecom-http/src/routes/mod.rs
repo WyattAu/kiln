@@ -398,6 +398,7 @@ fn api_v1() -> Router<AppState> {
             post(admin_batches::update_batch_status),
         )
         .route("/admin/batches/counts", get(admin_batches::batch_counts))
+        .route("/admin/batches/summary", get(admin_batches::batch_summary))
         .route(
             "/admin/batches/expiring-alerts",
             get(admin_batches::expiring_batches_with_alerts),

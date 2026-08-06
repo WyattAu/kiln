@@ -1070,6 +1070,9 @@ impl BatchPort for BatchAdapter {
     async fn count_by_status(&self) -> Result<Vec<batch_repo::BatchStatusCount>, sqlx::Error> {
         self.repo.count_by_status().await
     }
+    async fn summary(&self) -> Result<batch_repo::BatchSummary, sqlx::Error> {
+        self.repo.summary().await
+    }
 }
 
 // ── Reviews ────────────────────────────────────────────────────────

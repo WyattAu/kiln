@@ -610,6 +610,7 @@ pub trait BatchPort: Send + Sync {
         user_id: &str,
     ) -> Result<(), sqlx::Error>;
     async fn count_by_status(&self) -> Result<Vec<batch_repo::BatchStatusCount>, sqlx::Error>;
+    async fn summary(&self) -> Result<batch_repo::BatchSummary, sqlx::Error>;
 }
 
 // ── Reviews ────────────────────────────────────────────────────────

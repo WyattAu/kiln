@@ -145,7 +145,8 @@ impl BatchRepo {
         // static SQL handles every filter combination without runtime string
         // interpolation. `format!()` here would defeat the offline cache.
         // $1=search, $2=status, $3=variant, $4=sort_by, $5=sort_order,
-        // $6=limit, $7=offset.
+        // $6=expiring_soon, $7=missing_purity_coa, $8=low_stock,
+        // $9=limit, $10=offset.
         const LIST_ACTIVE: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                     cost_price, manufacturing_date, expiry_date, status::text, notes, \
                     created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
@@ -155,6 +156,9 @@ impl BatchRepo {
                AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                AND ($2::text IS NULL OR status::text = $2) \
                AND ($3::uuid IS NULL OR product_variant_id = $3) \
+               AND ($6::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+               AND ($7::bool IS NOT TRUE OR purity_coa_url IS NULL) \
+               AND ($8::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity)) \
              ORDER BY \
                CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
                CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
@@ -165,7 +169,7 @@ impl BatchRepo {
                CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
                CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
                CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
-             LIMIT $6 OFFSET $7";
+             LIMIT $9 OFFSET $10";
         const LIST_ALL: &str = "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                     cost_price, manufacturing_date, expiry_date, status::text, notes, \
                     created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
@@ -174,6 +178,9 @@ impl BatchRepo {
              WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                AND ($2::text IS NULL OR status::text = $2) \
                AND ($3::uuid IS NULL OR product_variant_id = $3) \
+               AND ($6::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+               AND ($7::bool IS NOT TRUE OR purity_coa_url IS NULL) \
+               AND ($8::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity)) \
              ORDER BY \
                CASE WHEN $4='batch_number'  AND $5='asc'  THEN batch_number  END ASC, \
                CASE WHEN $4='batch_number'  AND $5='desc' THEN batch_number  END DESC, \
@@ -184,16 +191,22 @@ impl BatchRepo {
                CASE WHEN $4='updated_at'    AND $5='asc'  THEN updated_at    END ASC, \
                CASE WHEN $4='updated_at'    AND $5='desc' THEN updated_at    END DESC, \
                CASE WHEN $4 NOT IN ('batch_number','expiry_date','created_at','updated_at') THEN created_at END DESC \
-             LIMIT $6 OFFSET $7";
+             LIMIT $9 OFFSET $10";
         const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM batches \
                                 WHERE deleted_at IS NULL \
                                   AND ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                                   AND ($2::text IS NULL OR status::text = $2) \
-                                  AND ($3::uuid IS NULL OR product_variant_id = $3)";
+                                  AND ($3::uuid IS NULL OR product_variant_id = $3) \
+                                  AND ($4::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+                                  AND ($5::bool IS NOT TRUE OR purity_coa_url IS NULL) \
+                                  AND ($6::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity))";
         const COUNT_ALL: &str = "SELECT COUNT(*) FROM batches \
                               WHERE ($1::text IS NULL OR batch_number ILIKE '%' || $1 || '%') \
                                 AND ($2::text IS NULL OR status::text = $2) \
-                                AND ($3::uuid IS NULL OR product_variant_id = $3)";
+                                AND ($3::uuid IS NULL OR product_variant_id = $3) \
+                                AND ($4::bool IS NOT TRUE OR (expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days')) \
+                                AND ($5::bool IS NOT TRUE OR purity_coa_url IS NULL) \
+                                AND ($6::bool IS NOT TRUE OR (quantity > 0 AND remaining_quantity * 10 < quantity))";
 
         let limit = i64::from(pag.per_page());
         let offset = (i64::from(pag.page()) - 1) * limit;
@@ -211,6 +224,9 @@ impl BatchRepo {
             .bind(variant)
             .bind(filter.sort_by.as_str())
             .bind(filter.sort_order.as_str())
+            .bind(filter.expiring_soon)
+            .bind(filter.missing_purity_coa)
+            .bind(filter.low_stock)
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
@@ -219,6 +235,9 @@ impl BatchRepo {
             .bind(search)
             .bind(status.as_deref())
             .bind(variant)
+            .bind(filter.expiring_soon)
+            .bind(filter.missing_purity_coa)
+            .bind(filter.low_stock)
             .fetch_one(&self.pool)
             .await?;
         Ok((rows, count.0))
@@ -799,6 +818,22 @@ impl BatchRepo {
         .fetch_all(&self.pool)
         .await
     }
+
+    /// Ops tile counts for the admin batches page, computed server-side so
+    /// the numbers are exact regardless of list pagination.
+    pub async fn summary(&self) -> Result<BatchSummary, sqlx::Error> {
+        sqlx::query_as::<_, BatchSummary>(
+            r"SELECT
+                 COUNT(*) FILTER (WHERE status::text IN ('recalled', 'quarantined')) AS recalled_quarantined,
+                 COUNT(*) FILTER (WHERE expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + INTERVAL '30 days') AS expiring_soon,
+                 COUNT(*) FILTER (WHERE purity_coa_url IS NULL) AS no_purity_coa,
+                 COUNT(*) FILTER (WHERE quantity > 0 AND remaining_quantity * 10 < quantity) AS low_stock
+               FROM batches
+               WHERE deleted_at IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+    }
 }
 
 /// Status-count pair for the admin dashboard summary.
@@ -808,6 +843,19 @@ pub struct BatchStatusCount {
     pub status: String,
     /// Number of non-deleted batches with that status.
     pub count: i64,
+}
+
+/// Ops tile counts for the admin batches page.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BatchSummary {
+    /// Non-deleted batches in `recalled` or `quarantined` status.
+    pub recalled_quarantined: i64,
+    /// Non-deleted batches expiring within 30 days (includes already-expired).
+    pub expiring_soon: i64,
+    /// Non-deleted batches without an own purity COA URL.
+    pub no_purity_coa: i64,
+    /// Non-deleted batches below 10% remaining stock.
+    pub low_stock: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

@@ -21,6 +21,15 @@ pub struct ListBatchesFilter {
     pub status: Option<BatchStatus>,
     /// Restrict to a specific product variant.
     pub product_variant_id: Option<Uuid>,
+    /// Only batches expiring within 30 days (server-side, pagination-safe).
+    #[serde(default)]
+    pub expiring_soon: bool,
+    /// Only batches without an own purity COA URL.
+    #[serde(default)]
+    pub missing_purity_coa: bool,
+    /// Only batches below 10% remaining stock.
+    #[serde(default)]
+    pub low_stock: bool,
     /// Sort column. Defaults to [`BatchesSortColumn::CreatedAt`].
     #[serde(default)]
     pub sort_by: BatchesSortColumn,

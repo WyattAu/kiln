@@ -4,7 +4,7 @@ use ecom_core::enums::BatchStatus;
 use ecom_core::filter::{BatchesSortColumn, ListBatchesFilter, SortOrder};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::batch_repo::{
-    BatchRow, BatchStatusCount, BatchVariantStockRow, CreateBatch, UpdateBatch,
+    BatchRow, BatchStatusCount, BatchSummary, BatchVariantStockRow, CreateBatch, UpdateBatch,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -32,6 +32,15 @@ pub struct ListBatchesQuery {
     /// Restrict to a specific product variant UUID.
     #[serde(default)]
     pub product_variant_id: Option<Uuid>,
+    /// Only batches expiring within 30 days (server-side, pagination-safe).
+    #[serde(default)]
+    pub expiring_soon: Option<bool>,
+    /// Only batches without an own purity COA URL.
+    #[serde(default)]
+    pub missing_purity_coa: Option<bool>,
+    /// Only batches below 10% remaining stock.
+    #[serde(default)]
+    pub low_stock: Option<bool>,
     /// Column to sort by. One of: `created_at`, `batch_number`, `expiry_date`.
     /// Defaults to `created_at` if omitted.
     #[serde(default)]
@@ -80,6 +89,9 @@ impl ListBatchesQuery {
             search: self.search,
             status,
             product_variant_id: self.product_variant_id,
+            expiring_soon: self.expiring_soon.unwrap_or(false),
+            missing_purity_coa: self.missing_purity_coa.unwrap_or(false),
+            low_stock: self.low_stock.unwrap_or(false),
             sort_by: sort_by.unwrap_or_default(),
             sort_order: sort_order.unwrap_or_default(),
         };
@@ -451,4 +463,18 @@ pub async fn batch_counts(
     let repo = state.batch_repo();
     let counts = repo.count_by_status().await?;
     Ok(Json(ApiResponse::ok(counts)))
+}
+
+/// GET /api/v1/admin/batches/summary — ops tile counts for the admin page.
+///
+/// Returns exact server-side counts for recalled/quarantined, expiring
+/// ≤30 days, missing own purity COA, and low-stock batches — independent
+/// of list pagination.
+pub async fn batch_summary(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<BatchSummary>>, CoreError> {
+    let repo = state.batch_repo();
+    let summary = repo.summary().await?;
+    Ok(Json(ApiResponse::ok(summary)))
 }
