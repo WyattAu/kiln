@@ -72,14 +72,23 @@ pub async fn get_fx_rates(
         .to_string();
 
     let rates = rows
-        .into_iter()
-        .map(|r| (r.quote_currency, r.rate.try_into().unwrap_or(0.0)))
+        .iter()
+        .map(|r| (r.quote_currency.clone(), r.rate.try_into().unwrap_or(0.0)))
         .collect();
+
+    let mut sources: Vec<&str> = rows.iter().map(|r| r.source.as_str()).collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let source = if sources.is_empty() {
+        FX_DEFAULT_SOURCE.to_string()
+    } else {
+        sources.join("+")
+    };
 
     Ok(Json(ApiResponse::ok(FxRatesResponse {
         base: "GBP".to_string(),
         as_of,
-        source: FX_DEFAULT_SOURCE.to_string(),
+        source,
         rates,
         fetched_at: Utc::now(),
     })))

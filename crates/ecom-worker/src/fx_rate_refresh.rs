@@ -17,10 +17,11 @@
 //! On total failure the worker writes a static fallback row with source
 //! `fallback_static` so the API and order creation always have a rate.
 //!
-//! NOTE: The ECB/Boe fetch logic is a defensive first cut — the destination
-//! reviewer may swap the exact CSV column indices at PR time. Any parse or
-//! network failure is non-fatal and falls back to static rates.
+//! NOTE: Render's egress blocks direct ECB access, so the worker fetches via
+//! the Cloudflare-fronted Frankfurter mirror first and falls back to the
+//! direct ECB SDMX endpoint (which works in CI / local networks).
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -29,6 +30,18 @@ use ecom_db::repositories::fx_rates_repo::{FxRatesRepo, NewFxRateRow};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use tokio::time;
+
+/// Shared HTTP client with an 8-second timeout for exchange rate API calls.
+///
+/// A timeout is mandatory: Render's egress can blackhole connections to hosts
+/// it blocks (see `ecom-http::exchange_rates`), and an untimed `reqwest::get`
+/// would hang the worker's tick indefinitely.
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .expect("Failed to create HTTP client")
+});
 
 /// Worker configuration.
 #[derive(Debug, Clone)]
@@ -82,11 +95,11 @@ impl FxRateRefreshWorker {
         let today = Utc::now().date_naive();
 
         match fetch_ecb_gbp_rates().await {
-            Ok(rates) => {
+            Ok((source, rates)) => {
                 let quotes = rates.len();
                 for (quote, rate) in rates {
                     repo.upsert(&NewFxRateRow {
-                        source: "ecb_14:15",
+                        source: &source,
                         base_currency: "GBP",
                         quote_currency: &quote,
                         rate,
@@ -95,7 +108,7 @@ impl FxRateRefreshWorker {
                     .await
                     .context("upsert ECB rate")?;
                 }
-                tracing::info!(quotes, "ECB FX rates upserted");
+                tracing::info!(source = %source, quotes, "FX rates upserted");
             }
             Err(e) => {
                 tracing::warn!(error = %e, "ECB fetch failed — writing static fallback rates");
@@ -119,14 +132,67 @@ impl FxRateRefreshWorker {
     }
 }
 
-/// Fetch GBP→{EUR,USD,SEK} rates from the ECB SDMX REST API.
+/// Fetch GBP→{EUR,USD,SEK} rates from the ECB reference feed.
+///
+/// Returns `(source, (quote, rate))` pairs where `rate` is units of quote per
+/// 1 GBP. `source` records which feed actually succeeded, so operators can
+/// tell a live ECB fetch apart from a proxy fallback in `fx_rates_snapshot`.
+///
+/// Source chain:
+/// 1. `frankfurter.dev` — ECB reference-rate mirror behind Cloudflare, one
+///    JSON call for all three currencies. Reachable from Render, whose egress
+///    blocks direct ECB (see `ecom-http::exchange_rates`).
+/// 2. Direct ECB SDMX REST API (works in CI / local networks).
+///
+/// On total failure the caller writes static fallback rates.
+async fn fetch_ecb_gbp_rates() -> Result<(String, Vec<(String, Decimal)>)> {
+    match fetch_frankfurter_gbp_rates().await {
+        Ok(rates) => Ok(("ecb_frankfurter".to_string(), rates)),
+        Err(e) => {
+            tracing::warn!(error = %e, "frankfurter fetch failed, trying direct ECB");
+            let rates = fetch_ecb_sdmx_gbp_rates().await?;
+            Ok(("ecb_14:15".to_string(), rates))
+        }
+    }
+}
+
+/// Fetch GBP→{EUR,USD,SEK} from the Frankfurter API (ECB reference rates,
+/// GBP base, single call).
+async fn fetch_frankfurter_gbp_rates() -> Result<Vec<(String, Decimal)>> {
+    let url = "https://api.frankfurter.dev/v1/latest?base=GBP&symbols=EUR,USD,SEK";
+    let body = HTTP_CLIENT
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<serde_json::Value>()
+        .await?;
+
+    let rates = body
+        .get("rates")
+        .context("frankfurter response missing `rates`")?;
+
+    let mut out = Vec::with_capacity(3);
+    for cur in ["EUR", "USD", "SEK"] {
+        let raw = rates
+            .get(cur)
+            .and_then(serde_json::Value::as_f64)
+            .with_context(|| format!("frankfurter missing rate for {cur}"))?;
+        let rate = Decimal::from_f64_retain(raw)
+            .with_context(|| format!("frankfurter rate out of range for {cur}"))?;
+        out.push((cur.to_string(), rate.round_dp(6)));
+    }
+    Ok(out)
+}
+
+/// Fetch GBP→{EUR,USD,SEK} from the ECB SDMX REST API directly.
 ///
 /// The ECB publishes reference rates with EUR as the base. We fetch the
 /// EUR-denominated series for USD/SEK plus the GBP/EUR cross, then pivot:
 /// `GBP→quote = (quote per EUR) / (GBP per EUR)`.
 ///
 /// Returns `(quote, rate)` pairs where `rate` is units of quote per 1 GBP.
-async fn fetch_ecb_gbp_rates() -> Result<Vec<(String, Decimal)>> {
+async fn fetch_ecb_sdmx_gbp_rates() -> Result<Vec<(String, Decimal)>> {
     let gbp_per_eur = fetch_ecb_obs_value("GBP").await?;
     if gbp_per_eur <= Decimal::ZERO {
         anyhow::bail!("ECB GBP/EUR rate is non-positive");
@@ -150,7 +216,13 @@ async fn fetch_ecb_obs_value(currency: &str) -> Result<Decimal> {
     let url = format!(
         "https://data-api.ecb.europa.eu/service/data/EXR/D.{currency}.EUR.SP00.A?lastNObservations=1&format=csvdata"
     );
-    let body = reqwest::get(&url).await?.error_for_status()?.text().await?;
+    let body = HTTP_CLIENT
+        .get(&url)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
 
     // csvdata format (SDMX 2.1): header line, then one data row per series.
     // Actual data row shape returned by data-api.ecb.europa.eu:
@@ -196,5 +268,41 @@ mod tests {
         let value = row.split(',').nth(7).unwrap().trim();
         let rate: Decimal = value.parse().expect("OBS_VALUE parses");
         assert_eq!(rate, Decimal::new(85705, 5));
+    }
+
+    #[test]
+    fn parses_rates_from_real_frankfurter_payload() {
+        // Captured verbatim from api.frankfurter.dev (2026-08-07).
+        let payload = serde_json::json!({
+            "amount": 1.0,
+            "base": "GBP",
+            "date": "2026-08-06",
+            "rates": { "EUR": 1.1668, "SEK": 12.746, "USD": 1.3467 }
+        });
+        let rates = payload.get("rates").unwrap();
+        let eur = rates
+            .get("EUR")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap();
+        let usd = rates
+            .get("USD")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap();
+        let sek = rates
+            .get("SEK")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap();
+        assert_eq!(
+            Decimal::from_f64_retain(eur).unwrap().round_dp(6),
+            Decimal::new(11668, 4)
+        );
+        assert_eq!(
+            Decimal::from_f64_retain(usd).unwrap().round_dp(6),
+            Decimal::new(13467, 4)
+        );
+        assert_eq!(
+            Decimal::from_f64_retain(sek).unwrap().round_dp(6),
+            Decimal::new(12746, 3)
+        );
     }
 }
