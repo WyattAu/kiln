@@ -40,12 +40,7 @@ pub async fn notify_wire_payment(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    if order.status != "pending_payment" {
-        return Err(CoreError::Conflict(format!(
-            "Order is not awaiting payment (status: {})",
-            order.status
-        )));
-    }
+    assert_awaiting_payment(&order.status)?;
 
     // Idempotent — a second click is a no-op but still reports 200 so the
     // customer's button can safely be re-pressed.
@@ -79,8 +74,96 @@ pub async fn notify_wire_payment(
         }
     }
 
-    Ok(Json(ApiResponse::ok(WireNotifyResponse {
+    Ok(Json(ApiResponse::ok(notify_response(newly_reported))))
+}
+
+/// Guards that an order is still awaiting payment.
+///
+/// Wire transfers may only be reported while the order is `pending_payment`;
+/// any other status (`paid`, `cancelled`, `refunded`, …) is rejected with a
+/// [`CoreError::Conflict`] so the flag can never be raised retroactively on a
+/// completed or dead order.
+fn assert_awaiting_payment(status: &str) -> Result<(), CoreError> {
+    if status != "pending_payment" {
+        return Err(CoreError::Conflict(format!(
+            "Order is not awaiting payment (status: {status})"
+        )));
+    }
+    Ok(())
+}
+
+/// Builds the idempotent response for a wire-transfer report.
+///
+/// A second click on "Transfer Complete" is a no-op on the database
+/// (`newly_reported = false`) but still succeeds with `already_reported`
+/// set, so the customer's button can safely be re-pressed without an error
+/// or a duplicate Telegram ping.
+const fn notify_response(newly_reported: bool) -> WireNotifyResponse {
+    WireNotifyResponse {
         reported: true,
         already_reported: !newly_reported,
-    })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_accepts_pending_payment() {
+        assert!(assert_awaiting_payment("pending_payment").is_ok());
+    }
+
+    #[test]
+    fn guard_rejects_paid_order() {
+        let err = assert_awaiting_payment("paid").unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(msg) if msg.contains("not awaiting payment")),
+            "expected Conflict for a paid order"
+        );
+    }
+
+    #[test]
+    fn guard_rejects_cancelled_order() {
+        let err = assert_awaiting_payment("cancelled").unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(msg) if msg.contains("not awaiting payment")),
+            "expected Conflict for a cancelled order"
+        );
+    }
+
+    #[test]
+    fn guard_rejects_refunded_order() {
+        let err = assert_awaiting_payment("refunded").unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(msg) if msg.contains("not awaiting payment")),
+            "expected Conflict for a refunded order"
+        );
+    }
+
+    #[test]
+    fn guard_rejects_shipped_order() {
+        let err = assert_awaiting_payment("shipped").unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(msg) if msg.contains("not awaiting payment")),
+            "expected Conflict for a shipped order"
+        );
+    }
+
+    #[test]
+    fn first_report_is_flagged_as_new() {
+        let resp = notify_response(true);
+        assert!(resp.reported, "report should always succeed");
+        assert!(!resp.already_reported, "first report is not a repeat");
+    }
+
+    #[test]
+    fn repeated_report_is_an_idempotent_noop() {
+        let resp = notify_response(false);
+        assert!(resp.reported, "re-press should still succeed (HTTP 200)");
+        assert!(
+            resp.already_reported,
+            "repeat report must be flagged as already reported"
+        );
+    }
 }
