@@ -16,6 +16,7 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/orders/lookup",
     "/api/v1/orders/validate-promo",
     "/api/v1/payments",
+    "/api/v1/wire/notify",
     "/api/v1/fena/payment/create",
     "/api/v1/fena/payment/verify",
     "/api/v1/fena/webhook",
@@ -171,6 +172,14 @@ mod tests {
     }
 
     #[test]
+    fn exempt_paths_contains_wire_notify() {
+        assert!(
+            CSRF_EXEMPT_PATHS.contains(&"/api/v1/wire/notify"),
+            "missing /api/v1/wire/notify"
+        );
+    }
+
+    #[test]
     fn exempt_paths_contains_fena_payment_create() {
         assert!(
             CSRF_EXEMPT_PATHS.contains(&"/api/v1/fena/payment/create"),
@@ -215,6 +224,7 @@ mod tests {
             "/api/v1/orders/validate-prices",
             "/api/v1/orders/lookup",
             "/api/v1/payments",
+            "/api/v1/wire/notify",
             "/api/v1/fena/payment/create",
             "/api/v1/fena/webhook",
             "/api/v1/gocardless/create",
