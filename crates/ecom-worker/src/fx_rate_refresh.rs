@@ -153,9 +153,11 @@ async fn fetch_ecb_obs_value(currency: &str) -> Result<Decimal> {
     let body = reqwest::get(&url).await?.error_for_status()?.text().await?;
 
     // csvdata format (SDMX 2.1): header line, then one data row per series.
-    // Data row shape: KEY,FREQ,CURRENCY,CURRENCY_DENOM,CURRENCY_TYPE,
-    //   EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,...
-    // OBS_VALUE is column index 8. We take the LAST data line defensively.
+    // Actual data row shape returned by data-api.ecb.europa.eu:
+    //   KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,
+    //   TIME_PERIOD,OBS_VALUE,OBS_STATUS,...
+    // CURRENCY_TYPE does not appear in the output; OBS_VALUE is index 7.
+    // Take the LAST data line defensively.
     let last = body
         .lines()
         .rev()
@@ -163,7 +165,7 @@ async fn fetch_ecb_obs_value(currency: &str) -> Result<Decimal> {
     let line = last.context("no data row in ECB response")?;
     let value = line
         .split(',')
-        .nth(8)
+        .nth(7)
         .context("OBS_VALUE column missing from ECB row")?
         .trim();
     value
@@ -181,5 +183,18 @@ mod tests {
             let rate: Decimal = raw.parse().expect("fallback rate parses");
             assert!(rate > Decimal::ZERO);
         }
+    }
+
+    #[test]
+    fn parses_obs_value_from_real_ecb_row() {
+        // Captured verbatim from data-api.ecb.europa.eu (2026-08-07).
+        let row = concat!(
+            "EXR.D.GBP.EUR.SP00.A,D,GBP,EUR,SP00,A,2026-08-06,0.85705,A,F,,,",
+            "P1D,,A,,,,,,,99Q1=100,,,5,,4F0,,Pound sterling/Euro ECB reference exchange rate,",
+            "\"ECB reference exchange rate, Pound sterling/Euro, 2.15 pm (C.E.T.)\",GBP,0"
+        );
+        let value = row.split(',').nth(7).unwrap().trim();
+        let rate: Decimal = value.parse().expect("OBS_VALUE parses");
+        assert_eq!(rate, Decimal::new(85705, 5));
     }
 }
