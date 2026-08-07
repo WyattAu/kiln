@@ -41,6 +41,7 @@ mod health;
 mod loyalty;
 mod loyalty_redeem;
 mod notifications;
+mod notify_wire;
 mod og_image;
 mod orders;
 mod payments;
@@ -257,6 +258,9 @@ fn api_v1() -> Router<AppState> {
         )
         .route("/fena/status/{order_id}", get(fena::get_status))
         .route("/fena/webhook", post(fena::webhook))
+        // Wire transfer — customer "Transfer Complete" button. Raises a
+        // flag + Telegram ping; never marks an order paid.
+        .route("/wire/notify", post(notify_wire::notify_wire_payment))
         // Bacs Direct Debit (provider-agnostic DD bureau integration)
         .route("/bacs-dd/status/{order_id}", get(bacs_dd::payment_status))
         .route("/bacs-dd/webhook", post(bacs_dd::webhook))
@@ -429,6 +433,10 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/orders/{id}/cancel",
             post(admin_orders::cancel_order),
+        )
+        .route(
+            "/admin/orders/{id}/confirm-payment",
+            post(admin_orders::confirm_wire_payment),
         )
         .route(
             "/admin/orders/{id}/release-stock",

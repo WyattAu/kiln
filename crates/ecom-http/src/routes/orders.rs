@@ -691,6 +691,20 @@ async fn send_order_confirmation_email(
         ecom_email::templates::format_shipping_address(shipping_address.as_ref());
     let payment_method_key = ecom_email::templates::payment_method_key(payment_method);
 
+    // Wire-transfer orders: link the customer back to the /payment/wire
+    // page (bank details + reference) so the confirmation email doubles as
+    // a bookmark for the payment step.
+    let wire_payment_url = if payment_method == "wire_transfer" {
+        format!(
+            "{}/payment/wire?token={}&order_id={}",
+            state.config().public_base_url,
+            token,
+            order_id
+        )
+    } else {
+        String::new()
+    };
+
     if let Some(notifications) = state.notifications() {
         let token_str = token.to_string();
         if let Err(e) = notifications
@@ -706,6 +720,7 @@ async fn send_order_confirmation_email(
                 items_email.len(),
                 items_email,
                 &token_str,
+                &wire_payment_url,
                 &body.locale,
                 shipping_address_display.clone(),
                 &payment_method_key,
@@ -727,6 +742,7 @@ async fn send_order_confirmation_email(
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,
+            wire_payment_url,
             shipping_address: shipping_address_display,
             payment_method_key: payment_method_key.clone(),
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),

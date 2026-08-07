@@ -17,17 +17,43 @@ use crate::state::AppState;
 /// email, and deliver the branded invoice.
 ///
 /// All providers MUST call this instead of manually marking orders paid.
-/// The function is idempotent — safe to call multiple times.
+/// The function is idempotent — safe to call multiple times. The ±2% FX
+/// drift check is enforced (hard reject) for automated providers.
 ///
 /// # Errors
 ///
 /// Returns an error only if the DB update fails catastrophically. Email
 /// and invoice failures are logged as warnings, not propagated.
-#[allow(clippy::too_many_lines)]
 pub async fn confirm_payment(
     state: &AppState,
     order_id: Uuid,
     provider: &str,
+) -> Result<bool, CoreError> {
+    confirm_payment_impl(state, order_id, provider, true).await
+}
+
+/// Confirm a payment after a human has verified the received funds
+/// directly (admin confirming a wire transfer).
+///
+/// The FX-drift check runs in log-only mode — the admin has already
+/// compared the bank statement, so a hard reject would be wrong.
+pub async fn confirm_payment_allow_drift(
+    state: &AppState,
+    order_id: Uuid,
+    provider: &str,
+) -> Result<bool, CoreError> {
+    confirm_payment_impl(state, order_id, provider, false).await
+}
+
+/// Shared implementation. `reject_on_drift` controls whether an FX drift
+/// beyond ±2% aborts the confirmation (automated providers) or is logged
+/// and allowed (manual admin verification).
+#[allow(clippy::too_many_lines)]
+async fn confirm_payment_impl(
+    state: &AppState,
+    order_id: Uuid,
+    provider: &str,
+    reject_on_drift: bool,
 ) -> Result<bool, CoreError> {
     let repo = state.order_repo();
 
@@ -61,11 +87,15 @@ pub async fn confirm_payment(
                         currency = %order.display_currency,
                         locked = %order.fx_rate_locked,
                         live = %snapshot.rate,
-                        "confirm_payment: FX drift beyond ±2% tolerance — rejecting confirmation"
+                        reject_on_drift,
+                        "confirm_payment: FX drift beyond ±2% tolerance"
                     );
-                    return Err(CoreError::Conflict(
-                        "FX rate drifted beyond ±2% tolerance. Please re-confirm the order.".into(),
-                    ));
+                    if reject_on_drift {
+                        return Err(CoreError::Conflict(
+                            "FX rate drifted beyond ±2% tolerance. Please re-confirm the order."
+                                .into(),
+                        ));
+                    }
                 }
             }
             Ok(None) => {

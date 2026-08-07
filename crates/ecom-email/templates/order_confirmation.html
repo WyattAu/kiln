@@ -62,6 +62,12 @@
     <a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
   </p>
 
+  {% if wire_payment_url is defined and wire_payment_url %}
+  <p>
+    <a href="{{ wire_payment_url }}" class="btn">{{ t(key="button_complete_bank_transfer", lang=global.locale) }}</a>
+  </p>
+  {% endif %}
+
   {% if shipping_address %}
   <table style="width: 100%; border-collapse: collapse; margin: 24px 0; background: #f9fafb; border-radius: 8px;">
     <tr>

@@ -162,7 +162,8 @@
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Returns",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Shipping Insurance"
+    "label_shipping_insurance": "Shipping Insurance",
+    "button_complete_bank_transfer": "Complete Your Bank Transfer"
   },
   "de": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -222,7 +223,8 @@
     "footer_link_privacy": "Datenschutz",
     "footer_link_returns": "Rücksendungen",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Versicherter Versand"
+    "label_shipping_insurance": "Versicherter Versand",
+    "button_complete_bank_transfer": "Banküberweisung abschließen"
   },
   "fr": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -282,7 +284,8 @@
     "footer_link_privacy": "Confidentialité",
     "footer_link_returns": "Retours",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Assurance de livraison"
+    "label_shipping_insurance": "Assurance de livraison",
+    "button_complete_bank_transfer": "Terminer votre virement bancaire"
   },
   "sv": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -342,7 +345,8 @@
     "footer_link_privacy": "Integritet",
     "footer_link_returns": "Returer",
     "footer_link_cookies": "Kakor",
-    "label_shipping_insurance": "Fraktförsäkring"
+    "label_shipping_insurance": "Fraktförsäkring",
+    "button_complete_bank_transfer": "Slutför din banköverföring"
   },
   "da": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -402,7 +406,8 @@
     "footer_link_privacy": "Privatliv",
     "footer_link_returns": "Returneringer",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Forsendelsesforsikring"
+    "label_shipping_insurance": "Forsendelsesforsikring",
+    "button_complete_bank_transfer": "Fuldfør din bankoverførsel"
   },
   "es": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -462,7 +467,8 @@
     "footer_link_privacy": "Privacidad",
     "footer_link_returns": "Devoluciones",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Seguro de envío"
+    "label_shipping_insurance": "Seguro de envío",
+    "button_complete_bank_transfer": "Completa tu transferencia bancaria"
   },
   "fi": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -522,7 +528,8 @@
     "footer_link_privacy": "Yksityisyys",
     "footer_link_returns": "Palautukset",
     "footer_link_cookies": "Evästeet",
-    "label_shipping_insurance": "Toimitusvakuutus"
+    "label_shipping_insurance": "Toimitusvakuutus",
+    "button_complete_bank_transfer": "Viimeistele pankkisiirto"
   },
   "it": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -582,7 +589,8 @@
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Resi",
     "footer_link_cookies": "Cookie",
-    "label_shipping_insurance": "Assicurazione di spedizione"
+    "label_shipping_insurance": "Assicurazione di spedizione",
+    "button_complete_bank_transfer": "Completa il tuo bonifico bancario"
   },
   "nl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -642,7 +650,8 @@
     "footer_link_privacy": "Privacy",
     "footer_link_returns": "Retouren",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Verzekerde verzending"
+    "label_shipping_insurance": "Verzekerde verzending",
+    "button_complete_bank_transfer": "Rond je bankoverschrijving af"
   },
   "no": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -702,7 +711,8 @@
     "footer_link_privacy": "Personvern",
     "footer_link_returns": "Returer",
     "footer_link_cookies": "Cookies",
-    "label_shipping_insurance": "Fraktforsikring"
+    "label_shipping_insurance": "Fraktforsikring",
+    "button_complete_bank_transfer": "Fullfør bankoverføringen"
   },
   "pl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -762,6 +772,7 @@
     "footer_link_privacy": "Prywatność",
     "footer_link_returns": "Zwroty",
     "footer_link_cookies": "Pliki cookie",
-    "label_shipping_insurance": "Ubezpieczenie wysyłki"
+    "label_shipping_insurance": "Ubezpieczenie wysyłki",
+    "button_complete_bank_transfer": "Dokończ przelew bankowy"
   }
 }

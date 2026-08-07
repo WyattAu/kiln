@@ -199,6 +199,13 @@ pub trait OrderPort: Send + Sync {
         id: Uuid,
         status: &str,
     ) -> Result<order_repo::OrderRow, sqlx::Error>;
+    /// Record that the customer reported their wire transfer as sent
+    /// (idempotent — `false` when already reported).
+    async fn mark_wire_payment_reported(
+        &self,
+        order_id: Uuid,
+        reported_at: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error>;
     async fn find_by_token(&self, token: Uuid)
     -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
     async fn list_by_user_id(

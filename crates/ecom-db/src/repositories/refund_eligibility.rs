@@ -191,6 +191,7 @@ mod tests {
             shipping_cost: Decimal::ZERO,
             insurance_enabled: false,
             insurance_fee: Decimal::ZERO,
+            wire_payment_reported_at: None,
             total,
             status: "delivered".into(),
             secure_token: Uuid::new_v4(),

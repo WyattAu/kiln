@@ -22,6 +22,9 @@ pub struct OrderRow {
     pub insurance_enabled: bool,
     /// Snapshot of the insurance fee charged (brand-config `insurance_cost`).
     pub insurance_fee: Decimal,
+    /// When the customer reported their wire transfer as sent via the
+    /// "Transfer Complete" button. `None` = not reported yet.
+    pub wire_payment_reported_at: Option<DateTime<Utc>>,
     pub status: String,
     pub secure_token: Uuid,
     pub shipping_address: Option<serde_json::Value>,
@@ -71,6 +74,10 @@ pub struct OrderFilters {
     pub search: Option<String>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
+    /// Only wire-transfer orders the customer reported as sent (via the
+    /// "Transfer Complete" button) that are still awaiting confirmation.
+    #[serde(default)]
+    pub wire_reported: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -89,30 +96,52 @@ impl OrderRepo {
         let limit = i64::from(filters.per_page.unwrap_or(20).clamp(1, 100));
         let offset = (page - 1) * limit;
 
-        let rows = sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
-                      shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
-                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
-               FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-        )
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
+        let wire_reported = filters.wire_reported.unwrap_or(false);
+        let (sql, count_sql) = if wire_reported {
+            (
+                r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
+                          shipping_address, billing_address, payment_method, created_at, updated_at,
+                         invoice_number, invoice_sent_at, locale,
+                         display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                         fx_rate_source, fx_rate_lock_expires_at
+                   FROM orders
+                  WHERE status = 'pending_payment'::order_status
+                    AND payment_method = 'wire_transfer'
+                    AND wire_payment_reported_at IS NOT NULL
+                  ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+                "SELECT COUNT(*) FROM orders \
+                 WHERE status = 'pending_payment'::order_status \
+                   AND payment_method = 'wire_transfer' \
+                   AND wire_payment_reported_at IS NOT NULL",
+            )
+        } else {
+            (
+                r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
+                          shipping_address, billing_address, payment_method, created_at, updated_at,
+                         invoice_number, invoice_sent_at, locale,
+                         display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                         fx_rate_source, fx_rate_lock_expires_at
+                   FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+                "SELECT COUNT(*) FROM orders",
+            )
+        };
 
-        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM orders")
-            .fetch_one(&self.pool)
+        let rows = sqlx::query_as::<_, OrderRow>(sql)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
             .await?;
+
+        let count: (i64,) = sqlx::query_as(count_sql).fetch_one(&self.pool).await?;
         Ok((rows, count.0))
     }
 
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -137,7 +166,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = $2::order_status, updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
-                         subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                         subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -152,7 +181,7 @@ impl OrderRepo {
     pub async fn find_by_token(&self, token: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -162,6 +191,26 @@ impl OrderRepo {
         .bind(token)
         .fetch_optional(&self.pool)
         .await
+    }
+
+    /// Record that the customer reported their wire transfer as sent via
+    /// the "Transfer Complete" button. Idempotent: returns `false` when the
+    /// order was already reported.
+    pub async fn mark_wire_payment_reported(
+        &self,
+        order_id: Uuid,
+        reported_at: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE orders
+                  SET wire_payment_reported_at = $2, updated_at = now()
+                WHERE id = $1 AND wire_payment_reported_at IS NULL",
+        )
+        .bind(order_id)
+        .bind(reported_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
     }
 
     /// List orders for a specific user (paginated).
@@ -177,7 +226,7 @@ impl OrderRepo {
 
         let rows = sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -205,7 +254,7 @@ impl OrderRepo {
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -226,7 +275,7 @@ impl OrderRepo {
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -243,7 +292,7 @@ impl OrderRepo {
     pub async fn list_by_email(&self, email: &str) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -263,7 +312,7 @@ impl OrderRepo {
         to_date: Option<&str>,
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
         let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                     subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                     subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -287,7 +336,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = 'cancelled', updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
-                         subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                         subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
@@ -657,7 +706,7 @@ impl OrderRepo {
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, status::text, secure_token,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,

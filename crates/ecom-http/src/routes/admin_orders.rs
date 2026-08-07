@@ -393,6 +393,47 @@ pub async fn cancel_order(
     })))
 }
 
+/// POST /api/v1/admin/orders/{id}/confirm-payment
+///
+/// Confirms a wire-transfer order once the funds have been verified in the
+/// bank account. Runs the unified `confirm_payment` pipeline (payment-
+/// received email, invoice, Telegram) with the FX-drift check in log-only
+/// mode — the admin has already eyeballed the received amount, so a hard
+/// reject would be wrong.
+pub async fn confirm_wire_payment(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.order_repo();
+
+    let order = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    if order.payment_method != "wire_transfer" {
+        return Err(CoreError::Conflict(
+            "Order was not paid by wire transfer".into(),
+        ));
+    }
+    if order.status != "pending_payment" {
+        return Err(CoreError::Conflict(format!(
+            "Order status is {}, expected pending_payment",
+            order.status
+        )));
+    }
+
+    let confirmed =
+        crate::services::payment_pipeline::confirm_payment_allow_drift(&state, id, "WireTransfer")
+            .await?;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "confirmed": confirmed,
+        "order_id": id,
+    }))))
+}
+
 #[derive(Debug, Serialize)]
 pub struct CancelOrderResponse {
     pub order: OrderRow,

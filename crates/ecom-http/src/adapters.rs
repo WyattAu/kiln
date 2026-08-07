@@ -335,6 +335,15 @@ impl OrderPort for OrderAdapter {
     ) -> Result<order_repo::OrderRow, sqlx::Error> {
         self.repo.update_status(id, status).await
     }
+    async fn mark_wire_payment_reported(
+        &self,
+        order_id: Uuid,
+        reported_at: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .mark_wire_payment_reported(order_id, reported_at)
+            .await
+    }
     async fn find_by_token(
         &self,
         token: Uuid,

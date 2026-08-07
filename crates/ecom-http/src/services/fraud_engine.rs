@@ -144,6 +144,7 @@ mod tests {
             shipping_cost: Decimal::ZERO,
             insurance_enabled: false,
             insurance_fee: Decimal::ZERO,
+            wire_payment_reported_at: None,
             total: Decimal::new(total_pence, 2),
             status: "pending_payment".into(),
             secure_token: Uuid::new_v4(),

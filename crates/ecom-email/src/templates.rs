@@ -298,6 +298,9 @@ pub struct OrderConfirmationData {
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup URL.
     pub order_token: String,
+    /// Absolute URL of the wire-transfer payment page (`/payment/wire`).
+    /// Empty for non-wire orders — the template hides the CTA.
+    pub wire_payment_url: String,
     /// Formatted shipping address (multi-line), if available.
     pub shipping_address: Option<String>,
     /// Translation key for the payment method label.
@@ -919,6 +922,7 @@ mod tests {
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
+            "wire_payment_url": "",
             "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
             "payment_method_key": "method_crypto",
             "currency": "GBP",
@@ -1092,6 +1096,7 @@ mod tests {
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
+            "wire_payment_url": "",
             "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
             "payment_method_key": "method_crypto",
             "coin": "BTC",
@@ -1226,8 +1231,9 @@ mod tests {
             "label_amount",
             "label_promo_discount",
             "label_subtotal_after_promo",
-            // 6 buttons
+            // 7 buttons
             "button_view_order",
+            "button_complete_bank_transfer",
             "button_track_package",
             "button_pay_now",
             "button_complete_order",
