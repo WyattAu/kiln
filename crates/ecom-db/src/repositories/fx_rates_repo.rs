@@ -84,12 +84,21 @@ impl FxRatesRepo {
     }
 
     /// All of today's snapshot rows (for the public API).
+    ///
+    /// Returns exactly one row per quote currency, preferring a real fetched
+    /// source (`ecb_14:15` / `ecb_frankfurter` / `boe_16:00`) over a
+    /// `fallback_static` row, and the most recent fetch within that source
+    /// class. This mirrors `find_today` so the API never surfaces a stale
+    /// fallback rate for a currency that had a live fetch today.
     pub async fn list_today(&self) -> Result<Vec<FxRateRow>, sqlx::Error> {
         sqlx::query_as::<_, FxRateRow>(
-            r"SELECT source, base_currency, quote_currency, rate, as_of, fetched_at
+            r"SELECT DISTINCT ON (quote_currency)
+                      source, base_currency, quote_currency, rate, as_of, fetched_at
                FROM fx_rates_snapshot
               WHERE as_of = CURRENT_DATE
-              ORDER BY quote_currency",
+              ORDER BY quote_currency,
+                       (source = 'fallback_static') ASC,
+                       fetched_at DESC",
         )
         .fetch_all(&self.pool)
         .await
