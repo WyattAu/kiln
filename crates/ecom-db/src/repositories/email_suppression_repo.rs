@@ -28,5 +28,4 @@ impl EmailSuppressionRepo {
         .await
         .map(|_| ())
     }
-
 }
