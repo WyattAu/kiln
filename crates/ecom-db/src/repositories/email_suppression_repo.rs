@@ -29,13 +29,4 @@ impl EmailSuppressionRepo {
         .map(|_| ())
     }
 
-    /// Whether the given email address has opted out of marketing emails.
-    pub async fn is_suppressed(&self, email: &str) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM email_suppressions WHERE email = $1)",
-        )
-        .bind(email)
-        .fetch_one(&self.pool)
-        .await
-    }
 }
