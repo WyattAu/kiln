@@ -174,7 +174,9 @@ impl CustomerRepo {
     /// Get a single customer with metadata.
     pub async fn get(&self, user_id: Uuid) -> Result<Option<CustomerRow>, sqlx::Error> {
         sqlx::query_as::<_, CustomerRow>(
-            "SELECT u.id, u.email, u.first_name, u.last_name, u.role,
+            // `users.role` is a `user_role` enum; cast to text so sqlx can
+            // decode it into `String` (see `list()` above — same reason).
+            "SELECT u.id, u.email, u.first_name, u.last_name, u.role::text,
                     COALESCE(cm.total_orders, 0) as total_orders,
                     COALESCE(cm.total_spend, 0) as total_spend,
                     cm.first_order_at, cm.last_order_at,
