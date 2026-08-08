@@ -70,8 +70,8 @@ pub mod template_names {
     pub const SUBSCRIPTION_CANCELLED: &str = "subscription_cancelled";
     /// Abandoned cart reminder.
     pub const ABANDONED_CART: &str = "abandoned_cart";
-    /// Reorder reminder for consumable products.
-    pub const REORDER_REMINDER: &str = "reorder_reminder";
+    /// Reorder reminder digest for consumable products (one per customer).
+    pub const REORDER_REMINDER_DIGEST: &str = "reorder_reminder_digest";
     /// Branded invoice (with PDF attachment) sent on order/payment completion.
     pub const INVOICE: &str = "invoice";
     /// Refund approved notification (to customer).
@@ -466,19 +466,31 @@ pub struct AbandonedCartData {
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup.
     pub order_token: String,
+    /// One-click unsubscribe URL (empty = omit the opt-out link).
+    pub unsubscribe_url: String,
 }
 
-/// Data for the reorder reminder email.
+/// A single product in a reorder reminder digest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReorderReminderData {
-    /// Customer first name.
-    pub first_name: String,
+pub struct ReorderDigestItemData {
     /// Product display name.
     pub product_name: String,
     /// Variant display name.
     pub variant_name: String,
     /// Product slug (for the reorder link).
     pub product_slug: String,
+}
+
+/// Data for the reorder reminder digest email (one email per customer,
+/// listing every product that is due for a reorder).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderReminderDigestData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Products due for a reorder.
+    pub items: Vec<ReorderDigestItemData>,
+    /// One-click unsubscribe URL (empty = omit the opt-out link).
+    pub unsubscribe_url: String,
 }
 
 /// A single line item in the invoice email.
@@ -662,8 +674,8 @@ const RAW_TEMPLATES: &[(&str, &str)] = &[
         include_str!("../templates/abandoned_cart.html"),
     ),
     (
-        template_names::REORDER_REMINDER,
-        include_str!("../templates/reorder_reminder.html"),
+        template_names::REORDER_REMINDER_DIGEST,
+        include_str!("../templates/reorder_reminder_digest.html"),
     ),
     (
         template_names::INVOICE,

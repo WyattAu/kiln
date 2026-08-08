@@ -32,6 +32,7 @@ mod batch_lookup;
 mod blog_posts;
 mod contact;
 mod customers;
+mod emails;
 mod export;
 mod fena;
 mod fx;
@@ -316,6 +317,8 @@ fn api_v1() -> Router<AppState> {
         )
         // Contact
         .route("/contact", post(contact::send_contact))
+        // Email preferences (public)
+        .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
         .route("/account/export", get(gdpr::self_export))
         .route("/account/erasure", post(gdpr::self_erasure))

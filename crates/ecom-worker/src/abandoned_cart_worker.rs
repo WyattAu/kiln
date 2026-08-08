@@ -27,6 +27,9 @@ pub struct AbandonedCartConfig {
     pub abandonment_hours: i64,
     /// Max reminders to send per run. Default: 50.
     pub batch_size: i64,
+    /// HMAC secret used to sign the one-click unsubscribe link (`JWT_SECRET`).
+    /// Empty = omit the opt-out link from the email.
+    pub unsubscribe_secret: String,
 }
 
 impl Default for AbandonedCartConfig {
@@ -35,6 +38,7 @@ impl Default for AbandonedCartConfig {
             interval_secs: 3600,
             abandonment_hours: 24,
             batch_size: 50,
+            unsubscribe_secret: String::new(),
         }
     }
 }
@@ -142,12 +146,18 @@ impl AbandonedCartWorker {
                     .collect()
             };
 
+            let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
+                email,
+                &self.config.unsubscribe_secret,
+                &self.email_globals.base_url,
+            );
             let data = templates::AbandonedCartData {
                 first_name: first_name.clone(),
                 order_number: order_number.clone(),
                 total: total.clone(),
                 items,
                 order_token: token.clone(),
+                unsubscribe_url,
             };
 
             // Per-customer locale: the order row stores the locale that
@@ -209,5 +219,6 @@ mod tests {
         assert_eq!(config.interval_secs, 3600);
         assert_eq!(config.abandonment_hours, 24);
         assert_eq!(config.batch_size, 50);
+        assert_eq!(config.unsubscribe_secret, "");
     }
 }

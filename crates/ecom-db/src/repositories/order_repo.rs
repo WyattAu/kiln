@@ -639,16 +639,39 @@ impl OrderRepo {
                          FROM order_items oi WHERE oi.order_id = o.id),
                        ''
                      ),
-                     o.locale
-               FROM orders o
-              WHERE o.status = 'pending_payment'
-                AND o.created_at < $1
-                AND o.abandoned_reminder_sent_at IS NULL
-                -- Exclude subscription cycle orders (handled by subscription worker)
-                AND o.order_number NOT LIKE 'KP-SUB-%'
-                -- Exclude Direct Debit orders (charge takes 5 working days)
-                AND o.payment_method != 'gocardless'
-              LIMIT $2",
+                     o.locale               FROM orders o
+               WHERE o.status = 'pending_payment'
+                 AND o.created_at < $1
+                 AND o.abandoned_reminder_sent_at IS NULL
+                 -- Exclude subscription cycle orders (handled by subscription worker)
+                 AND o.order_number NOT LIKE 'KP-SUB-%'
+                 -- Exclude Direct Debit orders (charge takes 5 working days)
+                 AND o.payment_method != 'gocardless'
+                 -- Only the customer's most recent pending order is recoverable:
+                 -- older abandoned orders are superseded by newer intent.
+                 AND o.id = (SELECT o2.id
+                               FROM orders o2
+                              WHERE o2.email = o.email
+                                AND o2.status = 'pending_payment'
+                              ORDER BY o2.created_at DESC
+                              LIMIT 1)
+                 -- Skip customers who have since completed a purchase.
+                 AND NOT EXISTS (SELECT 1 FROM orders o3
+                                  WHERE o3.email = o.email
+                                    AND o3.status IN ('paid', 'processing', 'shipped', 'delivered')
+                                    AND o3.created_at >= o.created_at)
+                 -- At most one abandoned-cart reminder per address per 7 days.
+                 AND NOT EXISTS (SELECT 1 FROM orders o4
+                                  WHERE o4.email = o.email
+                                    AND o4.abandoned_reminder_sent_at IS NOT NULL
+                                    AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
+                 -- Respect one-click marketing opt-out (email level).
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 -- Respect account-level marketing preference (registered customers).
+                 AND NOT EXISTS (SELECT 1 FROM users u
+                                  JOIN notification_preferences np ON np.user_id = u.id
+                                 WHERE u.email = o.email AND np.marketing_promotional = false)
+               LIMIT $2",
         )
         .bind(cutoff)
         .bind(limit)
@@ -755,10 +778,17 @@ impl OrderRepo {
                  FROM order_items oi
                  JOIN orders o ON o.id = oi.order_id
                  JOIN product_variants pv ON pv.id = oi.product_variant_id
-                 JOIN products p ON p.id = pv.product_id
-                 WHERE o.status NOT IN ('cancelled', 'refunded')
-                   AND o.email NOT LIKE '%@anonymized.local'
-                  AND o.email NOT LIKE 'sha256:%'
+                 JOIN products p ON p.id = pv.product_id                  -- Only successfully paid orders count as purchase history:
+                  -- pending/abandoned orders must not create a fake reorder cycle.
+                  WHERE o.status IN ('paid', 'processing', 'shipped', 'delivered')
+                    AND o.email NOT LIKE '%@anonymized.local'
+                    AND o.email NOT LIKE 'sha256:%'
+                    -- Respect one-click marketing opt-out (email level).
+                    AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                    -- Respect account-level reorder preference (registered customers).
+                    AND NOT EXISTS (SELECT 1 FROM users u
+                                    JOIN notification_preferences np ON np.user_id = u.id
+                                   WHERE u.email = o.email AND np.reorder_reminders = false)
                ),
                gaps AS (
                  SELECT

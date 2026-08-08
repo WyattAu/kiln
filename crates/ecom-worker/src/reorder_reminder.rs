@@ -25,12 +25,16 @@ use crate::feature_check::is_cycle_enabled;
 pub struct ReorderReminderConfig {
     /// How often to run (seconds). Default: `86_400` (24 hours).
     pub interval_secs: u64,
+    /// HMAC secret used to sign the one-click unsubscribe link (`JWT_SECRET`).
+    /// Empty = omit the opt-out link from the email.
+    pub unsubscribe_secret: String,
 }
 
 impl Default for ReorderReminderConfig {
     fn default() -> Self {
         Self {
             interval_secs: 86_400,
+            unsubscribe_secret: String::new(),
         }
     }
 }
@@ -114,51 +118,65 @@ impl ReorderReminderWorker {
         );
 
         let mut sent = 0u64;
-        for candidate in &candidates {
-            let data = templates::ReorderReminderData {
-                first_name: candidate.first_name.clone(),
-                product_name: candidate.product_name.clone(),
-                variant_name: candidate.variant_name.clone(),
-                product_slug: candidate.product_slug.clone(),
-            };
-
+        for (email, group) in group_by_email(&candidates) {
             // Per-customer locale: pull the customer's most recent order locale
             // so the reminder email is in the language they originally used.
-            let customer_globals = self.email_globals.with_locale(candidate.locale.clone());
+            let customer_globals = self.email_globals.with_locale(group[0].locale.clone());
 
-            let subject = ecom_email::i18n::subject(
-                &customer_globals.locale,
-                "subject_reorder_reminder",
-                &[("product_name", &data.product_name)],
+            let items = group
+                .iter()
+                .map(|c| templates::ReorderDigestItemData {
+                    product_name: c.product_name.clone(),
+                    variant_name: c.variant_name.clone(),
+                    product_slug: c.product_slug.clone(),
+                })
+                .collect();
+
+            let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
+                email,
+                &self.config.unsubscribe_secret,
+                &self.email_globals.base_url,
             );
 
+            let data = templates::ReorderReminderDigestData {
+                first_name: group[0].first_name.clone(),
+                items,
+                unsubscribe_url,
+            };
+
+            let subject =
+                ecom_email::i18n::subject(&customer_globals.locale, "subject_reorder_digest", &[]);
+
             match templates::render(
-                templates::template_names::REORDER_REMINDER,
+                templates::template_names::REORDER_REMINDER_DIGEST,
                 &data,
                 &customer_globals,
             ) {
-                Ok(html) => match sender.send(&candidate.email, &subject, &html).await {
+                Ok(html) => match sender.send(email, &subject, &html).await {
                     Ok(()) => {
-                        // Record the reminder so we don't send another for this cycle.
-                        if let Err(e) = repo
-                            .mark_reorder_sent(
-                                &candidate.email,
-                                candidate.product_variant_id,
-                                candidate.last_order_date,
-                            )
-                            .await
-                        {
-                            tracing::warn!(
-                                email = %candidate.email,
-                                error = %e,
-                                "Failed to record reorder reminder"
-                            );
+                        // Record the reminder per variant so we don't send another
+                        // for this cycle.
+                        for candidate in &group {
+                            if let Err(e) = repo
+                                .mark_reorder_sent(
+                                    email,
+                                    candidate.product_variant_id,
+                                    candidate.last_order_date,
+                                )
+                                .await
+                            {
+                                tracing::warn!(
+                                    email = %email,
+                                    error = %e,
+                                    "Failed to record reorder reminder"
+                                );
+                            }
                         }
 
                         tracing::info!(
-                            email = %candidate.email,
-                            product_variant_id = %candidate.product_variant_id,
-                            "Reorder reminder sent"
+                            email = %email,
+                            products = group.len(),
+                            "Reorder reminder digest sent"
                         );
                         sent += 1;
                     }
@@ -180,6 +198,30 @@ impl ReorderReminderWorker {
     }
 }
 
+/// Group reorder candidates by customer email so one digest email is sent
+/// per customer instead of one email per product. Groups are sorted by email
+/// for deterministic output; candidate order within a group is preserved.
+fn group_by_email<'a>(
+    candidates: &'a [ecom_db::repositories::order_repo::ReorderCandidate],
+) -> Vec<(
+    &'a str,
+    Vec<&'a ecom_db::repositories::order_repo::ReorderCandidate>,
+)> {
+    let mut groups: Vec<(
+        &'a str,
+        Vec<&'a ecom_db::repositories::order_repo::ReorderCandidate>,
+    )> = Vec::new();
+    for c in candidates {
+        if let Some((_, group)) = groups.iter_mut().find(|(email, _)| *email == c.email) {
+            group.push(c);
+        } else {
+            groups.push((&c.email, vec![c]));
+        }
+    }
+    groups.sort_by_key(|(email, _)| *email);
+    groups
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,12 +230,37 @@ mod tests {
     fn reorder_reminder_config_default() {
         let config = ReorderReminderConfig::default();
         assert_eq!(config.interval_secs, 86_400);
+        assert_eq!(config.unsubscribe_secret, "");
+    }
+
+    #[test]
+    fn group_by_email_groups_and_sorts() {
+        use ecom_db::repositories::order_repo::ReorderCandidate;
+        let mk = |email: &str, product: &str| ReorderCandidate {
+            email: email.to_string(),
+            first_name: "Test".into(),
+            product_variant_id: uuid::Uuid::new_v4(),
+            product_name: product.to_string(),
+            variant_name: "5mg".into(),
+            product_slug: "slug".into(),
+            last_order_date: chrono::Utc::now(),
+            median_cycle_days: 30.0,
+            locale: "en".into(),
+        };
+        let candidates = vec![mk("b@x.com", "B"), mk("a@x.com", "A1"), mk("a@x.com", "A2")];
+        let groups = group_by_email(&candidates);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "a@x.com");
+        assert_eq!(groups[0].1.len(), 2);
+        assert_eq!(groups[0].1[0].product_name, "A1");
+        assert_eq!(groups[1].0, "b@x.com");
     }
 
     #[test]
     fn reorder_reminder_config_clone() {
         let config = ReorderReminderConfig {
             interval_secs: 3600,
+            unsubscribe_secret: String::new(),
         };
         let cloned = config.clone();
         assert_eq!(config.interval_secs, cloned.interval_secs);

@@ -9,5 +9,6 @@
 pub mod client;
 pub mod i18n;
 pub mod templates;
+pub mod unsubscribe;
 
 pub use client::{Attachment, EmailClient};

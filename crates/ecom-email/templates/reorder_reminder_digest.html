@@ -1,0 +1,19 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_reorder_digest", lang=global.locale) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="reorder_reminder_intro", lang=global.locale) }}</p>
+  {% for item in items %}
+  <p style="font-size: 18px; font-weight: 600; margin: 16px 0 8px 0;">
+    {{ item.product_name }} ({{ item.variant_name }})
+  </p>
+  <p style="margin: 0 0 20px 0;">
+    <a href="{{ global.base_url }}/products/{{ item.product_slug }}" class="btn">{{ t(key="button_reorder_now", lang=global.locale) }}</a>
+  </p>
+  {% endfor %}
+  <p>{{ t(key="reorder_reminder_based_on", lang=global.locale) }}</p>
+  <p class="muted-note">{{ global.payment_hint }}</p>
+  {% if unsubscribe_url %}
+  <p class="muted-note"><a href="{{ unsubscribe_url }}">{{ t(key="unsubscribe_link", lang=global.locale) }}</a></p>
+  {% endif %}
+{% endblock %}

@@ -242,6 +242,13 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_email_variant ON reorder_reminders (email, product_variant_id)",
         "CREATE INDEX IF NOT EXISTS idx_reorder_reminders_created_at ON reorder_reminders (created_at)",
+        // email_suppressions table -- one-click marketing opt-out (email level).
+        // Written by GET /api/v1/emails/unsubscribe (HMAC-signed link) and
+        // consulted by the abandoned-cart and reorder-reminder workers.
+        "CREATE TABLE IF NOT EXISTS email_suppressions (
+            email TEXT PRIMARY KEY,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
         // cas_number column on products -- regulatory compliance
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS cas_number TEXT",
         // hs_code column on products -- customs/international shipping

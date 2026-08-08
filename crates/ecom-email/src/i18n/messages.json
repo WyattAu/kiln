@@ -163,7 +163,10 @@
     "footer_link_returns": "Returns",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Shipping Insurance",
-    "button_complete_bank_transfer": "Complete Your Bank Transfer"
+    "button_complete_bank_transfer": "Complete Your Bank Transfer",
+    "subject_reorder_digest": "Time to reorder a few favourites",
+    "preheader_reorder_digest": "A few of your usual items may be running low",
+    "unsubscribe_link": "Unsubscribe from marketing emails"
   },
   "de": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -224,7 +227,10 @@
     "footer_link_returns": "Rücksendungen",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Versicherter Versand",
-    "button_complete_bank_transfer": "Banküberweisung abschließen"
+    "button_complete_bank_transfer": "Banküberweisung abschließen",
+    "subject_reorder_digest": "Zeit, ein paar Favoriten nachzubestellen",
+    "preheader_reorder_digest": "Ein paar Ihrer üblichen Artikel gehen möglicherweise zur Neige",
+    "unsubscribe_link": "Von Marketing-E-Mails abmelden"
   },
   "fr": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -285,7 +291,10 @@
     "footer_link_returns": "Retours",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Assurance de livraison",
-    "button_complete_bank_transfer": "Terminer votre virement bancaire"
+    "button_complete_bank_transfer": "Terminer votre virement bancaire",
+    "subject_reorder_digest": "Il est temps de recommander quelques favoris",
+    "preheader_reorder_digest": "Certains de vos produits habituels pourraient bientôt manquer",
+    "unsubscribe_link": "Se désabonner des e-mails marketing"
   },
   "sv": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -346,7 +355,10 @@
     "footer_link_returns": "Returer",
     "footer_link_cookies": "Kakor",
     "label_shipping_insurance": "Fraktförsäkring",
-    "button_complete_bank_transfer": "Slutför din banköverföring"
+    "button_complete_bank_transfer": "Slutför din banköverföring",
+    "subject_reorder_digest": "Dags att beställa om några favoriter",
+    "preheader_reorder_digest": "Några av dina vanliga produkter kan börja ta slut",
+    "unsubscribe_link": "Avsluta prenumerationen på marknadsföringsmejl"
   },
   "da": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -407,7 +419,10 @@
     "footer_link_returns": "Returneringer",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Forsendelsesforsikring",
-    "button_complete_bank_transfer": "Fuldfør din bankoverførsel"
+    "button_complete_bank_transfer": "Fuldfør din bankoverførsel",
+    "subject_reorder_digest": "Tid til at genbestille et par favoritter",
+    "preheader_reorder_digest": "Et par af dine sædvanlige produkter er måske ved at slippe op",
+    "unsubscribe_link": "Afmeld marketing-mails"
   },
   "es": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -468,7 +483,10 @@
     "footer_link_returns": "Devoluciones",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Seguro de envío",
-    "button_complete_bank_transfer": "Completa tu transferencia bancaria"
+    "button_complete_bank_transfer": "Completa tu transferencia bancaria",
+    "subject_reorder_digest": "Es hora de reordenar algunos favoritos",
+    "preheader_reorder_digest": "Algunos de tus productos habituales pueden estar agotándose",
+    "unsubscribe_link": "Cancelar la suscripción a correos de marketing"
   },
   "fi": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -529,7 +547,10 @@
     "footer_link_returns": "Palautukset",
     "footer_link_cookies": "Evästeet",
     "label_shipping_insurance": "Toimitusvakuutus",
-    "button_complete_bank_transfer": "Viimeistele pankkisiirto"
+    "button_complete_bank_transfer": "Viimeistele pankkisiirto",
+    "subject_reorder_digest": "Aika tilata muutamia suosikkeja uudelleen",
+    "preheader_reorder_digest": "Muutamat tavallisista tuotteistasi saattavat olla loppumassa",
+    "unsubscribe_link": "Peruuta markkinointisähköpostien tilaus"
   },
   "it": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -590,7 +611,10 @@
     "footer_link_returns": "Resi",
     "footer_link_cookies": "Cookie",
     "label_shipping_insurance": "Assicurazione di spedizione",
-    "button_complete_bank_transfer": "Completa il tuo bonifico bancario"
+    "button_complete_bank_transfer": "Completa il tuo bonifico bancario",
+    "subject_reorder_digest": "È ora di riordinare alcuni preferiti",
+    "preheader_reorder_digest": "Alcuni dei tuoi prodotti abituali potrebbero scarseggiare",
+    "unsubscribe_link": "Annulla l'iscrizione alle email di marketing"
   },
   "nl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -651,7 +675,10 @@
     "footer_link_returns": "Retouren",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Verzekerde verzending",
-    "button_complete_bank_transfer": "Rond je bankoverschrijving af"
+    "button_complete_bank_transfer": "Rond je bankoverschrijving af",
+    "subject_reorder_digest": "Tijd om een paar favorieten opnieuw te bestellen",
+    "preheader_reorder_digest": "Een paar van je gebruikelijke producten raken misschien op",
+    "unsubscribe_link": "Uitschrijven voor marketing-e-mails"
   },
   "no": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -712,7 +739,10 @@
     "footer_link_returns": "Returer",
     "footer_link_cookies": "Cookies",
     "label_shipping_insurance": "Fraktforsikring",
-    "button_complete_bank_transfer": "Fullfør bankoverføringen"
+    "button_complete_bank_transfer": "Fullfør bankoverføringen",
+    "subject_reorder_digest": "På tide å bestille noen favoritter på nytt",
+    "preheader_reorder_digest": "Noen av de vanlige produktene dine kan være i ferd med å ta slutt",
+    "unsubscribe_link": "Avslutt abonnement på marknadsføringse-poster"
   },
   "pl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -773,6 +803,9 @@
     "footer_link_returns": "Zwroty",
     "footer_link_cookies": "Pliki cookie",
     "label_shipping_insurance": "Ubezpieczenie wysyłki",
-    "button_complete_bank_transfer": "Dokończ przelew bankowy"
+    "button_complete_bank_transfer": "Dokończ przelew bankowy",
+    "subject_reorder_digest": "Czas zamówić ponownie kilka ulubionych produktów",
+    "preheader_reorder_digest": "Kilka Twoich zwykłych produktów może się kończyć",
+    "unsubscribe_link": "Zrezygnuj z e-maili marketingowych"
   }
 }
