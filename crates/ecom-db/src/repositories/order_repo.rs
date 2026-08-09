@@ -928,11 +928,21 @@ impl OrderRepo {
     }
 
     /// Return the invoice number for an order, if one has been allocated.
+    ///
+    /// Returns `None` both when the order does not exist and when the order
+    /// has not yet been invoiced (`invoice_number IS NULL`).
     pub async fn invoice_number_for(&self, order_id: Uuid) -> Result<Option<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT invoice_number FROM orders WHERE id = $1")
+        // `query_scalar::<String>` cannot decode a NULL column — and
+        // `invoice_number` is NULL for every uninvoiced order. Decoding as
+        // `Option<String>` maps NULL to `Some(None)` (row found, value NULL),
+        // which `fetch_optional` then flattens to `None`. Without this the
+        // idempotency guard crashed on the first uninvoiced order and no
+        // invoice email (or PDF) was ever sent.
+        sqlx::query_scalar::<_, Option<String>>("SELECT invoice_number FROM orders WHERE id = $1")
             .bind(order_id)
             .fetch_optional(&self.pool)
             .await
+            .map(Option::flatten)
     }
 
     /// Find orders that have been paid but not yet invoiced.
