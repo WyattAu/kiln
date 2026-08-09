@@ -352,6 +352,7 @@ pub trait PaymentPort: Send + Sync {
         &self,
         limit: i64,
         offset: i64,
+        exclude_test: bool,
     ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
     async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
     async fn stats(&self) -> Result<payment_repo::PaymentStats, sqlx::Error>;

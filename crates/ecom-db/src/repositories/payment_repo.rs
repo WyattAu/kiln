@@ -143,18 +143,32 @@ impl PaymentRepo {
     }
 
     /// List combined crypto + `GoCardless` payments (paginated).
+    ///
+    /// When `exclude_test` is true, payments belonging to internal/test orders
+    /// (order emails ending in `@kingstonpeptides.com` or `@test.com`) are
+    /// omitted from the result.
     pub async fn list_combined(
         &self,
         limit: i64,
         offset: i64,
+        exclude_test: bool,
     ) -> Result<Vec<PaymentRow>, sqlx::Error> {
-        sqlx::query_as::<_, PaymentRow>(
+        let test_exclusion = if exclude_test {
+            r"LEFT JOIN orders o ON o.id = combined.order_id
+              WHERE o.email NOT ILIKE '%@kingstonpeptides.com'
+                AND o.email NOT ILIKE '%@test.com'"
+        } else {
+            ""
+        };
+        sqlx::query_as::<_, PaymentRow>(&format!(
             r"SELECT id, order_id, method, amount, status, created_at FROM (
                 SELECT id, order_id, coin::text AS method, amount, status::text AS status, created_at FROM payments
                 UNION ALL
                 SELECT id, order_id, 'gocardless' AS method, amount, status, created_at FROM gocardless_payments
-            ) combined ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-        )
+            ) combined
+            {test_exclusion}
+            ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+        ))
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)

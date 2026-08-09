@@ -1,22 +1,38 @@
 use axum::Json;
 use axum::extract::{Query, State};
-use ecom_core::{ApiResponse, CoreError, PaginationParams};
+use ecom_core::{ApiResponse, CoreError};
+use serde::Deserialize;
 
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 
+#[derive(Debug, Deserialize)]
+pub struct ListPaymentsQuery {
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
+    /// Exclude payments for internal/test orders (order emails ending in
+    /// `@kingstonpeptides.com` or `@test.com`).
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
+}
+
 pub async fn list_payments(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<ListPaymentsQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let limit = i64::from(params.per_page());
-    let offset = params.offset().cast_signed();
-    let rows = state.payment_repo().list_combined(limit, offset).await?;
+    let page = params.page.unwrap_or(1).max(1);
+    let per_page = params.per_page.unwrap_or(20).clamp(1, 100);
+    let limit = i64::from(per_page);
+    let offset = i64::from(page.saturating_sub(1)) * i64::from(per_page);
+    let rows = state
+        .payment_repo()
+        .list_combined(limit, offset, params.exclude_test.unwrap_or(false))
+        .await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "payments": rows,
-        "page": params.page(),
-        "per_page": params.per_page(),
+        "page": page,
+        "per_page": per_page,
     }))))
 }
 

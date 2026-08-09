@@ -78,6 +78,10 @@ pub struct OrderFilters {
     /// "Transfer Complete" button) that are still awaiting confirmation.
     #[serde(default)]
     pub wire_reported: Option<bool>,
+    /// Exclude internal/test orders (emails ending in `@kingstonpeptides.com`
+    /// or `@test.com`) from admin listings.
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -97,44 +101,67 @@ impl OrderRepo {
         let offset = (page - 1) * limit;
 
         let wire_reported = filters.wire_reported.unwrap_or(false);
+        let exclude_test = filters.exclude_test.unwrap_or(false);
+        let test_exclusion = if exclude_test {
+            "AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com'"
+        } else {
+            ""
+        };
         let (sql, count_sql) = if wire_reported {
             (
-                r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
-                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                         invoice_number, invoice_sent_at, locale,
-                         display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                         fx_rate_source, fx_rate_lock_expires_at
-                   FROM orders
-                  WHERE status = 'pending_payment'::order_status
-                    AND payment_method = 'wire_transfer'
-                    AND wire_payment_reported_at IS NOT NULL
-                  ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-                "SELECT COUNT(*) FROM orders \
-                 WHERE status = 'pending_payment'::order_status \
-                   AND payment_method = 'wire_transfer' \
-                   AND wire_payment_reported_at IS NOT NULL",
+                format!(
+                    r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                              subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
+                              shipping_address, billing_address, payment_method, created_at, updated_at,
+                             invoice_number, invoice_sent_at, locale,
+                             display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                             fx_rate_source, fx_rate_lock_expires_at
+                       FROM orders
+                      WHERE status = 'pending_payment'::order_status
+                        AND payment_method = 'wire_transfer'
+                        AND wire_payment_reported_at IS NOT NULL
+                        {test_exclusion}
+                      ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+                ),
+                format!(
+                    "SELECT COUNT(*) FROM orders \
+                     WHERE status = 'pending_payment'::order_status \
+                       AND payment_method = 'wire_transfer' \
+                       AND wire_payment_reported_at IS NOT NULL \
+                       {test_exclusion}"
+                ),
             )
         } else {
+            let where_clause = if exclude_test {
+                "WHERE email NOT ILIKE '%@kingstonpeptides.com' \
+                 AND email NOT ILIKE '%@test.com' "
+                    .to_string()
+            } else {
+                String::new()
+            };
             (
-                r"SELECT id, order_number, email, first_name, last_name, phone, notes,
-                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
-                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                         invoice_number, invoice_sent_at, locale,
-                         display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                         fx_rate_source, fx_rate_lock_expires_at
-                   FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-                "SELECT COUNT(*) FROM orders",
+                format!(
+                    r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                              subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
+                              shipping_address, billing_address, payment_method, created_at, updated_at,
+                             invoice_number, invoice_sent_at, locale,
+                             display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                             fx_rate_source, fx_rate_lock_expires_at
+                       FROM orders
+                       {where_clause}
+                      ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+                ),
+                format!("SELECT COUNT(*) FROM orders {where_clause}"),
             )
         };
 
-        let rows = sqlx::query_as::<_, OrderRow>(sql)
+        let rows = sqlx::query_as::<_, OrderRow>(&sql)
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
             .await?;
 
-        let count: (i64,) = sqlx::query_as(count_sql).fetch_one(&self.pool).await?;
+        let count: (i64,) = sqlx::query_as(&count_sql).fetch_one(&self.pool).await?;
         Ok((rows, count.0))
     }
 

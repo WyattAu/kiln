@@ -21,6 +21,10 @@ pub struct EmailListQuery {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
+    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`
+    /// or `@test.com`).
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +48,7 @@ pub async fn list_emails(
         order_id: query.order_id,
         page: query.page,
         per_page: query.per_page,
+        exclude_test: query.exclude_test,
     };
 
     let (rows, total) = state.email_log_repo().list(&filters).await?;

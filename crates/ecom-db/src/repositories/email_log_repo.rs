@@ -46,6 +46,10 @@ pub struct EmailLogFilters {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
+    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`
+    /// or `@test.com`) from admin listings.
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
 }
 
 /// Column list shared by INSERT RETURNING and SELECT so the row shape stays
@@ -114,6 +118,12 @@ impl EmailLogRepo {
         }
         if filters.order_id.is_some() {
             conditions.push(format!("order_id = ${param_idx}"));
+        }
+        if filters.exclude_test.unwrap_or(false) {
+            conditions.push(
+                "recipient NOT ILIKE '%@kingstonpeptides.com' AND recipient NOT ILIKE '%@test.com'"
+                    .to_string(),
+            );
         }
 
         let where_clause = if conditions.is_empty() {
