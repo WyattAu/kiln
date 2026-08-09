@@ -7,6 +7,7 @@
 
 use anyhow::{Context, Result};
 use ecom_core::brand_config::{BrandConfig, NavLink, PaymentConfig};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 use tera::Tera;
@@ -22,6 +23,21 @@ use crate::i18n;
 /// constant. Defined here so `OrderConfirmationData` always renders a
 /// non-empty currency code and the tfoot totals remain well-formed.
 pub const DEFAULT_ORDER_EMAIL_CURRENCY: &str = "GBP";
+
+/// Format a [`Decimal`] as a fixed 2-decimal-place money string.
+///
+/// Trailing scale left behind by arithmetic (e.g. promo-percentage
+/// division) must never leak into the rendered email — `195.3000` would
+/// alarm customers.
+#[must_use]
+pub fn format_amount(d: Decimal) -> String {
+    // `round_dp(2)` keeps scale 0 on zero, which would print as "0" —
+    // money must always show two decimals.
+    if d.is_zero() {
+        return "0.00".to_string();
+    }
+    format!("{}", d.round_dp(2))
+}
 
 /// A navigation link for the email header nav bar.
 ///
@@ -308,6 +324,12 @@ pub struct OrderConfirmationData {
     /// ISO 4217 currency code (e.g. "GBP"). Rendered alongside every amount
     /// total in the template footer.
     pub currency: String,
+    /// Pre-formatted display-currency total hint (e.g. `"2128.77 SEK"`),
+    /// rendered as `(≈ …)` next to the GBP total when the customer's chosen
+    /// display currency differs from GBP. Empty for GBP orders — the hint
+    /// row is hidden by the template.
+    #[serde(default)]
+    pub display_total_hint: String,
 }
 
 /// Simplified order item for email display.
@@ -885,6 +907,68 @@ mod tests {
     }
 
     #[test]
+    fn format_amount_normalises_scale_to_two_dp() {
+        // Money must never leak trailing scale from arithmetic (e.g. promo
+        // percentage division) into rendered emails: 195.3000 → "195.30".
+        assert_eq!(
+            super::format_amount(rust_decimal::Decimal::new(1953000, 4)),
+            "195.30"
+        );
+        assert_eq!(
+            super::format_amount(rust_decimal::Decimal::new(2170000, 4)),
+            "217.00"
+        );
+        assert_eq!(super::format_amount(rust_decimal::Decimal::ZERO), "0.00");
+        assert_eq!(
+            super::format_amount(rust_decimal::Decimal::new(212877, 2)),
+            "2128.77"
+        );
+    }
+
+    #[test]
+    fn order_confirmation_renders_insurance_row_and_display_hint() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "total": "195.30",
+            "shipping": "0.00",
+            "insurance_fee": "0.00",
+            "display_total_hint": "2128.77 SEK",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+            "wire_payment_url": "",
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+            "currency": "GBP",
+        });
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
+        // The insurance row renders even when the fee is 0.00, and the
+        // display-currency hint sits next to the GBP total.
+        assert!(
+            html.contains("Delivery protection"),
+            "insurance row missing from email: {html}"
+        );
+        assert!(
+            html.contains("(≈ 2128.77 SEK)"),
+            "display-currency hint missing from email: {html}"
+        );
+
+        // No hint for GBP-only orders.
+        let mut gbp_data = data;
+        gbp_data["display_total_hint"] = serde_json::json!("");
+        let gbp_html = render("order_confirmation", &gbp_data, &globals)
+            .expect("order_confirmation must render");
+        assert!(
+            !gbp_html.contains("(≈"),
+            "GBP order must not show an approximation hint: {gbp_html}"
+        );
+    }
+
+    #[test]
     fn render_base_with_globals() {
         let globals = sample_globals();
         let data = serde_json::json!({});
@@ -931,6 +1015,8 @@ mod tests {
             "total": "10.00",
             "shipping": "3.00",
             "insurance": "",
+            "insurance_fee": "2.50",
+            "display_total_hint": "",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
@@ -1105,6 +1191,8 @@ mod tests {
             "total": "10.00",
             "shipping": "3.00",
             "insurance": "",
+            "insurance_fee": "2.50",
+            "display_total_hint": "",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",

@@ -8,7 +8,9 @@ use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::AppliedPromo;
 use ecom_db::repositories::product_repo::VariantForOrder;
 use ecom_db::repositories::promo_repo::{PromoCodeRow, validate_promo};
-use ecom_email::templates::{DEFAULT_ORDER_EMAIL_CURRENCY, OrderConfirmationData, OrderItemData};
+use ecom_email::templates::{
+    DEFAULT_ORDER_EMAIL_CURRENCY, OrderConfirmationData, OrderItemData, format_amount,
+};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -378,6 +380,8 @@ async fn create_order_inner(
         discount_amount,
         insurance_fee,
         total,
+        &display_currency,
+        display_total,
         now,
         body.shipping_address.clone(),
         &body.payment_method,
@@ -651,7 +655,7 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
 }
 
 /// Send order confirmation email via notification service or email queue.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
@@ -664,6 +668,8 @@ async fn send_order_confirmation_email(
     _discount: Decimal,
     insurance_fee: Decimal,
     order_total: Decimal,
+    display_currency: &str,
+    display_total: Decimal,
     created_at: chrono::DateTime<chrono::Utc>,
     shipping_address: Option<serde_json::Value>,
     payment_method: &str,
@@ -673,18 +679,24 @@ async fn send_order_confirmation_email(
         .map(|(v, qty)| OrderItemData {
             product_name: v.product_name.clone(),
             variant_name: v.name.clone(),
-            price: format!("{}", v.price),
+            price: format_amount(v.price),
             quantity: *qty,
-            line_total: format!("{}", v.price * Decimal::from(*qty)),
+            line_total: format_amount(v.price * Decimal::from(*qty)),
         })
         .collect();
 
-    let total_display = format!("{order_total}");
-    let shipping_display = format!("{shipping}");
-    let insurance_display = if insurance_fee.is_zero() {
+    let total_display = format_amount(order_total);
+    let shipping_display = format_amount(shipping);
+    // Always rendered: the template shows the insurance line even when the
+    // fee is zero so the guarantee is visible on every confirmation email.
+    let insurance_display = format_amount(insurance_fee);
+    // The table stays in GBP (the settlement currency); the customer's
+    // chosen display currency (locked at checkout) is surfaced as a
+    // "(≈ …)" note next to the total. Empty for GBP orders.
+    let display_total_hint = if display_currency == "GBP" {
         String::new()
     } else {
-        format!("{insurance_fee}")
+        format!("{} {display_currency}", format_amount(display_total))
     };
     let order_date_display = created_at.format("%d %b %Y").to_string();
     let shipping_address_display =
@@ -724,6 +736,7 @@ async fn send_order_confirmation_email(
                 &body.locale,
                 shipping_address_display.clone(),
                 &payment_method_key,
+                &display_total_hint,
             )
             .await
         {
@@ -746,6 +759,7 @@ async fn send_order_confirmation_email(
             shipping_address: shipping_address_display,
             payment_method_key: payment_method_key.clone(),
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
+            display_total_hint,
         };
 
         // Render the template if email globals are configured; otherwise

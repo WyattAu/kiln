@@ -45,15 +45,13 @@
         <td colspan="2">{{ t(key="label_shipping", lang=global.locale) }}</td>
         <td>{{ shipping }} {{ currency }}</td>
       </tr>
-      {% if insurance_fee %}
       <tr>
         <td colspan="2">{{ t(key="label_shipping_insurance", lang=global.locale) }}</td>
         <td>{{ insurance_fee }} {{ currency }}</td>
       </tr>
-      {% endif %}
       <tr class="total-row">
         <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
-        <td>{{ total }} {{ currency }}</td>
+        <td>{{ total }} {{ currency }}{% if display_total_hint %} (≈ {{ display_total_hint }}){% endif %}</td>
       </tr>
     </tfoot>
   </table>

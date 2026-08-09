@@ -87,6 +87,7 @@ impl NotificationService {
         locale: &str,
         shipping_address: Option<String>,
         payment_method_key: &str,
+        display_total_hint: &str,
     ) -> Result<()> {
         let data = templates::OrderConfirmationData {
             first_name: first_name.to_string(),
@@ -102,6 +103,7 @@ impl NotificationService {
             shipping_address,
             payment_method_key: payment_method_key.to_string(),
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
+            display_total_hint: display_total_hint.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());
