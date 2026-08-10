@@ -703,20 +703,6 @@ async fn send_order_confirmation_email(
         ecom_email::templates::format_shipping_address(shipping_address.as_ref());
     let payment_method_key = ecom_email::templates::payment_method_key(payment_method);
 
-    // Wire-transfer orders: link the customer back to the /payment/wire
-    // page (bank details + reference) so the confirmation email doubles as
-    // a bookmark for the payment step.
-    let wire_payment_url = if payment_method == "wire_transfer" {
-        format!(
-            "{}/payment/wire?token={}&order_id={}",
-            state.config().public_base_url,
-            token,
-            order_id
-        )
-    } else {
-        String::new()
-    };
-
     if let Some(notifications) = state.notifications() {
         let token_str = token.to_string();
         if let Err(e) = notifications
@@ -732,7 +718,7 @@ async fn send_order_confirmation_email(
                 items_email.len(),
                 items_email,
                 &token_str,
-                &wire_payment_url,
+                payment_method == "wire_transfer",
                 &body.locale,
                 shipping_address_display.clone(),
                 &payment_method_key,
@@ -744,6 +730,21 @@ async fn send_order_confirmation_email(
         }
     } else if let Some(sender) = state.email_sender() {
         let token_str = token.to_string();
+
+        // Base from the same globals `render_email` uses below, so the link
+        // matches the locale the template is actually rendered with. When no
+        // globals are configured `render_email` returns None and no email is
+        // sent, so an empty URL here is unreachable in output.
+        let wire_payment_url = if payment_method == "wire_transfer" {
+            state.email_globals().map_or_else(String::new, |g| {
+                format!(
+                    "{}/payment/wire?token={token}&order_id={order_id}",
+                    g.storefront_base_url,
+                )
+            })
+        } else {
+            String::new()
+        };
 
         let data = OrderConfirmationData {
             first_name: body.first_name.clone(),

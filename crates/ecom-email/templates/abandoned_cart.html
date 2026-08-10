@@ -24,7 +24,7 @@
       </tr>
     </tfoot>
   </table>
-  <p><a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_complete_order", lang=global.locale) }}</a></p>
+  <p><a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_complete_order", lang=global.locale) }}</a></p>
   <p class="muted-note">{{ global.payment_hint }}</p>
   {% if unsubscribe_url %}
   <p class="muted-note"><a href="{{ unsubscribe_url }}">{{ t(key="unsubscribe_link", lang=global.locale) }}</a></p>

@@ -19,7 +19,7 @@
     <div class="detail-label">{{ t(key="label_order_number", lang=global.locale) }}</div>
     <strong>{{ order_number }}</strong>
   </div>
-  <p><a href="{{ global.base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_pay_now", lang=global.locale) }}</a></p>
+  <p><a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_pay_now", lang=global.locale) }}</a></p>
   <p class="muted-note">
     {{ global.payment_hint }} {{ t(key="subscription_invoice_continue", lang=global.locale) }}
   </p>

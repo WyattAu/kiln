@@ -41,15 +41,30 @@ pub fn format_amount(d: Decimal) -> String {
 
 /// A navigation link for the email header nav bar.
 ///
-/// Mirrors [`ecom_core::brand_config::NavLink`] but with absolute URLs
-/// (resolved against `base_url` at build time) so the template can render
-/// them directly without URL-join logic.
+/// Mirrors [`ecom_core::brand_config::NavLink`]: `href` is the raw relative
+/// path (e.g. `/products`) and `url` is the absolute URL resolved against the
+/// current locale's storefront base, so the template renders `url` directly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmailNavLink {
     /// Display label (e.g. "Products").
     pub label: String,
-    /// Absolute URL (e.g. `<https://kingstonpeptides.com/products>`).
+    /// Relative path from the storefront root (e.g. `/products`); kept so
+    /// [`EmailGlobals::with_locale`] can re-resolve `url` per locale.
+    #[serde(default)]
+    pub href: String,
+    /// Absolute URL for the current locale (e.g.
+    /// `<https://kingstonpeptides.com/sv/products>`).
     pub url: String,
+}
+
+/// Relative legal-page paths, kept so [`EmailGlobals::with_locale`] can
+/// re-resolve the absolute legal URLs per customer locale.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct RawLegalPaths {
+    terms: String,
+    privacy: String,
+    refund: String,
+    cookies: String,
 }
 
 /// Join a brand base URL with a relative path, handling trailing slashes.
@@ -122,7 +137,15 @@ pub struct EmailGlobals {
     /// Multi-line registered office address.
     pub registered_office: String,
     /// Public base URL for absolute links (e.g. `<https://kingstonpeptides.com>`).
+    /// Never carries a locale segment: used for non-storefront links such as
+    /// the unsubscribe API route and the admin refund-review page, which live
+    /// at the unlocalized root.
     pub base_url: String,
+    /// Locale-aware storefront base (e.g. `<https://kingstonpeptides.com/sv>`),
+    /// equal to [`Self::base_url`] when locale-prefixing is disabled.
+    /// `nav_links` and the legal URLs are resolved against this base; templates
+    /// should use it for every customer-clickable link.
+    pub storefront_base_url: String,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
     pub payment_hint: String,
@@ -156,6 +179,16 @@ pub struct EmailGlobals {
     /// native-speaker review per §14 of `docs/TRANSLATION_REVIEW.md`.
     #[serde(skip, default)]
     pub email_locale_allowlist: Arc<Vec<String>>,
+
+    /// Whether storefront URLs carry a locale segment
+    /// (`brand.localization.locale_prefixed_urls`).
+    #[serde(skip, default)]
+    locale_prefixed_urls: bool,
+
+    /// Relative legal-page paths (e.g. `/terms`) resolved against
+    /// `storefront_base_url` in `from_brand`/`with_locale`.
+    #[serde(skip, default)]
+    raw_legal_paths: RawLegalPaths,
 }
 
 impl EmailGlobals {
@@ -190,6 +223,15 @@ impl EmailGlobals {
             brand.brand.legal_name.clone()
         };
 
+        // Storefront links carry the locale segment (default locale at boot);
+        // `base_url` stays raw for non-storefront links (unsubscribe, admin).
+        let locale_prefixed_urls = brand.localization.locale_prefixed_urls;
+        let storefront_base_url = if locale_prefixed_urls && !locale.is_empty() {
+            format_absolute_url(&base_url, &locale)
+        } else {
+            base_url.clone()
+        };
+
         // Resolve header nav links to absolute URLs for the email nav bar.
         let nav_links: Vec<EmailNavLink> = brand
             .navigation
@@ -197,7 +239,8 @@ impl EmailGlobals {
             .iter()
             .map(|NavLink { label, href }| EmailNavLink {
                 label: label.clone(),
-                url: format_absolute_url(&base_url, href),
+                href: href.clone(),
+                url: format_absolute_url(&storefront_base_url, href),
             })
             .collect();
 
@@ -210,15 +253,23 @@ impl EmailGlobals {
             company_number: legal.company_number.clone(),
             registered_office,
             contact_email: contact.email.clone(),
-            terms_url: format_absolute_url(&base_url, &legal.terms_url),
-            privacy_url: format_absolute_url(&base_url, &legal.privacy_url),
-            refund_url: format_absolute_url(&base_url, &legal.refund_url),
-            cookies_url: format_absolute_url(&base_url, &legal.cookies_url),
+            terms_url: format_absolute_url(&storefront_base_url, &legal.terms_url),
+            privacy_url: format_absolute_url(&storefront_base_url, &legal.privacy_url),
+            refund_url: format_absolute_url(&storefront_base_url, &legal.refund_url),
+            cookies_url: format_absolute_url(&storefront_base_url, &legal.cookies_url),
             nav_links,
             base_url,
+            storefront_base_url,
             payment_hint: payment_methods_hint(&brand.payments),
             locale,
             email_locale_allowlist: Arc::new(brand.localization.email_enabled_locales.clone()),
+            locale_prefixed_urls,
+            raw_legal_paths: RawLegalPaths {
+                terms: legal.terms_url.clone(),
+                privacy: legal.privacy_url.clone(),
+                refund: legal.refund_url.clone(),
+                cookies: legal.cookies_url.clone(),
+            },
         }
     }
 
@@ -226,12 +277,14 @@ impl EmailGlobals {
     /// other brand values. Used to render the same email in a customer's
     /// locale (per `orders.locale`) without rebuilding the whole struct.
     ///
-    /// Production gate: if `locale` is not in `email_locale_allowlist`,
-    /// this method falls back to the existing `locale` (the brand default
-    /// set by [`EmailGlobals::from_brand`]) and emits a `tracing::warn!`.
-    /// This keeps LLM-drafted translations (catalog-only, not in the
-    /// allowlist) out of customer-facing email bodies. Callers must pass
-    /// the *output* `globals.locale` to [`crate::i18n::subject`] so the
+    /// When locale-prefixed storefront URLs are enabled, `storefront_base_url`,
+    /// `nav_links`, and the legal URLs are re-resolved onto the customer's
+    /// locale segment; `base_url` stays raw (unsubscribe API, admin links).
+    ///
+    /// Production gate: if `locale` is not in `email_locale_allowlist`, this
+    /// falls back to the existing `locale` and emits a `tracing::warn!` — LLM-
+    /// drafted translations (catalog-only) must not reach customer email. Callers
+    /// must pass the *output* `globals.locale` to [`crate::i18n::subject`] so the
     /// subject line tracks the body locale after this clamp.
     #[must_use]
     pub fn with_locale(&self, locale: String) -> Self {
@@ -244,8 +297,29 @@ impl EmailGlobals {
             );
             return self.clone();
         }
+        if !self.locale_prefixed_urls {
+            return Self {
+                locale,
+                ..self.clone()
+            };
+        }
+        let storefront_base_url = format_absolute_url(&self.base_url, &locale);
         Self {
             locale,
+            storefront_base_url: storefront_base_url.clone(),
+            nav_links: self
+                .nav_links
+                .iter()
+                .map(|link| EmailNavLink {
+                    label: link.label.clone(),
+                    href: link.href.clone(),
+                    url: format_absolute_url(&storefront_base_url, &link.href),
+                })
+                .collect(),
+            terms_url: format_absolute_url(&storefront_base_url, &self.raw_legal_paths.terms),
+            privacy_url: format_absolute_url(&storefront_base_url, &self.raw_legal_paths.privacy),
+            refund_url: format_absolute_url(&storefront_base_url, &self.raw_legal_paths.refund),
+            cookies_url: format_absolute_url(&storefront_base_url, &self.raw_legal_paths.cookies),
             ..self.clone()
         }
     }
@@ -872,31 +946,41 @@ mod tests {
             nav_links: vec![
                 EmailNavLink {
                     label: "Homepage".into(),
+                    href: "/".into(),
                     url: "https://acme.example.com".into(),
                 },
                 EmailNavLink {
                     label: "Products".into(),
+                    href: "/products".into(),
                     url: "https://acme.example.com/products".into(),
                 },
                 EmailNavLink {
                     label: "About".into(),
+                    href: "/about".into(),
                     url: "https://acme.example.com/about".into(),
                 },
                 EmailNavLink {
                     label: "Blog".into(),
+                    href: "/blog".into(),
                     url: "https://acme.example.com/blog".into(),
                 },
             ],
-            // M6 sentinel — same as `BrandConfig::default()`
-            // .localization.email_enabled_locales`. Tests that exercise
-            // `with_locale` directly should override this when they want
-            // to assert the clamp path.
+            // M6 sentinel — same as `BrandConfig::default().localization.email_enabled_locales`.
             email_locale_allowlist: Arc::new(vec![
                 "en".into(),
                 "de".into(),
                 "fr".into(),
                 "sv".into(),
             ]),
+            // Prefixing is exercised by dedicated `from_brand` tests below.
+            locale_prefixed_urls: false,
+            storefront_base_url: "https://acme.example.com".into(),
+            raw_legal_paths: RawLegalPaths {
+                terms: "/terms".into(),
+                privacy: "/privacy".into(),
+                refund: "/returns".into(),
+                cookies: "/cookies".into(),
+            },
         }
     }
 
@@ -1158,6 +1242,101 @@ mod tests {
             result.locale, "en",
             "should preserve the brand default, not the requested locale",
         );
+    }
+
+    /// With prefixing enabled, `with_locale` rebases storefront/legal URLs onto
+    /// the customer's locale segment; `base_url` stays unlocalized.
+    #[test]
+    fn with_locale_localizes_storefront_links_when_prefixed() {
+        let mut brand = BrandConfig::default();
+        brand.localization.locale_prefixed_urls = true;
+        // `LegalConfig` derives `Default` (bypassing serde defaults) → empty paths.
+        brand.legal.terms_url = "/terms".into();
+        brand.legal.privacy_url = "/privacy".into();
+        brand.legal.refund_url = "/returns".into();
+        brand.legal.cookies_url = "/cookies".into();
+        let globals =
+            EmailGlobals::from_brand(&brand, "https://acme.example.com".into(), "en".into());
+
+        let result = globals.with_locale("sv".to_string());
+
+        assert_eq!(result.locale, "sv");
+        assert_eq!(result.base_url, "https://acme.example.com");
+        assert_eq!(
+            result.storefront_base_url, "https://acme.example.com/sv",
+            "storefront base should carry the customer locale segment",
+        );
+        assert!(
+            result
+                .nav_links
+                .iter()
+                .any(|l| l.url == "https://acme.example.com/sv/products"),
+            "nav links should be re-resolved against the localized base: {:?}",
+            result.nav_links,
+        );
+        assert_eq!(
+            result.terms_url, "https://acme.example.com/sv/terms",
+            "legal URLs should be re-resolved against the localized base",
+        );
+        assert_eq!(result.privacy_url, "https://acme.example.com/sv/privacy",);
+        assert_eq!(result.refund_url, "https://acme.example.com/sv/returns",);
+        assert_eq!(result.cookies_url, "https://acme.example.com/sv/cookies",);
+    }
+
+    /// With prefixing disabled, `with_locale` only swaps the locale — the
+    /// pre-feature behavior.
+    #[test]
+    fn with_locale_leaves_urls_unlocalized_when_prefixing_disabled() {
+        let mut brand = BrandConfig::default();
+        brand.localization.locale_prefixed_urls = false;
+        let globals =
+            EmailGlobals::from_brand(&brand, "https://acme.example.com".into(), "en".into());
+
+        let result = globals.with_locale("sv".to_string());
+
+        assert_eq!(result.locale, "sv");
+        assert_eq!(result.storefront_base_url, "https://acme.example.com");
+        assert!(
+            result
+                .nav_links
+                .iter()
+                .any(|l| l.url == "https://acme.example.com/products"),
+            "nav links should stay unlocalized when prefixing is disabled",
+        );
+    }
+
+    /// A locale outside the allowlist is clamped to the brand default, and
+    /// storefront URLs must follow the *clamped* locale — not the requested
+    /// one. This is the invariant the worker relies on when building
+    /// per-customer links (wire payment, tracking) from `storefront_base_url`.
+    #[test]
+    fn with_locale_urls_follow_clamped_locale_not_requested() {
+        let mut brand = BrandConfig::default();
+        brand.localization.locale_prefixed_urls = true;
+        brand.legal.terms_url = "/terms".into();
+        brand.legal.privacy_url = "/privacy".into();
+        brand.legal.refund_url = "/returns".into();
+        brand.legal.cookies_url = "/cookies".into();
+        let globals =
+            EmailGlobals::from_brand(&brand, "https://acme.example.com".into(), "en".into());
+
+        // "it" is not in the allowlist (en/de/fr/sv) → clamped to "en".
+        let result = globals.with_locale("it".to_string());
+
+        assert_eq!(result.locale, "en");
+        assert_eq!(
+            result.storefront_base_url, "https://acme.example.com/en",
+            "URL base must follow the clamped locale, not the requested one",
+        );
+        assert!(
+            result
+                .nav_links
+                .iter()
+                .any(|l| l.url == "https://acme.example.com/en/products"),
+            "nav links must follow the clamped locale: {:?}",
+            result.nav_links,
+        );
+        assert_eq!(result.terms_url, "https://acme.example.com/en/terms",);
     }
 
     /// Catalog-coverage test: render every child template with a

@@ -8,7 +8,7 @@
     {{ item.product_name }} ({{ item.variant_name }})
   </p>
   <p style="margin: 0 0 20px 0;">
-    <a href="{{ global.base_url }}/products/{{ item.product_slug }}" class="btn">{{ t(key="button_reorder_now", lang=global.locale) }}</a>
+    <a href="{{ global.storefront_base_url }}/products/{{ item.product_slug }}" class="btn">{{ t(key="button_reorder_now", lang=global.locale) }}</a>
   </p>
   {% endfor %}
   <p>{{ t(key="reorder_reminder_based_on", lang=global.locale) }}</p>

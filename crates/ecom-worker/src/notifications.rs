@@ -83,12 +83,22 @@ impl NotificationService {
         item_count: usize,
         items: Vec<templates::OrderItemData>,
         order_token: &str,
-        wire_payment_url: &str,
+        wire_transfer: bool,
         locale: &str,
         shipping_address: Option<String>,
         payment_method_key: &str,
         display_total_hint: &str,
     ) -> Result<()> {
+        let globals = self.globals.with_locale(locale.to_string());
+        // Built from the clamped globals so the link matches the rendered locale.
+        let wire_payment_url = if wire_transfer {
+            format!(
+                "{}/payment/wire?token={order_token}&order_id={order_id}",
+                globals.storefront_base_url,
+            )
+        } else {
+            String::new()
+        };
         let data = templates::OrderConfirmationData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
@@ -99,14 +109,13 @@ impl NotificationService {
             item_count,
             items,
             order_token: order_token.to_string(),
-            wire_payment_url: wire_payment_url.to_string(),
+            wire_payment_url,
             shipping_address,
             payment_method_key: payment_method_key.to_string(),
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
             display_total_hint: display_total_hint.to_string(),
         };
 
-        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(
             templates::template_names::ORDER_CONFIRMATION,
             &data,
@@ -144,18 +153,18 @@ impl NotificationService {
         order_number: &str,
         carrier: &str,
         tracking_number: &str,
-        tracking_url: &str,
         locale: &str,
     ) -> Result<()> {
+        let globals = self.globals.with_locale(locale.to_string());
         let data = templates::OrderShippedData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
             carrier: carrier.to_string(),
             tracking_number: tracking_number.to_string(),
-            tracking_url: tracking_url.to_string(),
+            // Storefront base from the clamped globals, matching rendered locale.
+            tracking_url: globals.storefront_base_url.clone(),
         };
 
-        let globals = self.globals.with_locale(locale.to_string());
         let html = templates::render(templates::template_names::ORDER_SHIPPED, &data, &globals)
             .context("Failed to render order shipped template")?;
 

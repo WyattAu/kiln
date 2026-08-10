@@ -107,7 +107,6 @@ pub async fn update_order_status(
                         &order.order_number,
                         "Royal Mail",
                         "TRACKING-PENDING",
-                        &state.config().public_base_url,
                         &order.locale,
                     )
                     .await
