@@ -51,7 +51,7 @@ pub async fn validate_cart(
         if variant.stock < item.quantity {
             return Err(CoreError::BadRequest(format!(
                 "Insufficient stock for {}",
-                variant.name
+                variant_label(&variant.product_name, &variant.name)
             )));
         }
 
@@ -456,7 +456,7 @@ async fn fetch_and_validate_variants(
         if variant.stock < item.quantity {
             return Err(CoreError::BadRequest(format!(
                 "Insufficient stock for {}",
-                variant.name
+                variant_label(&variant.product_name, &variant.name)
             )));
         }
         subtotal += variant.price * Decimal::from(item.quantity);
@@ -464,6 +464,17 @@ async fn fetch_and_validate_variants(
     }
 
     Ok((order_items_data, subtotal))
+}
+
+/// Human-readable label for a cart line: `Product (Variant)` when the
+/// variant has a name, otherwise just the product name. Matches the
+/// frontend's cart/order-summary rendering convention.
+fn variant_label(product_name: &str, variant_name: &str) -> String {
+    if variant_name.trim().is_empty() {
+        product_name.to_string()
+    } else {
+        format!("{product_name} ({variant_name})")
+    }
 }
 
 /// Calculate shipping cost based on country zone, subtotal threshold, or promo.
