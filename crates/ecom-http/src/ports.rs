@@ -107,6 +107,7 @@ pub trait CatalogPort: Send + Sync {
         &self,
         product_ids: &[Uuid],
     ) -> Result<Vec<product_repo::VariantRow>, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
     async fn create_variant(
         &self,
         product_id: Uuid,
@@ -115,6 +116,7 @@ pub trait CatalogPort: Send + Sync {
         price: Decimal,
         stock: i32,
         mass: Option<i16>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<product_repo::VariantRow, sqlx::Error>;
     #[allow(clippy::too_many_arguments)]
     async fn update_variant(
@@ -127,6 +129,7 @@ pub trait CatalogPort: Send + Sync {
         is_active: Option<bool>,
         mass: Option<i16>,
         image_url: Option<&str>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<product_repo::VariantRow, sqlx::Error>;
     async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn toggle_variant_active(&self, id: Uuid) -> Result<bool, sqlx::Error>;

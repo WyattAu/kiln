@@ -29,6 +29,8 @@ pub struct ProductRow {
     pub display_image: Option<String>,
     /// Auto-computed: price of the lowest-mass variant (or NULL).
     pub display_price: Option<Decimal>,
+    /// Auto-computed: compare-at ("was") price of the lowest-mass active variant (or NULL).
+    pub compare_at_price: Option<Decimal>,
     /// Auto-computed: comma-separated distinct mass values sorted ascending (or NULL).
     pub masses: Option<String>,
 }
@@ -67,6 +69,7 @@ pub struct ProductListItem {
     pub min_price: Decimal,
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
+    pub compare_at_price: Option<Decimal>,
     pub masses: Option<String>,
 }
 
@@ -115,6 +118,8 @@ pub struct VariantRow {
     pub name: String,
     pub sku: String,
     pub price: Decimal,
+    /// Original ("was") price shown struck-through when on sale (or NULL).
+    pub compare_at_price: Option<Decimal>,
     pub stock: i32,
     pub is_active: bool,
     pub created_at: DateTime<Utc>,
@@ -213,7 +218,7 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                      created_at, updated_at,
                      category, min_price,
-                     display_image, display_price, masses
+                     display_image, display_price, compare_at_price, masses
                FROM products WHERE is_active = true
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
@@ -292,7 +297,7 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at,
                       category, min_price,
-                      display_image, display_price, masses
+                      display_image, display_price, compare_at_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -345,7 +350,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE is_active = true
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
@@ -371,7 +376,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                ORDER BY is_active DESC, name ASC
                LIMIT $1 OFFSET $2",
@@ -395,7 +400,7 @@ impl ProductRepo {
     ) -> Result<Option<ProductWithVariants>, sqlx::Error> {
         let product = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE slug = $1",
         )
         .bind(slug)
@@ -405,7 +410,7 @@ impl ProductRepo {
         match product {
             Some(p) => {
                 let variants = sqlx::query_as::<_, VariantRow>(
-                    r"SELECT id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url
+                    r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
                        FROM product_variants WHERE product_id = $1 AND is_active = true",
                 )
                 .bind(p.id)
@@ -433,7 +438,7 @@ impl ProductRepo {
 
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE is_active = true AND search_vector @@ to_tsquery('english', $1)
                ORDER BY ts_rank(search_vector, to_tsquery('english', $1)) DESC
@@ -497,7 +502,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                       created_at, updated_at, long_description, category, other_names, hidden_names,
-                      properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                      properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -544,7 +549,7 @@ impl ProductRepo {
             r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
         )
         .bind(input.name)
         .bind(input.slug)
@@ -584,7 +589,7 @@ impl ProductRepo {
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
         )
         .bind(id)
         .bind(input.name)
@@ -629,7 +634,7 @@ impl ProductRepo {
         let rows = sqlx::query_as::<_, SearchResult>(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses,
+                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses,
                       ts_rank_cd(search_vector, to_tsquery('english', $1))::float8 AS relevance_score
                FROM products
                WHERE is_active = true
@@ -760,7 +765,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -811,7 +816,7 @@ impl ProductRepo {
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE id = $1",
         )
         .bind(id)
@@ -834,7 +839,7 @@ impl ProductRepo {
         product_id: Uuid,
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
                FROM product_variants WHERE product_id = $1",
         )
         .bind(product_id)
@@ -853,7 +858,7 @@ impl ProductRepo {
         product_ids: &[Uuid],
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
                FROM product_variants
               WHERE product_id = ANY($1)
               ORDER BY product_id, mass NULLS LAST, name",
@@ -864,6 +869,7 @@ impl ProductRepo {
     }
 
     /// Create a new product variant.
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_variant(
         &self,
         product_id: Uuid,
@@ -872,11 +878,12 @@ impl ProductRepo {
         price: Decimal,
         stock: i32,
         mass: Option<i16>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<VariantRow, sqlx::Error> {
         let row = sqlx::query_as::<_, VariantRow>(
-            r"INSERT INTO product_variants (product_id, name, sku, price, stock, mass)
-               VALUES ($1, $2, $3, $4, $5, $6)
-               RETURNING id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url",
+            r"INSERT INTO product_variants (product_id, name, sku, price, stock, mass, compare_at_price)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
+               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
         )
         .bind(product_id)
         .bind(name)
@@ -884,6 +891,7 @@ impl ProductRepo {
         .bind(price)
         .bind(stock)
         .bind(mass)
+        .bind(compare_at_price)
         .fetch_one(&self.pool)
         .await?;
 
@@ -903,15 +911,17 @@ impl ProductRepo {
         is_active: Option<bool>,
         mass: Option<i16>,
         image_url: Option<&str>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<VariantRow, sqlx::Error> {
         let row = sqlx::query_as::<_, VariantRow>(
             r"UPDATE product_variants SET
                name = COALESCE($2, name), sku = COALESCE($3, sku),
                price = COALESCE($4, price), stock = COALESCE($5, stock),
                is_active = COALESCE($6, is_active), mass = COALESCE($7, mass),
-               image_url = COALESCE($8, image_url), updated_at = now()
+               image_url = COALESCE($8, image_url),
+               compare_at_price = COALESCE($9, compare_at_price), updated_at = now()
                WHERE id = $1
-               RETURNING id, product_id, name, sku, price, stock, is_active, created_at, updated_at, mass, image_url",
+               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
         )
         .bind(id)
         .bind(name)
@@ -921,6 +931,7 @@ impl ProductRepo {
         .bind(is_active)
         .bind(mass)
         .bind(image_url)
+        .bind(compare_at_price)
         .fetch_one(&self.pool)
         .await?;
 
@@ -970,14 +981,15 @@ impl ProductRepo {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Recalculate `display_image`, `display_price`, and `masses` for a product from its active variants.
+    /// Recalculate `display_image`, `display_price`, `compare_at_price`, and `masses` for a product from its active variants.
     ///
     /// - `display_image`: `image_url` of the variant with the highest `mass` (that has an image)
     /// - `display_price`: `price` of the variant with the lowest `mass`
+    /// - `compare_at_price`: compare-at ("was") price of the variant with the lowest `mass`
     /// - `masses`: comma-separated distinct variant names sorted by mass ascending (e.g. `"5mg,10mg,15mg"`)
     ///
-    /// Called automatically after every variant create/update/delete.
-    /// If no active variants with mass exist, all three fields are set to NULL.
+    /// Called automatically after every variant create/update/delete/toggle.
+    /// If no active variants with mass exist, all four fields are set to NULL.
     pub async fn recalculate_display_fields(&self, product_id: Uuid) -> Result<(), sqlx::Error> {
         // display_image: image of the highest-mass variant that has an image
         let display_image: Option<String> = sqlx::query_scalar(
@@ -1002,6 +1014,17 @@ impl ProductRepo {
         .await?
         .flatten();
 
+        // compare_at_price: compare-at ("was") price of the lowest-mass variant
+        let compare_at_price: Option<Decimal> = sqlx::query_scalar(
+            r"SELECT compare_at_price FROM product_variants
+               WHERE product_id = $1 AND is_active = true AND mass IS NOT NULL
+               ORDER BY mass ASC LIMIT 1",
+        )
+        .bind(product_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+
         // masses: comma-separated distinct variant names sorted by mass ascending
         let masses_row: Option<(String,)> = sqlx::query_as(
             r"SELECT COALESCE(string_agg(name, ',' ORDER BY mass), '')
@@ -1017,11 +1040,12 @@ impl ProductRepo {
             masses_row.and_then(|(s,)| if s.is_empty() { None } else { Some(s) });
 
         sqlx::query(
-            "UPDATE products SET display_image = $1, display_price = $2, masses = $3, updated_at = now() WHERE id = $4",
+            "UPDATE products SET display_image = $1, display_price = $2, masses = $3, compare_at_price = $4, updated_at = now() WHERE id = $5",
         )
         .bind(&display_image)
         .bind(display_price)
         .bind(&masses)
+        .bind(compare_at_price)
         .bind(product_id)
         .execute(&self.pool)
         .await?;
@@ -1174,7 +1198,7 @@ impl ProductRepo {
     pub async fn list_popular(&self, limit: i64) -> Result<Vec<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE is_active = true AND popularity_rank > 0
                ORDER BY popularity_rank ASC NULLS LAST
@@ -1198,7 +1222,7 @@ impl ProductRepo {
         &self,
     ) -> Result<Vec<(VariantRow, Option<Decimal>)>, sqlx::Error> {
         let rows = sqlx::query_as::<_, VariantWithCostRow>(
-            r"SELECT pv.id, pv.product_id, pv.name, pv.sku, pv.price, pv.stock,
+            r"SELECT pv.id, pv.product_id, pv.name, pv.sku, pv.price, pv.compare_at_price, pv.stock,
                       pv.is_active, pv.created_at, pv.updated_at, pv.mass, pv.image_url,
                       (SELECT MIN(b.cost_price)
                          FROM batches b
@@ -1219,6 +1243,7 @@ impl ProductRepo {
                     name: r.name,
                     sku: r.sku,
                     price: r.price,
+                    compare_at_price: r.compare_at_price,
                     stock: r.stock,
                     is_active: r.is_active,
                     created_at: r.created_at,
@@ -1292,9 +1317,9 @@ impl ProductRepo {
                 p.updated_at as product_updated_at, p.long_description, p.category,
                 p.other_names, p.hidden_names, p.properties, p.min_price, p.purity_label,
                 p.hs_code, p.country_of_origin,
-                p.display_image, p.display_price,
+                p.display_image, p.display_price, p.compare_at_price,
                 pv.id as variant_id, pv.product_id as product_id_fk, pv.name as variant_name,
-                pv.sku, pv.price, pv.stock, pv.is_active as variant_is_active,
+                pv.sku, pv.price, pv.compare_at_price, pv.stock, pv.is_active as variant_is_active,
                 pv.created_at as variant_created_at, pv.updated_at as variant_updated_at,
                 pv.mass, pv.image_url,
                 b.id as batch_id, b.batch_number, b.quantity, b.remaining_quantity,
@@ -1565,6 +1590,7 @@ struct VariantWithCostRow {
     name: String,
     sku: String,
     price: Decimal,
+    compare_at_price: Option<Decimal>,
     stock: i32,
     is_active: bool,
     created_at: DateTime<Utc>,
@@ -1597,6 +1623,7 @@ pub struct VariantBatchRow {
     pub country_of_origin: Option<String>,
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
+    pub compare_at_price: Option<Decimal>,
     pub variant_id: Uuid,
     pub variant_name: String,
     pub sku: String,

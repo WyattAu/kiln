@@ -183,9 +183,10 @@ impl CatalogPort for CatalogAdapter {
         price: Decimal,
         stock: i32,
         mass: Option<i16>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<product_repo::VariantRow, sqlx::Error> {
         self.repo
-            .create_variant(product_id, name, sku, price, stock, mass)
+            .create_variant(product_id, name, sku, price, stock, mass, compare_at_price)
             .await
     }
     #[allow(clippy::too_many_arguments)]
@@ -199,9 +200,20 @@ impl CatalogPort for CatalogAdapter {
         is_active: Option<bool>,
         mass: Option<i16>,
         image_url: Option<&str>,
+        compare_at_price: Option<Decimal>,
     ) -> Result<product_repo::VariantRow, sqlx::Error> {
         self.repo
-            .update_variant(id, name, sku, price, stock, is_active, mass, image_url)
+            .update_variant(
+                id,
+                name,
+                sku,
+                price,
+                stock,
+                is_active,
+                mass,
+                image_url,
+                compare_at_price,
+            )
             .await
     }
     async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error> {

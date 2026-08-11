@@ -330,9 +330,24 @@ pub async fn create_variant(
     let repo = state.product_repo();
     let variant = repo
         .create_variant(
-            product_id, &body.name, &body.sku, body.price, body.stock, body.mass,
+            product_id,
+            &body.name,
+            &body.sku,
+            body.price,
+            body.stock,
+            body.mass,
+            body.compare_at_price,
         )
         .await?;
+
+    // Variant changes recalculate the parent product's display fields, which
+    // feed every public listing/detail endpoint.
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
+
     Ok(Json(ApiResponse::ok(variant)))
 }
 
@@ -353,8 +368,18 @@ pub async fn update_variant(
             body.is_active,
             body.mass,
             body.image_url.as_deref(),
+            body.compare_at_price,
         )
         .await?;
+
+    // Variant changes recalculate the parent product's display fields, which
+    // feed every public listing/detail endpoint.
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
+
     Ok(Json(ApiResponse::ok(variant)))
 }
 
@@ -407,6 +432,13 @@ pub async fn delete_variant(
     if !deleted {
         return Err(CoreError::NotFound("Variant not found".into()));
     }
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
+
     Ok(Json(ApiResponse::ok(serde_json::json!({"deleted": true}))))
 }
 
@@ -420,6 +452,13 @@ pub async fn toggle_variant_active(
     if !toggled {
         return Err(CoreError::NotFound("Variant not found".into()));
     }
+
+    let cache = state.cache();
+    cache.invalidate("products:list:*").await;
+    cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
+
     // Query the new is_active state directly.
     let is_active: Option<bool> =
         sqlx::query_scalar("SELECT is_active FROM product_variants WHERE id = $1")
@@ -441,6 +480,8 @@ pub struct CreateVariantRequest {
     pub price: Decimal,
     pub stock: i32,
     pub mass: Option<i16>,
+    /// Original ("was") price shown struck-through when on sale.
+    pub compare_at_price: Option<Decimal>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -452,6 +493,9 @@ pub struct UpdateVariantRequest {
     pub is_active: Option<bool>,
     pub mass: Option<i16>,
     pub image_url: Option<String>,
+    /// Original ("was") price shown struck-through when on sale.
+    /// `null` keeps the existing value; send an empty string to clear.
+    pub compare_at_price: Option<Decimal>,
 }
 
 // ── Variant Image Upload ─────────────────────────────────────────
@@ -512,8 +556,25 @@ pub async fn upload_variant_image(
         let url = format!("/{upload_base}/{variant_id}/{file_id}_large.webp");
         let repo = state.product_repo();
         let variant = repo
-            .update_variant(variant_id, None, None, None, None, None, None, Some(&url))
+            .update_variant(
+                variant_id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&url),
+                None,
+            )
             .await?;
+
+        // Variant image changes feed `display_image` on every public listing.
+        let cache = state.cache();
+        cache.invalidate("products:list:*").await;
+        cache.invalidate("products:popular").await;
+        cache.invalidate("products:slug:*").await;
+        cache.invalidate("products:full:*").await;
 
         return Ok(Json(ApiResponse::ok(variant)));
     }
@@ -577,6 +638,7 @@ pub async fn delete_variant_image(
     cache.invalidate("products:list:*").await;
     cache.invalidate("products:popular").await;
     cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
 
     Ok(Json(ApiResponse::ok(row)))
 }

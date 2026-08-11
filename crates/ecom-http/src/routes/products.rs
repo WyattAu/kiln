@@ -384,6 +384,7 @@ pub async fn get_product_by_slug_full(
         country_of_origin: first.country_of_origin.clone(),
         display_image: first.display_image.clone(),
         display_price: first.display_price,
+        compare_at_price: first.compare_at_price,
         masses: None,
     };
 
@@ -397,6 +398,7 @@ pub async fn get_product_by_slug_full(
             name: row.variant_name.clone(),
             sku: row.sku.clone(),
             price: row.price,
+            compare_at_price: row.compare_at_price,
             stock: row.stock,
             is_active: row.variant_is_active,
             created_at: row.variant_created_at,
