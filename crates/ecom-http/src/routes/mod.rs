@@ -696,6 +696,7 @@ fn api_v1() -> Router<AppState> {
         .route("/wallid/create-payment", post(wallid::create_payment))
         .route("/wallid/webhook", post(wallid::webhook))
         .route("/wallid/status/{order_id}", get(wallid::payment_status))
+        .route("/wallid/verify/{order_id}", post(wallid::verify_payment))
         // Affiliate Program (auth + admin)
         .route(
             "/affiliates/dashboard",

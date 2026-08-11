@@ -2458,10 +2458,11 @@ impl WallidPort for WallidAdapter {
         order_id: Uuid,
         wallid_payment_id: Option<&str>,
         amount: i64,
+        currency: &str,
         checkout_url: Option<&str>,
     ) -> Result<wallid_repo::WallidPaymentRow, sqlx::Error> {
         self.repo
-            .create(order_id, wallid_payment_id, amount, checkout_url)
+            .create(order_id, wallid_payment_id, amount, currency, checkout_url)
             .await
     }
     async fn find_by_order_id(

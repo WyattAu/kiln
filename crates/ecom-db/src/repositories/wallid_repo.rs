@@ -37,16 +37,20 @@ impl WallidRepo {
         order_id: Uuid,
         wallid_payment_id: Option<&str>,
         amount: i64,
+        currency: &str,
         checkout_url: Option<&str>,
     ) -> Result<WallidPaymentRow, sqlx::Error> {
+        // Currency is normalised to lowercase to match the column default
+        // (`'gbp'`) and the row's `currency` text values everywhere else.
         sqlx::query_as::<_, WallidPaymentRow>(
-            r"INSERT INTO wallid_payments (order_id, wallid_payment_id, amount, checkout_url)
-             VALUES ($1, $2, $3, $4)
+            r"INSERT INTO wallid_payments (order_id, wallid_payment_id, amount, currency, checkout_url)
+             VALUES ($1, $2, $3, $4, $5)
              RETURNING *",
         )
         .bind(order_id)
         .bind(wallid_payment_id)
         .bind(amount)
+        .bind(currency.to_lowercase())
         .bind(checkout_url)
         .fetch_one(&self.pool)
         .await

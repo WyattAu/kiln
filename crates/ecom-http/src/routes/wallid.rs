@@ -39,6 +39,52 @@ pub struct CreatePaymentResponse {
     pub status: String,
 }
 
+/// Minor-unit factor for the charge currencies Wallid supports here
+/// (GBP, EUR — both 2-decimal). Amounts are always sent in minor units.
+const MINOR_UNIT_FACTOR: i64 = 100;
+
+/// Derive the Wallid charge for an order: `(currency, amount_minor)`.
+///
+/// Wallid is the EUR rail. EUR-display orders are charged their locked
+/// `display_total` — the exact price the customer saw at checkout (the
+/// merchant absorbs the Monzo EUR→GBP conversion fee as margin). All other
+/// orders are converted GBP→EUR at today's snapshot rate, so the charge is
+/// always fresh and never stale-locked.
+///
+/// Pure and unit-tested. `eur_rate` is the GBP→EUR reference rate from
+/// `fx_rates_repo().find_today("EUR")` (same direction `orders.rs` uses:
+/// `display_total = total × rate`).
+fn wallid_charge(
+    total: rust_decimal::Decimal,
+    display_total: rust_decimal::Decimal,
+    display_currency: &str,
+    eur_rate: rust_decimal::Decimal,
+) -> (String, i64) {
+    let eur_amount = if display_currency.eq_ignore_ascii_case("EUR") {
+        display_total
+    } else {
+        (total * eur_rate).round_dp(2)
+    };
+    let amount_minor = (eur_amount * rust_decimal::Decimal::from(MINOR_UNIT_FACTOR))
+        .round()
+        .to_i64()
+        .unwrap_or(0);
+    ("EUR".to_string(), amount_minor)
+}
+
+/// A webhook event's echoed `amount`/`currency` must match what we charged.
+/// Absent event fields (`None`) skip that check — Wallid may omit them.
+fn webhook_charge_matches(
+    event_amount: Option<i64>,
+    event_currency: Option<&str>,
+    stored_amount: i64,
+    stored_currency: &str,
+) -> bool {
+    let amount_ok = event_amount.is_none_or(|a| a == stored_amount);
+    let currency_ok = event_currency.is_none_or(|c| c.eq_ignore_ascii_case(stored_currency));
+    amount_ok && currency_ok
+}
+
 /// POST /api/v1/wallid/create-payment
 #[allow(clippy::too_many_lines)]
 pub async fn create_payment(
@@ -63,9 +109,24 @@ pub async fn create_payment(
         ));
     }
 
-    let amount_minor: i64 = (order.total * rust_decimal::Decimal::from(100))
-        .to_i64()
-        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Failed to convert amount")))?;
+    // Wallid is the EUR rail. EUR-display orders are charged their locked
+    // display_total; everything else is converted GBP→EUR at today's rate.
+    let eur_rate = state
+        .fx_rates_repo()
+        .find_today("EUR")
+        .await?
+        .map(|s| s.rate)
+        .ok_or_else(|| {
+            CoreError::Validation(
+                "No FX rate available for EUR today. Please try again later.".into(),
+            )
+        })?;
+    let (charge_currency, amount_minor) = wallid_charge(
+        order.total,
+        order.display_total,
+        &order.display_currency,
+        eur_rate,
+    );
 
     // Fetch order items for the Wallid `items[]` array (required by API).
     let items = state.order_repo().get_items(order.id).await?;
@@ -113,24 +174,29 @@ pub async fn create_payment(
         let client = crate::http_client::build_http_client();
         let api_url = format!("{base_url}/create");
 
-        // Basic Auth: username = WALLID_API_KEY (KeyId),
-        //             password = WALLID_API_SECRET (KeySecret).
-        let key_secret = if config.wallid_api_secret.is_empty() {
-            &config.wallid_webhook_secret
-        } else {
-            &config.wallid_api_secret
-        };
+        // Basic Auth: username = WALLID_API_KEY (KeyId), password =
+        // WALLID_API_SECRET (KeySecret). These are separate credentials
+        // from the webhook secret — fail loudly rather than falling back.
+        let shipping_country = order
+            .shipping_address
+            .as_ref()
+            .and_then(|a| a.get("country"))
+            .and_then(|c| c.as_str())
+            .unwrap_or("GB");
 
         let resp = client
             .post(&api_url)
-            .basic_auth(&config.wallid_api_key, Some(key_secret))
+            .basic_auth(&config.wallid_api_key, Some(&config.wallid_api_secret))
             .json(&serde_json::json!({
                 "order_id": order.order_number,
                 "amount": amount_minor,
-                "currency": "GBP",
-                "success_url": format!("{}/payment/wallid/complete", config.public_base_url),
-                "fail_url": format!("{}/payment/wallid/failed", config.public_base_url),
+                "currency": charge_currency,
+                "success_url": format!("{}/payment/wallid/complete?order_id={}&token={}", config.public_base_url, order.id, order.secure_token),
+                "fail_url": format!("{}/payment/wallid/failed?order_id={}&token={}", config.public_base_url, order.id, order.secure_token),
                 "customer_email": order.email,
+                // Localise the Wallid-hosted checkout page.
+                "locale": order.locale,
+                "country": shipping_country,
                 "items": wallid_items,
             }))
             .send()
@@ -188,13 +254,15 @@ pub async fn create_payment(
         (pid, url)
     };
 
-    // Store in database
+    // Store in database (currency recorded so webhook charge validation
+    // can compare the event's amount/currency against what we charged).
     state
         .wallid_repo()
         .create(
             body.order_id,
             wallid_payment_id.as_deref(),
             amount_minor,
+            &charge_currency,
             Some(&checkout_url),
         )
         .await?;
@@ -224,6 +292,14 @@ struct WallidWebhookEvent {
     status: String,
     #[serde(default)]
     status_error: Option<String>,
+    /// Echoed charge amount in minor units — used for charge validation.
+    #[serde(default)]
+    amount: Option<i64>,
+    /// Echoed ISO 4217 charge currency — used for charge validation.
+    #[serde(default)]
+    currency: Option<String>,
+    #[serde(default)]
+    occurred_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,11 +335,37 @@ pub async fn webhook(
             payment_id = %event.api_payment_id,
             order_id = %event.order_id,
             status = %event.status,
+            occurred_at = ?event.occurred_at,
             "Wallid webhook event received"
         );
 
         match event.status.as_str() {
             "SUCCESS" => {
+                // Charge validation: the echoed amount/currency must match
+                // what we charged. A mismatch means misattribution — log
+                // and skip rather than confirm the wrong order.
+                if let Some(payment) = state
+                    .wallid_repo()
+                    .find_by_wallid_id(&event.api_payment_id)
+                    .await?
+                    && !webhook_charge_matches(
+                        event.amount,
+                        event.currency.as_deref(),
+                        payment.amount,
+                        &payment.currency,
+                    )
+                {
+                    tracing::warn!(
+                        payment_id = %event.api_payment_id,
+                        event_amount = ?event.amount,
+                        stored_amount = payment.amount,
+                        event_currency = ?event.currency,
+                        stored_currency = %payment.currency,
+                        "Wallid webhook amount/currency mismatch — skipping confirmation"
+                    );
+                    continue;
+                }
+
                 let updated = state
                     .wallid_repo()
                     .mark_completed(&event.api_payment_id, None)
@@ -277,13 +379,18 @@ pub async fn webhook(
                 {
                     // Idempotency: only process if order is pending
                     if order_is_pending(&state, payment.order_id).await? {
-                        // Use unified payment confirmation pipeline.
-                        if let Err(e) = crate::services::payment_pipeline::confirm_payment(
-                            &state,
-                            payment.order_id,
-                            "Wallid",
-                        )
-                        .await
+                        // The customer paid the exact quoted amount in a
+                        // redirect flow — by the time this webhook lands the
+                        // money is already received. Use the allow-drift
+                        // pipeline: the ±2% FX check is log-only, so a paid
+                        // EUR order can never strand in pending_payment.
+                        if let Err(e) =
+                            crate::services::payment_pipeline::confirm_payment_allow_drift(
+                                &state,
+                                payment.order_id,
+                                "Wallid",
+                            )
+                            .await
                         {
                             tracing::error!(error = %e, order_id = %payment.order_id, "Wallid confirm_payment failed");
                         }
@@ -380,11 +487,192 @@ pub async fn payment_status(
     }))))
 }
 
+/// POST /api/v1/wallid/verify/{order_id}
+///
+/// Called by the `/payment/wallid/complete` page when the webhook hasn't
+/// landed within a few seconds (the Wallid docs' own resilience checklist:
+/// "for resilience, poll `GET /status` if a webhook was not received within
+/// a reasonable window"). Mirrors `fena::verify_payment`.
+///
+/// Calls the Wallid public status API for the stored `api_payment_id`; on
+/// `SUCCESS` it confirms the order through the same allow-drift pipeline as
+/// the webhook. Idempotent — safe to call repeatedly.
+pub async fn verify_payment(
+    State(state): State<AppState>,
+    Path(order_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    // Feature-flag guard — 404 if Wallid is disabled.
+    crate::payment_guard::require_provider(&state, "wallid")?;
+
+    let payment = state
+        .wallid_repo()
+        .find_by_order_id(order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("No Wallid payment for this order".into()))?;
+
+    // Already completed via webhook — make sure the order itself is paid
+    // (the webhook may have marked the payment before confirming the order).
+    if payment.status == "completed" {
+        if order_is_pending(&state, order_id).await? {
+            let _ = crate::services::payment_pipeline::confirm_payment_allow_drift(
+                &state, order_id, "Wallid",
+            )
+            .await;
+        }
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "verified": true,
+            "status": "completed",
+        }))));
+    }
+
+    let Some(api_payment_id) = payment.wallid_payment_id else {
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "verified": false,
+            "status": payment.status,
+            "message": "Payment session has no Wallid id yet.",
+        }))));
+    };
+
+    let config = state.config();
+    let base_url = if config.wallid_api_base.is_empty() {
+        "https://payment-api.wallid.co/api/payment-gw/v1".to_string()
+    } else {
+        config.wallid_api_base.clone()
+    };
+
+    let client = crate::http_client::build_http_client();
+    let resp = client
+        .get(format!("{base_url}/status"))
+        .query(&[("apiPaymentId", api_payment_id.as_str())])
+        .basic_auth(&config.wallid_api_key, Some(&config.wallid_api_secret))
+        .send()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Wallid status check failed: {e}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        tracing::warn!(status = %status, body = %body, "Wallid status check returned non-200");
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "verified": false,
+            "status": "unknown",
+            "message": "Could not verify payment status. Please contact support if you have paid."
+        }))));
+    }
+
+    let wallid_resp: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to parse Wallid status: {e}")))?;
+    let status = wallid_resp["status"].as_str().unwrap_or("unknown");
+    tracing::info!(order_id = %order_id, wallid_status = %status, "Wallid status check");
+
+    let is_paid = status.eq_ignore_ascii_case("SUCCESS");
+    if is_paid {
+        let _ = state
+            .wallid_repo()
+            .mark_completed(&api_payment_id, None)
+            .await;
+        if order_is_pending(&state, order_id).await? {
+            let _ = crate::services::payment_pipeline::confirm_payment_allow_drift(
+                &state, order_id, "Wallid",
+            )
+            .await;
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "verified": is_paid,
+        "status": status,
+        "wallid_payment_id": api_payment_id,
+    }))))
+}
+
 /// Check if an order is still pending payment.
 async fn order_is_pending(state: &AppState, order_id: Uuid) -> Result<bool, CoreError> {
     if let Some(order) = state.order_repo().find_by_id(order_id).await? {
         Ok(order.status == "pending_payment")
     } else {
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn wallid_charge_uses_locked_display_total_for_eur_orders() {
+        // £100.00 at a locked 1.20 → €120.00 → 12000 cents.
+        // The today-rate (1.17) must be ignored for EUR-display orders.
+        let (currency, minor) = wallid_charge(
+            Decimal::new(10000, 2),
+            Decimal::new(12000, 2),
+            "EUR",
+            Decimal::new(11700, 4),
+        );
+        assert_eq!(currency, "EUR");
+        assert_eq!(minor, 12000);
+    }
+
+    #[test]
+    fn wallid_charge_converts_gbp_at_current_rate_for_non_eur_orders() {
+        // £100.00 × 1.17 → €117.00 → 11700 cents.
+        let (currency, minor) = wallid_charge(
+            Decimal::new(10000, 2),
+            Decimal::ZERO,
+            "GBP",
+            Decimal::new(11700, 4),
+        );
+        assert_eq!(currency, "EUR");
+        assert_eq!(minor, 11700);
+    }
+
+    #[test]
+    fn wallid_charge_rounds_converted_cents_to_nearest() {
+        // £99.99 × 1.2345 = 123.437… → €123.44 → 12344 cents (rounded, not
+        // truncated — a plain to_i64 on the product would give 12343).
+        let (_, minor) = wallid_charge(
+            Decimal::new(9999, 2),
+            Decimal::ZERO,
+            "USD",
+            Decimal::new(12345, 4),
+        );
+        assert_eq!(minor, 12344);
+    }
+
+    #[test]
+    fn webhook_charge_match_validates_amount_and_currency() {
+        // Exact echo → match.
+        assert!(webhook_charge_matches(
+            Some(12000),
+            Some("EUR"),
+            12000,
+            "eur"
+        ));
+        // Currency is case-insensitive against the stored lowercase value.
+        assert!(webhook_charge_matches(
+            Some(12000),
+            Some("EUR"),
+            12000,
+            "eur"
+        ));
+        // Absent event fields skip the check.
+        assert!(webhook_charge_matches(None, None, 12000, "eur"));
+        // Amount mismatch → reject.
+        assert!(!webhook_charge_matches(
+            Some(12001),
+            Some("EUR"),
+            12000,
+            "eur"
+        ));
+        // Currency mismatch → reject.
+        assert!(!webhook_charge_matches(
+            Some(12000),
+            Some("GBP"),
+            12000,
+            "eur"
+        ));
     }
 }
