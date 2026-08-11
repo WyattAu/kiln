@@ -6,7 +6,7 @@
 
 //! FX rate refresh worker.
 //!
-//! Fetches daily GBP→{EUR,USD,SEK} reference rates and UPSERTs them into
+//! Fetches daily GBP→{EUR,USD,SEK,DKK,NOK,PLN} reference rates and UPSERTs them into
 //! `fx_rates_snapshot`, which backs `GET /api/v1/fx/rates` and the
 //! 30-minute FX lock at OrderCreate.
 //!
@@ -58,8 +58,23 @@ impl Default for FxRateRefreshConfig {
     }
 }
 
+/// Fiat quote currencies fetched from the ECB reference feed (GBP base).
+///
+/// Mirrors `ecom_core::fx::FX_DISPLAY_CURRENCIES` minus the GBP base —
+/// every display currency except the home currency needs a fetched rate.
+/// All six are ECB reference currencies, so both the Frankfurter mirror
+/// and the direct SDMX feed can serve them.
+const QUOTE_CURRENCIES: [&str; 6] = ["EUR", "USD", "SEK", "DKK", "NOK", "PLN"];
+
 /// Static fallback GBP→quote rates (mirrors brand-side `FALLBACK_RATES`).
-const STATIC_FALLBACK: [(&str, &str); 3] = [("EUR", "1.17"), ("USD", "1.27"), ("SEK", "12.7")];
+const STATIC_FALLBACK: [(&str, &str); 6] = [
+    ("EUR", "1.17"),
+    ("USD", "1.27"),
+    ("SEK", "12.7"),
+    ("DKK", "8.7"),
+    ("NOK", "13.2"),
+    ("PLN", "5.1"),
+];
 
 /// Worker that keeps `fx_rates_snapshot` fresh.
 pub struct FxRateRefreshWorker {
@@ -132,7 +147,7 @@ impl FxRateRefreshWorker {
     }
 }
 
-/// Fetch GBP→{EUR,USD,SEK} rates from the ECB reference feed.
+/// Fetch GBP→{EUR,USD,SEK,DKK,NOK,PLN} rates from the ECB reference feed.
 ///
 /// Returns `(source, (quote, rate))` pairs where `rate` is units of quote per
 /// 1 GBP. `source` records which feed actually succeeded, so operators can
@@ -140,7 +155,7 @@ impl FxRateRefreshWorker {
 ///
 /// Source chain:
 /// 1. `frankfurter.dev` — ECB reference-rate mirror behind Cloudflare, one
-///    JSON call for all three currencies. Reachable from Render, whose egress
+///    JSON call for all six currencies. Reachable from Render, whose egress
 ///    blocks direct ECB (see `ecom-http::exchange_rates`).
 /// 2. Direct ECB SDMX REST API (works in CI / local networks).
 ///
@@ -156,10 +171,11 @@ async fn fetch_ecb_gbp_rates() -> Result<(String, Vec<(String, Decimal)>)> {
     }
 }
 
-/// Fetch GBP→{EUR,USD,SEK} from the Frankfurter API (ECB reference rates,
-/// GBP base, single call).
+/// Fetch GBP→{EUR,USD,SEK,DKK,NOK,PLN} rates from the Frankfurter API (ECB
+/// reference rates, GBP base, single call).
 async fn fetch_frankfurter_gbp_rates() -> Result<Vec<(String, Decimal)>> {
-    let url = "https://api.frankfurter.dev/v1/latest?base=GBP&symbols=EUR,USD,SEK";
+    let symbols = QUOTE_CURRENCIES.join(",");
+    let url = format!("https://api.frankfurter.dev/v1/latest?base=GBP&symbols={symbols}");
     let body = HTTP_CLIENT
         .get(url)
         .send()
@@ -172,8 +188,8 @@ async fn fetch_frankfurter_gbp_rates() -> Result<Vec<(String, Decimal)>> {
         .get("rates")
         .context("frankfurter response missing `rates`")?;
 
-    let mut out = Vec::with_capacity(3);
-    for cur in ["EUR", "USD", "SEK"] {
+    let mut out = Vec::with_capacity(QUOTE_CURRENCIES.len());
+    for cur in QUOTE_CURRENCIES {
         let raw = rates
             .get(cur)
             .and_then(serde_json::Value::as_f64)
@@ -185,11 +201,12 @@ async fn fetch_frankfurter_gbp_rates() -> Result<Vec<(String, Decimal)>> {
     Ok(out)
 }
 
-/// Fetch GBP→{EUR,USD,SEK} from the ECB SDMX REST API directly.
+/// Fetch GBP→{EUR,USD,SEK,DKK,NOK,PLN} rates from the ECB SDMX REST API
+/// directly.
 ///
 /// The ECB publishes reference rates with EUR as the base. We fetch the
-/// EUR-denominated series for USD/SEK plus the GBP/EUR cross, then pivot:
-/// `GBP→quote = (quote per EUR) / (GBP per EUR)`.
+/// EUR-denominated series for every quote currency plus the GBP/EUR cross,
+/// then pivot: `GBP→quote = (quote per EUR) / (GBP per EUR)`.
 ///
 /// Returns `(quote, rate)` pairs where `rate` is units of quote per 1 GBP.
 async fn fetch_ecb_sdmx_gbp_rates() -> Result<Vec<(String, Decimal)>> {
@@ -198,14 +215,14 @@ async fn fetch_ecb_sdmx_gbp_rates() -> Result<Vec<(String, Decimal)>> {
         anyhow::bail!("ECB GBP/EUR rate is non-positive");
     }
 
-    let mut out = Vec::with_capacity(2);
-    for cur in ["USD", "SEK"] {
+    // EUR per GBP is derived from the cross, so only fetch the other quotes.
+    let mut out = Vec::with_capacity(QUOTE_CURRENCIES.len() - 1);
+    for cur in QUOTE_CURRENCIES.iter().copied().filter(|c| *c != "EUR") {
         let per_eur = fetch_ecb_obs_value(cur).await?;
         // Pivot: units of quote per 1 GBP.
         let rate = (per_eur / gbp_per_eur).round_dp(6);
         out.push((cur.to_string(), rate));
     }
-    // EUR per GBP is simply the inverse of GBP per EUR.
     out.push(("EUR".to_string(), (Decimal::ONE / gbp_per_eur).round_dp(6)));
     Ok(out)
 }
@@ -277,32 +294,31 @@ mod tests {
             "amount": 1.0,
             "base": "GBP",
             "date": "2026-08-06",
-            "rates": { "EUR": 1.1668, "SEK": 12.746, "USD": 1.3467 }
+            "rates": {
+                "EUR": 1.1668,
+                "USD": 1.3467,
+                "SEK": 12.746,
+                "DKK": 8.6921,
+                "NOK": 13.1784,
+                "PLN": 5.1271
+            }
         });
         let rates = payload.get("rates").unwrap();
-        let eur = rates
-            .get("EUR")
-            .and_then(serde_json::Value::as_f64)
-            .unwrap();
-        let usd = rates
-            .get("USD")
-            .and_then(serde_json::Value::as_f64)
-            .unwrap();
-        let sek = rates
-            .get("SEK")
-            .and_then(serde_json::Value::as_f64)
-            .unwrap();
-        assert_eq!(
-            Decimal::from_f64_retain(eur).unwrap().round_dp(6),
-            Decimal::new(11668, 4)
-        );
-        assert_eq!(
-            Decimal::from_f64_retain(usd).unwrap().round_dp(6),
-            Decimal::new(13467, 4)
-        );
-        assert_eq!(
-            Decimal::from_f64_retain(sek).unwrap().round_dp(6),
-            Decimal::new(12746, 3)
-        );
+        let expected = [
+            ("EUR", Decimal::new(11668, 4)),
+            ("USD", Decimal::new(13467, 4)),
+            ("SEK", Decimal::new(12746, 3)),
+            ("DKK", Decimal::new(86921, 4)),
+            ("NOK", Decimal::new(131784, 4)),
+            ("PLN", Decimal::new(51271, 4)),
+        ];
+        for (code, want) in expected {
+            let raw = rates.get(code).and_then(serde_json::Value::as_f64).unwrap();
+            assert_eq!(
+                Decimal::from_f64_retain(raw).unwrap().round_dp(6),
+                want,
+                "rate for {code}"
+            );
+        }
     }
 }

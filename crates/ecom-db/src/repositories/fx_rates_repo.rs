@@ -10,7 +10,7 @@ pub struct FxRateRow {
     pub source: String,
     /// Base currency — always `GBP`.
     pub base_currency: String,
-    /// Quote currency — `EUR` | `USD` | `SEK`.
+    /// Quote currency — any fiat display currency (see `FX_DISPLAY_CURRENCIES`).
     pub quote_currency: String,
     /// Units of quote per 1 GBP.
     pub rate: Decimal,
@@ -27,7 +27,7 @@ pub struct NewFxRateRow<'a> {
     pub source: &'a str,
     /// Base currency — always `GBP`.
     pub base_currency: &'a str,
-    /// Quote currency — `EUR` | `USD` | `SEK`.
+    /// Quote currency — any fiat display currency (see `FX_DISPLAY_CURRENCIES`).
     pub quote_currency: &'a str,
     /// Units of quote per 1 GBP.
     pub rate: Decimal,

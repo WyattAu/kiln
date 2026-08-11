@@ -1,7 +1,8 @@
 //! FX rate endpoints for the v7 multi-currency plan.
 //!
-//! - `GET /api/v1/fx/rates` — today's GBP→{EUR,USD,SEK} reference rates
-//!   from `fx_rates_snapshot` (populated by the `fx_rate_refresh` worker).
+//! - `GET /api/v1/fx/rates` — today's GBP→quote reference rates for all
+//!   `FX_DISPLAY_CURRENCIES` from `fx_rates_snapshot` (populated by the
+//!   `fx_rate_refresh` worker).
 //! - `POST /api/v1/orders/preview` — preview the display total + FX lock
 //!   that `POST /orders` will persist at `OrderCreate`.
 //!
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use ecom_core::fx::{FX_DEFAULT_SOURCE, FX_LOCK_WINDOW_SECONDS};
+use ecom_core::fx::{FX_DEFAULT_SOURCE, FX_DISPLAY_CURRENCIES, FX_LOCK_WINDOW_SECONDS};
 use ecom_core::{ApiResponse, CoreError};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,7 @@ pub struct FxRatesResponse {
 pub struct PreviewOrderRequest {
     /// GBP order total (what the engine actually settles).
     pub gbp_total: Decimal,
-    /// Customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`).
+    /// Customer's chosen display currency (one of `FX_DISPLAY_CURRENCIES`).
     pub chosen_display_currency: String,
 }
 
@@ -101,7 +102,7 @@ pub async fn preview_order(
     Json(req): Json<PreviewOrderRequest>,
 ) -> Result<Json<ApiResponse<PreviewOrderResponse>>, CoreError> {
     let currency = req.chosen_display_currency.trim().to_uppercase();
-    if !matches!(currency.as_str(), "GBP" | "EUR" | "USD" | "SEK") {
+    if !FX_DISPLAY_CURRENCIES.contains(&currency.as_str()) {
         return Err(CoreError::Validation(format!(
             "Unsupported display currency: {currency}"
         )));

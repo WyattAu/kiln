@@ -243,7 +243,7 @@ async fn create_order_inner(
         .filter(|s| !s.is_empty())
         .unwrap_or("GBP")
         .to_uppercase();
-    if !matches!(display_currency.as_str(), "GBP" | "EUR" | "USD" | "SEK") {
+    if !ecom_core::fx::FX_DISPLAY_CURRENCIES.contains(&display_currency.as_str()) {
         return Err(CoreError::Validation(format!(
             "Unsupported display currency: {display_currency}"
         )));
@@ -909,7 +909,7 @@ pub struct CreateOrderRequest {
     /// keep working.
     #[serde(default = "default_locale")]
     pub locale: String,
-    /// v7: customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`).
+    /// v7: customer's chosen display currency (one of `FX_DISPLAY_CURRENCIES`).
     /// Locks the FX rate at `OrderCreate` for 30 minutes. Defaults to `GBP`.
     #[serde(default)]
     pub chosen_display_currency: Option<String>,

@@ -394,7 +394,7 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fx_rate_lock_expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + INTERVAL '30 minutes'",
         "CREATE INDEX IF NOT EXISTS idx_orders_fx_lock_expires ON orders(fx_rate_lock_expires_at)",
         "ALTER TABLE orders DROP CONSTRAINT IF EXISTS display_currency_supported",
-        "ALTER TABLE orders ADD CONSTRAINT display_currency_supported CHECK (display_currency IN ('GBP','EUR','USD','SEK'))",
+        "ALTER TABLE orders ADD CONSTRAINT display_currency_supported CHECK (display_currency IN ('GBP','EUR','USD','SEK','DKK','NOK','PLN'))",
         // fx_rates_snapshot table (from 1785612001_fx_rates_snapshot)
         "CREATE TABLE IF NOT EXISTS fx_rates_snapshot (
             source TEXT NOT NULL,

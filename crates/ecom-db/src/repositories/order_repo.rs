@@ -40,7 +40,7 @@ pub struct OrderRow {
     /// Set by the frontend at order creation; defaults to English via the
     /// migration. Workers read this to pick the right translation catalog.
     pub locale: String,
-    /// Customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`) — the
+    /// Customer's chosen display currency (see `FX_DISPLAY_CURRENCIES`) — the
     /// FX-lock currency captured at `OrderCreate`.
     pub display_currency: String,
     /// Display total in `display_currency` (GBP total × locked rate).

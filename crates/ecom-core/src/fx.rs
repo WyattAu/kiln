@@ -16,6 +16,16 @@ pub const FX_DRIFT_TOLERANCE_BPS: i64 = 200;
 /// Canonical rate-source identifier stamped on orders.
 pub const FX_DEFAULT_SOURCE: &str = "ecb_14:15+boe_16:00";
 
+/// Fiat display currencies the FX lock supports.
+///
+/// Single source of truth for the `chosen_display_currency` allowlist used
+/// by order creation and the `/orders/preview` endpoint. The
+/// `fx_rate_refresh` worker must upsert a rate for every code here so
+/// non-GBP orders always have a snapshot to lock against.
+///
+/// Mirrors the brand-side fiat list in `apps/web/src/lib/currency.ts`.
+pub const FX_DISPLAY_CURRENCIES: &[&str] = &["GBP", "EUR", "USD", "SEK", "DKK", "NOK", "PLN"];
+
 /// Returns `true` when the live rate has drifted beyond ±2% from the
 /// locked rate.
 ///

@@ -76,7 +76,7 @@ pub struct CreateOrderInput<'a> {
     pub locale: &'a str,
 
     // ── FX lock (v7 multi-currency) ─────────────────────────────
-    /// Customer's chosen display currency (`GBP`|`EUR`|`USD`|`SEK`).
+    /// Customer's chosen display currency (one of `FX_DISPLAY_CURRENCIES`).
     pub display_currency: &'a str,
     /// Display total in `display_currency` (GBP total × locked rate).
     pub display_total: Decimal,
