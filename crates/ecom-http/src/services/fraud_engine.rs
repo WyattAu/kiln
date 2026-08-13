@@ -155,6 +155,8 @@ mod tests {
             updated_at: Utc::now(),
             invoice_number: None,
             invoice_sent_at: None,
+            shipping_email_sent_at: None,
+            delivered_email_sent_at: None,
             locale: "en".into(),
             display_currency: "GBP".into(),
             display_total: Decimal::new(total_pence, 2),

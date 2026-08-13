@@ -356,6 +356,12 @@ impl OrderPort for OrderAdapter {
             .mark_wire_payment_reported(order_id, reported_at)
             .await
     }
+    async fn mark_shipping_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_shipping_email_sent(order_id).await
+    }
+    async fn mark_delivered_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.mark_delivered_email_sent(order_id).await
+    }
     async fn find_by_token(
         &self,
         token: Uuid,

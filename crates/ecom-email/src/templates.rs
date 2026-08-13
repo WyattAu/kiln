@@ -1053,6 +1053,47 @@ mod tests {
     }
 
     #[test]
+    fn order_shipped_omits_placeholder_tracking_when_missing() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260101-0001",
+            "carrier": "",
+            "tracking_number": "",
+            "tracking_url": "",
+        });
+        let html =
+            render("order_shipped", &data, &globals).expect("order_shipped must render");
+        assert!(
+            !html.contains("TRACKING-PENDING"),
+            "placeholder tracking must not render: {html}"
+        );
+        assert!(
+            html.contains("tracking number will follow"),
+            "missing-tracking note must render: {html}"
+        );
+
+        // With a real tracking number the tracking box + button render.
+        let with_tracking = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260101-0001",
+            "carrier": "Royal Mail",
+            "tracking_number": "RM123456789GB",
+            "tracking_url": "https://track.royal_mail.com/RM123456789GB",
+        });
+        let html2 = render("order_shipped", &with_tracking, &globals)
+            .expect("order_shipped must render");
+        assert!(
+            html2.contains("RM123456789GB"),
+            "real tracking number must render: {html2}"
+        );
+        assert!(
+            html2.contains("Track Your Package"),
+            "track button must render: {html2}"
+        );
+    }
+
+    #[test]
     fn render_base_with_globals() {
         let globals = sample_globals();
         let data = serde_json::json!({});

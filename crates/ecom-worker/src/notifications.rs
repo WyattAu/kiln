@@ -153,6 +153,7 @@ impl NotificationService {
         order_number: &str,
         carrier: &str,
         tracking_number: &str,
+        tracking_url: Option<&str>,
         locale: &str,
     ) -> Result<()> {
         let globals = self.globals.with_locale(locale.to_string());
@@ -161,8 +162,12 @@ impl NotificationService {
             order_number: order_number.to_string(),
             carrier: carrier.to_string(),
             tracking_number: tracking_number.to_string(),
-            // Storefront base from the clamped globals, matching rendered locale.
-            tracking_url: globals.storefront_base_url.clone(),
+            // Real tracking URL when supplied; otherwise the storefront base
+            // from the clamped globals (matching rendered locale).
+            tracking_url: tracking_url.map_or_else(
+                || globals.storefront_base_url.clone(),
+                str::to_string,
+            ),
         };
 
         let html = templates::render(templates::template_names::ORDER_SHIPPED, &data, &globals)
@@ -173,7 +178,15 @@ impl NotificationService {
             "subject_order_shipped",
             &[("order_number", order_number)],
         );
-        self.sender.send(email, &subject, &html).await?;
+        self.sender
+            .send_for_order(
+                order_id,
+                email,
+                &subject,
+                &html,
+                templates::template_names::ORDER_SHIPPED,
+            )
+            .await?;
 
         tracing::info!(
             order_id = %order_id,
@@ -211,7 +224,15 @@ impl NotificationService {
             "subject_order_delivered",
             &[("order_number", order_number)],
         );
-        self.sender.send(email, &subject, &html).await?;
+        self.sender
+            .send_for_order(
+                order_id,
+                email,
+                &subject,
+                &html,
+                templates::template_names::ORDER_DELIVERED,
+            )
+            .await?;
 
         tracing::info!(
             order_id = %order_id,
@@ -231,6 +252,7 @@ impl NotificationService {
     pub async fn send_payment_received(
         &self,
         payment_id: uuid::Uuid,
+        order_id: uuid::Uuid,
         email: &str,
         first_name: &str,
         order_number: &str,
@@ -280,7 +302,15 @@ impl NotificationService {
             "subject_payment_received",
             &[("order_number", order_number)],
         );
-        self.sender.send(email, &subject, &html).await?;
+        self.sender
+            .send_for_order(
+                order_id,
+                email,
+                &subject,
+                &html,
+                templates::template_names::PAYMENT_RECEIVED,
+            )
+            .await?;
 
         tracing::info!(
             payment_id = %payment_id,

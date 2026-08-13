@@ -292,6 +292,10 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         // invoice_number + invoice_sent_at on orders -- branded invoice system
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_number TEXT",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_sent_at TIMESTAMPTZ",
+        // Manual shipping/delivered notification timestamps (explicit admin
+        // actions — no longer auto-sent on status change).
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_email_sent_at TIMESTAMPTZ",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_email_sent_at TIMESTAMPTZ",
         "CREATE INDEX IF NOT EXISTS idx_orders_invoice_number ON orders(invoice_number)",
         // Refund lifecycle columns -- enhanced refund management
         "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ",

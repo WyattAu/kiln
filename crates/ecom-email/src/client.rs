@@ -6,6 +6,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing;
+use uuid::Uuid;
 
 /// Event emitted by [`EmailClient`] after each send attempt. Consumed by a
 /// background task (spawned in the binary) that writes to the `email_log`
@@ -21,6 +22,9 @@ pub struct EmailLogEvent {
     pub recipient: String,
     /// Email subject line.
     pub subject: String,
+    /// Order this email relates to (`None` for emails without an order,
+    /// e.g. password reset / contact form).
+    pub order_id: Option<Uuid>,
     /// `"sent"` on success, `"failed"` on error.
     pub status: String,
     /// Error message if status is `"failed"`.
@@ -146,6 +150,35 @@ impl EmailClient {
         self.send_with_text(to, subject, html, None).await
     }
 
+    /// Send an HTML email associated with a specific order, with an explicit
+    /// template name. Emits an [`EmailLogEvent`] carrying the `order_id` so
+    /// the admin per-order email history is populated correctly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the API request fails.
+    pub async fn send_for_order(
+        &self,
+        order_id: Uuid,
+        to: &str,
+        subject: &str,
+        html: &str,
+        template_name: &str,
+    ) -> Result<EmailResult> {
+        let from = format!("{} <{}>", self.from_name, self.from_email);
+        let body = SendEmailRequest {
+            from,
+            to: vec![to.to_string()],
+            subject: subject.to_string(),
+            html: html.to_string(),
+            text: None,
+            attachments: None,
+            bcc: self.bcc.clone(),
+        };
+        self.dispatch_with_meta(to, subject, body, Some(order_id), Some(template_name))
+            .await
+    }
+
     /// Send an HTML email with one or more file attachments.
     ///
     /// # Errors
@@ -221,29 +254,38 @@ impl EmailClient {
         subject: &str,
         body: SendEmailRequest,
     ) -> Result<EmailResult> {
+        self.dispatch_with_meta(to, subject, body, None, None)
+            .await
+    }
+
+    /// Shared dispatch implementation. When `order_id` / `template_name` are
+    /// provided (the `send_for_order` path) they are carried on the emitted
+    /// [`EmailLogEvent`]; otherwise the template name is inferred from the
+    /// subject line and `order_id` is `None` (the legacy `send` path).
+    async fn dispatch_with_meta(
+        &self,
+        to: &str,
+        subject: &str,
+        body: SendEmailRequest,
+        order_id: Option<Uuid>,
+        template_name: Option<&str>,
+    ) -> Result<EmailResult> {
         tracing::info!(to = %to, subject = %subject, "Sending email via Resend");
 
         let result = self.dispatch_inner(to, subject, body).await;
 
         // Emit log event regardless of outcome
         if let Some(tx) = &self.log_tx {
-            let event = match &result {
-                Ok(r) => EmailLogEvent {
-                    message_id: Some(r.message_id.clone()),
-                    template_name: infer_template_name(subject),
-                    recipient: to.to_string(),
-                    subject: subject.to_string(),
-                    status: "sent".into(),
-                    error_message: None,
-                },
-                Err(e) => EmailLogEvent {
-                    message_id: None,
-                    template_name: infer_template_name(subject),
-                    recipient: to.to_string(),
-                    subject: subject.to_string(),
-                    status: "failed".into(),
-                    error_message: Some(e.to_string()),
-                },
+            let template =
+                template_name.map_or_else(|| infer_template_name(subject), str::to_string);
+            let event = EmailLogEvent {
+                message_id: result.as_ref().ok().map(|r| r.message_id.clone()),
+                template_name: template,
+                recipient: to.to_string(),
+                subject: subject.to_string(),
+                order_id,
+                status: if result.is_ok() { "sent".into() } else { "failed".into() },
+                error_message: result.as_ref().err().map(std::string::ToString::to_string),
             };
             // Non-blocking send — if channel is full/closed, drop the event
             if tx.send(event).is_err() {

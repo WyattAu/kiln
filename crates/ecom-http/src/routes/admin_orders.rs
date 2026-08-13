@@ -93,46 +93,99 @@ pub async fn update_order_status(
         tracing::warn!(error = %e, order_id = %id, "Failed to restore stock on status change to cancelled");
     }
 
+    // Status change is a pure state transition — it never sends email.
+    // Shipping/delivered notifications are explicit admin actions via the
+    // dedicated `send_shipping_email` / `send_delivered_email` endpoints below.
     let order = repo.update_status(id, &body.status).await?;
 
-    // Send notification emails based on status change
-    if let Some(notifications) = state.notifications() {
-        match body.status.as_str() {
-            "shipped" => {
-                if let Err(e) = notifications
-                    .send_order_shipped(
-                        id,
-                        &order.email,
-                        &order.first_name,
-                        &order.order_number,
-                        "Royal Mail",
-                        "TRACKING-PENDING",
-                        &order.locale,
-                    )
-                    .await
-                {
-                    tracing::warn!(error = %e, order_id = %id, "Failed to enqueue shipped notification");
-                }
-            }
-            "delivered" => {
-                if let Err(e) = notifications
-                    .send_order_delivered(
-                        id,
-                        &order.email,
-                        &order.first_name,
-                        &order.order_number,
-                        &order.locale,
-                    )
-                    .await
-                {
-                    tracing::warn!(error = %e, order_id = %id, "Failed to enqueue delivered notification");
-                }
-            }
-            _ => {}
-        }
-    }
-
     Ok(Json(ApiResponse::ok(order)))
+}
+
+/// `POST /api/v1/admin/orders/{id}/shipping-email`
+///
+/// Explicitly send the "order shipped" email to the customer. Carrier and
+/// tracking number are both required — the request is rejected (and nothing
+/// sent) if either is missing or invalid. Records `shipping_email_sent_at`
+/// so the admin UI can warn before a re-send.
+pub async fn send_shipping_email(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ShippingEmailRequest>,
+) -> Result<Json<ApiResponse<OrderRow>>, CoreError> {
+    let repo = state.order_repo();
+    let order = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    let (carrier, tracking_number, tracking_url) =
+        resolve_shipping_info(&body.carrier, &body.tracking_number)?;
+
+    let notifications = state.notifications().ok_or_else(|| {
+        CoreError::Internal(anyhow::anyhow!("Email service is not configured"))
+    })?;
+
+    notifications
+        .send_order_shipped(
+            id,
+            &order.email,
+            &order.first_name,
+            &order.order_number,
+            &carrier,
+            &tracking_number,
+            Some(&tracking_url),
+            &order.locale,
+        )
+        .await
+        .map_err(CoreError::Internal)?;
+
+    repo.mark_shipping_email_sent(id).await?;
+
+    let updated = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    Ok(Json(ApiResponse::ok(updated)))
+}
+
+/// `POST /api/v1/admin/orders/{id}/delivered-email`
+///
+/// Explicitly send the "order delivered" email to the customer. Records
+/// `delivered_email_sent_at` so the admin UI can warn before a re-send.
+pub async fn send_delivered_email(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<OrderRow>>, CoreError> {
+    let repo = state.order_repo();
+    let order = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    let notifications = state.notifications().ok_or_else(|| {
+        CoreError::Internal(anyhow::anyhow!("Email service is not configured"))
+    })?;
+
+    notifications
+        .send_order_delivered(
+            id,
+            &order.email,
+            &order.first_name,
+            &order.order_number,
+            &order.locale,
+        )
+        .await
+        .map_err(CoreError::Internal)?;
+
+    repo.mark_delivered_email_sent(id).await?;
+
+    let updated = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    Ok(Json(ApiResponse::ok(updated)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -448,6 +501,45 @@ pub struct OrderWithItems {
 #[derive(Debug, Deserialize)]
 pub struct UpdateStatusRequest {
     pub status: String,
+}
+
+/// Body for the explicit "send shipping email" action.
+#[derive(Debug, Deserialize)]
+pub struct ShippingEmailRequest {
+    pub carrier: String,
+    pub tracking_number: String,
+}
+
+/// Resolve carrier + tracking number into the display name and tracking URL
+/// for a shipped notification. Both are required — an empty or invalid value
+/// is rejected before any email is sent.
+fn resolve_shipping_info(
+    carrier: &str,
+    tracking_number: &str,
+) -> Result<(String, String, String), CoreError> {
+    let carrier = carrier.trim();
+    let tracking = tracking_number.trim();
+    if carrier.is_empty() || tracking.is_empty() {
+        return Err(CoreError::BadRequest(
+            "Carrier and tracking number are both required".to_string(),
+        ));
+    }
+    let carrier_lower = carrier.to_lowercase();
+    let carrier_display = match carrier_lower.as_str() {
+        "royal_mail" => "Royal Mail",
+        "evri" => "Evri",
+        _ => {
+            return Err(CoreError::BadRequest(format!(
+                "Invalid carrier '{carrier}'. Must be 'Royal Mail' or 'Evri'"
+            )));
+        }
+    };
+    let tracking_url = format!("https://track.{carrier_lower}.com/{tracking}");
+    Ok((
+        carrier_display.to_string(),
+        tracking.to_string(),
+        tracking_url,
+    ))
 }
 
 /// `POST /api/v1/admin/orders/{id}/release-stock`

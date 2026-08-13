@@ -36,6 +36,10 @@ pub struct OrderRow {
     pub invoice_number: Option<String>,
     /// Timestamp when the invoice email was sent — `None` if not sent.
     pub invoice_sent_at: Option<DateTime<Utc>>,
+    /// Timestamp when the "order shipped" email was manually sent — `None` if not sent.
+    pub shipping_email_sent_at: Option<DateTime<Utc>>,
+    /// Timestamp when the "order delivered" email was manually sent — `None` if not sent.
+    pub delivered_email_sent_at: Option<DateTime<Utc>>,
     /// Locale used for transactional email rendering (e.g. `"en"`, `"de"`).
     /// Set by the frontend at order creation; defaults to English via the
     /// migration. Workers read this to pick the right translation catalog.
@@ -113,7 +117,7 @@ impl OrderRepo {
                     r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                               subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                               shipping_address, billing_address, payment_method, created_at, updated_at,
-                             invoice_number, invoice_sent_at, locale,
+                             invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                              fx_rate_source, fx_rate_lock_expires_at
                        FROM orders
@@ -144,7 +148,7 @@ impl OrderRepo {
                     r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                               subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                               shipping_address, billing_address, payment_method, created_at, updated_at,
-                             invoice_number, invoice_sent_at, locale,
+                             invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                              fx_rate_source, fx_rate_lock_expires_at
                        FROM orders
@@ -170,7 +174,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE id = $1",
@@ -195,7 +199,7 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at",
         )
@@ -210,7 +214,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE secure_token = $1",
@@ -255,7 +259,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
@@ -283,7 +287,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE user_id = $1 AND order_number = $2",
@@ -304,7 +308,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE email = $1 AND order_number = $2",
@@ -321,7 +325,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
@@ -341,7 +345,7 @@ impl OrderRepo {
         let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
               FROM orders";
@@ -365,7 +369,7 @@ impl OrderRepo {
                RETURNING id, order_number, email, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at",
         )
@@ -758,7 +762,7 @@ impl OrderRepo {
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
-                     invoice_number, invoice_sent_at, locale,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at
                FROM orders
@@ -922,6 +926,28 @@ impl OrderRepo {
         )
         .bind(order_id)
         .bind(invoice_number)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Record that the "order shipped" email was manually sent.
+    pub async fn mark_shipping_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE orders SET shipping_email_sent_at = now(), updated_at = now() WHERE id = $1",
+        )
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Record that the "order delivered" email was manually sent.
+    pub async fn mark_delivered_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE orders SET delivered_email_sent_at = now(), updated_at = now() WHERE id = $1",
+        )
+        .bind(order_id)
         .execute(&self.pool)
         .await?;
         Ok(())

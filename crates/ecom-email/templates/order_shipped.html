@@ -4,6 +4,7 @@
   <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
   <p><strong>{{ t(key="order_shipped_great_news", lang=global.locale, order_number=order_number) }}</strong></p>
 
+  {% if tracking_number %}
   <div class="tracking-box">
     <p style="margin: 0 0 4px; color: var(--color-muted); font-size: 14px;">{{ t(key="label_carrier", lang=global.locale, carrier=carrier) }}</p>
     <p class="tracking-number">{{ tracking_number }}</p>
@@ -16,4 +17,9 @@
   <p class="muted-note">
     {{ t(key="order_shipped_tracking_note", lang=global.locale) }}
   </p>
+  {% else %}
+  <p>
+    {{ t(key="order_shipped_tracking_follows", lang=global.locale) }}
+  </p>
+  {% endif %}
 {% endblock %}

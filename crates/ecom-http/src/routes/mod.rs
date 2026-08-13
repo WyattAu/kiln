@@ -442,6 +442,14 @@ fn api_v1() -> Router<AppState> {
             post(admin_orders::confirm_wire_payment),
         )
         .route(
+            "/admin/orders/{id}/shipping-email",
+            post(admin_orders::send_shipping_email),
+        )
+        .route(
+            "/admin/orders/{id}/delivered-email",
+            post(admin_orders::send_delivered_email),
+        )
+        .route(
             "/admin/orders/{id}/release-stock",
             post(admin_orders::release_stock),
         )

@@ -480,7 +480,7 @@ impl PaymentPoller {
     ) {
         let (pay_id, coin, amount, confirmations) = payment;
         let (
-            _,
+            order_id,
             order_number,
             email,
             first_name,
@@ -498,6 +498,7 @@ impl PaymentPoller {
         if let Err(e) = notifications
             .send_payment_received(
                 *pay_id,
+                *order_id,
                 email,
                 first_name,
                 order_number,

@@ -209,6 +209,10 @@ pub trait OrderPort: Send + Sync {
         order_id: Uuid,
         reported_at: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error>;
+    /// Record that the "order shipped" email was manually sent.
+    async fn mark_shipping_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    /// Record that the "order delivered" email was manually sent.
+    async fn mark_delivered_email_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
     async fn find_by_token(&self, token: Uuid)
     -> Result<Option<order_repo::OrderRow>, sqlx::Error>;
     async fn list_by_user_id(
