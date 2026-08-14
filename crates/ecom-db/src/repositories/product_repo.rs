@@ -1326,7 +1326,8 @@ impl ProductRepo {
                 b.cost_price, b.manufacturing_date, b.expiry_date,
                 b.status::text as batch_status, b.lot_number,
                 b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url,
-                b.constituent_label
+                b.constituent_label,
+                b.constituents
                FROM products p
                JOIN product_variants pv ON pv.product_id = p.id
                LEFT JOIN batches b
@@ -1647,6 +1648,8 @@ pub struct VariantBatchRow {
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,
     pub constituent_label: Option<String>,
+    /// Per-constituent purity/content measurements (JSONB array).
+    pub constituents: Option<serde_json::Value>,
 }
 
 use ecom_core::ids::{ProductId, VariantId};

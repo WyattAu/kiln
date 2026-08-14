@@ -440,6 +440,7 @@ pub async fn get_product_by_slug_full(
                 heavy_metals_coa_url: row.heavy_metals_coa_url.clone(),
                 endotoxin_coa_url: row.endotoxin_coa_url.clone(),
                 constituent_label: row.constituent_label.clone(),
+                constituents: row.constituents.clone(),
             });
         }
     }
@@ -627,4 +628,8 @@ pub struct BatchInfo {
     /// batches so the public product page can group COA cards by peptide
     /// (e.g. BPC-157 / TB-500 / GHK-Cu for the GLOW blend).
     pub constituent_label: Option<String>,
+    /// Per-constituent purity/content measurements (JSONB array of
+    /// `BatchConstituent` objects). `None` when the batch has no entered
+    /// measurements.
+    pub constituents: Option<serde_json::Value>,
 }

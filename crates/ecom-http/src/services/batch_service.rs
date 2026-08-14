@@ -4,6 +4,7 @@
 //! (HTTP concern only) and business logic testable independently.
 
 use ecom_core::CoreError;
+use ecom_core::types::{validate_constituents, BatchConstituent};
 use ecom_db::repositories::batch_repo::{BatchRow, UpdateBatch};
 use uuid::Uuid;
 
@@ -67,6 +68,18 @@ impl<'a> BatchService<'a> {
                     "Batch was modified since your last fetch. Reload and retry.".into(),
                 ));
             }
+        }
+
+        // Server-side validation for constituents (the frontend also validates,
+        // but this is the authoritative gate so no caller can persist garbage).
+        // `null`/absent keeps the existing value; `[]` clears it (same contract
+        // as `certificates`/`test_methods`).
+        if let Some(constituents) = body.constituents.as_ref() {
+            let parsed: Vec<BatchConstituent> = serde_json::from_value(constituents.clone())
+                .map_err(|e| {
+                    CoreError::BadRequest(format!("Invalid constituents payload: {e}"))
+                })?;
+            validate_constituents(&parsed)?;
         }
 
         let batch = self.repo.update(id, body).await?;
