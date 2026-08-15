@@ -22,6 +22,7 @@ pub struct EmailLogRow {
     pub error_message: Option<String>,
     pub sent_at: DateTime<Utc>,
     pub metadata: Option<serde_json::Value>,
+    pub html_body: Option<String>,
 }
 
 /// Input for inserting a new email log entry.
@@ -35,6 +36,7 @@ pub struct InsertEmailLog {
     pub status: String,
     pub error_message: Option<String>,
     pub metadata: Option<serde_json::Value>,
+    pub html_body: Option<String>,
 }
 
 /// Filters for listing email log entries.
@@ -55,7 +57,7 @@ pub struct EmailLogFilters {
 /// Column list shared by INSERT RETURNING and SELECT so the row shape stays
 /// in sync.
 const EMAIL_LOG_COLUMNS: &str = r"id, message_id, template_name, recipient, subject,
-       order_id, status, attempts, error_message, sent_at, metadata";
+       order_id, status, attempts, error_message, sent_at, metadata, html_body";
 
 /// Repository for email-log database operations.
 #[derive(Clone)]
@@ -74,8 +76,8 @@ impl EmailLogRepo {
         let query = format!(
             r"INSERT INTO email_log
                    (message_id, template_name, recipient, subject, order_id,
-                    status, error_message, metadata)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    status, error_message, metadata, html_body)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                RETURNING {EMAIL_LOG_COLUMNS}"
         );
         sqlx::query_as::<_, EmailLogRow>(&query)
@@ -87,6 +89,7 @@ impl EmailLogRepo {
             .bind(input.status)
             .bind(input.error_message)
             .bind(input.metadata)
+            .bind(input.html_body)
             .fetch_one(&self.pool)
             .await
     }
@@ -201,5 +204,15 @@ impl EmailLogRepo {
             .bind(id)
             .fetch_optional(&self.pool)
             .await
+    }
+
+    /// Cache a provider-retrieved HTML body without overwriting a local copy.
+    pub async fn set_html_body(&self, id: Uuid, html_body: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE email_log SET html_body = $2 WHERE id = $1 AND html_body IS NULL")
+            .bind(id)
+            .bind(html_body)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
     }
 }

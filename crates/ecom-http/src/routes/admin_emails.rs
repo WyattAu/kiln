@@ -95,6 +95,28 @@ pub async fn get_email(
         .await?
         .ok_or_else(|| CoreError::NotFound("Email not found".into()))?;
 
+    // New rows contain the exact HTML locally. Legacy rows can be hydrated
+    // from Resend while its retention window still includes the message.
+    let mut html_body = row.html_body.clone();
+    let mut preview_source = html_body.as_ref().map(|_| "local");
+    if html_body.is_none()
+        && row.status == "sent"
+        && let (Some(message_id), Some(client)) = (row.message_id.as_deref(), state.email_client())
+    {
+        match client.retrieve_html(message_id).await {
+            Ok(html) => {
+                if let Err(error) = state.email_log_repo().set_html_body(row.id, &html).await {
+                    tracing::warn!(error = %error, email_id = %row.id, "Failed to cache retrieved email HTML");
+                }
+                html_body = Some(html);
+                preview_source = Some("resend");
+            }
+            Err(error) => {
+                tracing::debug!(error = %error, email_id = %row.id, "Email HTML unavailable from Resend");
+            }
+        }
+    }
+
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "id": row.id,
         "message_id": row.message_id,
@@ -107,6 +129,8 @@ pub async fn get_email(
         "error_message": row.error_message,
         "sent_at": row.sent_at,
         "metadata": row.metadata,
+        "html_body": html_body,
+        "preview_source": preview_source,
     }))))
 }
 

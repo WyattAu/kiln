@@ -29,6 +29,8 @@ pub struct EmailLogEvent {
     pub status: String,
     /// Error message if status is `"failed"`.
     pub error_message: Option<String>,
+    /// Exact rendered HTML submitted to the provider.
+    pub html_body: String,
 }
 
 /// Type alias for the unbounded sender used by the logging channel.
@@ -88,10 +90,16 @@ impl Attachment {
     }
 }
 
-/// Resend API response.
+/// Resend API response for sending an email.
 #[derive(Debug, Deserialize)]
 struct SendEmailResponse {
     id: String,
+}
+
+/// Resend API response for retrieving a sent email.
+#[derive(Debug, Deserialize)]
+struct RetrieveEmailResponse {
+    html: Option<String>,
 }
 
 /// Email delivery result.
@@ -234,6 +242,42 @@ impl EmailClient {
         self.dispatch(to, subject, body).await
     }
 
+    /// Retrieve the rendered HTML for a previously sent email.
+    ///
+    /// The ID is the provider ID returned by Resend's send endpoint. This is
+    /// used only by authenticated admin routes; the API key never leaves the
+    /// server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the provider request fails or has no HTML body.
+    pub async fn retrieve_html(&self, email_id: &str) -> Result<String> {
+        let id = Uuid::parse_str(email_id).context("Invalid Resend email ID")?;
+        let response = self
+            .http
+            .get(format!(
+                "{}/emails/{id}",
+                self.api_url.trim_end_matches('/')
+            ))
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .send()
+            .await
+            .context("Failed to retrieve email from Resend")?;
+
+        let status = response.status();
+        let response_text = response.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("Resend retrieve returned {status}");
+        }
+
+        let email: RetrieveEmailResponse =
+            serde_json::from_str(&response_text).context("Failed to parse Resend email")?;
+        email
+            .html
+            .filter(|html| !html.is_empty())
+            .context("Resend email has no HTML body")
+    }
+
     /// Attach an unbounded channel sender for audit logging. After each
     /// `dispatch()` call (success or failure), an [`EmailLogEvent`] is sent
     /// to this channel. A background task in the binary drains it and writes
@@ -254,8 +298,7 @@ impl EmailClient {
         subject: &str,
         body: SendEmailRequest,
     ) -> Result<EmailResult> {
-        self.dispatch_with_meta(to, subject, body, None, None)
-            .await
+        self.dispatch_with_meta(to, subject, body, None, None).await
     }
 
     /// Shared dispatch implementation. When `order_id` / `template_name` are
@@ -272,9 +315,11 @@ impl EmailClient {
     ) -> Result<EmailResult> {
         tracing::info!(to = %to, subject = %subject, "Sending email via Resend");
 
+        let html_body = body.html.clone();
         let result = self.dispatch_inner(to, subject, body).await;
 
-        // Emit log event regardless of outcome
+        // Emit log event regardless of outcome. Keep the rendered body so
+        // future admin previews do not depend on provider retention.
         if let Some(tx) = &self.log_tx {
             let template =
                 template_name.map_or_else(|| infer_template_name(subject), str::to_string);
@@ -284,8 +329,13 @@ impl EmailClient {
                 recipient: to.to_string(),
                 subject: subject.to_string(),
                 order_id,
-                status: if result.is_ok() { "sent".into() } else { "failed".into() },
+                status: if result.is_ok() {
+                    "sent".into()
+                } else {
+                    "failed".into()
+                },
                 error_message: result.as_ref().err().map(std::string::ToString::to_string),
+                html_body,
             };
             // Non-blocking send — if channel is full/closed, drop the event
             if tx.send(event).is_err() {

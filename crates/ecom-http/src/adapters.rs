@@ -2532,6 +2532,9 @@ impl EmailLogPort for EmailLogAdapter {
     ) -> Result<Option<email_log_repo::EmailLogRow>, sqlx::Error> {
         self.repo.find_by_id(id).await
     }
+    async fn set_html_body(&self, id: Uuid, html_body: &str) -> Result<(), sqlx::Error> {
+        self.repo.set_html_body(id, html_body).await
+    }
 }
 
 // ── SEO redirects ──────────────────────────────────────────────────

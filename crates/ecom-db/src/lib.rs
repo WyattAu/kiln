@@ -259,6 +259,8 @@ pub async fn apply_schema_patches(pool: &PgPool) {
             email TEXT PRIMARY KEY,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
+        // Exact rendered email HTML for admin previews (nullable for legacy rows).
+        "ALTER TABLE email_log ADD COLUMN IF NOT EXISTS html_body TEXT",
         // cas_number column on products -- regulatory compliance
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS cas_number TEXT",
         // hs_code column on products -- customs/international shipping
