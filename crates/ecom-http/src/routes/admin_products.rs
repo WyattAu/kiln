@@ -19,6 +19,34 @@ const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
 const MAX_FILES: usize = 10;
 const UPLOAD_BASE: &str = "uploads/products";
 
+fn normalize_product_slug(slug: &str) -> Result<String, CoreError> {
+    let normalized = slug.trim().to_ascii_lowercase();
+    let valid = !normalized.is_empty()
+        && normalized.len() <= 120
+        && !normalized.starts_with('-')
+        && !normalized.ends_with('-')
+        && normalized
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+
+    if !valid {
+        return Err(CoreError::BadRequest(
+            "Slug must be 1–120 characters using lowercase letters, numbers, and hyphens, without leading or trailing hyphens".into(),
+        ));
+    }
+
+    Ok(normalized)
+}
+
+fn map_product_write_error(error: impl Into<CoreError>) -> CoreError {
+    match error.into() {
+        CoreError::Conflict(_) => {
+            CoreError::Conflict("A product with that slug already exists".into())
+        }
+        other => other,
+    }
+}
+
 fn uploads_dir() -> PathBuf {
     PathBuf::from(UPLOAD_BASE)
 }
@@ -271,10 +299,11 @@ pub async fn get_product(
 pub async fn create_product(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
-    Json(body): Json<CreateProduct>,
+    Json(mut body): Json<CreateProduct>,
 ) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
+    body.slug = normalize_product_slug(&body.slug)?;
     let repo = state.product_repo();
-    let product = repo.create(body).await?;
+    let product = repo.create(body).await.map_err(map_product_write_error)?;
 
     let cache = state.cache();
     cache.invalidate("products:list:*").await;
@@ -287,16 +316,39 @@ pub async fn update_product(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Json(body): Json<UpdateProduct>,
+    Json(mut body): Json<UpdateProduct>,
 ) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
     let repo = state.product_repo();
-    let product = repo.update(id, body).await?;
+    let previous = repo
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
+    if let Some(slug) = body.slug.as_deref() {
+        let normalized = normalize_product_slug(slug)?;
+        if normalized != previous.slug && repo.find_slug_redirect(&normalized).await?.is_some() {
+            return Err(CoreError::Conflict(
+                "That slug was previously used by another product and is reserved".into(),
+            ));
+        }
+        body.slug = Some(normalized);
+    }
+    let product = repo
+        .update(id, body)
+        .await
+        .map_err(map_product_write_error)?;
 
     let cache = state.cache();
     cache.invalidate("products:list:*").await;
     cache.invalidate("products:popular").await;
+    cache.invalidate("products:slug:*").await;
+    cache.invalidate("products:full:*").await;
+    cache.invalidate("products:related:*").await;
+    cache.invalidate("products:similar:*").await;
     cache
-        .invalidate(&format!("products:slug:{}", product.slug))
+        .invalidate(&format!("products:slug:{}", previous.slug))
+        .await;
+    cache
+        .invalidate(&format!("products:full:{}", previous.slug))
         .await;
 
     Ok(Json(ApiResponse::ok(product)))

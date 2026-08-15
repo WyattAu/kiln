@@ -157,6 +157,7 @@ pub struct CreateProduct {
 #[derive(Debug, Deserialize)]
 pub struct UpdateProduct {
     pub name: Option<String>,
+    pub slug: Option<String>,
     pub description: Option<String>,
     pub images: Option<serde_json::Value>,
     pub is_active: Option<bool>,
@@ -568,24 +569,32 @@ impl ProductRepo {
         .await
     }
 
-    /// Update an existing product.
+    /// Update an existing product and preserve its previous slug for redirects.
     pub async fn update(&self, id: Uuid, input: UpdateProduct) -> Result<ProductRow, sqlx::Error> {
-        sqlx::query_as::<_, ProductRow>(
+        let mut tx = self.pool.begin().await?;
+        let old_slug: String = sqlx::query_scalar("SELECT slug FROM products WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let new_slug = input.slug.clone();
+
+        let product = sqlx::query_as::<_, ProductRow>(
             r"UPDATE products SET
                name = COALESCE($2, name),
-               description = COALESCE($3, description),
-               images = COALESCE($4, images),
-               is_active = COALESCE($5, is_active),
-               popularity_rank = COALESCE($6, popularity_rank),
-               long_description = COALESCE($7, long_description),
-               category = COALESCE($8, category),
-               other_names = COALESCE($9, other_names),
-               hidden_names = COALESCE($10, hidden_names),
-               properties = COALESCE($11, properties),
-               min_price = COALESCE($12, min_price),
-               purity_label = COALESCE($13, purity_label),
-               hs_code = COALESCE($14, hs_code),
-               country_of_origin = COALESCE($15, country_of_origin),
+               slug = COALESCE($3, slug),
+               description = COALESCE($4, description),
+               images = COALESCE($5, images),
+               is_active = COALESCE($6, is_active),
+               popularity_rank = COALESCE($7, popularity_rank),
+               long_description = COALESCE($8, long_description),
+               category = COALESCE($9, category),
+               other_names = COALESCE($10, other_names),
+               hidden_names = COALESCE($11, hidden_names),
+               properties = COALESCE($12, properties),
+               min_price = COALESCE($13, min_price),
+               purity_label = COALESCE($14, purity_label),
+               hs_code = COALESCE($15, hs_code),
+               country_of_origin = COALESCE($16, country_of_origin),
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
@@ -593,6 +602,7 @@ impl ProductRepo {
         )
         .bind(id)
         .bind(input.name)
+        .bind(&new_slug)
         .bind(input.description)
         .bind(input.images)
         .bind(input.is_active)
@@ -606,8 +616,21 @@ impl ProductRepo {
         .bind(input.purity_label)
         .bind(input.hs_code)
         .bind(input.country_of_origin)
-        .fetch_one(&self.pool)
-        .await
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if new_slug.as_deref().is_some_and(|slug| slug != old_slug) {
+            sqlx::query(
+                "INSERT INTO product_slug_history (slug, product_id) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING",
+            )
+            .bind(old_slug)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(product)
     }
 
     /// Soft-delete a product (set `is_active` = false).
@@ -820,6 +843,16 @@ impl ProductRepo {
                FROM products WHERE id = $1",
         )
         .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Resolve a historical product slug to the product's current slug.
+    pub async fn find_slug_redirect(&self, slug: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT p.slug FROM product_slug_history h JOIN products p ON p.id = h.product_id WHERE h.slug = $1",
+        )
+        .bind(slug)
         .fetch_optional(&self.pool)
         .await
     }

@@ -45,6 +45,7 @@ pub trait CatalogPort: Send + Sync {
         &self,
         slug: &str,
     ) -> Result<Option<product_repo::ProductWithVariants>, sqlx::Error>;
+    async fn find_slug_redirect(&self, slug: &str) -> Result<Option<String>, sqlx::Error>;
     async fn search(
         &self,
         query: &str,

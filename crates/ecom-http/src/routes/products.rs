@@ -303,6 +303,19 @@ pub async fn popular_products(
     Ok(Json(ApiResponse::ok(products)))
 }
 
+/// Resolve a historical product slug to its current slug for frontend 301 redirects.
+pub async fn get_product_slug_redirect(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<ApiResponse<String>>, CoreError> {
+    let repo = state.product_repo();
+    let current_slug = repo
+        .find_slug_redirect(&slug)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Product slug not found".into()))?;
+    Ok(Json(ApiResponse::ok(current_slug)))
+}
+
 /// GET /api/v1/products/{slug} - product detail with variants
 pub async fn get_product_by_slug(
     State(state): State<AppState>,

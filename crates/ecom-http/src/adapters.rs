@@ -79,6 +79,9 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<Option<product_repo::ProductWithVariants>, sqlx::Error> {
         self.repo.find_by_slug(slug).await
     }
+    async fn find_slug_redirect(&self, slug: &str) -> Result<Option<String>, sqlx::Error> {
+        self.repo.find_slug_redirect(slug).await
+    }
     async fn search(
         &self,
         query: &str,

@@ -230,6 +230,13 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         // display_image and display_price columns -- from 1700000043
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_image TEXT",
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_price DECIMAL(10, 2)",
+        // Historical product slugs preserve old URLs after an admin rename.
+        "CREATE TABLE IF NOT EXISTS product_slug_history (
+            slug TEXT PRIMARY KEY,
+            product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_product_slug_history_product ON product_slug_history (product_id)",
         // Extended batch_status enum values
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'quarantined'",
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'consumed'",

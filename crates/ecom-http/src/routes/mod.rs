@@ -183,6 +183,10 @@ fn api_v1() -> Router<AppState> {
         .route("/products/search", get(products::search_products))
         .route("/products/suggest", get(products::search_suggestions))
         .route("/products/popular", get(products::popular_products))
+        .route(
+            "/products/{slug}/redirect",
+            get(products::get_product_slug_redirect),
+        )
         .route("/products/{slug}", get(products::get_product_by_slug))
         .route(
             "/products/{slug}/full",
