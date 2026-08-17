@@ -273,9 +273,6 @@ impl Layout {
                 seller_lines.push(line.to_string());
             }
         }
-        if !data.seller_company_number.is_empty() {
-            seller_lines.push(format!("Company No.: {}", data.seller_company_number));
-        }
         if !data.seller_vat_number.is_empty() {
             seller_lines.push(format!("VAT No.: {}", data.seller_vat_number));
         }
@@ -509,7 +506,15 @@ impl Layout {
         r.text_white(layer, total_label, 10.0, totals_l, ly.y + 3.0);
         let total_str = r.money(data.total);
         let total_text_w = Renderer::text_width(&total_str, 11.0);
-        r.text_white(layer, &total_str, 11.0, value_x - total_text_w, ly.y + 3.0);
+        // Match the 4mm left padding (label) by reserving 4mm on the right so
+        // the total amount text never touches the navy box's right border.
+        r.text_white(
+            layer,
+            &total_str,
+            11.0,
+            value_x - 4.0 - total_text_w,
+            ly.y + 3.0,
+        );
 
         ly.y -= 12.0;
 

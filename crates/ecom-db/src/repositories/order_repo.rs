@@ -897,29 +897,21 @@ impl OrderRepo {
 
     // ── Invoice methods (branded invoice system) ─────────────────────
 
-    /// Atomically allocate the next invoice number for the current month in the
-    /// form `INV-{YYYY}{MM}-{NNNNN}`.
+    /// Derive the human-readable invoice number for an order from its order
+    /// number, mirroring the order number 1:1 with the `KP-` prefix replaced
+    /// by `INV-` (e.g. `KP-20260812-0042` -> `INV-20260812-0042`).
     ///
-    /// The sequence is derived from the maximum existing sequence suffix among
-    /// invoices issued this month. Not strictly race-free, but collisions are
-    /// extremely unlikely (invoices are generated at order-completion cadence)
-    /// and the `invoice_number` column has no UNIQUE constraint.
-    pub async fn next_invoice_number(&self) -> Result<String, sqlx::Error> {
-        let number: String = sqlx::query_scalar(
-            r"WITH month_max AS (
-                SELECT COALESCE(MAX(CAST(
-                    SUBSTRING(invoice_number FROM 'INV-[0-9]{6}-([0-9]+)') AS INTEGER
-                )), 0) AS mx
-                FROM orders
-                WHERE invoice_number LIKE 'INV-' || to_char(now(), 'YYYYMM') || '-%'
-            )
-            SELECT 'INV-' || to_char(now(), 'YYYYMM') || '-' ||
-                   LPAD(CAST((month_max.mx + 1) AS TEXT), 5, '0')
-            FROM month_max",
+    /// Any order number that does not start with `KP-` is unconditionally
+    /// prefixed with `INV-`, so the invoice is always namespaced under the
+    /// `INV-` namespace regardless of future order-number format changes.
+    /// Subscription orders (`KP-SUB-...`) become `INV-SUB-...`.
+    ///
+    /// Pure, no DB access; safe to call without an open connection.
+    pub fn invoice_number_for_order_number(order_number: &str) -> String {
+        format!(
+            "INV-{}",
+            order_number.strip_prefix("KP-").unwrap_or(order_number)
         )
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(number)
     }
 
     /// Persist the allocated invoice number and mark the invoice as sent.
@@ -1067,5 +1059,42 @@ impl OrderRow {
     pub const fn typed_user_id(&self) -> Option<UserId> {
         // user_id field doesn't exist on OrderRow yet — would need migration
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invoice_number_mirrors_order_number_for_kp_prefix() {
+        assert_eq!(
+            OrderRepo::invoice_number_for_order_number("KP-20260812-0042"),
+            "INV-20260812-0042"
+        );
+    }
+
+    #[test]
+    fn invoice_number_preserves_subscription_prefix() {
+        assert_eq!(
+            OrderRepo::invoice_number_for_order_number("KP-SUB-202608-001"),
+            "INV-SUB-202608-001"
+        );
+    }
+
+    #[test]
+    fn invoice_number_force_prepends_inv_when_no_kp_prefix() {
+        // Defensive: any non-KP order number is unconditionally namespaced
+        // under INV-, so the invoice always carries the INV- prefix.
+        assert_eq!(
+            OrderRepo::invoice_number_for_order_number("OTHER-001"),
+            "INV-OTHER-001"
+        );
+    }
+
+    #[test]
+    fn invoice_number_handles_empty_string() {
+        // Edge case: empty order number still gets the INV- prefix.
+        assert_eq!(OrderRepo::invoice_number_for_order_number(""), "INV-");
     }
 }

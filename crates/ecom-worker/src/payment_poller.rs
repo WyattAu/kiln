@@ -1183,7 +1183,7 @@ async fn send_invoice_async(
         .await?
         .context("Order not found while sending invoice")?;
     let items = repo.get_items(order_id).await?;
-    let invoice_number = repo.next_invoice_number().await?;
+    let invoice_number = OrderRepo::invoice_number_for_order_number(&order.order_number);
 
     let invoice_data = invoice_sender.build_from_order(&invoice_number, &order, &items);
     let pdf_bytes = invoice_sender.generate_pdf(&invoice_data)?;

@@ -60,10 +60,7 @@ pub async fn send_invoice_for_order(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
 
-    let invoice_number = repo
-        .next_invoice_number()
-        .await
-        .map_err(|e| CoreError::Internal(e.into()))?;
+    let invoice_number = OrderRepo::invoice_number_for_order_number(&order.order_number);
 
     let invoice_data = sender.build_from_order(&invoice_number, &order, &items);
     let pdf_bytes = sender
