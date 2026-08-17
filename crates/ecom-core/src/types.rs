@@ -383,8 +383,7 @@ pub fn validate_constituents(constituents: &[BatchConstituent]) -> Result<(), Co
             )));
         }
         if c.verified_by_janoshik
-            && c
-                .janoshik_test_id
+            && c.janoshik_test_id
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty())
         {

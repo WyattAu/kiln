@@ -164,10 +164,8 @@ impl NotificationService {
             tracking_number: tracking_number.to_string(),
             // Real tracking URL when supplied; otherwise the storefront base
             // from the clamped globals (matching rendered locale).
-            tracking_url: tracking_url.map_or_else(
-                || globals.storefront_base_url.clone(),
-                str::to_string,
-            ),
+            tracking_url: tracking_url
+                .map_or_else(|| globals.storefront_base_url.clone(), str::to_string),
         };
 
         let html = templates::render(templates::template_names::ORDER_SHIPPED, &data, &globals)

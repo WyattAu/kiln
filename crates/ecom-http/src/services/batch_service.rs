@@ -4,7 +4,7 @@
 //! (HTTP concern only) and business logic testable independently.
 
 use ecom_core::CoreError;
-use ecom_core::types::{validate_constituents, BatchConstituent};
+use ecom_core::types::{BatchConstituent, validate_constituents};
 use ecom_db::repositories::batch_repo::{BatchRow, UpdateBatch};
 use uuid::Uuid;
 
@@ -76,9 +76,7 @@ impl<'a> BatchService<'a> {
         // as `certificates`/`test_methods`).
         if let Some(constituents) = body.constituents.as_ref() {
             let parsed: Vec<BatchConstituent> = serde_json::from_value(constituents.clone())
-                .map_err(|e| {
-                    CoreError::BadRequest(format!("Invalid constituents payload: {e}"))
-                })?;
+                .map_err(|e| CoreError::BadRequest(format!("Invalid constituents payload: {e}")))?;
             validate_constituents(&parsed)?;
         }
 
