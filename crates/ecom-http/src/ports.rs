@@ -46,6 +46,10 @@ pub trait CatalogPort: Send + Sync {
         slug: &str,
     ) -> Result<Option<product_repo::ProductWithVariants>, sqlx::Error>;
     async fn find_slug_redirect(&self, slug: &str) -> Result<Option<String>, sqlx::Error>;
+    /// Product that previously owned a slug, if any — lets the admin reclaim
+    /// a slug the product itself used before while still reserving slugs held
+    /// by other products.
+    async fn find_slug_owner(&self, slug: &str) -> Result<Option<Uuid>, sqlx::Error>;
     async fn search(
         &self,
         query: &str,

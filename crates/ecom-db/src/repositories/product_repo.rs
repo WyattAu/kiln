@@ -857,6 +857,16 @@ impl ProductRepo {
         .await
     }
 
+    /// Return the product that previously owned a slug, if any. Used to
+    /// distinguish a slug reserved by a different product from one the
+    /// product itself previously used (which it may safely reclaim).
+    pub async fn find_slug_owner(&self, slug: &str) -> Result<Option<Uuid>, sqlx::Error> {
+        sqlx::query_scalar("SELECT product_id FROM product_slug_history WHERE slug = $1")
+            .bind(slug)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
     /// Check if a product exists by ID.
     pub async fn exists(&self, id: Uuid) -> Result<bool, sqlx::Error> {
         let row: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE id = $1")

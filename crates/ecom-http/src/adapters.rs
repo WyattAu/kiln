@@ -82,6 +82,9 @@ impl CatalogPort for CatalogAdapter {
     async fn find_slug_redirect(&self, slug: &str) -> Result<Option<String>, sqlx::Error> {
         self.repo.find_slug_redirect(slug).await
     }
+    async fn find_slug_owner(&self, slug: &str) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo.find_slug_owner(slug).await
+    }
     async fn search(
         &self,
         query: &str,

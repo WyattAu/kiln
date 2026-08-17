@@ -325,7 +325,13 @@ pub async fn update_product(
         .ok_or_else(|| CoreError::NotFound("Product not found".into()))?;
     if let Some(slug) = body.slug.as_deref() {
         let normalized = normalize_product_slug(slug)?;
-        if normalized != previous.slug && repo.find_slug_redirect(&normalized).await?.is_some() {
+        if normalized != previous.slug
+            && let Some(owner_id) = repo.find_slug_owner(&normalized).await?
+            && owner_id != previous.id
+        {
+            // A historical slug is reserved only when a DIFFERENT product
+            // previously used it. The same product may reclaim a slug it
+            // previously owned (e.g. reverting a rename).
             return Err(CoreError::Conflict(
                 "That slug was previously used by another product and is reserved".into(),
             ));
