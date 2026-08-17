@@ -649,6 +649,10 @@ pub struct InvoiceEmailData {
     pub tax_amount: String,
     /// Gross total, pre-formatted.
     pub total: String,
+    /// Promo discount (pre-formatted with a leading minus sign, empty when none).
+    pub discount: String,
+    /// The promo code text, if one was applied.
+    pub promo_code: Option<String>,
     /// ISO 4217 currency code.
     pub currency: String,
     /// Display name for the tax regime (e.g. `VAT`, `Sales Tax`).
@@ -1062,8 +1066,7 @@ mod tests {
             "tracking_number": "",
             "tracking_url": "",
         });
-        let html =
-            render("order_shipped", &data, &globals).expect("order_shipped must render");
+        let html = render("order_shipped", &data, &globals).expect("order_shipped must render");
         assert!(
             !html.contains("TRACKING-PENDING"),
             "placeholder tracking must not render: {html}"
@@ -1081,8 +1084,8 @@ mod tests {
             "tracking_number": "RM123456789GB",
             "tracking_url": "https://track.royal_mail.com/RM123456789GB",
         });
-        let html2 = render("order_shipped", &with_tracking, &globals)
-            .expect("order_shipped must render");
+        let html2 =
+            render("order_shipped", &with_tracking, &globals).expect("order_shipped must render");
         assert!(
             html2.contains("RM123456789GB"),
             "real tracking number must render: {html2}"
@@ -1450,6 +1453,7 @@ mod tests {
             "buyer_email": "alice@example.com",
             "buyer_address": "42 Wonderland\nLondon\nEC2 2BB",
             "subtotal": "29.99",
+            "discount": "",
             "promo_code": "",
             "promo_discount": "0.00",
             "subtotal_after_promo": "29.99",

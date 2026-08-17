@@ -16,10 +16,13 @@ use uuid::Uuid;
 /// Captured in [`CreateOrderInput`] so the repository layer can persist
 /// the snapshot (`promo_code_id`, `discount_amount`, `free_shipping`) without
 /// re-running validation logic.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct AppliedPromo {
     /// FK into `promo_codes.id`.
     pub promo_code_id: Uuid,
+    /// The promo code text (e.g. `"SAVE10"`) — denormalised onto the order
+    /// so invoices can show the code without a `promo_codes` join.
+    pub code: String,
     /// Discount to subtract from (subtotal + shipping).
     pub discount_amount: Decimal,
     /// Whether the promo grants free shipping.

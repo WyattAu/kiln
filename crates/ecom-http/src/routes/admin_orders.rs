@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
-use crate::state::config_to_brand_info;
+use crate::state::brand_info_from_config;
 pub async fn list_orders(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
@@ -122,9 +122,9 @@ pub async fn send_shipping_email(
     let (carrier, tracking_number, tracking_url) =
         resolve_shipping_info(&body.carrier, &body.tracking_number)?;
 
-    let notifications = state.notifications().ok_or_else(|| {
-        CoreError::Internal(anyhow::anyhow!("Email service is not configured"))
-    })?;
+    let notifications = state
+        .notifications()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Email service is not configured")))?;
 
     notifications
         .send_order_shipped(
@@ -164,9 +164,9 @@ pub async fn send_delivered_email(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    let notifications = state.notifications().ok_or_else(|| {
-        CoreError::Internal(anyhow::anyhow!("Email service is not configured"))
-    })?;
+    let notifications = state
+        .notifications()
+        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Email service is not configured")))?;
 
     notifications
         .send_order_delivered(
@@ -369,7 +369,13 @@ pub async fn order_invoice_pdf(
         .await?
         .unwrap_or_else(|| format!("INV-DRAFT-{}", order.order_number));
 
-    let brand = config_to_brand_info(state.config());
+    // Reuse the shared brand context (built once from brand.toml + logo) when
+    // available; fall back to a logo-less build if the invoice pipeline wasn't
+    // wired (e.g. email client not configured at startup).
+    let brand = state
+        .invoice_brand()
+        .cloned()
+        .unwrap_or_else(|| brand_info_from_config(state.brand_config(), state.config(), None));
     let invoice_data = assemble_invoice_data(&invoice_number, &order, &items, &brand);
 
     let pdf_bytes = ecom_worker::invoice_generator::generate_invoice_pdf(&invoice_data)

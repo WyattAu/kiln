@@ -31,7 +31,7 @@ use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
 use ecom_email::templates::EmailGlobals;
 use ecom_wallet::HdWallet;
-use ecom_worker::{EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
+use ecom_worker::{BrandInfo, EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 
@@ -47,6 +47,9 @@ pub struct AppState {
     job_queue: Option<Arc<JobQueue>>,
     notifications: Option<NotificationService>,
     invoice_sender: Option<SharedInvoiceSender>,
+    /// Brand context (name, legal entity, address, logo bytes) shared by the
+    /// invoice email sender and the admin PDF-download endpoint.
+    invoice_brand: Option<BrandInfo>,
     email_globals: Option<Arc<EmailGlobals>>,
     cache: CacheLayer,
     // Port trait objects
@@ -178,6 +181,7 @@ impl AppState {
             job_queue: None,
             notifications: None,
             invoice_sender: None,
+            invoice_brand: None,
             email_globals: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
@@ -237,6 +241,19 @@ impl AppState {
     pub fn with_invoice_sender(mut self, sender: SharedInvoiceSender) -> Self {
         self.invoice_sender = Some(sender);
         self
+    }
+
+    /// Set the shared invoice brand context (used by the admin PDF endpoint).
+    #[must_use]
+    pub fn with_invoice_brand(mut self, brand: BrandInfo) -> Self {
+        self.invoice_brand = Some(brand);
+        self
+    }
+
+    /// Get the shared invoice brand context, if configured.
+    #[must_use]
+    pub const fn invoice_brand(&self) -> Option<&BrandInfo> {
+        self.invoice_brand.as_ref()
     }
 
     /// Set the email globals (built once at startup, shared across threads).
@@ -652,59 +669,85 @@ fn config_to_brand_config(config: &Config) -> BrandConfig {
     brand
 }
 
-/// Build the invoice-pipeline brand info ([`ecom_worker::BrandInfo`]) from the
-/// flat env-based [`Config`].
+/// Build the invoice-pipeline brand info from `brand.toml`'s [`BrandConfig`].
 ///
-/// Kept as a free function (rather than on `AppState`) so callers outside the
-/// HTTP layer — e.g. the order-completion handler — can construct it without a
-/// full state object.
+/// The tax regime (`tax_rate`, `tax_display_name`) still comes from the legacy
+/// env [`Config`] because `brand.toml` has no tax-rate field, and the PNG logo
+/// bytes are supplied by the binary (they are baked in via `include_bytes!`).
+/// Kept as a free function so the binary and the admin PDF endpoint share one
+/// source of truth instead of three hand-rolled variants.
 #[must_use]
-pub fn config_to_brand_info(config: &Config) -> ecom_worker::BrandInfo {
-    let name = brand_display_name(config);
-    let legal_name = if config.company_number.is_empty() {
+pub fn brand_info_from_config(
+    brand: &BrandConfig,
+    config: &Config,
+    logo: Option<Vec<u8>>,
+) -> BrandInfo {
+    let name = brand.brand.name.clone();
+    let legal_name = if brand.brand.legal_name.is_empty() {
         name.clone()
     } else {
-        format!("{name} Ltd")
+        brand.brand.legal_name.clone()
     };
-    ecom_worker::BrandInfo {
+
+    // Seller address from `[contact.address]`, expanding the ISO country code.
+    let addr = &brand.contact.address;
+    let mut address_lines: Vec<String> = Vec::new();
+    for part in [
+        &addr.line1,
+        &addr.line2,
+        &addr.city,
+        &addr.region,
+        &addr.postal_code,
+    ] {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() {
+            address_lines.push(trimmed.to_string());
+        }
+    }
+    if !addr.country.trim().is_empty() {
+        address_lines.push(ecom_core::countries::country_name(&addr.country));
+    }
+
+    let email = if brand.contact.email.is_empty() {
+        config.admin_email.clone()
+    } else {
+        brand.contact.email.clone()
+    };
+
+    let disclaimer = if brand.legal.disclaimer.is_empty() {
+        "All products are strictly for research use only. Not for human consumption.".to_string()
+    } else {
+        brand.legal.disclaimer.clone()
+    };
+
+    // Resolve the terms URL to an absolute link (brand.toml stores `/terms`).
+    let terms_url = {
+        let t = &brand.legal.terms_url;
+        if t.starts_with("http://") || t.starts_with("https://") {
+            t.clone()
+        } else {
+            let base = config.public_base_url.trim_end_matches('/');
+            let path = t.strip_prefix('/').unwrap_or(t);
+            format!("{base}/{path}")
+        }
+    };
+
+    BrandInfo {
         name,
         legal_name,
-        email: if config.admin_email.is_empty() {
-            config.public_base_url.clone()
-        } else {
-            config.admin_email.clone()
-        },
-        address: config.registered_office.clone(),
-        company_number: config.company_number.clone(),
-        vat_number: config.vat_number.clone(),
+        email,
+        address: address_lines.join("\n"),
+        company_number: brand.legal.company_number.clone(),
+        vat_number: brand.legal.vat_number.clone(),
         tax_rate: Decimal::from_str_exact(&format!("{}", config.tax_rate)).unwrap_or(Decimal::ZERO),
-        tax_display_name: config.tax_display_name.clone(),
-        currency: "GBP".to_string(),
-        disclaimer: "Goods sold are for research purposes only. Not for human consumption. E&OE."
-            .to_string(),
-        terms_url: format!("{}/terms", config.public_base_url),
+        tax_display_name: if config.tax_display_name.is_empty() {
+            "VAT".to_string()
+        } else {
+            config.tax_display_name.clone()
+        },
+        currency: brand.currency.default.clone(),
+        disclaimer,
+        terms_url,
+        logo,
     }
-}
-
-/// Derive a human-readable brand name from the configured base URL.
-fn brand_display_name(config: &Config) -> String {
-    let domain = config
-        .public_base_url
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let raw_name = domain.split(['/', ':']).next().unwrap_or("Brand");
-    raw_name
-        .split('.')
-        .next()
-        .unwrap_or("Brand")
-        .replace(['-', '_'], " ")
-        .split_whitespace()
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }

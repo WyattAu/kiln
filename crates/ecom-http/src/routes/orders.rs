@@ -189,10 +189,12 @@ async fn create_order_inner(
     let shipping = calculate_shipping(
         country,
         subtotal,
-        applied_promo.map(|p| p.free_shipping),
+        applied_promo.as_ref().map(|p| p.free_shipping),
         shipping_config,
     );
-    let discount_amount = applied_promo.map_or(Decimal::ZERO, |p| p.discount_amount);
+    let discount_amount = applied_promo
+        .as_ref()
+        .map_or(Decimal::ZERO, |p| p.discount_amount);
     let total = (subtotal + shipping)
         .saturating_sub(discount_amount)
         .max(Decimal::ZERO);
@@ -316,6 +318,7 @@ async fn create_order_inner(
         items: &items_for_repo,
         applied_promo: applied_promo.map(|p| AppliedPromo {
             promo_code_id: p.promo_code_id,
+            code: p.code,
             discount_amount: p.discount_amount,
             free_shipping: p.free_shipping,
         }),
@@ -588,15 +591,17 @@ async fn validate_and_apply_promo(
 
     Ok(Some(PromoApplication {
         promo_code_id: code_row.id,
+        code: code_row.code.clone(),
         discount_amount: validation.discount_amount,
         free_shipping: validation.free_shipping,
     }))
 }
 
 /// Internal representation of a validated promo to be persisted with the order.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PromoApplication {
     promo_code_id: Uuid,
+    code: String,
     discount_amount: Decimal,
     free_shipping: bool,
 }

@@ -11,7 +11,8 @@ use std::io::{BufWriter, Cursor};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use printpdf::{
-    BuiltinFont, Color, Mm, PdfDocument, PdfLayerReference, Rect, Rgb, path::PaintMode,
+    BuiltinFont, Color, ImageTransform, Mm, PdfDocument, PdfLayerReference, Rect, Rgb,
+    path::PaintMode,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -31,6 +32,11 @@ const PAGE_H: f32 = 297.0;
 const MARGIN: f32 = 15.0;
 /// Usable content width.
 const CONTENT_W: f32 = PAGE_W - MARGIN * 2.0; // 180mm
+/// Logo height inside the header bar (width follows the image aspect ratio).
+const LOGO_H_MM: f32 = 14.0;
+/// Max embedded logo width in pixels. printpdf stores image data
+/// uncompressed, so the full-res source (2436px) would bloat each PDF.
+const MAX_LOGO_W: u32 = 600;
 
 // Brand palette (matches the email template navy `#1a1a2e`).
 const BRAND_R: f32 = 0.102;
@@ -121,8 +127,12 @@ pub struct InvoiceData {
     pub tax_rate: Decimal,
     /// Total tax payable.
     pub tax_amount: Decimal,
-    /// Gross total payable (subtotal + shipping + insurance + tax).
+    /// Gross total payable (subtotal + shipping + insurance − discount + tax).
     pub total: Decimal,
+    /// Promo discount (positive amount subtracted from the net total).
+    pub discount_amount: Decimal,
+    /// The promo code text, if one was applied.
+    pub promo_code: Option<String>,
     /// ISO 4217 currency code, e.g. `GBP`.
     pub currency: String,
     /// Display name for the payment method, e.g. `Bitcoin`.
@@ -135,6 +145,8 @@ pub struct InvoiceData {
     pub disclaimer: String,
     /// Terms-of-service URL.
     pub terms_url: String,
+    /// PNG logo bytes rendered in the header (empty = text wordmark).
+    pub logo: Option<Vec<u8>>,
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -202,9 +214,12 @@ impl Layout {
             layer, MARGIN, ly.y, CONTENT_W, header_h, BRAND_R, BRAND_G, BRAND_B,
         );
 
-        // Brand name (left) and "INVOICE" (right) inside the header.
+        // Brand mark (left) and "INVOICE" (right) inside the header. Prefer the
+        // embedded logo; fall back to a text wordmark when no logo is supplied.
         let header_text_y = ly.y + header_h / 2.0 - 3.0;
-        r.text_white(layer, &data.seller_name, 18.0, MARGIN + 6.0, header_text_y);
+        if !Renderer::render_logo(layer, data, ly.y, header_h) {
+            r.text_white(layer, &data.seller_name, 18.0, MARGIN + 6.0, header_text_y);
+        }
         let title = "INVOICE";
         let title_w = Renderer::text_width(title, 22.0);
         r.text_white(
@@ -225,17 +240,24 @@ impl Layout {
         r.muted(layer, "Order Ref.", 9.0, MARGIN, meta_top - 15.0);
         r.text(layer, &data.order_number, 11.0, MARGIN, meta_top - 20.0);
 
-        // Right column: dates.
+        // Right column: dates. A paid invoice has no outstanding balance, so
+        // the "Due Date" line is omitted (payment is recorded further down).
         let right_x = MARGIN + CONTENT_W;
         let date_label = "Issue Date";
         let date_val = data.invoice_date.format("%d %b %Y").to_string();
-        let due_label = "Due Date";
-        let due_val = data.due_date.format("%d %b %Y").to_string();
-
         r.muted_right(layer, date_label, 9.0, right_x, meta_top);
         r.text_right(layer, &date_val, 11.0, right_x, meta_top - 5.0);
-        r.muted_right(layer, due_label, 9.0, right_x, meta_top - 15.0);
-        r.text_right(layer, &due_val, 11.0, right_x, meta_top - 20.0);
+
+        let is_paid = matches!(
+            data.payment_status.as_str(),
+            "paid" | "shipped" | "delivered" | "completed"
+        );
+        if !is_paid {
+            let due_label = "Due Date";
+            let due_val = data.due_date.format("%d %b %Y").to_string();
+            r.muted_right(layer, due_label, 9.0, right_x, meta_top - 15.0);
+            r.text_right(layer, &due_val, 11.0, right_x, meta_top - 20.0);
+        }
 
         ly.y = meta_top - 32.0;
 
@@ -296,10 +318,16 @@ impl Layout {
         ly.y = seller_bottom.min(buyer_bottom) - 8.0;
 
         // ── Line items table ──────────────────────────────────────────
-        // Column x-edges (right edges for numeric columns).
+        // Column x-edges (right edges for numeric columns). When tax is zero
+        // the "Tax" column is hidden and "Unit Price" expands into its space.
+        let show_tax = data.tax_rate > Decimal::ZERO;
         let col_desc_l = MARGIN;
         let col_qty_r = MARGIN + 108.0;
-        let col_unit_r = MARGIN + 134.0;
+        let col_unit_r = if show_tax {
+            MARGIN + 134.0
+        } else {
+            MARGIN + 156.0
+        };
         let col_tax_r = MARGIN + 156.0;
         let col_total_r = MARGIN + CONTENT_W;
 
@@ -322,13 +350,15 @@ impl Layout {
         r.muted(layer, "Description", 9.0, col_desc_l + 2.0, hdr_text_y);
         r.muted_right(layer, "Qty", 9.0, col_qty_r - 2.0, hdr_text_y);
         r.muted_right(layer, "Unit Price", 9.0, col_unit_r - 2.0, hdr_text_y);
-        r.muted_right(
-            layer,
-            &format!("Tax ({}%)", Renderer::tax_pct(data.tax_rate)),
-            9.0,
-            col_tax_r - 2.0,
-            hdr_text_y,
-        );
+        if show_tax {
+            r.muted_right(
+                layer,
+                &format!("Tax ({}%)", Renderer::tax_pct(data.tax_rate)),
+                9.0,
+                col_tax_r - 2.0,
+                hdr_text_y,
+            );
+        }
         r.muted_right(layer, "Amount", 9.0, col_total_r - 2.0, hdr_text_y);
 
         ly.y -= 0.5;
@@ -382,13 +412,15 @@ impl Layout {
                 col_unit_r - 2.0,
                 row_text_y,
             );
-            r.text_right(
-                layer,
-                &format!("{}%", Renderer::tax_pct(item.tax_rate)),
-                9.5,
-                col_tax_r - 2.0,
-                row_text_y,
-            );
+            if show_tax {
+                r.text_right(
+                    layer,
+                    &format!("{}%", Renderer::tax_pct(item.tax_rate)),
+                    9.5,
+                    col_tax_r - 2.0,
+                    row_text_y,
+                );
+            }
             r.bold_right(
                 layer,
                 &r.money(item.line_total),
@@ -430,6 +462,23 @@ impl Layout {
             );
         }
 
+        // Discount line (only when a promo discount was applied).
+        if data.discount_amount > Decimal::ZERO {
+            ly.y -= 6.0;
+            let label = data.promo_code.as_ref().map_or_else(
+                || "Discount".to_string(),
+                |code| format!("Discount ({code})"),
+            );
+            r.text(layer, &label, 9.5, label_x, ly.y + 2.0);
+            r.text_right(
+                layer,
+                &format!("-{}", r.money(data.discount_amount)),
+                9.5,
+                value_x,
+                ly.y + 2.0,
+            );
+        }
+
         // Tax line (only when there is a tax rate).
         if data.tax_rate > Decimal::ZERO {
             ly.y -= 6.0;
@@ -456,7 +505,8 @@ impl Layout {
             BRAND_G,
             BRAND_B,
         );
-        r.text_white(layer, "TOTAL DUE", 10.0, totals_l, ly.y + 3.0);
+        let total_label = if is_paid { "TOTAL PAID" } else { "TOTAL DUE" };
+        r.text_white(layer, total_label, 10.0, totals_l, ly.y + 3.0);
         let total_str = r.money(data.total);
         let total_text_w = Renderer::text_width(&total_str, 11.0);
         r.text_white(layer, &total_str, 11.0, value_x - total_text_w, ly.y + 3.0);
@@ -581,12 +631,25 @@ impl<'a> Renderer<'a> {
     fn flatten_address(addr: &serde_json::Value) -> Vec<String> {
         let mut lines = Vec::new();
         for key in &[
-            "line1", "line2", "company", "city", "region", "postcode", "country",
+            "line1", "line2", "company", "city", "region", "county", "postcode",
         ] {
             if let Some(v) = addr.get(key).and_then(serde_json::Value::as_str)
                 && !v.is_empty()
             {
                 lines.push(v.to_string());
+            }
+        }
+        // Expand a stored ISO alpha-2 country code to its full name.
+        if let Some(country) = addr.get("country").and_then(serde_json::Value::as_str) {
+            let country = country.trim();
+            if !country.is_empty() {
+                let label =
+                    if country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()) {
+                        ecom_core::countries::country_name(country)
+                    } else {
+                        country.to_string()
+                    };
+                lines.push(label);
             }
         }
         lines
@@ -603,7 +666,7 @@ impl<'a> Renderer<'a> {
 
     /// Format a `Decimal` as a money string with the configured currency symbol.
     fn money(&self, amount: Decimal) -> String {
-        format!("{}{}", self.currency_symbol(), amount)
+        format!("{}{:.2}", self.currency_symbol(), amount.round_dp(2))
     }
 
     fn currency_symbol(&self) -> &'static str {
@@ -652,6 +715,64 @@ impl<'a> Renderer<'a> {
         layer.set_fill_color(Color::Rgb(Rgb::new(red, green, blue, None)));
         let rect = Rect::new(Mm(x), Mm(y), Mm(x + w), Mm(y + h)).with_mode(PaintMode::Fill);
         layer.add_rect(rect);
+    }
+
+    /// Render the embedded PNG logo into the header bar. Returns `true` on
+    /// success; the caller falls back to the text wordmark on `false` (e.g.
+    /// no logo bytes, or a decode failure — the header must never be blank).
+    fn render_logo(
+        layer: &PdfLayerReference,
+        data: &InvoiceData,
+        header_bottom: f32,
+        header_h: f32,
+    ) -> bool {
+        let Some(bytes) = &data.logo else {
+            return false;
+        };
+        // Decode to a `DynamicImage` so we can downscale before embedding:
+        // printpdf stores the image data uncompressed, so the full-resolution
+        // source logo (2436x845) would bloat every PDF to ~8 MB.
+        let Ok(reader) = printpdf::image_crate::io::Reader::new(Cursor::new(bytes.as_slice()))
+            .with_guessed_format()
+        else {
+            return false;
+        };
+        let Ok(img) = reader.decode() else {
+            return false;
+        };
+        // Cap the embedded width; the header logo renders ~14 mm tall
+        // (~165 px at 300 dpi), so 600 px is already retina-sharp.
+        let (w, h) = (img.width(), img.height());
+        let img = if w > MAX_LOGO_W {
+            let new_h =
+                u32::try_from(u64::from(MAX_LOGO_W) * u64::from(h) / u64::from(w)).unwrap_or(h);
+            img.resize(
+                MAX_LOGO_W,
+                new_h,
+                printpdf::image_crate::imageops::FilterType::Lanczos3,
+            )
+        } else {
+            img
+        };
+        let image = printpdf::Image::from_dynamic_image(&img);
+        // Scale the image to `LOGO_H_MM` tall; width follows the aspect ratio.
+        // printpdf maps 1px = 72/dpi pt (300 dpi by default), then applies
+        // `scale_*`, so divide the target height by the natural height in pt.
+        let logo_h_pt = Mm(LOGO_H_MM).into_pt().0;
+        let natural_h_pt = image.image.height.into_pt(300.0).0;
+        let scale = logo_h_pt / natural_h_pt.max(f32::EPSILON);
+        image.add_to_layer(
+            layer.clone(),
+            ImageTransform {
+                translate_x: Some(Mm(MARGIN + 6.0)),
+                translate_y: Some(Mm(header_bottom + (header_h - LOGO_H_MM) / 2.0)),
+                scale_x: Some(scale),
+                scale_y: Some(scale),
+                dpi: Some(300.0),
+                ..Default::default()
+            },
+        );
+        true
     }
 
     fn text(&self, layer: &PdfLayerReference, s: &str, size: f32, x: f32, y: f32) {
@@ -769,6 +890,9 @@ mod tests {
             payment_status: "paid".to_string(),
             disclaimer: "This invoice is computer-generated. Goods are sold for research purposes only. E&OE.".to_string(),
             terms_url: "https://kp-ecommerce.com/terms".to_string(),
+            discount_amount: Decimal::ZERO,
+            promo_code: None,
+            logo: None,
         }
     }
 
@@ -785,6 +909,47 @@ mod tests {
             tail.windows(5).any(|w| w == b"%%EOF"),
             "missing %%EOF marker"
         );
+    }
+
+    #[test]
+    fn generates_with_discount_and_promo() {
+        let mut data = sample_data();
+        data.discount_amount = Decimal::new(500, 2);
+        data.promo_code = Some("SAVE5".to_string());
+        data.total = Decimal::new(7596, 2);
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn flatten_address_expands_iso_country_code() {
+        let addr = serde_json::json!({
+            "line1": "1 Test St",
+            "city": "Manchester",
+            "postcode": "M1 1AA",
+            "country": "GB"
+        });
+        let lines = Renderer::flatten_address(&addr);
+        assert!(lines.contains(&"United Kingdom".to_string()));
+        assert!(!lines.contains(&"GB".to_string()));
+    }
+
+    #[test]
+    fn flatten_address_keeps_full_country_name() {
+        let addr = serde_json::json!({ "country": "United Kingdom" });
+        let lines = Renderer::flatten_address(&addr);
+        assert!(lines.contains(&"United Kingdom".to_string()));
+    }
+
+    #[test]
+    fn flatten_address_includes_county() {
+        let addr = serde_json::json!({
+            "line1": "1 Test St",
+            "county": "Greater Manchester",
+            "postcode": "M1 1AA"
+        });
+        let lines = Renderer::flatten_address(&addr);
+        assert!(lines.contains(&"Greater Manchester".to_string()));
     }
 
     #[test]

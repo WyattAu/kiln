@@ -142,6 +142,8 @@ mod tests {
             notes: None,
             subtotal: Decimal::new(total_pence, 2),
             shipping_cost: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
+            promo_code: None,
             insurance_enabled: false,
             insurance_fee: Decimal::ZERO,
             wire_payment_reported_at: None,

@@ -189,6 +189,8 @@ mod tests {
             notes: None,
             subtotal: total,
             shipping_cost: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
+            promo_code: None,
             insurance_enabled: false,
             insurance_fee: Decimal::ZERO,
             wire_payment_reported_at: None,

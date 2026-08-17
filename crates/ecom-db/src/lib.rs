@@ -356,6 +356,10 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_promo_usages_code ON promo_code_usages(promo_code_id)",
         "CREATE INDEX IF NOT EXISTS idx_promo_usages_email ON promo_code_usages(user_email)",
+        // Denormalised promo code text on orders so the invoice can show the
+        // code without a promo_codes join (discount_amount is already stored
+        // by the promo migration; the code string is the missing half).
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code TEXT",
         // ── Product recommendations (co-purchase materialized view) ────
         "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_product_co_purchases AS
             SELECT

@@ -18,6 +18,10 @@ pub struct OrderRow {
     pub subtotal: Decimal,
     pub shipping_cost: Decimal,
     pub total: Decimal,
+    /// Discount applied from a promo code (0 when none).
+    pub discount_amount: Decimal,
+    /// The promo code text (e.g. `"SAVE10"`), if one was applied.
+    pub promo_code: Option<String>,
     /// Customer opted into the shipping-insurance guarantee at checkout.
     pub insurance_enabled: bool,
     /// Snapshot of the insurance fee charged (brand-config `insurance_cost`).
@@ -119,7 +123,7 @@ impl OrderRepo {
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at
+                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                        FROM orders
                       WHERE status = 'pending_payment'::order_status
                         AND payment_method = 'wire_transfer'
@@ -150,7 +154,7 @@ impl OrderRepo {
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at
+                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                        FROM orders
                        {where_clause}
                       ORDER BY created_at DESC LIMIT $1 OFFSET $2"
@@ -176,7 +180,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -201,7 +205,7 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code",
         )
         .bind(id)
         .bind(status)
@@ -216,7 +220,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -261,7 +265,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -289,7 +293,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -310,7 +314,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -327,7 +331,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -347,7 +351,7 @@ impl OrderRepo {
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
               FROM orders";
         let orders = match (status, from_date, to_date) {
             (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
@@ -371,7 +375,7 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -395,10 +399,16 @@ impl OrderRepo {
     ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
 
-        let (promo_code_id, discount_amount, free_shipping) = input
+        let (promo_code_id, promo_code, discount_amount, free_shipping) = input
             .applied_promo
-            .map_or((None, Decimal::ZERO, false), |p| {
-                (Some(p.promo_code_id), p.discount_amount, p.free_shipping)
+            .as_ref()
+            .map_or((None, None, Decimal::ZERO, false), |p| {
+                (
+                    Some(p.promo_code_id),
+                    Some(p.code.clone()),
+                    p.discount_amount,
+                    p.free_shipping,
+                )
             });
 
         let order_id: Uuid = sqlx::query_scalar(
@@ -406,11 +416,11 @@ impl OrderRepo {
                                   subtotal, shipping_cost, total, secure_token,
                                   insurance_enabled, insurance_fee,
                                   shipping_address, billing_address, user_id, payment_method,
-                                  promo_code_id, discount_amount, free_shipping, referral_code,
+                                  promo_code_id, promo_code, discount_amount, free_shipping, referral_code,
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+                       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -430,6 +440,7 @@ impl OrderRepo {
         .bind(input.user_id)
         .bind(input.payment_method)
         .bind(promo_code_id)
+        .bind(promo_code)
         .bind(discount_amount)
         .bind(free_shipping)
         .bind(input.referral_code)
@@ -461,7 +472,7 @@ impl OrderRepo {
         }
 
         // Promo usage (same tx → cannot leak if order insert rolls back).
-        if let Some(promo) = input.applied_promo {
+        if let Some(promo) = &input.applied_promo {
             sqlx::query(
                 r"INSERT INTO promo_code_usages
                        (promo_code_id, order_id, user_email, discount_applied)
@@ -764,7 +775,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL

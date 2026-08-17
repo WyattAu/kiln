@@ -53,6 +53,8 @@ pub struct BrandInfo {
     pub disclaimer: String,
     /// Terms-of-service URL.
     pub terms_url: String,
+    /// PNG logo bytes rendered in the invoice header (empty = text wordmark).
+    pub logo: Option<Vec<u8>>,
 }
 /// Orchestrates invoice generation and delivery.
 pub struct InvoiceSender {
@@ -219,10 +221,13 @@ pub fn assemble_invoice_data(
         .collect();
 
     let subtotal = order.subtotal;
+    let discount = order.discount_amount;
     // Shipping is a separate line on the totals; it is also taxed at the
     // standard rate per UK/EU rules. The insurance fee is likewise a separate
-    // taxable line (net of tax) and is included in the gross.
-    let net = subtotal + order.shipping_cost + order.insurance_fee;
+    // taxable line (net of tax) and is included in the gross. The promo
+    // discount is subtracted from the net so the invoice total matches what
+    // the customer actually paid.
+    let net = subtotal + order.shipping_cost + order.insurance_fee - discount;
     let tax_amount = (net * brand.tax_rate).round_dp(2);
     // Recompute the gross so the invoice is internally consistent even if
     // the stored `total` was stored tax-inclusive.
@@ -260,10 +265,13 @@ pub fn assemble_invoice_data(
         tax_amount,
         total,
         currency: brand.currency.clone(),
-        payment_method: payment_method_label(&order.status).to_string(),
+        payment_method: payment_method_label(&order.payment_method).to_string(),
         payment_status: order.status.clone(),
         disclaimer: brand.disclaimer.clone(),
         terms_url: brand.terms_url.clone(),
+        discount_amount: discount,
+        promo_code: order.promo_code.clone(),
+        logo: brand.logo.clone(),
     }
 }
 
@@ -315,6 +323,12 @@ fn render_invoice_html(
         tax_rate: tax_pct_label(data.tax_rate),
         tax_amount: format_money(&data.currency, data.tax_amount),
         total: format_money(&data.currency, data.total),
+        discount: if data.discount_amount > Decimal::ZERO {
+            format!("-{}", format_money(&data.currency, data.discount_amount))
+        } else {
+            String::new()
+        },
+        promo_code: data.promo_code.clone(),
         currency: data.currency.clone(),
         tax_display: tax_display_name.to_string(),
         payment_method: data.payment_method.clone(),
@@ -340,7 +354,7 @@ fn format_money(currency: &str, amount: Decimal) -> String {
         "USD" => "$",
         _ => "",
     };
-    format!("{symbol}{amount}")
+    format!("{symbol}{:.2}", amount.round_dp(2))
 }
 
 /// `0.20` → `"20%"`; `0` → `"0"`.
@@ -365,11 +379,16 @@ fn title_case(s: &str) -> String {
     })
 }
 
-/// Best-effort label for the payment method based on order status.
-fn payment_method_label(status: &str) -> &'static str {
-    match status {
-        "pending_payment" => "Awaiting Payment",
-        "paid" | "shipped" | "delivered" | "completed" => "Card / Direct Debit",
+/// Human-readable label for the payment method actually used at checkout.
+fn payment_method_label(method: &str) -> &'static str {
+    match method {
+        "fena" => "Pay by Bank (Fena)",
+        "wallid" => "Pay by Bank (Wallid)",
+        "crypto" => "Cryptocurrency",
+        "wire_transfer" => "Bank Transfer",
+        "gocardless" | "gocardless_ibp" => "Direct Debit",
+        "stripe" => "Card",
+        "paypal" => "PayPal",
         _ => "—",
     }
 }
@@ -392,8 +411,20 @@ fn flatten_address(addr: Option<&serde_json::Value>) -> String {
     push("company");
     push("city");
     push("region");
+    push("county");
     push("postcode");
-    push("country");
+    // Expand a stored ISO alpha-2 country code to its full name.
+    if let Some(country) = addr.get("country").and_then(serde_json::Value::as_str) {
+        let country = country.trim();
+        if !country.is_empty() {
+            let label = if country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()) {
+                ecom_core::countries::country_name(country)
+            } else {
+                country.to_string()
+            };
+            lines.push(label);
+        }
+    }
     lines.join("\n")
 }
 
@@ -428,8 +459,8 @@ mod tests {
     #[test]
     fn format_money_prepends_symbol() {
         assert_eq!(format_money("GBP", Decimal::new(4999, 2)), "£49.99");
-        assert_eq!(format_money("USD", Decimal::new(100, 0)), "$100");
-        assert_eq!(format_money("XXX", Decimal::new(5, 0)), "5");
+        assert_eq!(format_money("USD", Decimal::new(100, 0)), "$100.00");
+        assert_eq!(format_money("XXX", Decimal::new(5, 0)), "5.00");
     }
 
     #[test]

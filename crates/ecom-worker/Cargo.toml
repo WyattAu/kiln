@@ -23,7 +23,7 @@ redis = { workspace = true }
 rust_decimal = { workspace = true }
 sha2 = { workspace = true }
 hex.workspace = true
-printpdf = { version = "0.7", default-features = false }
+printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }
 
 [lints]
 workspace = true

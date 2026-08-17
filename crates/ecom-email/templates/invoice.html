@@ -102,6 +102,12 @@
                 <td align="right" style="padding: 4px 0; color: #374151;">{{ insurance }}</td>
               </tr>
               {% endif %}
+              {% if discount != "" %}
+              <tr>
+                <td style="padding: 4px 0; color: #374151;">{{ t(key="label_promo_discount", lang=global.locale) }}{% if promo_code %} ({{ promo_code }}){% endif %}</td>
+                <td align="right" style="padding: 4px 0; color: #374151;">{{ discount }}</td>
+              </tr>
+              {% endif %}
               {% if tax_rate != "0" %}
               <tr>
                 <td style="padding: 4px 0; color: #374151;">{{ tax_display }} ({{ tax_rate }})</td>
