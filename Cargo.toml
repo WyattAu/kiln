@@ -94,6 +94,7 @@ sha3 = "0.10"
 qrcode = { version = "0.14", features = ["svg"] }
 hmac = "0.12"
 base64 = "0.22"
+aes-gcm = "0.10"
 hex = "0.4"
 
 # Base58 encoding (Tron/Solana addresses)
