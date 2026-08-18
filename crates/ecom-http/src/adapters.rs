@@ -481,12 +481,43 @@ impl OrderPort for OrderAdapter {
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>
-    {
+    ) -> Result<Vec<order_repo::AbandonedCartCandidate>, sqlx::Error> {
         self.repo.find_abandoned_carts(cutoff, limit).await
     }
     async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.mark_abandoned_reminder_sent(order_id).await
+    }
+    async fn get_abandoned_promo_id(&self, order_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo.get_abandoned_promo_id(order_id).await
+    }
+    async fn attach_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.attach_abandoned_promo(order_id, promo_id).await
+    }
+    async fn redeem_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+        promo_code: &str,
+        user_email: &str,
+        discount_amount: Decimal,
+        new_total: Decimal,
+        new_display_total: Decimal,
+    ) -> Result<order_repo::RecoveryRedeemOutcome, sqlx::Error> {
+        self.repo
+            .redeem_abandoned_promo(
+                order_id,
+                promo_id,
+                promo_code,
+                user_email,
+                discount_amount,
+                new_total,
+                new_display_total,
+            )
+            .await
     }
     async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error> {
         self.repo.anonymize_old_orders().await

@@ -679,30 +679,46 @@ impl OrderRepo {
     /// Find abandoned carts: `pending_payment` orders older than `cutoff` that
     /// have not yet had a reminder sent.
     ///
-    /// Each row is `(id, order_number, email, first_name, total, secure_token, items_str, locale)`
-    /// where `items_str` is a `;;`-separated list of `name|variant|qty|line_total`
-    /// and `locale` is the customer's email locale.
+    /// Returns structured rows — items arrive as a JSON array decoded into
+    /// [`AbandonedCartItem`] — so callers never parse string-encoded payloads.
+    /// (The old `name|variant|qty|line_total` / `;;` encoding swapped the
+    /// quantity and line-total columns, so emails rendered the qty as the
+    /// price and the line total as the qty. Structured rows make that class
+    /// of bug impossible.)
     pub async fn find_abandoned_carts(
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>
-    {
-        sqlx::query_as::<_, (Uuid, String, String, String, String, String, String, String)>(
+    ) -> Result<Vec<AbandonedCartCandidate>, sqlx::Error> {
+        sqlx::query_as::<_, AbandonedCartCandidate>(
             r"SELECT o.id, o.order_number, o.email, o.first_name,
-                     CAST(o.total AS TEXT), o.secure_token::TEXT,
+                     o.subtotal, o.shipping_cost, o.total, o.discount_amount,
+                     o.secure_token, o.locale,
+                     o.display_currency, o.display_total, o.fx_rate_locked,
+                     o.abandoned_cart_promo_code_id,
                      COALESCE(
-                       (SELECT string_agg(
-                         oi.product_name || '|' || oi.variant_name || '|' ||
-                         CAST(oi.quantity AS TEXT) || '|' ||
-                         CAST(oi.price * oi.quantity AS TEXT), ';;')
+                       (SELECT json_agg(
+                         json_build_object(
+                           'product_name', oi.product_name,
+                           'variant_name', oi.variant_name,
+                           'price', oi.price,
+                           'quantity', oi.quantity,
+                           'line_total', oi.price * oi.quantity)
+                         ORDER BY oi.created_at)
                          FROM order_items oi WHERE oi.order_id = o.id),
-                       ''
-                     ),
-                     o.locale               FROM orders o
+                       '[]'::jsonb
+                     ) AS items
+               FROM orders o
                WHERE o.status = 'pending_payment'
                  AND o.created_at < $1
                  AND o.abandoned_reminder_sent_at IS NULL
+                 -- Orders that already have a discount got a deal at checkout;
+                 -- a recovery promo cannot stack (UNIQUE(order_id) on usages),
+                 -- so don't promise one.
+                 AND o.discount_amount = 0
+                 -- Customers who reported a wire transfer are waiting on
+                 -- manual confirmation — don't nag them.
+                 AND o.wire_payment_reported_at IS NULL
                  -- Exclude subscription cycle orders (handled by subscription worker)
                  AND o.order_number NOT LIKE 'KP-SUB-%'
                  -- Exclude Direct Debit orders (charge takes 5 working days)
@@ -746,6 +762,129 @@ impl OrderRepo {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Fetch the recovery promo id attached to an order (`None` when the
+    /// worker has not minted one yet, or the promo was hard-deleted).
+    pub async fn get_abandoned_promo_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT abandoned_cart_promo_code_id FROM orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(Option::flatten)
+    }
+
+    /// Attach a recovery promo to an order. Idempotent: returns `false` when
+    /// the order already has a promo attached (a concurrent cycle won the
+    /// race — callers should re-read the attached id and use that promo).
+    pub async fn attach_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE orders
+                 SET abandoned_cart_promo_code_id = $2, updated_at = now()
+               WHERE id = $1 AND abandoned_cart_promo_code_id IS NULL",
+        )
+        .bind(order_id)
+        .bind(promo_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Atomically apply a recovery promo to a pending order.
+    ///
+    /// The single guarded UPDATE re-checks every redeem invariant inside the
+    /// transaction (status, no existing discount, promo attached to THIS
+    /// order, no crypto payment row whose address-bound amount can't change)
+    /// and the usage row is inserted in the same transaction, so the
+    /// `promo_code_usages.UNIQUE(order_id)` constraint is the final
+    /// concurrency backstop: at most one redemption per order, ever.
+    ///
+    /// Returns [`RecoveryRedeemOutcome::AlreadyApplied`] when a usage row
+    /// already exists (idempotent retry/double-click) and
+    /// [`RecoveryRedeemOutcome::RaceRejected`] when the guarded update hit a
+    /// state change between the route's pre-checks and this transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn redeem_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+        promo_code: &str,
+        user_email: &str,
+        discount_amount: Decimal,
+        new_total: Decimal,
+        new_display_total: Decimal,
+    ) -> Result<RecoveryRedeemOutcome, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Already redeemed → idempotent success (double-click, retry).
+        let already: (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM promo_code_usages WHERE order_id = $1)")
+                .bind(order_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if already.0 {
+            tx.commit().await?;
+            return Ok(RecoveryRedeemOutcome::AlreadyApplied(
+                self.find_by_id(order_id)
+                    .await?
+                    .ok_or_else(|| sqlx::Error::RowNotFound)?,
+            ));
+        }
+
+        let result = sqlx::query(
+            r"UPDATE orders o
+                  SET total = $2,
+                      discount_amount = $3,
+                      promo_code = $4,
+                      promo_code_id = $5,
+                      display_total = $6,
+                      updated_at = now()
+                WHERE o.id = $1
+                  AND o.status = 'pending_payment'
+                  AND o.discount_amount = 0
+                  AND o.abandoned_cart_promo_code_id = $5
+                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id)",
+        )
+        .bind(order_id)
+        .bind(new_total)
+        .bind(discount_amount)
+        .bind(promo_code)
+        .bind(promo_id)
+        .bind(new_display_total)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(RecoveryRedeemOutcome::RaceRejected);
+        }
+
+        sqlx::query(
+            r"INSERT INTO promo_code_usages
+                  (promo_code_id, order_id, user_email, discount_applied)
+               VALUES ($1, $2, $3, $4)",
+        )
+        .bind(promo_id)
+        .bind(order_id)
+        .bind(user_email)
+        .bind(discount_amount)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        let order = self
+            .find_by_id(order_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        Ok(RecoveryRedeemOutcome::Applied(order))
     }
 
     // ── Worker methods (called by data_retention) ────────────────────
@@ -1063,6 +1202,57 @@ impl OrderRepo {
         .fetch_optional(&self.pool)
         .await
     }
+}
+
+/// A pending order the abandoned-cart worker may email, with its line items
+/// decoded from a JSON column. Returned by [`OrderRepo::find_abandoned_carts`].
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct AbandonedCartCandidate {
+    pub id: Uuid,
+    pub order_number: String,
+    pub email: String,
+    pub first_name: String,
+    /// Subtotal in GBP — the base for the percentage discount.
+    pub subtotal: rust_decimal::Decimal,
+    pub shipping_cost: rust_decimal::Decimal,
+    pub total: rust_decimal::Decimal,
+    /// Orders with an existing discount are excluded upstream, but the field
+    /// is carried so the worker can re-check before minting.
+    pub discount_amount: rust_decimal::Decimal,
+    pub secure_token: Uuid,
+    /// Customer's email locale (used for the per-customer email render).
+    pub locale: String,
+    pub display_currency: String,
+    pub display_total: rust_decimal::Decimal,
+    pub fx_rate_locked: rust_decimal::Decimal,
+    /// Recovery promo already attached to this order (reused across cycles).
+    pub abandoned_cart_promo_code_id: Option<Uuid>,
+    /// Line items, decoded from the JSON-aggregated `items` column.
+    pub items: sqlx::types::Json<Vec<AbandonedCartItem>>,
+}
+
+/// A single line item of an abandoned cart.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbandonedCartItem {
+    pub product_name: String,
+    pub variant_name: String,
+    pub price: rust_decimal::Decimal,
+    pub quantity: i32,
+    pub line_total: rust_decimal::Decimal,
+}
+
+/// Outcome of [`OrderRepo::redeem_abandoned_promo`].
+#[derive(Debug)]
+pub enum RecoveryRedeemOutcome {
+    /// The promo was applied in this call; carries the updated order.
+    Applied(OrderRow),
+    /// A usage row already existed — redemption was idempotent; carries the
+    /// current (discounted) order.
+    AlreadyApplied(OrderRow),
+    /// The guarded UPDATE matched zero rows because the order state changed
+    /// between pre-check and transaction (paid, discounted, payment row
+    /// created). Caller should return 409.
+    RaceRejected,
 }
 
 /// A customer due for a reorder reminder, returned by [`OrderRepo::find_reorder_candidates`].

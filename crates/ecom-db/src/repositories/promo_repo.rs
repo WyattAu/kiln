@@ -473,6 +473,36 @@ pub fn validate_promo(
     }
 }
 
+/// Validate the recovery promo minted for an abandoned order.
+///
+/// Single source of truth shared by the abandoned-cart worker (which renders
+/// the "store credit" amount into the email) and the redeem route (which
+/// applies the same amount to the order). Both call sites pass the same
+/// inputs, so the amount shown in the email is identical to the amount
+/// applied at redemption — no drift by construction.
+///
+/// `total_uses`/`customer_uses` are always zero here because the promo is
+/// single-use (`max_uses = 1`) and minting never records a usage row; only
+/// redemption does (and redemption is guarded by `UNIQUE(order_id)`).
+#[must_use]
+pub fn validate_recovery_promo(
+    code: &PromoCodeRow,
+    order_subtotal: Decimal,
+    shipping_cost: Decimal,
+) -> PromoValidation {
+    validate_promo(code, order_subtotal, shipping_cost, 0, 0, None, None, None)
+}
+
+/// Discount → display-currency "store credit" amount at the locked FX rate.
+///
+/// Mirrors how `display_total` is derived at order creation: GBP amount ×
+/// locked rate, rounded to 2dp. Shared by the abandoned-cart worker (email
+/// figure) and the redeem route (applied amount) so they can never drift.
+#[must_use]
+pub fn recovery_credit_amount(discount_gbp: Decimal, fx_rate_locked: Decimal) -> Decimal {
+    (discount_gbp * fx_rate_locked).round_dp(2)
+}
+
 fn apply_percentage_discount(code: &PromoCodeRow, order_subtotal: Decimal) -> PromoValidation {
     if order_subtotal < code.min_order_amount {
         return PromoValidation::invalid(format!(
@@ -1004,6 +1034,66 @@ mod tests {
         );
         assert!(!v.valid);
         assert_eq!(v.error_code.as_deref(), Some("subtotal_too_low"));
+    }
+
+    #[test]
+    fn validate_recovery_promo_accepts_minted_promo() {
+        // A freshly minted recovery promo (15%, single-use, no cap, no min)
+        // must validate with zero uses.
+        let code = make_code("percentage", pct(15), Some(1), 1, Decimal::ZERO, None, None);
+        let v = validate_recovery_promo(&code, Decimal::new(10_000, 2), Decimal::ZERO);
+        assert!(v.valid);
+        assert_eq!(v.discount_amount, Decimal::new(1_500, 2));
+        assert!(!v.free_shipping);
+    }
+
+    #[test]
+    fn validate_recovery_promo_rejects_after_single_use() {
+        // max_uses = 1: a second redemption (usage row already recorded) must
+        // fail validation — the redeem route relies on this as a backstop.
+        let code = make_code("percentage", pct(15), Some(1), 1, Decimal::ZERO, None, None);
+        let v = validate_promo(
+            &code,
+            Decimal::new(10_000, 2),
+            Decimal::ZERO,
+            1,
+            1,
+            None,
+            None,
+            None,
+        );
+        assert!(!v.valid);
+    }
+
+    #[test]
+    fn recovery_credit_amount_uses_locked_rate() {
+        // £15.00 discount at a locked 141.918 SEK/GBP rate → 2128.77 SEK.
+        assert_eq!(
+            recovery_credit_amount(Decimal::new(1_500, 2), Decimal::new(141_918, 3)),
+            Decimal::new(212_877, 2)
+        );
+    }
+
+    #[test]
+    fn recovery_credit_amount_rounds_to_2dp() {
+        // Non-midpoint rounding is unambiguous across rounding strategies.
+        assert_eq!(
+            recovery_credit_amount(Decimal::new(10_004, 3), Decimal::ONE),
+            Decimal::new(1_000, 2)
+        );
+        assert_eq!(
+            recovery_credit_amount(Decimal::new(10_006, 3), Decimal::ONE),
+            Decimal::new(1_001, 2)
+        );
+    }
+
+    #[test]
+    fn recovery_credit_amount_rounds_through_units() {
+        // 10.00 × 1.0 → 10.00; ensures cross-unit multiplication keeps 2dp.
+        assert_eq!(
+            recovery_credit_amount(Decimal::new(1_000, 2), Decimal::new(1, 0)),
+            Decimal::new(1_000, 2)
+        );
     }
 
     #[test]

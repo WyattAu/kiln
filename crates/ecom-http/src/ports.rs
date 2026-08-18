@@ -297,8 +297,25 @@ pub trait OrderPort: Send + Sync {
         &self,
         cutoff: DateTime<Utc>,
         limit: i64,
-    ) -> Result<Vec<(Uuid, String, String, String, String, String, String, String)>, sqlx::Error>;
+    ) -> Result<Vec<order_repo::AbandonedCartCandidate>, sqlx::Error>;
     async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn get_abandoned_promo_id(&self, order_id: Uuid) -> Result<Option<Uuid>, sqlx::Error>;
+    async fn attach_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+    ) -> Result<bool, sqlx::Error>;
+    #[allow(clippy::too_many_arguments)]
+    async fn redeem_abandoned_promo(
+        &self,
+        order_id: Uuid,
+        promo_id: Uuid,
+        promo_code: &str,
+        user_email: &str,
+        discount_amount: Decimal,
+        new_total: Decimal,
+        new_display_total: Decimal,
+    ) -> Result<order_repo::RecoveryRedeemOutcome, sqlx::Error>;
     async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error>;
 }
 

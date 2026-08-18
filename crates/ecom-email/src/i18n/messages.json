@@ -9,7 +9,7 @@
     "subject_subscription_invoice": "Subscription Invoice - {order_number}",
     "subject_subscription_paused": "Subscription Paused",
     "subject_subscription_cancelled": "Subscription Cancelled",
-    "subject_abandoned_cart": "Complete your order - {order_number}",
+    "subject_abandoned_cart": "{amount} in store credit is waiting for you",
     "subject_reorder_reminder": "Time to reorder {product_name}",
     "subject_invoice": "Invoice {invoice_number} - {seller_name}",
     "subject_refund_approved": "Refund Approved - {order_number}",
@@ -101,7 +101,7 @@
     "preheader_subscription_renewal_due": "Subscription renewal due for order {order_number}",
     "preheader_subscription_paused": "Subscription paused",
     "preheader_subscription_cancelled": "Subscription cancelled",
-    "preheader_items_left_in_cart": "You left items in your cart",
+    "preheader_items_left_in_cart": "{amount} in store credit for order {order_number}",
     "preheader_time_to_reorder": "Time to reorder your {product_name}",
     "preheader_invoice_for_order": "Invoice {invoice_number} for order {order_number}",
     "preheader_refund_approved": "Your refund has been approved",
@@ -136,7 +136,7 @@
     "subscription_cancelled_message": "Your subscription has been cancelled.",
     "subscription_cancelled_no_further": "No further orders will be created for this subscription. You can re-subscribe at any time from the product page.",
     "_comment_abandoned_cart_email": "Abandoned cart email",
-    "abandoned_cart_intro": "You left some items in your cart. Don't worry — we've saved them for you!",
+    "abandoned_cart_intro": "You took the time to put together an order, so we've set something aside for you: {amount} in store credit towards order {order_number}.",
     "_comment_reorder_reminder_email": "Reorder reminder email",
     "reorder_reminder_intro": "It looks like it might be time to reorder your usual:",
     "reorder_reminder_based_on": "Based on your previous orders, your supply may be running low.",
@@ -167,7 +167,9 @@
     "button_complete_bank_transfer": "Complete Your Bank Transfer",
     "subject_reorder_digest": "Time to reorder a few favourites",
     "preheader_reorder_digest": "A few of your usual items may be running low",
-    "unsubscribe_link": "Unsubscribe from marketing emails"
+    "unsubscribe_link": "Unsubscribe from marketing emails",
+    "abandoned_cart_code_intro": "Your code is {code}. Enter it on your order page and {percent}% is yours — {amount} off, in your currency.",
+    "abandoned_cart_expiry": "The credit is set aside for this order and won't carry over after {expiry_date}."
   },
   "de": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -178,7 +180,7 @@
     "subject_subscription_invoice": "Abonnement-Rechnung - {order_number}",
     "subject_subscription_paused": "Abonnement pausiert",
     "subject_subscription_cancelled": "Abonnement gekündigt",
-    "subject_abandoned_cart": "Schließen Sie Ihre Bestellung ab - {order_number}",
+    "subject_abandoned_cart": "Guthaben in Höhe von {amount} wartet auf Sie",
     "_comment_greeting": "Greeting",
     "greeting": "Hallo {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -232,7 +234,11 @@
     "button_complete_bank_transfer": "Banküberweisung abschließen",
     "subject_reorder_digest": "Zeit, ein paar Favoriten nachzubestellen",
     "preheader_reorder_digest": "Ein paar Ihrer üblichen Artikel gehen möglicherweise zur Neige",
-    "unsubscribe_link": "Von Marketing-E-Mails abmelden"
+    "unsubscribe_link": "Von Marketing-E-Mails abmelden",
+    "abandoned_cart_intro": "Sie haben sich die Zeit genommen, eine Bestellung zusammenzustellen — dafür haben wir etwas für Sie beiseitegelegt: {amount} Guthaben für Bestellung {order_number}.",
+    "abandoned_cart_code_intro": "Ihr Code lautet {code}. Geben Sie ihn auf Ihrer Bestellseite ein und Sie erhalten {percent}% Rabatt — {amount} Ersparnis in Ihrer Währung.",
+    "abandoned_cart_expiry": "Das Guthaben ist für diese Bestellung reserviert und verfällt nach dem {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} Guthaben für Bestellung {order_number}"
   },
   "fr": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -243,7 +249,7 @@
     "subject_subscription_invoice": "Facture d'abonnement - {order_number}",
     "subject_subscription_paused": "Abonnement en pause",
     "subject_subscription_cancelled": "Abonnement annulé",
-    "subject_abandoned_cart": "Finalisez votre commande - {order_number}",
+    "subject_abandoned_cart": "{amount} de crédit en boutique vous attend",
     "_comment_greeting": "Greeting",
     "greeting": "Bonjour {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -297,7 +303,11 @@
     "button_complete_bank_transfer": "Terminer votre virement bancaire",
     "subject_reorder_digest": "Il est temps de recommander quelques favoris",
     "preheader_reorder_digest": "Certains de vos produits habituels pourraient bientôt manquer",
-    "unsubscribe_link": "Se désabonner des e-mails marketing"
+    "unsubscribe_link": "Se désabonner des e-mails marketing",
+    "abandoned_cart_intro": "Vous avez pris le temps de préparer une commande, alors nous avons mis quelque chose de côté pour vous : {amount} de crédit en boutique pour la commande {order_number}.",
+    "abandoned_cart_code_intro": "Votre code est {code}. Saisissez-le sur votre page de commande pour obtenir {percent}% de réduction — soit {amount} dans votre devise.",
+    "abandoned_cart_expiry": "Ce crédit est réservé à cette commande et ne sera plus valable après le {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} de crédit en boutique pour la commande {order_number}"
   },
   "sv": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -308,7 +318,7 @@
     "subject_subscription_invoice": "Prenumerationsfaktura - {order_number}",
     "subject_subscription_paused": "Prenumeration pausad",
     "subject_subscription_cancelled": "Prenumeration avbruten",
-    "subject_abandoned_cart": "Slutför din beställning - {order_number}",
+    "subject_abandoned_cart": "{amount} i butikskredit väntar på dig",
     "_comment_greeting": "Greeting",
     "greeting": "Hej {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -362,7 +372,11 @@
     "button_complete_bank_transfer": "Slutför din banköverföring",
     "subject_reorder_digest": "Dags att beställa om några favoriter",
     "preheader_reorder_digest": "Några av dina vanliga produkter kan börja ta slut",
-    "unsubscribe_link": "Avsluta prenumerationen på marknadsföringsmejl"
+    "unsubscribe_link": "Avsluta prenumerationen på marknadsföringsmejl",
+    "abandoned_cart_intro": "Du tog dig tid att sätta ihop en beställning, så vi har lagt undan något åt dig: {amount} i butikskredit för beställning {order_number}.",
+    "abandoned_cart_code_intro": "Din kod är {code}. Ange den på din beställningssida så får du {percent}% rabatt — {amount} i din valuta.",
+    "abandoned_cart_expiry": "Krediten är avsatt för denna beställning och gäller inte längre efter {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} i butikskredit för beställning {order_number}"
   },
   "da": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -373,7 +387,7 @@
     "subject_subscription_invoice": "Abonnementsfaktura - {order_number}",
     "subject_subscription_paused": "Abonnement sat på pause",
     "subject_subscription_cancelled": "Abonnement annulleret",
-    "subject_abandoned_cart": "Fuldfør din ordre - {order_number}",
+    "subject_abandoned_cart": "{amount} i butikskredit venter på dig",
     "_comment_greeting": "Greeting",
     "greeting": "Hej {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -427,7 +441,11 @@
     "button_complete_bank_transfer": "Fuldfør din bankoverførsel",
     "subject_reorder_digest": "Tid til at genbestille et par favoritter",
     "preheader_reorder_digest": "Et par af dine sædvanlige produkter er måske ved at slippe op",
-    "unsubscribe_link": "Afmeld marketing-mails"
+    "unsubscribe_link": "Afmeld marketing-mails",
+    "abandoned_cart_intro": "Du tog dig tid til at sammensætte en ordre, så vi har lagt noget til side til dig: {amount} i butikskredit til ordre {order_number}.",
+    "abandoned_cart_code_intro": "Din kode er {code}. Indtast den på din ordreside, og få {percent}% rabat — {amount} i din valuta.",
+    "abandoned_cart_expiry": "Kreditten er øremærket til denne ordre og overføres ikke efter {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} i butikskredit til ordre {order_number}"
   },
   "es": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -438,7 +456,7 @@
     "subject_subscription_invoice": "Factura de suscripción - {order_number}",
     "subject_subscription_paused": "Suscripción en pausa",
     "subject_subscription_cancelled": "Suscripción cancelada",
-    "subject_abandoned_cart": "Completa tu pedido - {order_number}",
+    "subject_abandoned_cart": "Te esperan {amount} en crédito de tienda",
     "_comment_greeting": "Greeting",
     "greeting": "Hola {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -492,7 +510,11 @@
     "button_complete_bank_transfer": "Completa tu transferencia bancaria",
     "subject_reorder_digest": "Es hora de reordenar algunos favoritos",
     "preheader_reorder_digest": "Algunos de tus productos habituales pueden estar agotándose",
-    "unsubscribe_link": "Cancelar la suscripción a correos de marketing"
+    "unsubscribe_link": "Cancelar la suscripción a correos de marketing",
+    "abandoned_cart_intro": "Te tomaste el tiempo de preparar un pedido, así que hemos reservado algo para ti: {amount} en crédito de tienda para el pedido {order_number}.",
+    "abandoned_cart_code_intro": "Tu código es {code}. Introdúcelo en la página de tu pedido y obtén un {percent}% de descuento — {amount} en tu moneda.",
+    "abandoned_cart_expiry": "El crédito está reservado para este pedido y no será válido después del {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} en crédito de tienda para el pedido {order_number}"
   },
   "fi": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -503,7 +525,7 @@
     "subject_subscription_invoice": "Tilauslasku - {order_number}",
     "subject_subscription_paused": "Tilaus keskeytetty",
     "subject_subscription_cancelled": "Tilaus peruutettu",
-    "subject_abandoned_cart": "Viimeistele tilauksesi - {order_number}",
+    "subject_abandoned_cart": "Kaupan hyvitystä {amount} odottaa sinua",
     "_comment_greeting": "Greeting",
     "greeting": "Hei {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -557,7 +579,11 @@
     "button_complete_bank_transfer": "Viimeistele pankkisiirto",
     "subject_reorder_digest": "Aika tilata muutamia suosikkeja uudelleen",
     "preheader_reorder_digest": "Muutamat tavallisista tuotteistasi saattavat olla loppumassa",
-    "unsubscribe_link": "Peruuta markkinointisähköpostien tilaus"
+    "unsubscribe_link": "Peruuta markkinointisähköpostien tilaus",
+    "abandoned_cart_intro": "Käytit aikaa tilauksen kokoamiseen, joten olemme varanneet sinulle jotain: {amount} kaupan hyvitystä tilaukseen {order_number}.",
+    "abandoned_cart_code_intro": "Koodisi on {code}. Syötä se tilaussivullasi ja saat {percent}% alennusta — {amount} omassa valuutassasi.",
+    "abandoned_cart_expiry": "Hyvitys on varattu tälle tilaukselle eikä ole voimassa {expiry_date} jälkeen.",
+    "preheader_items_left_in_cart": "{amount} kaupan hyvitystä tilaukseen {order_number}"
   },
   "it": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -568,7 +594,7 @@
     "subject_subscription_invoice": "Fattura abbonamento - {order_number}",
     "subject_subscription_paused": "Abbonamento in pausa",
     "subject_subscription_cancelled": "Abbonamento annullato",
-    "subject_abandoned_cart": "Completa il tuo ordine - {order_number}",
+    "subject_abandoned_cart": "{amount} di credito del negozio ti aspetta",
     "_comment_greeting": "Greeting",
     "greeting": "Ciao {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -622,7 +648,11 @@
     "button_complete_bank_transfer": "Completa il tuo bonifico bancario",
     "subject_reorder_digest": "È ora di riordinare alcuni preferiti",
     "preheader_reorder_digest": "Alcuni dei tuoi prodotti abituali potrebbero scarseggiare",
-    "unsubscribe_link": "Annulla l'iscrizione alle email di marketing"
+    "unsubscribe_link": "Annulla l'iscrizione alle email di marketing",
+    "abandoned_cart_intro": "Hai dedicato del tempo a preparare un ordine, quindi abbiamo messo da parte qualcosa per te: {amount} di credito del negozio per l'ordine {order_number}.",
+    "abandoned_cart_code_intro": "Il tuo codice è {code}. Inseriscilo nella pagina del tuo ordine per ricevere il {percent}% di sconto — {amount} nella tua valuta.",
+    "abandoned_cart_expiry": "Il credito è riservato a questo ordine e non sarà più valido dopo il {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} di credito del negozio per l'ordine {order_number}"
   },
   "nl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -633,7 +663,7 @@
     "subject_subscription_invoice": "Abonnementsfactuur - {order_number}",
     "subject_subscription_paused": "Abonnement gepauzeerd",
     "subject_subscription_cancelled": "Abonnement geannuleerd",
-    "subject_abandoned_cart": "Voltooi uw bestelling - {order_number}",
+    "subject_abandoned_cart": "{amount} aan winkeltegoed wacht op je",
     "_comment_greeting": "Greeting",
     "greeting": "Beste {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -687,7 +717,11 @@
     "button_complete_bank_transfer": "Rond je bankoverschrijving af",
     "subject_reorder_digest": "Tijd om een paar favorieten opnieuw te bestellen",
     "preheader_reorder_digest": "Een paar van je gebruikelijke producten raken misschien op",
-    "unsubscribe_link": "Uitschrijven voor marketing-e-mails"
+    "unsubscribe_link": "Uitschrijven voor marketing-e-mails",
+    "abandoned_cart_intro": "Je hebt de tijd genomen om een bestelling samen te stellen, dus we hebben iets voor je klaargezet: {amount} aan winkeltegoed voor bestelling {order_number}.",
+    "abandoned_cart_code_intro": "Je code is {code}. Voer hem in op je bestelpagina en ontvang {percent}% korting — {amount} in jouw valuta.",
+    "abandoned_cart_expiry": "Het tegoed is gereserveerd voor deze bestelling en vervalt na {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} aan winkeltegoed voor bestelling {order_number}"
   },
   "no": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -698,7 +732,7 @@
     "subject_subscription_invoice": "Abonnementsfaktura - {order_number}",
     "subject_subscription_paused": "Abonnement pauset",
     "subject_subscription_cancelled": "Abonnement avbrutt",
-    "subject_abandoned_cart": "Fullfør din ordre - {order_number}",
+    "subject_abandoned_cart": "{amount} i butikkredit venter på deg",
     "_comment_greeting": "Greeting",
     "greeting": "Hei {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -752,7 +786,11 @@
     "button_complete_bank_transfer": "Fullfør bankoverføringen",
     "subject_reorder_digest": "På tide å bestille noen favoritter på nytt",
     "preheader_reorder_digest": "Noen av de vanlige produktene dine kan være i ferd med å ta slutt",
-    "unsubscribe_link": "Avslutt abonnement på marknadsføringse-poster"
+    "unsubscribe_link": "Avslutt abonnement på marknadsføringse-poster",
+    "abandoned_cart_intro": "Du tok deg tid til å sette sammen en bestilling, så vi har lagt noe til side for deg: {amount} i butikkredit for bestilling {order_number}.",
+    "abandoned_cart_code_intro": "Koden din er {code}. Skriv den inn på bestillingssiden din og få {percent}% rabatt — {amount} i din valuta.",
+    "abandoned_cart_expiry": "Kreditten er satt av til denne bestillingen og gjelder ikke lenger etter {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} i butikkredit for bestilling {order_number}"
   },
   "pl": {
     "_comment_email_subject_lines": "Email subject lines",
@@ -763,7 +801,7 @@
     "subject_subscription_invoice": "Faktura subskrypcji - {order_number}",
     "subject_subscription_paused": "Subskrypcja wstrzymana",
     "subject_subscription_cancelled": "Subskrypcja anulowana",
-    "subject_abandoned_cart": "Dokończ zamówienie - {order_number}",
+    "subject_abandoned_cart": "{amount} w kredycie sklepowym czeka na Ciebie",
     "_comment_greeting": "Greeting",
     "greeting": "Cześć {first_name},",
     "_comment_order_detail_labels": "Order detail labels",
@@ -817,6 +855,10 @@
     "button_complete_bank_transfer": "Dokończ przelew bankowy",
     "subject_reorder_digest": "Czas zamówić ponownie kilka ulubionych produktów",
     "preheader_reorder_digest": "Kilka Twoich zwykłych produktów może się kończyć",
-    "unsubscribe_link": "Zrezygnuj z e-maili marketingowych"
+    "unsubscribe_link": "Zrezygnuj z e-maili marketingowych",
+    "abandoned_cart_intro": "Poświęciłeś czas na złożenie zamówienia, więc przygotowaliśmy coś dla Ciebie: {amount} kredytu sklepowego na zamówienie {order_number}.",
+    "abandoned_cart_code_intro": "Twój kod to {code}. Wpisz go na stronie zamówienia i otrzymaj {percent}% zniżki — {amount} w Twojej walucie.",
+    "abandoned_cart_expiry": "Kredyt jest zarezerwowany dla tego zamówienia i nie będzie ważny po {expiry_date}.",
+    "preheader_items_left_in_cart": "{amount} kredytu sklepowego na zamówienie {order_number}"
   }
 }

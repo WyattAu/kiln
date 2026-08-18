@@ -246,6 +246,14 @@ pub struct Config {
     #[arg(long, env = "ABANDONED_CART_HOURS", default_value_t = 24)]
     pub abandoned_cart_hours: i64,
 
+    /// Discount percent of the abandoned-cart recovery promo code. Default: 15.
+    #[arg(long, env = "ABANDONED_CART_DISCOUNT_PCT", default_value_t = rust_decimal::Decimal::new(15, 0))]
+    pub abandoned_cart_discount_pct: rust_decimal::Decimal,
+
+    /// Validity (days) of the abandoned-cart recovery promo code. Default: 14.
+    #[arg(long, env = "ABANDONED_CART_PROMO_VALID_DAYS", default_value_t = 14)]
+    pub abandoned_cart_promo_valid_days: i64,
+
     // ── Server-Side Conversions API (CAPI) ────────────────────────
     /// Meta (Facebook) Pixel ID for server-side conversion tracking.
     #[arg(long, env = "META_PIXEL_ID", default_value = "")]

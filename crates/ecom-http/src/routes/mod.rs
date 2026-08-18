@@ -21,6 +21,7 @@ mod admin_payments;
 mod admin_pricing;
 mod admin_products;
 mod admin_subscriptions;
+mod admin_workers;
 mod affiliates;
 mod alerts;
 mod analytics;
@@ -214,6 +215,7 @@ fn api_v1() -> Router<AppState> {
         .route("/orders/lookup", post(orders::lookup_order))
         .route("/orders/preview", post(fx::preview_order))
         .route("/orders/{token}", get(orders::get_order_by_token))
+        .route("/orders/{token}/redeem-promo", post(orders::redeem_promo))
         // Customer Order History (requires auth)
         .route("/orders/history", get(orders::order_history))
         .route(
@@ -676,6 +678,11 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/features/{key}",
             put(admin_features::update_feature).delete(admin_features::reset_feature),
+        )
+        // Admin Worker Triggers (manual cycle runs for ops + e2e)
+        .route(
+            "/admin/workers/abandoned-cart/run",
+            post(admin_workers::run_abandoned_cart_cycle),
         )
         // Admin Fraud Review
         .route("/admin/fraud/pending", get(admin_fraud::list_pending))

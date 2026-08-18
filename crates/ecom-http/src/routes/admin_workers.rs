@@ -1,0 +1,62 @@
+//! Admin routes for manually running background worker cycles.
+//!
+//! These exist for ops tooling and deterministic e2e testing: the workers'
+//! natural cadence (hourly/daily) is far too slow for a test or an incident
+//! runbook to wait on.
+
+use axum::Json;
+use axum::extract::State;
+use ecom_core::{ApiResponse, CoreError};
+use ecom_worker::{AbandonedCartConfig, AbandonedCartWorker};
+
+use crate::middleware::auth::RequireAdmin;
+use crate::state::AppState;
+
+/// POST /api/v1/admin/workers/abandoned-cart/run
+///
+/// Runs one abandoned-cart cycle immediately (same code path as the hourly
+/// worker: feature gate → candidate scan → promo mint → email send) and
+/// returns how many reminders were sent.
+///
+/// Uses the live app state (pool, config, email globals, email sender), so
+/// it behaves exactly like the scheduled cycle — including the
+/// `feature_overrides.abandoned_cart` gate. If the flag is off, it returns
+/// `sent: 0` without sending anything.
+pub async fn run_abandoned_cart_cycle(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let Some(globals) = state.email_globals().cloned() else {
+        return Err(CoreError::BadRequest(
+            "Email globals are not configured on this instance".into(),
+        ));
+    };
+    let Some(sender) = state.email_sender().cloned() else {
+        return Err(CoreError::BadRequest(
+            "Email sender is not configured on this instance".into(),
+        ));
+    };
+
+    let config = AbandonedCartConfig {
+        interval_secs: state.config().abandoned_cart_interval_secs,
+        abandonment_hours: state.config().abandoned_cart_hours,
+        batch_size: 50,
+        unsubscribe_secret: state.config().jwt_secret.clone(),
+        discount_pct: state.config().abandoned_cart_discount_pct,
+        promo_valid_days: state.config().abandoned_cart_promo_valid_days,
+        promo_prefix: "COMEBACK".to_string(),
+    };
+
+    let worker =
+        AbandonedCartWorker::new(state.pool().clone(), config, globals).with_sender(sender);
+    let sent = worker
+        .run_cycle()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Abandoned cart cycle failed: {e}")))?;
+
+    tracing::info!(sent, "Admin manually triggered abandoned cart cycle");
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "sent": sent,
+    }))))
+}
