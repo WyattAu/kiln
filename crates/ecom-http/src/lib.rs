@@ -31,6 +31,7 @@ pub mod metrics_registry;
 pub mod middleware;
 pub mod payment_guard;
 pub mod ports;
+pub mod referral;
 pub mod retry;
 pub mod routes;
 pub mod services;

@@ -56,6 +56,8 @@ clap.workspace = true
 sentry = { workspace = true }
 constant_time_eq = "0.3"
 hmac.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
 image = { workspace = true }
 mime = { workspace = true }
 reqwest = { workspace = true }
@@ -88,4 +90,3 @@ workspace = true
 insta = { version = "1.39", features = ["json", "redactions"] }
 rust_decimal = { workspace = true }
 wiremock = "0.6"
-

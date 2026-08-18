@@ -229,6 +229,36 @@ async fn confirm_payment_impl(
         tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send invoice");
     }
 
+    // Issue the customer's stable referral code only after payment is claimed
+    // successfully. The encrypted token is safe to share; the server can
+    // resolve its owner through the blind-indexed referral table.
+    if let Ok(Some(referral_code)) = crate::referral::ensure_referral_code(
+        state.pool(),
+        &order.email,
+        &state.config().referral_encryption_key,
+        state.config().referral_discount_percent,
+    )
+    .await
+        && let Some(sender) = state.email_sender()
+    {
+        let referral_url = format!(
+            "{}/?ref={}",
+            state.config().public_base_url.trim_end_matches('/'),
+            referral_code
+        );
+        let html = format!(
+            "<p>Thank you for your payment, {}.</p><p>Share your personal referral link with friends: <a href=\"{referral_url}\">{referral_url}</a></p><p>They will receive a {}% discount on their first eligible purchase.</p>",
+            order.first_name,
+            state.config().referral_discount_percent
+        );
+        if let Err(error) = sender
+            .send(&order.email, "Your Kingston Peptides referral link", &html)
+            .await
+        {
+            tracing::warn!(error = %error, order_id = %order_id, "failed to send referral email");
+        }
+    }
+
     // ── Send Telegram notification ─────────────────────────────────
     let brand = state.brand_config();
     if !brand.server.telegram_bot_token.is_empty() && !brand.server.telegram_chat_id.is_empty() {

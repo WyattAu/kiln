@@ -178,7 +178,7 @@ pub async fn create_order(
 async fn create_order_inner(
     state: &AppState,
     headers: &HeaderMap,
-    body: CreateOrderRequest,
+    mut body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
     // ── Phase 0: Idempotency key check ──────────────────────────
     // If the client sends an `Idempotency-Key` header, check the in-memory
@@ -206,6 +206,18 @@ async fn create_order_inner(
 
     // ── Phase 1: Validate request ────────────────────────────────
     validate_order_request(&body)?;
+
+    // Customer referral codes are also percentage promo codes, but arrive in
+    // the referral field from `?ref=`. Keep affiliate codes backward compatible
+    // by promoting only codes that are present in the customer-referral table.
+    if body.promo_code.is_none()
+        && let Some(code) = body.ref_code.as_deref()
+        && crate::referral::is_customer_referral_code(state.pool(), code)
+            .await
+            .map_err(CoreError::Internal)?
+    {
+        body.promo_code = Some(code.to_owned());
+    }
 
     // ── Phase 2: Fetch & validate variants, compute subtotal ─────
     let (order_items_data, subtotal) = fetch_and_validate_variants(state, &body).await?;

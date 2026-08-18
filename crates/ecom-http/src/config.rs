@@ -60,6 +60,14 @@ pub struct Config {
     #[arg(long, env = "PUBLIC_BASE_URL", default_value = "http://localhost:4000")]
     pub public_base_url: String,
 
+    /// Base64-encoded 32-byte key for customer referral email encryption.
+    #[arg(long, env = "REFERRAL_ENCRYPTION_KEY", default_value = "")]
+    pub referral_encryption_key: String,
+
+    /// Percentage discount granted by customer referral codes.
+    #[arg(long, env = "REFERRAL_DISCOUNT_PERCENT", default_value_t = 10)]
+    pub referral_discount_percent: u8,
+
     /// Tracing log filter.
     #[arg(long, env = "RUST_LOG", default_value = "info")]
     pub rust_log: String,
@@ -425,6 +433,8 @@ impl std::fmt::Debug for Config {
             .field("admin_email", &self.admin_email)
             .field("contact_email", &self.contact_email)
             .field("public_base_url", &self.public_base_url)
+            .field("referral_encryption_key", &"[REDACTED]")
+            .field("referral_discount_percent", &self.referral_discount_percent)
             .field("rust_log", &self.rust_log)
             .field("db_max_connections", &self.db_max_connections)
             .field("db_min_connections", &self.db_min_connections)
