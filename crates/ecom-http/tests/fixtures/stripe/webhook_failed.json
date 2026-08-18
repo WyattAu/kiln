@@ -1,0 +1,13 @@
+{
+  "type": "payment_intent.payment_failed",
+  "data": {
+    "object": {
+      "id": "pi_3PqGz2eZvKYlo2C0AbCdEfGh",
+      "status": "requires_payment_method",
+      "metadata": {
+        "order_id": "550e8400-e29b-41d4-a716-446655440000",
+        "order_number": "KP-20260818-0001"
+      }
+    }
+  }
+}

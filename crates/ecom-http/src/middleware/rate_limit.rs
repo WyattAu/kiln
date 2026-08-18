@@ -139,13 +139,19 @@ impl DashMapRateLimiter {
     }
 }
 
-/// Rate limiter that transparently uses Redis when available,
-/// falls back to `DashMap` when Redis is unavailable.
+/// Rate limiter that transparently uses Redis when available.
+///
+/// When Redis is configured but unavailable, rejects all requests
+/// (fail-closed) instead of silently falling back to a per-instance
+/// `DashMap` that weakens abuse protection across replicas.
 #[derive(Clone)]
 pub enum RateLimiter {
     #[cfg(feature = "redis-rate-limit")]
     Redis(redis_impl::RedisRateLimiter),
     DashMap(DashMapRateLimiter),
+    /// Fail-closed mode: all requests are rejected. Used when Redis is
+    /// configured but unavailable, to prevent distributed rate-limit bypass.
+    FailClosed,
 }
 
 impl RateLimiter {
@@ -173,12 +179,15 @@ impl RateLimiter {
                 window_duration,
             ))
         } else {
-            tracing::info!(
+            // Redis was expected but unavailable — fail closed.
+            // This prevents an attacker from distributing requests across
+            // replicas to bypass per-instance DashMap limits.
+            tracing::error!(
                 max_requests,
                 window_secs = window_duration.as_secs(),
-                "Rate limiter: using in-memory DashMap backend"
+                "Rate limiter: Redis unavailable — failing closed (all requests rejected)"
             );
-            Self::DashMap(DashMapRateLimiter::new(max_requests, window_duration))
+            Self::FailClosed
         }
     }
 
@@ -220,6 +229,7 @@ impl RateLimiter {
             #[cfg(feature = "redis-rate-limit")]
             Self::Redis(r) => r.max_requests,
             Self::DashMap(d) => d.max_requests,
+            Self::FailClosed => 0,
         }
     }
 
@@ -241,6 +251,7 @@ impl RateLimiter {
             #[cfg(feature = "redis-rate-limit")]
             Self::Redis(r) => r.check_rate_limit(key).await,
             Self::DashMap(d) => d.check_rate_limit(key),
+            Self::FailClosed => Err(RateLimitResponse { retry_after: 60 }),
         }
     }
 }
@@ -324,17 +335,29 @@ where
             match limiter.check(&key).await {
                 Ok(()) => inner.call(req).await,
                 Err(rate_limit_resp) => {
+                    let (message, retry_after) = if matches!(limiter, RateLimiter::FailClosed) {
+                        (
+                            "Rate limiting is temporarily unavailable. Please try again later."
+                                .to_string(),
+                            60,
+                        )
+                    } else {
+                        (
+                            "Rate limit exceeded. Please try again later.".to_string(),
+                            rate_limit_resp.retry_after,
+                        )
+                    };
                     let response = Response::builder()
                         .status(StatusCode::TOO_MANY_REQUESTS)
                         .header("content-type", "application/json")
-                        .header("Retry-After", rate_limit_resp.retry_after.to_string())
+                        .header("Retry-After", retry_after.to_string())
                         .header("X-RateLimit-Limit", limiter.max_requests().to_string())
                         .header("X-RateLimit-Remaining", "0")
                         .body(axum::body::Body::from(
                             serde_json::json!({
                                 "error": "Too Many Requests",
-                                "message": "Rate limit exceeded. Please try again later.",
-                                "retry_after": rate_limit_resp.retry_after,
+                                "message": message,
+                                "retry_after": retry_after,
                             })
                             .to_string(),
                         ))

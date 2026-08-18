@@ -7,6 +7,7 @@
 
 #![allow(clippy::too_many_lines)]
 
+use crate::worker_lock::WorkerLock;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use ecom_db::repositories::order_repo::{OrderRepo, OrderRow};
@@ -92,6 +93,8 @@ pub struct CapiWorker {
     pool: PgPool,
     config: CapiConfig,
     http: reqwest::Client,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl CapiWorker {
@@ -111,7 +114,15 @@ impl CapiWorker {
                         .build()
                         .unwrap_or_else(|_| reqwest::Client::new())
                 }),
+            worker_lock: None,
         }
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
     }
 
     /// Run the CAPI worker loop.
@@ -128,8 +139,23 @@ impl CapiWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("capi", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("capi: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "CAPI worker cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("capi").await;
             }
         }
     }

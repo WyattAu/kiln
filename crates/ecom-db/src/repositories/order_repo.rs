@@ -213,6 +213,24 @@ impl OrderRepo {
         .await
     }
 
+    /// Atomically claim a pending order for payment confirmation.
+    ///
+    /// Returns `true` only for the caller that changed the order state. This
+    /// prevents duplicate webhook deliveries from sending duplicate payment
+    /// emails, invoices, or notifications.
+    pub async fn mark_paid_if_unpaid(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE orders
+                 SET status = 'paid'::order_status, updated_at = now()
+               WHERE id = $1
+                 AND status IN ('pending_payment', 'under_review')",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     pub async fn find_by_token(&self, token: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, first_name, last_name, phone, notes,
@@ -924,11 +942,42 @@ impl OrderRepo {
             r"UPDATE orders
                  SET invoice_number = $2,
                      invoice_sent_at = now(),
+                     invoice_claimed_at = NULL,
                      updated_at = now()
                WHERE id = $1",
         )
         .bind(order_id)
         .bind(invoice_number)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Atomically claim invoice delivery for an order.
+    ///
+    /// Claims are leased for ten minutes so a crashed sender can be retried.
+    /// Returns `true` only for the caller that acquired the claim.
+    pub async fn claim_invoice_delivery(&self, order_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE orders
+                  SET invoice_claimed_at = now(), updated_at = now()
+                WHERE id = $1
+                  AND invoice_number IS NULL
+                  AND (invoice_claimed_at IS NULL
+                       OR invoice_claimed_at < now() - INTERVAL '10 minutes')",
+        )
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Clear a failed invoice-delivery claim so the order can be retried.
+    pub async fn clear_invoice_delivery_claim(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE orders SET invoice_claimed_at = NULL, updated_at = now() WHERE id = $1 AND invoice_number IS NULL",
+        )
+        .bind(order_id)
         .execute(&self.pool)
         .await?;
         Ok(())

@@ -1,0 +1,14 @@
+{
+  "events": [
+    {
+      "event_id": "evt_123",
+      "api_payment_id": "wp_abc123",
+      "order_id": "KP-20260818-0001",
+      "status": "SUCCESS",
+      "status_error": null,
+      "amount": 12000,
+      "currency": "EUR",
+      "occurred_at": "2026-08-18T12:00:00Z"
+    }
+  ]
+}

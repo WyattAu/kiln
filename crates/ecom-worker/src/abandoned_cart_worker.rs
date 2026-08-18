@@ -17,6 +17,7 @@ use tokio::time;
 
 use crate::email_queue::EmailSender;
 use crate::feature_check::is_cycle_enabled;
+use crate::worker_lock::WorkerLock;
 
 /// Configuration for the abandoned cart worker.
 #[derive(Debug, Clone)]
@@ -50,6 +51,8 @@ pub struct AbandonedCartWorker {
     config: AbandonedCartConfig,
     sender: Option<EmailSender>,
     email_globals: Arc<EmailGlobals>,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl AbandonedCartWorker {
@@ -65,6 +68,7 @@ impl AbandonedCartWorker {
             config,
             sender: None,
             email_globals,
+            worker_lock: None,
         }
     }
 
@@ -72,6 +76,13 @@ impl AbandonedCartWorker {
     #[must_use]
     pub fn with_sender(mut self, sender: EmailSender) -> Self {
         self.sender = Some(sender);
+        self
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
         self
     }
 
@@ -87,8 +98,22 @@ impl AbandonedCartWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("abandoned_cart", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("abandoned_cart: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Abandoned cart worker cycle failed");
+            }
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("abandoned_cart").await;
             }
         }
     }

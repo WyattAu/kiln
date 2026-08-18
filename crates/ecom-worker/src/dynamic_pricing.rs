@@ -21,6 +21,7 @@
 
 #![allow(clippy::too_many_lines)]
 
+use crate::worker_lock::WorkerLock;
 use anyhow::Result;
 use ecom_db::repositories::product_repo::ProductRepo;
 use rust_decimal::Decimal;
@@ -75,13 +76,26 @@ impl Default for DynamicPricingConfig {
 pub struct DynamicPricingWorker {
     pool: PgPool,
     config: DynamicPricingConfig,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl DynamicPricingWorker {
     /// Create a new dynamic pricing worker.
     #[must_use]
     pub const fn new(pool: PgPool, config: DynamicPricingConfig) -> Self {
-        Self { pool, config }
+        Self {
+            pool,
+            config,
+            worker_lock: None,
+        }
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
     }
 
     /// Run the pricing loop. Exits immediately when `enabled` is `false`.
@@ -102,8 +116,23 @@ impl DynamicPricingWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("dynamic_pricing", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("dynamic_pricing: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Dynamic pricing worker cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("dynamic_pricing").await;
             }
         }
     }

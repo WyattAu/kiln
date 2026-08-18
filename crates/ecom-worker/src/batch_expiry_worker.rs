@@ -7,6 +7,7 @@
 //!
 //! The worker uses `user_id = "expiry_worker"` for audit trail attribution.
 
+use crate::worker_lock::WorkerLock;
 use anyhow::{Context, Result};
 use ecom_db::repositories::batch_repo::BatchRepo;
 use sqlx::PgPool;
@@ -31,17 +32,30 @@ impl Default for BatchExpiryConfig {
 pub struct BatchExpiryWorker {
     pool: PgPool,
     config: BatchExpiryConfig,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl BatchExpiryWorker {
     /// Create a new batch expiry worker.
     #[must_use]
     pub const fn new(pool: PgPool, config: BatchExpiryConfig) -> Self {
-        Self { pool, config }
+        Self {
+            pool,
+            config,
+            worker_lock: None,
+        }
     }
 
     /// Run the batch expiry worker loop indefinitely.
     ///
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
     /// Should be spawned as a background tokio task.
     pub async fn run(&self) -> Result<()> {
         let mut interval = time::interval(Duration::from_secs(self.config.interval_hours * 3600));
@@ -53,8 +67,23 @@ impl BatchExpiryWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("batch_expiry", self.config.interval_hours * 7200)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("batch_expiry: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Batch expiry cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("batch_expiry").await;
             }
         }
     }

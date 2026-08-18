@@ -1,0 +1,9 @@
+{
+  "data": {
+    "status": "paid",
+    "isFullyPaid": true,
+    "paidAmount": "6.00",
+    "leftToPayAmount": "0.00",
+    "completedAt": "2026-07-15T12:00:00Z"
+  }
+}

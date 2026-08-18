@@ -19,6 +19,7 @@ use tokio::time;
 
 use crate::email_queue::EmailSender;
 use crate::feature_check::is_cycle_enabled;
+use crate::worker_lock::WorkerLock;
 
 /// Configuration for the reorder reminder worker.
 #[derive(Debug, Clone)]
@@ -46,6 +47,8 @@ pub struct ReorderReminderWorker {
     config: ReorderReminderConfig,
     sender: Option<EmailSender>,
     email_globals: Arc<EmailGlobals>,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl ReorderReminderWorker {
@@ -61,6 +64,7 @@ impl ReorderReminderWorker {
             config,
             sender: None,
             email_globals,
+            worker_lock: None,
         }
     }
 
@@ -68,6 +72,13 @@ impl ReorderReminderWorker {
     #[must_use]
     pub fn with_sender(mut self, sender: EmailSender) -> Self {
         self.sender = Some(sender);
+        self
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
         self
     }
 
@@ -82,8 +93,23 @@ impl ReorderReminderWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("reorder_reminder", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("reorder_reminder: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Reorder reminder worker cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("reorder_reminder").await;
             }
         }
     }

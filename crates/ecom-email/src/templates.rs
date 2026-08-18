@@ -999,16 +999,16 @@ mod tests {
         // Money must never leak trailing scale from arithmetic (e.g. promo
         // percentage division) into rendered emails: 195.3000 → "195.30".
         assert_eq!(
-            super::format_amount(rust_decimal::Decimal::new(1953000, 4)),
+            super::format_amount(rust_decimal::Decimal::new(1_953_000, 4)),
             "195.30"
         );
         assert_eq!(
-            super::format_amount(rust_decimal::Decimal::new(2170000, 4)),
+            super::format_amount(rust_decimal::Decimal::new(2_170_000, 4)),
             "217.00"
         );
         assert_eq!(super::format_amount(rust_decimal::Decimal::ZERO), "0.00");
         assert_eq!(
-            super::format_amount(rust_decimal::Decimal::new(212877, 2)),
+            super::format_amount(rust_decimal::Decimal::new(212_877, 2)),
             "2128.77"
         );
     }

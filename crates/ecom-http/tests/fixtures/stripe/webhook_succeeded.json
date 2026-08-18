@@ -1,0 +1,28 @@
+{
+  "type": "payment_intent.succeeded",
+  "data": {
+    "object": {
+      "id": "pi_3PqGz2eZvKYlo2C0AbCdEfGh",
+      "amount": 4999,
+      "currency": "gbp",
+      "status": "succeeded",
+      "metadata": {
+        "order_id": "550e8400-e29b-41d4-a716-446655440000",
+        "order_number": "KP-20260818-0001"
+      },
+      "charges": {
+        "data": [
+          {
+            "payment_method_details": {
+              "card": {
+                "brand": "visa",
+                "last4": "4242"
+              }
+            },
+            "receipt_url": "https://pay.stripe.com/receipts/xxx"
+          }
+        ]
+      }
+    }
+  }
+}

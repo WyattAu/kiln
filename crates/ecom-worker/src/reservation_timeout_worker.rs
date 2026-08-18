@@ -11,6 +11,9 @@ use std::time::Duration;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::stock_release::release_order_reservations;
+use crate::worker_lock::WorkerLock;
+
 /// Configuration for the reservation timeout worker.
 #[derive(Clone, Debug)]
 pub struct ReservationTimeoutConfig {
@@ -39,13 +42,26 @@ impl Default for ReservationTimeoutConfig {
 pub struct ReservationTimeoutWorker {
     pool: PgPool,
     config: ReservationTimeoutConfig,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl ReservationTimeoutWorker {
     /// Create a new reservation timeout worker.
     #[must_use]
     pub const fn new(pool: PgPool, config: ReservationTimeoutConfig) -> Self {
-        Self { pool, config }
+        Self {
+            pool,
+            config,
+            worker_lock: None,
+        }
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
     }
 
     /// Run the worker loop. Blocks indefinitely.
@@ -60,8 +76,22 @@ impl ReservationTimeoutWorker {
 
         loop {
             tokio::time::sleep(interval).await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("reservation_timeout", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("reservation_timeout: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.check_and_release().await {
                 tracing::error!(error = %e, "Reservation timeout worker error");
+            }
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("reservation_timeout").await;
             }
         }
     }
@@ -130,49 +160,7 @@ impl ReservationTimeoutWorker {
 
     /// Release stock reservation for a single order (return stock to batches).
     async fn release_reservation(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
-        let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-            r"SELECT batch_id, product_variant_id, quantity
-              FROM order_items
-              WHERE order_id = $1 AND batch_id IS NOT NULL",
-        )
-        .bind(order_id)
-        .fetch_all(&self.pool)
-        .await?;
-
-        if assignments.is_empty() {
-            return Ok(());
-        }
-
-        for (batch_id, variant_id, quantity) in &assignments {
-            sqlx::query(
-                "UPDATE batches SET remaining_quantity = remaining_quantity + $1, updated_at = now() WHERE id = $2",
-            )
-            .bind(quantity)
-            .bind(batch_id)
-            .execute(&self.pool)
-            .await?;
-
-            sqlx::query(
-                "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
-            )
-            .bind(order_id)
-            .bind(batch_id)
-            .execute(&self.pool)
-            .await?;
-
-            let _ = sqlx::query(
-                r"UPDATE product_variants SET stock = (
-                    SELECT COALESCE(SUM(b.remaining_quantity), 0)
-                    FROM batches b
-                    WHERE b.product_variant_id = $1 AND b.status = 'active' AND b.deleted_at IS NULL
-                  ), updated_at = now()
-                  WHERE id = $1",
-            )
-            .bind(variant_id)
-            .execute(&self.pool)
-            .await;
-        }
-
+        let _ = release_order_reservations(&self.pool, order_id).await?;
         Ok(())
     }
 }

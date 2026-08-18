@@ -22,6 +22,8 @@ use tokio::time;
 use uuid::Uuid;
 
 use crate::notifications::NotificationService;
+use crate::stock_release::release_order_reservations;
+use crate::worker_lock::WorkerLock;
 
 /// ERC-20 / TRC-20 token contract addresses per network.
 ///
@@ -206,6 +208,7 @@ pub struct PaymentPoller {
     http: reqwest::Client,
     notifications: Option<Arc<NotificationService>>,
     invoice_sender: Option<Arc<crate::InvoiceSender>>,
+    worker_lock: Option<WorkerLock>,
 }
 
 impl PaymentPoller {
@@ -221,6 +224,7 @@ impl PaymentPoller {
                 .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: None,
             invoice_sender: None,
+            worker_lock: None,
         }
     }
 
@@ -240,6 +244,7 @@ impl PaymentPoller {
                 .unwrap_or_else(|_| reqwest::Client::new()),
             notifications: Some(notifications),
             invoice_sender: None,
+            worker_lock: None,
         }
     }
 
@@ -251,6 +256,12 @@ impl PaymentPoller {
         self
     }
 
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
     pub async fn run(&self) -> Result<()> {
         let mut interval = time::interval(Duration::from_secs(self.config.interval_secs));
         tracing::info!(
@@ -259,8 +270,22 @@ impl PaymentPoller {
         );
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("payment_poller", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("payment_poller: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.poll_cycle().await {
                 tracing::error!(error = %e, "Payment poll cycle failed");
+            }
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("payment_poller").await;
             }
         }
     }
@@ -406,7 +431,7 @@ impl PaymentPoller {
                         .ok()
                         .flatten();
                 if let Some((oid,)) = order_id {
-                    release_stock_for_order(&self.pool, oid).await;
+                    let _ = release_order_reservations(&self.pool, oid).await;
                 }
                 return Ok(());
             }
@@ -622,22 +647,17 @@ impl PaymentPoller {
     }
 
     async fn expire_payments(&self) -> Result<usize> {
-        // Before expiring, find the order IDs so we can release their stock.
-        let expired_orders: Vec<(uuid::Uuid,)> = sqlx::query_as(
-            r"SELECT p.order_id FROM payments p
-              WHERE p.status = 'pending'
-                AND p.expires_at < NOW()",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
-
-        let count = usize::try_from(PaymentRepo::new(self.pool.clone()).expire_pending().await?)
-            .unwrap_or(usize::MAX);
+        // Atomically claim expired payments and return their order IDs. A
+        // concurrent poller receives a disjoint set, so stock release is not
+        // attempted twice for the same payment.
+        let expired_orders = PaymentRepo::new(self.pool.clone())
+            .expire_pending_orders()
+            .await?;
+        let count = expired_orders.len();
 
         // Release stock for each expired payment's order.
-        for (order_id,) in &expired_orders {
-            release_stock_for_order(&self.pool, *order_id).await;
+        for order_id in &expired_orders {
+            let _ = release_order_reservations(&self.pool, *order_id).await?;
             tracing::info!(order_id = %order_id, "Released stock for expired crypto payment");
         }
 
@@ -1210,61 +1230,6 @@ async fn send_invoice_async(
         "Invoice generated and delivered (poller)"
     );
     Ok(())
-}
-
-/// Release stock reservation for an order (worker-level helper).
-/// Used when a crypto payment expires or is underpaid.
-async fn release_stock_for_order(pool: &sqlx::PgPool, order_id: Uuid) {
-    let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        r"SELECT batch_id, product_variant_id, quantity
-          FROM order_items WHERE order_id = $1 AND batch_id IS NOT NULL",
-    )
-    .bind(order_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-
-    for (batch_id, variant_id, quantity) in &assignments {
-        if let Err(e) = sqlx::query(
-            "UPDATE batches SET remaining_quantity = remaining_quantity + $1 WHERE id = $2",
-        )
-        .bind(quantity)
-        .bind(batch_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, batch_id = %batch_id, "Failed to restore batch remaining_quantity");
-        }
-
-        if let Err(e) = sqlx::query(
-            "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
-        )
-        .bind(order_id)
-        .bind(batch_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, order_id = %order_id, "Failed to clear order_items batch_id");
-        }
-
-        if let Err(e) = sqlx::query(
-            r"UPDATE product_variants SET stock = (
-                SELECT COALESCE(SUM(b.remaining_quantity), 0)
-                FROM batches b WHERE b.product_variant_id = $1
-                AND b.status = 'active' AND b.deleted_at IS NULL
-              ) WHERE id = $1",
-        )
-        .bind(variant_id)
-        .execute(pool)
-        .await
-        {
-            tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate variant stock");
-        }
-    }
-
-    if !assignments.is_empty() {
-        tracing::info!(order_id = %order_id, "Stock released for order");
-    }
 }
 
 #[cfg(test)]

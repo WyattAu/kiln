@@ -119,10 +119,18 @@ async fn confirm_payment_impl(
     }
 
     // ── Mark order as paid ─────────────────────────────────────────
-    repo.update_status(order_id, "paid").await.map_err(|e| {
-        tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to mark paid");
+    let claimed = repo.mark_paid_if_unpaid(order_id).await.map_err(|e| {
+        tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to claim paid transition");
         CoreError::Internal(e.into())
     })?;
+    if !claimed {
+        tracing::debug!(
+            order_id = %order_id,
+            provider,
+            "confirm_payment: another delivery claimed the order — skipping side effects"
+        );
+        return Ok(false);
+    }
 
     tracing::info!(
         order_id = %order_id,

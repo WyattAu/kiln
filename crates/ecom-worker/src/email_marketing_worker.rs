@@ -71,10 +71,12 @@ pub struct CustomerProfile {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+use crate::worker_lock::WorkerLock;
+
 /// Run the email marketing sync worker.
 ///
 /// This is a blocking call — spawn it in a separate tokio task.
-pub async fn run(pool: PgPool, config: EmailMarketingConfig) {
+pub async fn run(pool: PgPool, config: EmailMarketingConfig, worker_lock: Option<WorkerLock>) {
     if !config.is_configured() {
         tracing::info!("Email marketing sync disabled — skipping");
         return;
@@ -89,8 +91,23 @@ pub async fn run(pool: PgPool, config: EmailMarketingConfig) {
     loop {
         tokio::time::sleep(interval).await;
 
+        // Distributed lock: skip cycle if another instance holds the lock
+        if let Some(ref lock) = worker_lock
+            && !lock
+                .try_acquire("email_marketing", interval.as_secs() * 2)
+                .await
+                .unwrap_or(false)
+        {
+            tracing::debug!("email_marketing: lock held by another instance, skipping");
+            continue;
+        }
+
         if let Err(e) = sync_once(&pool, &config).await {
             tracing::warn!(error = %e, "Email marketing sync failed — will retry next cycle");
+        }
+
+        if let Some(ref lock) = worker_lock {
+            lock.release("email_marketing").await;
         }
     }
 }

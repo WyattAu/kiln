@@ -57,14 +57,56 @@ pub fn pool_stats(pool: &PgPool) -> serde_json::Value {
     })
 }
 
-/// Run all pending database migrations.
+/// Run all pending database migrations with an advisory lock.
+///
+/// Uses a `PostgreSQL` advisory lock (`pg_advisory_lock`) to prevent concurrent
+/// migration runs when multiple instances start simultaneously. The lock is
+/// held for the duration of the migration and released automatically on
+/// connection close.
 ///
 /// Handles known non-fatal errors gracefully:
 /// - Checksum mismatch (duplicate timestamps in migration files)
 /// - Lock timeout (concurrent deploy holding advisory lock)
 pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    match sqlx::migrate!("./migrations").run(pool).await {
-        Ok(()) => Ok(()),
+    // Acquire advisory lock to prevent concurrent migrations.
+    // Lock key: arbitrary constant (837291045) chosen to avoid collisions.
+    // Uses `try` variant so a second instance fails fast instead of blocking.
+    let lock_result: Result<(bool,), sqlx::Error> =
+        sqlx::query_as("SELECT pg_try_advisory_lock(837291045)")
+            .fetch_one(pool)
+            .await;
+
+    match lock_result {
+        Ok((locked,)) if locked => {
+            tracing::info!("Migration advisory lock acquired");
+        }
+        Ok(_) => {
+            tracing::warn!(
+                "Migration advisory lock held by another instance — skipping migrations"
+            );
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "Failed to acquire migration advisory lock — skipping migrations"
+            );
+            return Ok(());
+        }
+    }
+
+    let result = sqlx::migrate!("./migrations").run(pool).await;
+
+    // Always release the advisory lock (though it auto-releases on conn close)
+    let _: Result<(bool,), sqlx::Error> = sqlx::query_as("SELECT pg_advisory_unlock(837291045)")
+        .fetch_one(pool)
+        .await;
+
+    match result {
+        Ok(()) => {
+            tracing::info!("Database migrations applied successfully");
+            Ok(())
+        }
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("previously applied but has been modified")
@@ -88,8 +130,9 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 /// mismatches may have prevented from being created.
 ///
 /// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.
+/// Returns the number of failed patches (0 = all succeeded).
 #[allow(clippy::too_many_lines)]
-pub async fn apply_schema_patches(pool: &PgPool) {
+pub async fn apply_schema_patches(pool: &PgPool) -> usize {
     let patches = [
         // pgcrypto for SHA-256 hashing in anonymization
         "CREATE EXTENSION IF NOT EXISTS pgcrypto",
@@ -428,14 +471,22 @@ pub async fn apply_schema_patches(pool: &PgPool) {
         "CREATE INDEX IF NOT EXISTS idx_fx_rates_lookup ON fx_rates_snapshot (quote_currency, as_of DESC)",
     ];
 
+    let mut failures = 0usize;
     for sql in patches {
         match sqlx::query(sql).execute(pool).await {
             Ok(_) => {}
             Err(e) => {
-                tracing::warn!(error = %e, sql = sql, "Schema patch failed (non-fatal)");
+                failures += 1;
+                tracing::warn!(error = %e, sql = sql, "Schema patch failed");
             }
         }
     }
+    if failures > 0 {
+        tracing::warn!(count = failures, "Some schema patches failed");
+    } else {
+        tracing::info!("All schema patches applied successfully");
+    }
+    failures
 }
 
 #[cfg(test)]

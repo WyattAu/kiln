@@ -299,7 +299,22 @@ impl PaymentRepo {
         .await
     }
 
-    /// Expire pending/confirming payments past their expiry. Returns the count affected.
+    /// Expire pending/confirming payments past their expiry and return their
+    /// order IDs. The `RETURNING` clause makes expiry an atomic claim so only
+    /// the worker that transitions a payment can release its reservation.
+    pub async fn expire_pending_orders(&self) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            r"UPDATE payments SET status = 'expired'::payment_status, updated_at = now()
+               WHERE status IN ('pending', 'confirming') AND expires_at < now()
+               RETURNING order_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Expire pending/confirming payments past their expiry. Returns the count
+    /// affected. Prefer [`Self::expire_pending_orders`] when side effects are
+    /// required for each expired order.
     pub async fn expire_pending(&self) -> Result<u64, sqlx::Error> {
         let result = sqlx::query(
             r"UPDATE payments SET status = 'expired'::payment_status, updated_at = now()

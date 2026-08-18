@@ -24,6 +24,7 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use crate::worker_lock::WorkerLock;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use ecom_db::repositories::fx_rates_repo::{FxRatesRepo, NewFxRateRow};
@@ -80,13 +81,26 @@ const STATIC_FALLBACK: [(&str, &str); 6] = [
 pub struct FxRateRefreshWorker {
     pool: PgPool,
     config: FxRateRefreshConfig,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl FxRateRefreshWorker {
     /// Create a new worker with the given pool and config.
     #[must_use]
     pub const fn new(pool: PgPool, config: FxRateRefreshConfig) -> Self {
-        Self { pool, config }
+        Self {
+            pool,
+            config,
+            worker_lock: None,
+        }
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
     }
 
     /// Run the refresh loop forever (tick → refresh → sleep).
@@ -98,8 +112,23 @@ impl FxRateRefreshWorker {
         );
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("fx_rate_refresh", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("fx_rate_refresh: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.refresh_cycle().await {
                 tracing::error!(error = %e, "FX rate refresh cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("fx_rate_refresh").await;
             }
         }
     }
@@ -309,7 +338,7 @@ mod tests {
             ("USD", Decimal::new(13467, 4)),
             ("SEK", Decimal::new(12746, 3)),
             ("DKK", Decimal::new(86921, 4)),
-            ("NOK", Decimal::new(131784, 4)),
+            ("NOK", Decimal::new(131_784, 4)),
             ("PLN", Decimal::new(51271, 4)),
         ];
         for (code, want) in expected {

@@ -18,7 +18,7 @@ use chrono::{TimeZone, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use ecom_worker::invoice_generator::{generate_invoice_pdf, InvoiceData, InvoiceLineItem};
+use ecom_worker::invoice_generator::{InvoiceData, InvoiceLineItem, generate_invoice_pdf};
 
 /// Builds a complete `InvoiceData` for the dummy render.
 fn build_dummy_invoice(invoice_number: &str, logo: Option<Vec<u8>>) -> InvoiceData {
@@ -92,20 +92,16 @@ fn build_dummy_invoice(invoice_number: &str, logo: Option<Vec<u8>>) -> InvoiceDa
 }
 
 #[test]
-#[ignore] // run explicitly: cargo test -p ecom-worker --test dummy_render -- --ignored --nocapture
+#[ignore = "run explicitly: cargo test -p ecom-worker --test dummy_render -- --ignored --nocapture"]
 fn render_kp_dummy_invoice_pdf() {
     // Skip when no logo is provided (CI). With the env var present, this
     // produces a representative PDF on local dev only.
-    let logo_path = match env::var_os("KP_DUMMY_INVOICE_LOGO") {
-        Some(v) => v,
-        None => {
-            eprintln!("KP_DUMMY_INVOICE_LOGO not set — skipping");
-            return;
-        }
+    let Some(logo_path) = env::var_os("KP_DUMMY_INVOICE_LOGO") else {
+        eprintln!("KP_DUMMY_INVOICE_LOGO not set — skipping");
+        return;
     };
     let logo_bytes = fs::read(Path::new(&logo_path)).expect("read logo png");
-    let out_path = env::var("INV_DUMMY_OUT")
-        .unwrap_or_else(|_| "/tmp/inv_dummy.pdf".to_string());
+    let out_path = env::var("INV_DUMMY_OUT").unwrap_or_else(|_| "/tmp/inv_dummy.pdf".to_string());
 
     let invoice_number =
         ecom_db::repositories::order_repo::OrderRepo::invoice_number_for_order_number(

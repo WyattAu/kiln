@@ -447,6 +447,9 @@ impl OrderPort for OrderAdapter {
             .mark_paid_by_payment_id_if_pending(payment_id)
             .await
     }
+    async fn mark_paid_if_unpaid(&self, order_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.mark_paid_if_unpaid(order_id).await
+    }
     async fn create_subscription_cycle_order(
         &self,
         order_number: &str,

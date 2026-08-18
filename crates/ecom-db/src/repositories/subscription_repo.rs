@@ -392,17 +392,36 @@ impl SubscriptionRepo {
         .await
     }
 
-    /// Create a new subscription cycle record.
+    /// Get or create a subscription cycle record.
+    ///
+    /// The unique `(subscription_id, cycle_number)` index makes this safe when
+    /// two worker instances race. The existing row is returned on conflict.
     pub async fn create_cycle(
         &self,
         subscription_id: Uuid,
         cycle_number: i32,
     ) -> Result<SubscriptionCycleRow, sqlx::Error> {
-        sqlx::query_as::<_, SubscriptionCycleRow>(
+        let inserted = sqlx::query_as::<_, SubscriptionCycleRow>(
             r"INSERT INTO subscription_cycles (subscription_id, cycle_number)
                VALUES ($1, $2)
+               ON CONFLICT (subscription_id, cycle_number) DO NOTHING
                RETURNING id, subscription_id, cycle_number, order_id,
                          invoice_sent_at, paid_at, failed_at, retry_count",
+        )
+        .bind(subscription_id)
+        .bind(cycle_number)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if let Some(row) = inserted {
+            return Ok(row);
+        }
+
+        sqlx::query_as::<_, SubscriptionCycleRow>(
+            r"SELECT id, subscription_id, cycle_number, order_id,
+                     invoice_sent_at, paid_at, failed_at, retry_count
+                FROM subscription_cycles
+               WHERE subscription_id = $1 AND cycle_number = $2",
         )
         .bind(subscription_id)
         .bind(cycle_number)
@@ -430,7 +449,7 @@ impl SubscriptionRepo {
     ) -> Result<SubscriptionCycleRow, sqlx::Error> {
         sqlx::query_as::<_, SubscriptionCycleRow>(
             r"UPDATE subscription_cycles
-               SET paid_at = now(), order_id = $2
+               SET paid_at = now(), order_id = $2, processing_claimed_at = NULL
                WHERE id = $1
                RETURNING id, subscription_id, cycle_number, order_id,
                          invoice_sent_at, paid_at, failed_at, retry_count",
@@ -439,6 +458,36 @@ impl SubscriptionRepo {
         .bind(order_id)
         .fetch_one(&self.pool)
         .await
+    }
+
+    /// Claim a cycle for billing side effects.
+    ///
+    /// Returns `true` for only one concurrent worker. A ten-minute lease lets
+    /// a crashed worker be retried without permanently blocking the cycle.
+    pub async fn claim_cycle_for_billing(&self, cycle_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE subscription_cycles
+                  SET processing_claimed_at = now()
+                WHERE id = $1
+                  AND order_id IS NULL
+                  AND (processing_claimed_at IS NULL
+                       OR processing_claimed_at < now() - INTERVAL '10 minutes')",
+        )
+        .bind(cycle_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Release a failed cycle claim so it can be retried.
+    pub async fn clear_cycle_billing_claim(&self, cycle_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE subscription_cycles SET processing_claimed_at = NULL WHERE id = $1 AND order_id IS NULL",
+        )
+        .bind(cycle_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Mark a cycle as failed.

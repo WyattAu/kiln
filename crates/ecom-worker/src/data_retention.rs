@@ -6,6 +6,7 @@
 //! - Archives audit logs older than 5 years (compress, don't delete)
 //! - Respects user-initiated deletion requests (handled by GDPR erasure endpoint)
 
+use crate::worker_lock::WorkerLock;
 use anyhow::{Context, Result};
 use ecom_db::repositories::audit_repo::AuditRepo;
 use ecom_db::repositories::gdpr_repo::GdprRepo;
@@ -33,18 +34,31 @@ impl Default for RetentionConfig {
 pub struct DataRetentionWorker {
     pool: PgPool,
     config: RetentionConfig,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl DataRetentionWorker {
     /// Create a new data retention worker.
     #[must_use]
     pub const fn new(pool: PgPool, config: RetentionConfig) -> Self {
-        Self { pool, config }
+        Self {
+            pool,
+            config,
+            worker_lock: None,
+        }
     }
 
     /// Run the data retention worker loop.
     ///
     /// Runs indefinitely at the configured interval.
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
     /// Should be spawned as a background tokio task.
     pub async fn run(&self) -> Result<()> {
         let mut interval = time::interval(Duration::from_secs(self.config.interval_hours * 3600));
@@ -56,8 +70,23 @@ impl DataRetentionWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("data_retention", self.config.interval_hours * 7200)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("data_retention: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Data retention cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("data_retention").await;
             }
         }
     }

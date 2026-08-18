@@ -39,14 +39,14 @@ pub async fn send_invoice_for_order(
 
     let repo = OrderRepo::new(state.pool().clone());
 
-    // Idempotency guard: never invoice the same order twice.
-    if repo
-        .invoice_number_for(order_id)
+    // Atomic lease claim: the invoice-number check alone is racy when two
+    // payment confirmations arrive concurrently.
+    if !repo
+        .claim_invoice_delivery(order_id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
-        .is_some()
     {
-        tracing::debug!(order_id = %order_id, "Order already invoiced — skipping");
+        tracing::debug!(order_id = %order_id, "Order invoice already claimed or sent — skipping");
         return Ok(());
     }
 
@@ -68,10 +68,13 @@ pub async fn send_invoice_for_order(
         .map_err(CoreError::Internal)?;
 
     let token_str = order.secure_token.to_string();
-    sender
+    if let Err(error) = sender
         .send_invoice_email(&invoice_data, &pdf_bytes, &token_str, &order.locale)
         .await
-        .map_err(CoreError::Internal)?;
+    {
+        let _ = repo.clear_invoice_delivery_claim(order_id).await;
+        return Err(CoreError::Internal(error));
+    }
 
     // Persist the allocated invoice number + sent timestamp.
     if let Err(e) = repo.mark_invoice_sent(order_id, &invoice_number).await {

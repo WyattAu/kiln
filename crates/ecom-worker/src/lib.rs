@@ -18,7 +18,10 @@ pub mod payment_poller;
 pub mod regulatory_scanner;
 pub mod reorder_reminder;
 pub mod reservation_timeout_worker;
+pub mod stock_release;
 pub mod subscription_worker;
+
+pub mod worker_lock;
 
 pub use abandoned_cart_worker::{AbandonedCartConfig, AbandonedCartWorker};
 pub use batch_expiry_worker::{BatchExpiryConfig, BatchExpiryWorker};

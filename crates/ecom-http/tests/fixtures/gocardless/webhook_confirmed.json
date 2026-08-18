@@ -1,0 +1,14 @@
+{
+  "events": [
+    {
+      "id": "EV123",
+      "event_type": "payments",
+      "action": "confirmed",
+      "links": {
+        "payment": "PM12345678",
+        "mandate": "MD123"
+      },
+      "created_at": "2026-08-25T10:00:00Z"
+    }
+  ]
+}

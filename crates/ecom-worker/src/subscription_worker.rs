@@ -17,6 +17,7 @@ use tokio::time;
 use uuid::Uuid;
 
 use crate::notifications::NotificationService;
+use crate::worker_lock::WorkerLock;
 
 /// Configuration for the subscription worker.
 #[derive(Debug, Clone)]
@@ -47,6 +48,8 @@ pub struct SubscriptionWorker {
     notifications: Option<std::sync::Arc<NotificationService>>,
     gc_access_token: String,
     gc_environment: String,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl SubscriptionWorker {
@@ -59,6 +62,7 @@ impl SubscriptionWorker {
             notifications: None,
             gc_access_token: String::new(),
             gc_environment: String::new(),
+            worker_lock: None,
         }
     }
 
@@ -75,6 +79,7 @@ impl SubscriptionWorker {
             notifications: Some(notifications),
             gc_access_token: String::new(),
             gc_environment: String::new(),
+            worker_lock: None,
         }
     }
 
@@ -95,6 +100,13 @@ impl SubscriptionWorker {
     /// Run the subscription worker loop.
     ///
     /// Runs indefinitely at the configured interval.
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
     /// Should be spawned as a background tokio task.
     pub async fn run(&self) -> Result<()> {
         let mut interval = time::interval(Duration::from_secs(self.config.interval_secs));
@@ -108,8 +120,22 @@ impl SubscriptionWorker {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("subscription", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("subscription: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Subscription worker cycle failed");
+            }
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("subscription").await;
             }
         }
     }
@@ -228,11 +254,29 @@ impl SubscriptionWorker {
             .await
             .context("Failed to create subscription cycle")?;
 
-        // 3. Create order for this cycle
-        let order_id = self
-            .create_cycle_order(sub, cycle_number)
+        // Claim the cycle before creating any order or provider side effect.
+        // This closes the concurrent-worker race around cycle creation.
+        if !repo
+            .claim_cycle_for_billing(cycle.id)
             .await
-            .context("Failed to create cycle order")?;
+            .context("Failed to claim subscription cycle")?
+        {
+            tracing::info!(
+                subscription_id = %sub.id,
+                cycle_number,
+                "Subscription cycle already claimed or linked — skipping duplicate"
+            );
+            return Ok(());
+        }
+
+        // 3. Create order for this cycle
+        let order_id = match self.create_cycle_order(sub, cycle_number).await {
+            Ok(order_id) => order_id,
+            Err(error) => {
+                let _ = repo.clear_cycle_billing_claim(cycle.id).await;
+                return Err(error).context("Failed to create cycle order");
+            }
+        };
 
         // 3a. If subscription has a GoCardless mandate, create payment automatically
         let mut gc_payment_ok = true;

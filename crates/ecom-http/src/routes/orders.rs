@@ -18,6 +18,15 @@ use uuid::Uuid;
 use crate::middleware::auth::{AuthUser, validate_token};
 use crate::state::AppState;
 
+/// In-memory idempotency cache for order creation.
+/// Key: idempotency key from the client. Value: (order response, creation time).
+/// Entries expire after 30 minutes to prevent unbounded memory growth.
+static IDEMPOTENCY_CACHE: std::sync::LazyLock<
+    dashmap::DashMap<String, (String, std::time::Instant)>,
+> = std::sync::LazyLock::new(dashmap::DashMap::new);
+
+const IDEMPOTENCY_TTL: std::time::Duration = std::time::Duration::from_mins(30);
+
 /// POST /api/v1/orders/validate - validate cart items against DB
 ///
 /// OPTIMIZATION: Replaced N+1 pattern (querying each variant individually in a loop)
@@ -171,6 +180,30 @@ async fn create_order_inner(
     headers: &HeaderMap,
     body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
+    // ── Phase 0: Idempotency key check ──────────────────────────
+    // If the client sends an `Idempotency-Key` header, check the in-memory
+    // cache before proceeding. This prevents duplicate orders when the frontend
+    // retries after a timeout (e.g. Render cold-start 502/503).
+    if let Some(idempotency_key) = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(std::string::ToString::to_string)
+    {
+        // Evict expired entries on every check (cheap, bounded by ~1 concurrent writer)
+        IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
+
+        if let Some(entry) = IDEMPOTENCY_CACHE.get(&idempotency_key) {
+            let (cached_response, _) = entry.value();
+            tracing::info!(
+                idempotency_key = %idempotency_key,
+                "create_order: idempotency hit — returning cached response"
+            );
+            let order_created: OrderCreated =
+                serde_json::from_str(cached_response).map_err(|e| CoreError::Internal(e.into()))?;
+            return Ok(Json(ApiResponse::ok(order_created)));
+        }
+    }
+
     // ── Phase 1: Validate request ────────────────────────────────
     validate_order_request(&body)?;
 
@@ -391,7 +424,7 @@ async fn create_order_inner(
     )
     .await;
 
-    Ok(Json(ApiResponse::ok(OrderCreated {
+    let order_created = OrderCreated {
         order_id: order_id.to_string(),
         order_number,
         token: token.to_string(),
@@ -402,7 +435,19 @@ async fn create_order_inner(
         insurance_fee,
         total,
         payment_method: body.payment_method.clone(),
-    })))
+    };
+
+    // Cache the response for idempotency replay (30-minute TTL).
+    if let Some(idempotency_key) = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(std::string::ToString::to_string)
+        && let Ok(response_json) = serde_json::to_string(&order_created)
+    {
+        IDEMPOTENCY_CACHE.insert(idempotency_key, (response_json, std::time::Instant::now()));
+    }
+
+    Ok(Json(ApiResponse::ok(order_created)))
 }
 
 /// Validate order request: non-empty items, prohibited countries.
@@ -961,7 +1006,7 @@ pub struct ValidatedItem {
     pub in_stock: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OrderCreated {
     pub order_id: String,
     pub order_number: String,

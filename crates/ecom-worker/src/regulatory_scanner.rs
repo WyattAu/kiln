@@ -12,6 +12,7 @@
 
 #![allow(clippy::too_many_lines)]
 
+use crate::worker_lock::WorkerLock;
 use anyhow::Result;
 use ecom_db::repositories::product_repo::ProductRepo;
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,8 @@ pub struct RegulatoryScanner {
     pool: PgPool,
     config: RegulatoryScanConfig,
     http: reqwest::Client,
+
+    worker_lock: Option<WorkerLock>,
 }
 
 impl RegulatoryScanner {
@@ -79,7 +82,19 @@ impl RegulatoryScanner {
                     .build()
                     .unwrap_or_else(|_| reqwest::Client::new())
             });
-        Self { pool, config, http }
+        Self {
+            pool,
+            config,
+            http,
+            worker_lock: None,
+        }
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
     }
 
     /// Run the scanner loop. Exits early when `enabled` is `false`.
@@ -99,8 +114,23 @@ impl RegulatoryScanner {
 
         loop {
             interval.tick().await;
+            // Distributed lock: skip cycle if another instance holds the lock
+            if let Some(ref lock) = self.worker_lock
+                && !lock
+                    .try_acquire("regulatory_scanner", self.config.interval_secs * 2)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::debug!("regulatory_scanner: lock held by another instance, skipping");
+                continue;
+            }
+
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Regulatory scanner cycle failed");
+            }
+
+            if let Some(ref lock) = self.worker_lock {
+                lock.release("regulatory_scanner").await;
             }
         }
     }

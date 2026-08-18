@@ -271,6 +271,8 @@ pub trait OrderPort: Send + Sync {
         &self,
         payment_id: Uuid,
     ) -> Result<u64, sqlx::Error>;
+    /// Atomically claim an unpaid order for payment confirmation.
+    async fn mark_paid_if_unpaid(&self, order_id: Uuid) -> Result<bool, sqlx::Error>;
     async fn create_subscription_cycle_order(
         &self,
         order_number: &str,
