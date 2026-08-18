@@ -122,6 +122,25 @@ pub async fn send_shipping_email(
     let (carrier, tracking_number, tracking_url) =
         resolve_shipping_info(&body.carrier, &body.tracking_number)?;
 
+    // Persist fulfillment data before sending the notification. The admin
+    // action is intentionally idempotent: a resend does not create another
+    // shipment row, while the first send records the carrier and tracking
+    // number durably.
+    if order.shipping_email_sent_at.is_none() {
+        state
+            .shipping_repo()
+            .create_shipment(id, &carrier, &tracking_number, &tracking_url)
+            .await
+            .map_err(|error| CoreError::Internal(error.into()))?;
+        if order.status != "shipped" {
+            state
+                .shipping_repo()
+                .mark_order_shipped(id)
+                .await
+                .map_err(|error| CoreError::Internal(error.into()))?;
+        }
+    }
+
     let notifications = state
         .notifications()
         .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Email service is not configured")))?;
@@ -540,7 +559,13 @@ fn resolve_shipping_info(
             )));
         }
     };
-    let tracking_url = format!("https://track.{carrier_lower}.com/{tracking}");
+    let tracking_url = match carrier_lower.as_str() {
+        "royal_mail" => {
+            format!("https://www.royalmail.com/track-your-item#/tracking-results/{tracking}")
+        }
+        "evri" => format!("https://www.evri.com/track-a-parcel/{tracking}"),
+        _ => unreachable!("carrier validated above"),
+    };
     Ok((
         carrier_display.to_string(),
         tracking.to_string(),
