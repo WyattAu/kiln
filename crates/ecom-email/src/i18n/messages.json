@@ -168,7 +168,7 @@
         "subject_reorder_digest": "Time to reorder a few favourites",
         "preheader_reorder_digest": "A few of your usual items may be running low",
         "unsubscribe_link": "Unsubscribe from marketing emails",
-        "abandoned_cart_code_intro": "Your code is {code}. Enter it on your order page and {percent}% is yours — {amount} off, in your currency.",
+        "abandoned_cart_code_intro": "Your code is {code}. Enter it at checkout and {percent}% is yours — {amount} off.",
         "abandoned_cart_expiry": "The credit is set aside for this order and won't carry over after {expiry_date}."
     },
     "de": {
@@ -236,7 +236,7 @@
         "preheader_reorder_digest": "Ein paar Ihrer üblichen Artikel gehen möglicherweise zur Neige",
         "unsubscribe_link": "Von Marketing-E-Mails abmelden",
         "abandoned_cart_intro": "Sie haben sich die Zeit genommen, eine Bestellung zusammenzustellen — dafür haben wir etwas für Sie beiseitegelegt: {amount} Guthaben für Bestellung {order_number}.",
-        "abandoned_cart_code_intro": "Ihr Code lautet {code}. Geben Sie ihn auf Ihrer Bestellseite ein und Sie erhalten {percent}% Rabatt — {amount} Ersparnis in Ihrer Währung.",
+        "abandoned_cart_code_intro": "Ihr Code lautet {code}. Geben Sie ihn an der Kasse ein und Sie erhalten {percent}% Rabatt — {amount} Ersparnis.",
         "abandoned_cart_expiry": "Das Guthaben ist für diese Bestellung reserviert und verfällt nach dem {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} Guthaben für Bestellung {order_number}"
     },
@@ -305,7 +305,7 @@
         "preheader_reorder_digest": "Certains de vos produits habituels pourraient bientôt manquer",
         "unsubscribe_link": "Se désabonner des e-mails marketing",
         "abandoned_cart_intro": "Vous avez pris le temps de préparer une commande, alors nous avons mis quelque chose de côté pour vous : {amount} de crédit en boutique pour la commande {order_number}.",
-        "abandoned_cart_code_intro": "Votre code est {code}. Saisissez-le sur votre page de commande pour obtenir {percent}% de réduction — soit {amount} dans votre devise.",
+        "abandoned_cart_code_intro": "Votre code est {code}. Saisissez-le au paiement pour obtenir {percent}% de réduction — soit {amount}.",
         "abandoned_cart_expiry": "Ce crédit est réservé à cette commande et ne sera plus valable après le {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} de crédit en boutique pour la commande {order_number}"
     },
@@ -374,7 +374,7 @@
         "preheader_reorder_digest": "Några av dina vanliga produkter kan börja ta slut",
         "unsubscribe_link": "Avsluta prenumerationen på marknadsföringsmejl",
         "abandoned_cart_intro": "Du tog dig tid att sätta ihop en beställning, så vi har lagt undan något åt dig: {amount} i butikskredit för beställning {order_number}.",
-        "abandoned_cart_code_intro": "Din kod är {code}. Ange den på din beställningssida så får du {percent}% rabatt — {amount} i din valuta.",
+        "abandoned_cart_code_intro": "Din kod är {code}. Ange den i kassan så får du {percent}% rabatt — {amount}.",
         "abandoned_cart_expiry": "Krediten är avsatt för denna beställning och gäller inte längre efter {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} i butikskredit för beställning {order_number}"
     },
@@ -443,7 +443,7 @@
         "preheader_reorder_digest": "Et par af dine sædvanlige produkter er måske ved at slippe op",
         "unsubscribe_link": "Afmeld marketing-mails",
         "abandoned_cart_intro": "Du tog dig tid til at sammensætte en ordre, så vi har lagt noget til side til dig: {amount} i butikskredit til ordre {order_number}.",
-        "abandoned_cart_code_intro": "Din kode er {code}. Indtast den på din ordreside, og få {percent}% rabat — {amount} i din valuta.",
+        "abandoned_cart_code_intro": "Din kode er {code}. Indtast den ved kassen, og få {percent}% rabat — {amount}.",
         "abandoned_cart_expiry": "Kreditten er øremærket til denne ordre og overføres ikke efter {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} i butikskredit til ordre {order_number}"
     },
@@ -512,7 +512,7 @@
         "preheader_reorder_digest": "Algunos de tus productos habituales pueden estar agotándose",
         "unsubscribe_link": "Cancelar la suscripción a correos de marketing",
         "abandoned_cart_intro": "Te tomaste el tiempo de preparar un pedido, así que hemos reservado algo para ti: {amount} en crédito de tienda para el pedido {order_number}.",
-        "abandoned_cart_code_intro": "Tu código es {code}. Introdúcelo en la página de tu pedido y obtén un {percent}% de descuento — {amount} en tu moneda.",
+        "abandoned_cart_code_intro": "Tu código es {code}. Introdúcelo al pagar y obtén un {percent}% de descuento — {amount}.",
         "abandoned_cart_expiry": "El crédito está reservado para este pedido y no será válido después del {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} en crédito de tienda para el pedido {order_number}"
     },
@@ -581,7 +581,7 @@
         "preheader_reorder_digest": "Muutamat tavallisista tuotteistasi saattavat olla loppumassa",
         "unsubscribe_link": "Peruuta markkinointisähköpostien tilaus",
         "abandoned_cart_intro": "Käytit aikaa tilauksen kokoamiseen, joten olemme varanneet sinulle jotain: {amount} kaupan hyvitystä tilaukseen {order_number}.",
-        "abandoned_cart_code_intro": "Koodisi on {code}. Syötä se tilaussivullasi ja saat {percent}% alennusta — {amount} omassa valuutassasi.",
+        "abandoned_cart_code_intro": "Koodisi on {code}. Syötä se kassalla ja saat {percent}% alennusta — {amount}.",
         "abandoned_cart_expiry": "Hyvitys on varattu tälle tilaukselle eikä ole voimassa {expiry_date} jälkeen.",
         "preheader_items_left_in_cart": "{amount} kaupan hyvitystä tilaukseen {order_number}"
     },
@@ -650,7 +650,7 @@
         "preheader_reorder_digest": "Alcuni dei tuoi prodotti abituali potrebbero scarseggiare",
         "unsubscribe_link": "Annulla l'iscrizione alle email di marketing",
         "abandoned_cart_intro": "Hai dedicato del tempo a preparare un ordine, quindi abbiamo messo da parte qualcosa per te: {amount} di credito del negozio per l'ordine {order_number}.",
-        "abandoned_cart_code_intro": "Il tuo codice è {code}. Inseriscilo nella pagina del tuo ordine per ricevere il {percent}% di sconto — {amount} nella tua valuta.",
+        "abandoned_cart_code_intro": "Il tuo codice è {code}. Inseriscilo al momento del pagamento per ricevere il {percent}% di sconto — {amount}.",
         "abandoned_cart_expiry": "Il credito è riservato a questo ordine e non sarà più valido dopo il {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} di credito del negozio per l'ordine {order_number}"
     },
@@ -719,7 +719,7 @@
         "preheader_reorder_digest": "Een paar van je gebruikelijke producten raken misschien op",
         "unsubscribe_link": "Uitschrijven voor marketing-e-mails",
         "abandoned_cart_intro": "Je hebt de tijd genomen om een bestelling samen te stellen, dus we hebben iets voor je klaargezet: {amount} aan winkeltegoed voor bestelling {order_number}.",
-        "abandoned_cart_code_intro": "Je code is {code}. Voer hem in op je bestelpagina en ontvang {percent}% korting — {amount} in jouw valuta.",
+        "abandoned_cart_code_intro": "Je code is {code}. Voer hem in bij het afrekenen en ontvang {percent}% korting — {amount}.",
         "abandoned_cart_expiry": "Het tegoed is gereserveerd voor deze bestelling en vervalt na {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} aan winkeltegoed voor bestelling {order_number}"
     },
@@ -788,7 +788,7 @@
         "preheader_reorder_digest": "Noen av de vanlige produktene dine kan være i ferd med å ta slutt",
         "unsubscribe_link": "Avslutt abonnement på marknadsføringse-poster",
         "abandoned_cart_intro": "Du tok deg tid til å sette sammen en bestilling, så vi har lagt noe til side for deg: {amount} i butikkredit for bestilling {order_number}.",
-        "abandoned_cart_code_intro": "Koden din er {code}. Skriv den inn på bestillingssiden din og få {percent}% rabatt — {amount} i din valuta.",
+        "abandoned_cart_code_intro": "Koden din er {code}. Skriv den inn i kassen og få {percent}% rabatt — {amount}.",
         "abandoned_cart_expiry": "Kreditten er satt av til denne bestillingen og gjelder ikke lenger etter {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} i butikkredit for bestilling {order_number}"
     },
@@ -857,7 +857,7 @@
         "preheader_reorder_digest": "Kilka Twoich zwykłych produktów może się kończyć",
         "unsubscribe_link": "Zrezygnuj z e-maili marketingowych",
         "abandoned_cart_intro": "Poświęciłeś czas na złożenie zamówienia, więc przygotowaliśmy coś dla Ciebie: {amount} kredytu sklepowego na zamówienie {order_number}.",
-        "abandoned_cart_code_intro": "Twój kod to {code}. Wpisz go na stronie zamówienia i otrzymaj {percent}% zniżki — {amount} w Twojej walucie.",
+        "abandoned_cart_code_intro": "Twój kod to {code}. Wpisz go przy kasie i otrzymaj {percent}% zniżki — {amount}.",
         "abandoned_cart_expiry": "Kredyt jest zarezerwowany dla tego zamówienia i nie będzie ważny po {expiry_date}.",
         "preheader_items_left_in_cart": "{amount} kredytu sklepowego na zamówienie {order_number}"
     }

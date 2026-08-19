@@ -14,9 +14,12 @@
 //! All amounts are in GBP and are dummy values — none of this is real data.
 
 use anyhow::{Context, Result};
+use rust_decimal::Decimal;
 use serde::Serialize;
+use std::str::FromStr;
 
 use crate::i18n;
+use crate::money;
 use crate::templates::{
     self, AbandonedCartData, ContactNotificationData, EmailGlobals, InvoiceEmailData,
     InvoiceEmailItem, OrderConfirmationData, OrderDeliveredData, OrderItemData, OrderShippedData,
@@ -357,18 +360,49 @@ fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
 // ═══════════════════════════════════════════════════════════════
 
 fn build_abandoned_cart(globals: &EmailGlobals) -> Result<EmailPreview> {
+    // The fixture demonstrates a non-GBP customer: every amount is converted
+    // from the shared GBP cart at one fixed rate and formatted in the
+    // preview's locale, so reviewers see exactly what that customer sees —
+    // SEK only, never GBP.
+    const DISPLAY_CURRENCY: &str = "SEK";
+    let rate = Decimal::new(126_896, 4); // 12.6896 SEK per GBP (97.97 GBP ≈ 1243.20 SEK)
+
+    let items = sample_items()
+        .into_iter()
+        .map(|item| {
+            let price = Decimal::from_str(&item.price).expect("static fixture price");
+            let line_total =
+                Decimal::from_str(&item.line_total).expect("static fixture line total");
+            OrderItemData {
+                price: money::format_money(price * rate, DISPLAY_CURRENCY, &globals.locale),
+                line_total: money::format_money(
+                    line_total * rate,
+                    DISPLAY_CURRENCY,
+                    &globals.locale,
+                ),
+                ..item
+            }
+        })
+        .collect();
+
+    // Credit = 15% of (subtotal + shipping), converted at the fixture rate —
+    // the same order of operations as the worker (round the GBP discount
+    // first, then convert), so preview ≡ production.
+    let subtotal = Decimal::from_str(SAMPLE_SUBTOTAL).expect("static fixture subtotal");
+    let shipping = Decimal::from_str(SAMPLE_SHIPPING).expect("static fixture shipping");
+    let discount = ((subtotal + shipping) * Decimal::new(15, 2)).round_dp(2);
+    let credit = (discount * rate).round_dp(2);
+    let credit_amount = money::format_money(credit, DISPLAY_CURRENCY, &globals.locale);
+
     let data = AbandonedCartData {
         first_name: FIRST_NAME.into(),
         order_number: ORDER_NUMBER.into(),
-        total: SAMPLE_TOTAL.into(),
-        currency: "GBP".into(),
-        display_total_hint: SAMPLE_DISPLAY_HINT.into(),
-        credit_amount: "141.75 SEK".into(),
+        total: money::format_money(subtotal * rate, DISPLAY_CURRENCY, &globals.locale),
+        credit_amount: credit_amount.clone(),
         promo_code: "ABCDEFGH".into(),
         discount_percent: "15".into(),
         promo_expiry: "12 Sep 2026".into(),
-        items: sample_items(),
-        order_token: ORDER_TOKEN.into(),
+        items,
         unsubscribe_url: format!(
             "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
             globals.base_url
@@ -382,7 +416,7 @@ fn build_abandoned_cart(globals: &EmailGlobals) -> Result<EmailPreview> {
         subject(
             globals,
             "subject_abandoned_cart",
-            &[("amount", "141.75 SEK")],
+            &[("amount", &credit_amount)],
         ),
         globals,
         &data,
@@ -687,7 +721,8 @@ mod tests {
     }
 
     /// Subject lines go through the i18n catalog — a non-English locale must
-    /// render the localized subject (the `{amount}` arg passes through).
+    /// render the localized subject (the `{amount}` arg passes through, and is
+    /// itself locale-formatted: sv comma + `kr` symbol here).
     #[test]
     fn subjects_are_localized() {
         let previews = render_all(&test_globals("sv")).expect("renders");
@@ -695,13 +730,14 @@ mod tests {
             .iter()
             .find(|p| p.template == template_names::ABANDONED_CART)
             .expect("abandoned cart preview");
-        assert!(ac.subject.contains("141.75 SEK"), "got: {}", ac.subject);
+        // 15% of 97.97 GBP at 12.6896 SEK/GBP = 186.54 SEK, sv-formatted.
+        assert!(ac.subject.contains("186,54"), "got: {}", ac.subject);
         assert!(
             ac.subject
                 != subject(
                     &test_globals("en"),
                     "subject_abandoned_cart",
-                    &[("amount", "141.75 SEK")]
+                    &[("amount", "186,54 kr")]
                 ),
             "sv subject should differ from en"
         );

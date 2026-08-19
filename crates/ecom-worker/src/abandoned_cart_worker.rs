@@ -22,6 +22,7 @@ use ecom_db::repositories::order_repo::{AbandonedCartCandidate, OrderRepo, Order
 use ecom_db::repositories::promo_repo::{
     CreatePromoCode, PromoCodeRow, PromoRepo, recovery_credit_amount, validate_recovery_promo,
 };
+use ecom_email::money;
 use ecom_email::templates::{self, EmailGlobals, OrderItemData};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -360,17 +361,18 @@ impl AbandonedCartWorker {
             }
             let discount = validation.discount_amount.round_dp(2);
             let credit = recovery_credit_amount(discount, candidate.fx_rate_locked);
-            let credit_amount = format!(
-                "{} {}",
-                templates::format_amount(credit),
-                candidate.display_currency
-            );
+            let credit_amount =
+                money::format_money(credit, &candidate.display_currency, &candidate.locale);
             let expiry_date = promo
                 .valid_until
                 .map(|d| d.format("%d %b %Y").to_string())
                 .unwrap_or_default();
             let discount_percent = format_discount_percent(self.config.discount_pct);
 
+            // Every amount is rendered ONLY in the customer's display
+            // currency (GBP × `fx_rate_locked`), formatted per their locale
+            // to match the storefront byte-for-byte.
+            let rate = candidate.fx_rate_locked;
             let items: Vec<OrderItemData> = candidate
                 .items
                 .0
@@ -378,23 +380,19 @@ impl AbandonedCartWorker {
                 .map(|item| OrderItemData {
                     product_name: item.product_name.clone(),
                     variant_name: item.variant_name.clone(),
-                    price: templates::format_amount(item.price.round_dp(2)),
+                    price: money::format_money(
+                        item.price * rate,
+                        &candidate.display_currency,
+                        &candidate.locale,
+                    ),
                     quantity: item.quantity,
-                    line_total: templates::format_amount(item.line_total.round_dp(2)),
+                    line_total: money::format_money(
+                        item.line_total * rate,
+                        &candidate.display_currency,
+                        &candidate.locale,
+                    ),
                 })
                 .collect();
-
-            // Display-currency total hint, following the order-confirmation
-            // convention ("2128.77 SEK"); empty for GBP orders.
-            let display_total_hint = if candidate.display_currency == "GBP" {
-                String::new()
-            } else {
-                format!(
-                    "{} {}",
-                    templates::format_amount(candidate.display_total.round_dp(2)),
-                    candidate.display_currency
-                )
-            };
 
             let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
                 &candidate.email,
@@ -404,15 +402,16 @@ impl AbandonedCartWorker {
             let data = templates::AbandonedCartData {
                 first_name: candidate.first_name.clone(),
                 order_number: candidate.order_number.clone(),
-                total: templates::format_amount(candidate.total.round_dp(2)),
-                currency: templates::DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
-                display_total_hint,
+                total: money::format_money(
+                    candidate.total * rate,
+                    &candidate.display_currency,
+                    &candidate.locale,
+                ),
                 credit_amount,
                 promo_code: promo.code.clone(),
                 discount_percent,
                 promo_expiry: expiry_date,
                 items,
-                order_token: candidate.secure_token.to_string(),
                 unsubscribe_url,
             };
 

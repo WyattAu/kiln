@@ -407,17 +407,23 @@ pub struct OrderConfirmationData {
 }
 
 /// Simplified order item for email display.
+///
+/// `price`/`line_total` are pre-formatted by the caller per template
+/// convention: bare GBP numbers for the order emails (the template appends
+/// the currency code), or fully formatted display-currency amounts (via
+/// [`crate::money::format_money`]) for the abandoned-cart email, which is
+/// rendered exclusively in the customer's currency.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderItemData {
     /// Product name.
     pub product_name: String,
     /// Variant name (e.g. "5mg vial").
     pub variant_name: String,
-    /// Price per unit in GBP.
+    /// Price per unit, pre-formatted (see struct docs).
     pub price: String,
     /// Quantity ordered.
     pub quantity: i32,
-    /// Line total in GBP.
+    /// Line total, pre-formatted (see struct docs).
     pub line_total: String,
 }
 
@@ -550,24 +556,21 @@ pub struct SubscriptionCancelledData {
 
 /// Data for the abandoned cart reminder email.
 /// Reuses `OrderItemData` for the items table.
+///
+/// Every amount is pre-formatted **in the customer's display currency only**
+/// (via [`crate::money::format_money`]) — GBP never appears. The CTA links to
+/// the storefront cart page, so no order token is needed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AbandonedCartData {
     /// Customer first name.
     pub first_name: String,
     /// Order number.
     pub order_number: String,
-    /// Order total in GBP.
+    /// Order total, pre-formatted in the customer's display currency
+    /// (e.g. `"1 243,20 kr"`).
     pub total: String,
-    /// ISO 4217 currency code of the order (e.g. `"GBP"`). Rendered
-    /// alongside every amount in the items table and the total row —
-    /// mirrors the order-confirmation email convention.
-    pub currency: String,
-    /// Display-currency total hint (e.g. `"2128.77 SEK"`), empty for GBP
-    /// orders — mirrors the order-confirmation email convention.
-    #[serde(default)]
-    pub display_total_hint: String,
     /// The store-credit equivalent of the recovery discount, pre-formatted
-    /// in the customer's display currency (e.g. `"2128.77 SEK"`). Computed
+    /// in the customer's display currency (e.g. `"186,54 kr"`). Computed
     /// with the same `validate_promo` the redeem route applies, so the shown
     /// amount equals the applied amount by construction.
     pub credit_amount: String,
@@ -577,10 +580,9 @@ pub struct AbandonedCartData {
     pub discount_percent: String,
     /// Promo expiry date, pre-formatted (e.g. `"12 Sep 2026"`).
     pub promo_expiry: String,
-    /// Order items (structured — quantity/price are mapped correctly).
+    /// Order items (structured — quantity/price are mapped correctly;
+    /// `price`/`line_total` are pre-formatted in the display currency).
     pub items: Vec<OrderItemData>,
-    /// Secure token for order lookup.
-    pub order_token: String,
     /// One-click unsubscribe URL (empty = omit the opt-out link).
     pub unsubscribe_url: String,
 }
@@ -1538,54 +1540,67 @@ mod tests {
     /// the unit price and the line total as the qty. Structured rows killed
     /// the parsing; this test pins the *rendered output* so the mapping can
     /// never silently regress again. Also asserts the store-credit framing
-    /// (code box, display-currency amount, expiry) renders for a non-GBP order.
+    /// (code box, display-currency amount, expiry) and that the email is
+    /// exclusively in the customer's display currency — no GBP, no
+    /// conversion hint — with a cart-page CTA.
     #[test]
     fn abandoned_cart_renders_correct_quantities_and_recovery_copy() {
         let globals = sample_globals();
+        // Amounts are pre-formatted by the worker in the customer's display
+        // currency (here: SEK, en-locale formatting) — the template must
+        // echo them verbatim without appending a currency code.
         let data = serde_json::json!({
             "first_name": "Alice",
             "order_number": "KP-20260812-0042",
-            "total": "179.97",
-            "currency": "GBP",
-            "display_total_hint": "2128.77 SEK",
-            "credit_amount": "2128.77 SEK",
+            "total": "2128.77 SEK",
+            "credit_amount": "319.32 SEK",
             "promo_code": "ABCDEFGH",
             "discount_percent": "15",
             "promo_expiry": "12 Sep 2026",
             "items": [{
                 "product_name": "TB-500",
                 "variant_name": "10mg vial",
-                "price": "59.99",
+                "price": "709.59 SEK",
                 "quantity": 3,
-                "line_total": "179.97"
+                "line_total": "2128.77 SEK"
             }],
-            "order_token": "tok",
             "unsubscribe_url": ""
         });
         let html = render(template_names::ABANDONED_CART, &data, &globals)
             .expect("abandoned_cart template should render");
 
-        // Qty-bug regression: qty 3, unit price 59.99, line total 179.97 —
-        // the old bug would have printed 179.97 as the qty and 3 as the price.
+        // Qty-bug regression: qty 3, unit price 709.59, line total 2128.77 —
+        // the old bug would have printed the line total as the qty and the
+        // qty as the price.
         assert!(html.contains("<td>3</td>"), "qty cell wrong: {html}");
+        assert!(html.contains("709.59 SEK"), "unit price missing: {html}");
+        assert!(html.contains("2128.77 SEK"), "line total missing: {html}");
+        // Total row shows the display-currency total only — no GBP, no
+        // conversion hint.
         assert!(
-            html.contains("59.99 GBP"),
-            "unit price + currency missing: {html}"
-        );
-        assert!(
-            html.contains("179.97 GBP"),
-            "line total + currency missing: {html}"
-        );
-        // Total row carries the order currency alongside the display hint.
-        assert!(
-            html.contains("179.97 GBP (≈ 2128.77 SEK)"),
+            html.contains(">2128.77 SEK</td>"),
             "total row wrong: {html}"
+        );
+        assert!(!html.contains("GBP"), "GBP leaked into email: {html}");
+        assert!(
+            !html.contains("≈"),
+            "conversion hint must not render: {html}"
         );
 
         // Store-credit framing: code box, localised amount, expiry.
         assert!(html.contains("ABCDEFGH"));
-        assert!(html.contains("2128.77 SEK"));
+        assert!(html.contains("319.32 SEK"));
         assert!(html.contains("12 Sep 2026"));
+        // CTA points at the cart page (not the order page). Tera auto-escape
+        // renders `/` as `&#x2F;` in the href — browsers decode it back.
+        assert!(
+            html.contains(r#"href="https:&#x2F;&#x2F;acme.example.com/cart""#),
+            "CTA must link to the cart page: {html}"
+        );
+        assert!(
+            !html.contains("/order/"),
+            "order-page CTA must be gone: {html}"
+        );
         // No reservation promise — honest copy only.
         assert!(!html.contains("saved them for you"));
     }

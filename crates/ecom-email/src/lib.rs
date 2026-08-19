@@ -8,6 +8,7 @@
 
 pub mod client;
 pub mod i18n;
+pub mod money;
 pub mod preview;
 pub mod templates;
 pub mod unsubscribe;
