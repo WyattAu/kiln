@@ -466,6 +466,9 @@ async fn create_order_inner(
 }
 
 /// Validate order request: non-empty items, prohibited countries.
+/// European delivery countries served by the Wallid (EUR) bank rail.
+const WALLID_COUNTRIES: [&str; 6] = ["BE", "FR", "IE", "NL", "PT", "ES"];
+
 fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
     if body.items.is_empty() {
         return Err(CoreError::BadRequest(
@@ -476,11 +479,36 @@ fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
     if let Some(addr) = &body.shipping_address
         && let Some(country) = addr.get("country").and_then(|c| c.as_str())
     {
-        let prohibited = matches!(country.to_uppercase().as_str(), "AU" | "NZ" | "JP");
+        let country = country.to_uppercase();
+        let prohibited = matches!(country.as_str(), "AU" | "NZ" | "JP");
         if prohibited {
             return Err(CoreError::BadRequest(
                 "We are unable to ship to this country due to import restrictions. Please contact us for alternatives.".into(),
             ));
+        }
+
+        // Bank-rail eligibility: Fena is the UK Open Banking rail (GBP);
+        // Wallid is the European rail (EUR). A mismatched rail cannot be
+        // paid — the hosted checkout never completes for the customer's
+        // bank, so reject at order creation with an actionable message
+        // instead of stranding the order in pending_payment.
+        match body.payment_method.as_str() {
+            "fena" if country != "GB" => {
+                return Err(CoreError::BadRequest(
+                    "Pay by Bank (UK) is only available for delivery to the United Kingdom. \
+                     Please choose another payment method."
+                        .into(),
+                ));
+            }
+            "wallid" if !WALLID_COUNTRIES.contains(&country.as_str()) => {
+                return Err(CoreError::BadRequest(
+                    "Pay by Bank (Europe) is only available for delivery to Belgium, France, \
+                     Ireland, the Netherlands, Portugal, or Spain. UK deliveries must use \
+                     Pay by Bank (UK)."
+                        .into(),
+                ));
+            }
+            _ => {}
         }
     }
 
@@ -1396,6 +1424,42 @@ mod tests {
         assert!(validate_order_request(&mk("GB")).is_ok());
         assert!(validate_order_request(&mk("US")).is_ok());
         assert!(validate_order_request(&mk("DE")).is_ok());
+    }
+
+    #[test]
+    fn validate_order_request_enforces_bank_rail_country() {
+        let mk = |country: &str, method: &str| CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+            }],
+            shipping_address: Some(serde_json::json!({"country": country})),
+            billing_address: None,
+            payment_method: method.into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+            chosen_display_currency: None,
+            shipping_insurance: false,
+        };
+
+        // Fena is the UK rail: allowed for GB, rejected elsewhere.
+        assert!(validate_order_request(&mk("GB", "fena")).is_ok());
+        assert!(validate_order_request(&mk("FR", "fena")).is_err());
+        // Wallid is the European rail: allowed for its six countries,
+        // rejected for GB and non-served countries.
+        assert!(validate_order_request(&mk("BE", "wallid")).is_ok());
+        assert!(validate_order_request(&mk("ES", "wallid")).is_ok());
+        assert!(validate_order_request(&mk("GB", "wallid")).is_err());
+        assert!(validate_order_request(&mk("US", "wallid")).is_err());
+        // Other rails are not country-gated here.
+        assert!(validate_order_request(&mk("FR", "crypto")).is_ok());
+        assert!(validate_order_request(&mk("GB", "wire_transfer")).is_ok());
     }
 
     #[test]
