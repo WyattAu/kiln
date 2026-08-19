@@ -303,6 +303,15 @@ where
         let limiter = self.limiter.clone();
 
         Box::pin(async move {
+            let path = req.uri().path().to_string();
+
+            // Health endpoints must always respond 200 when the process is
+            // running. Render uses these to determine container readiness;
+            // rate-limiting them causes deploy failures and traffic blackout.
+            if path == "/health" || path == "/api/v1/health" {
+                return inner.call(req).await;
+            }
+
             let client_ip = req
                 .headers()
                 .get("x-forwarded-for")
