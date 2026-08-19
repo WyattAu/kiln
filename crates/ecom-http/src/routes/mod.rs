@@ -33,6 +33,7 @@ mod batch_lookup;
 mod blog_posts;
 mod contact;
 mod customers;
+mod email_previews;
 mod emails;
 mod export;
 mod fena;
@@ -683,6 +684,11 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/workers/abandoned-cart/run",
             post(admin_workers::run_abandoned_cart_cycle),
+        )
+        // Dev Email Previews (flag-gated; renders every template with dummy data)
+        .route(
+            "/dev/email-previews",
+            get(email_previews::list_email_previews),
         )
         // Admin Fraud Review
         .route("/admin/fraud/pending", get(admin_fraud::list_pending))
