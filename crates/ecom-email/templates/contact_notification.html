@@ -8,5 +8,5 @@
   <div class="meta"><strong>{{ t(key="label_email_colon", lang=global.locale) }}</strong> {{ email }}</div>
   <div class="meta"><strong>{{ t(key="label_subject_colon", lang=global.locale) }}</strong> {{ subject }}</div>
 
-  <div class="amount-box" style="white-space: pre-wrap; border-left: 4px solid var(--accent);">{{ message }}</div>
+  <div class="amount-box" style="white-space: pre-wrap; border-left: 4px solid {{ global.accent_color }};">{{ message }}</div>
 {% endblock %}

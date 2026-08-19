@@ -6,20 +6,20 @@
     <td style="padding: 0 0 16px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
-          <td style="font-size: 12px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_invoice_no", lang=global.locale) }}</td>
-          <td align="right" style="font-size: 12px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_issue_date", lang=global.locale) }}</td>
+          <td style="font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_invoice_no", lang=global.locale) }}</td>
+          <td align="right" style="font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_issue_date", lang=global.locale) }}</td>
         </tr>
         <tr>
-          <td style="font-size: 15px; font-weight: bold; color: var(--color-text); padding-top: 2px;">{{ invoice_number }}</td>
-          <td align="right" style="font-size: 15px; color: var(--color-text); padding-top: 2px;">{{ invoice_date }}</td>
+          <td style="font-size: 15px; font-weight: bold; color: #1a1a2e; padding-top: 2px;">{{ invoice_number }}</td>
+          <td align="right" style="font-size: 15px; color: #1a1a2e; padding-top: 2px;">{{ invoice_date }}</td>
         </tr>
         <tr>
-          <td style="font-size: 12px; color: var(--color-muted); padding-top: 12px;">{{ t(key="label_order_ref", lang=global.locale) }}</td>
-          <td align="right" style="font-size: 12px; color: var(--color-muted); padding-top: 12px;">{{ t(key="label_due_date", lang=global.locale) }}</td>
+          <td style="font-size: 12px; color: #6b7280; padding-top: 12px;">{{ t(key="label_order_ref", lang=global.locale) }}</td>
+          <td align="right" style="font-size: 12px; color: #6b7280; padding-top: 12px;">{{ t(key="label_due_date", lang=global.locale) }}</td>
         </tr>
         <tr>
-          <td style="font-size: 14px; color: var(--color-text); padding-top: 2px;">{{ order_number }}</td>
-          <td align="right" style="font-size: 14px; color: var(--color-text); padding-top: 2px;">{{ due_date }}</td>
+          <td style="font-size: 14px; color: #1a1a2e; padding-top: 2px;">{{ order_number }}</td>
+          <td align="right" style="font-size: 14px; color: #1a1a2e; padding-top: 2px;">{{ due_date }}</td>
         </tr>
       </table>
     </td>
@@ -30,19 +30,16 @@
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td width="50%" valign="top">
-            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_from", lang=global.locale) }}</p>
-            <p style="margin: 0; font-size: 14px; font-weight: bold; color: var(--color-text);">{{ seller_legal_name }}</p>
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_from", lang=global.locale) }}</p>
+            <p style="margin: 0; font-size: 14px; font-weight: bold; color: #1a1a2e;">{{ seller_legal_name }}</p>
             {% if seller_address %}
             <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151; white-space: pre-line;">{{ seller_address }}</p>
-            {% endif %}
-            {% if seller_vat_number %}
-            <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151;">{{ t(key="label_vat_no", lang=global.locale) }}: {{ seller_vat_number }}</p>
             {% endif %}
             <p style="margin: 6px 0 0 0; font-size: 13px; color: #374151;">{{ seller_email }}</p>
           </td>
           <td width="50%" valign="top">
-            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_bill_to", lang=global.locale) }}</p>
-            <p style="margin: 0; font-size: 14px; font-weight: bold; color: var(--color-text);">{{ buyer_name }}</p>
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_bill_to", lang=global.locale) }}</p>
+            <p style="margin: 0; font-size: 14px; font-weight: bold; color: #1a1a2e;">{{ buyer_name }}</p>
             {% if buyer_address %}
             <p style="margin: 2px 0 0 0; font-size: 13px; color: #374151; white-space: pre-line;">{{ buyer_address }}</p>
             {% endif %}
@@ -58,19 +55,19 @@
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse: collapse; font-size: 13px;">
         <thead>
           <tr style="background: #eeeff2;">
-            <th align="left" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_description", lang=global.locale) }}</th>
-            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_qty", lang=global.locale) }}</th>
-            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_unit_price", lang=global.locale) }}</th>
-            <th align="right" style="padding: 10px 12px; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_amount", lang=global.locale) }}</th>
+            <th align="left" style="padding: 10px 12px; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_description", lang=global.locale) }}</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_qty", lang=global.locale) }}</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_unit_price", lang=global.locale) }}</th>
+            <th align="right" style="padding: 10px 12px; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #e5e7eb;">{{ t(key="label_amount", lang=global.locale) }}</th>
           </tr>
         </thead>
         <tbody>
           {% for item in items %}
           <tr style="background: {% if loop.index0 is odd %}#f8f9fb{% else %}#ffffff{% endif %};">
-            <td style="padding: 9px 12px; color: var(--color-text); border-bottom: 1px solid #f0f1f4;">{{ item.description }}</td>
+            <td style="padding: 9px 12px; color: #1a1a2e; border-bottom: 1px solid #f0f1f4;">{{ item.description }}</td>
             <td align="right" style="padding: 9px 12px; color: #374151; border-bottom: 1px solid #f0f1f4;">{{ item.quantity }}</td>
             <td align="right" style="padding: 9px 12px; color: #374151; border-bottom: 1px solid #f0f1f4;">{{ item.unit_price }}</td>
-            <td align="right" style="padding: 9px 12px; font-weight: bold; color: var(--color-text); border-bottom: 1px solid #f0f1f4;">{{ item.line_total }}</td>
+            <td align="right" style="padding: 9px 12px; font-weight: bold; color: #1a1a2e; border-bottom: 1px solid #f0f1f4;">{{ item.line_total }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -111,7 +108,7 @@
                 <td align="right" style="padding: 4px 0; color: #374151;">{{ tax_amount }}</td>
               </tr>
               {% endif %}
-              <tr style="background: var(--bg-header);">
+              <tr style="background: #1a1a2e;">
                 <td style="padding: 10px 12px; color: #ffffff; font-weight: bold; text-transform: uppercase; font-size: 12px; letter-spacing: 0.5px;">{{ t(key="label_total_due", lang=global.locale) }}</td>
                 <td align="right" style="padding: 10px 12px; color: #ffffff; font-weight: bold; font-size: 16px;">{{ total }}</td>
               </tr>
@@ -127,10 +124,10 @@
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background: #f8f9fb; border-radius: 6px;">
         <tr>
           <td style="padding: 14px 16px;">
-            <p style="margin: 0 0 4px 0; font-size: 11px; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_payment", lang=global.locale) }}</p>
-            <p style="margin: 0; font-size: 14px; color: var(--color-text);">
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_payment", lang=global.locale) }}</p>
+            <p style="margin: 0; font-size: 14px; color: #1a1a2e;">
               <strong>{{ payment_method }}</strong> &mdash; {{ t(key="label_status", lang=global.locale) }}:
-              {% if payment_status == "paid" %}<span style="color: var(--color-success); font-weight: bold;">{{ t(key="label_paid", lang=global.locale) }}</span>{% else %}<span style="color: var(--color-warning); font-weight: bold;">{{ payment_status_label }}</span>{% endif %}
+              {% if payment_status == "paid" %}<span style="color: #166534; font-weight: bold;">{{ t(key="label_paid", lang=global.locale) }}</span>{% else %}<span style="color: #92400e; font-weight: bold;">{{ payment_status_label }}</span>{% endif %}
             </p>
           </td>
         </tr>
@@ -146,9 +143,8 @@
 
   <tr>
     <td>
-      <p style="margin: 0 0 8px 0; font-size: 12px; color: var(--color-muted); line-height: 1.5;">{{ disclaimer }}</p>
-      <p style="margin: 0; font-size: 12px; color: var(--color-muted);">
-        {{ t(key="invoice_amounts_in", lang=global.locale, currency=currency) }} <a href="{{ terms_url }}" style="color: var(--accent);">{{ t(key="invoice_full_terms", lang=global.locale, terms_url=terms_url) }}</a>
+      <p style="margin: 0; font-size: 12px; color: #6b7280;">
+        {{ t(key="invoice_amounts_in", lang=global.locale, currency=currency) }} <a href="{{ terms_url }}" style="color: {{ global.accent_color }};">{{ t(key="invoice_full_terms", lang=global.locale, terms_url=terms_url) }}</a>
       </p>
     </td>
   </tr>
