@@ -1,26 +1,33 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_items_left_in_cart", lang=global.locale) }}{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_items_left_in_cart", lang=global.locale, amount=credit_amount, order_number=order_number) }}{% endblock %}
 {% block content %}
   <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
-  <p>{{ t(key="abandoned_cart_intro", lang=global.locale) }}</p>
-  <p class="order-number">{{ order_number }}</p>
+  <p>{{ t(key="abandoned_cart_intro", lang=global.locale, amount=credit_amount, order_number=order_number) }}</p>
+
+  <div style="margin: 24px 0; padding: 20px; border: 2px dashed {{ global.accent_color }}; border-radius: 12px; text-align: center;">
+    <p class="order-number" style="margin: 0 0 8px;">{{ promo_code }}</p>
+    <p style="margin: 0; color: #6b7280; font-size: 14px;">{{ t(key="abandoned_cart_code_intro", lang=global.locale, code=promo_code, percent=discount_percent, amount=credit_amount) }}</p>
+  </div>
+  <p class="muted-note">{{ t(key="abandoned_cart_expiry", lang=global.locale, expiry_date=promo_expiry) }}</p>
+
   <table class="item-table">
     <thead>
-      <tr><th>{{ t(key="label_product", lang=global.locale) }}</th><th>{{ t(key="label_qty", lang=global.locale) }}</th><th>{{ t(key="label_price", lang=global.locale) }}</th></tr>
+      <tr><th>{{ t(key="label_product", lang=global.locale) }}</th><th>{{ t(key="label_qty", lang=global.locale) }}</th><th>{{ t(key="label_price", lang=global.locale) }}</th><th>{{ t(key="label_total", lang=global.locale) }}</th></tr>
     </thead>
     <tbody>
       {% for item in items %}
       <tr>
         <td>{{ item.product_name }} ({{ item.variant_name }})</td>
         <td>{{ item.quantity }}</td>
-        <td>{{ item.line_total }}</td>
+        <td>{{ item.price }} {{ currency }}</td>
+        <td>{{ item.line_total }} {{ currency }}</td>
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
       <tr class="total-row">
-        <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
-        <td>{{ total }}</td>
+        <td colspan="3">{{ t(key="label_total", lang=global.locale) }}</td>
+        <td>{{ total }} {{ currency }}{% if display_total_hint %} (≈ {{ display_total_hint }}){% endif %}</td>
       </tr>
     </tfoot>
   </table>

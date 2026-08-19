@@ -51,6 +51,10 @@ pub struct AppState {
     /// invoice email sender and the admin PDF-download endpoint.
     invoice_brand: Option<BrandInfo>,
     email_globals: Option<Arc<EmailGlobals>>,
+    /// Distributed Redis worker lock, when Redis is available. Shared with
+    /// worker-spawning code and admin manual-trigger routes so every cycle
+    /// (scheduled or manual) runs under the same single-instance lock.
+    worker_lock: Option<ecom_worker::worker_lock::WorkerLock>,
     cache: CacheLayer,
     // Port trait objects
     catalog: Arc<dyn CatalogPort>,
@@ -183,6 +187,7 @@ impl AppState {
             invoice_sender: None,
             invoice_brand: None,
             email_globals: None,
+            worker_lock: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
@@ -254,6 +259,20 @@ impl AppState {
     #[must_use]
     pub const fn invoice_brand(&self) -> Option<&BrandInfo> {
         self.invoice_brand.as_ref()
+    }
+
+    /// Set the distributed worker lock (built once at startup from the Redis
+    /// pool; `None` when Redis is unavailable).
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: ecom_worker::worker_lock::WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
+    /// Get the distributed worker lock, if Redis is available.
+    #[must_use]
+    pub const fn worker_lock(&self) -> Option<&ecom_worker::worker_lock::WorkerLock> {
+        self.worker_lock.as_ref()
     }
 
     /// Set the email globals (built once at startup, shared across threads).

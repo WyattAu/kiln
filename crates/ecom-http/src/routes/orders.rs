@@ -6,8 +6,11 @@ use ecom_core::brand_config::ShippingConfig;
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::AppliedPromo;
+use ecom_db::repositories::order_repo::RecoveryRedeemOutcome;
 use ecom_db::repositories::product_repo::VariantForOrder;
-use ecom_db::repositories::promo_repo::{PromoCodeRow, validate_promo};
+use ecom_db::repositories::promo_repo::{
+    PromoCodeRow, recovery_credit_amount, validate_promo, validate_recovery_promo,
+};
 use ecom_email::templates::{
     DEFAULT_ORDER_EMAIL_CURRENCY, OrderConfirmationData, OrderItemData, format_amount,
 };
@@ -898,10 +901,140 @@ pub async fn get_order_by_token(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
     let items = repo.get_items(order.id).await?;
-    Ok(Json(ApiResponse::ok(serde_json::json!({
-        "order": order,
-        "items": items,
-    }))))
+
+    // Recovery promo: exposed only while the order is still redeemable, so
+    // the order page can offer the code-entry UI. The amount shown here is
+    // computed by the same validate_promo the redeem route applies — the
+    // page, the email, and the applied discount can never drift apart.
+    let recovery_promo = if order.status == "pending_payment"
+        && order.discount_amount == Decimal::ZERO
+    {
+        let mut found = None;
+        if let Some(promo) = state
+            .promo_repo()
+            .find_recovery_promo_for_order(order.id)
+            .await?
+        {
+            let validation = validate_recovery_promo(&promo, order.subtotal, order.shipping_cost);
+            if validation.valid {
+                let credit = recovery_credit_amount(
+                    validation.discount_amount.round_dp(2),
+                    order.fx_rate_locked,
+                );
+                found = Some(serde_json::json!({
+                    "code": promo.code,
+                    "discount_percent": promo.discount_value,
+                    "valid_until": promo.valid_until,
+                    "credit_amount": format!(
+                        "{} {}",
+                        format_amount(credit),
+                        order.display_currency
+                    ),
+                }));
+            }
+        }
+        found
+    } else {
+        None
+    };
+
+    let mut payload = serde_json::json!({ "order": order, "items": items });
+    if let Some(promo) = recovery_promo {
+        payload["recovery_promo"] = promo;
+    }
+    Ok(Json(ApiResponse::ok(payload)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RedeemPromoRequest {
+    /// The recovery code shown in the abandoned-cart email.
+    pub code: String,
+}
+
+/// POST /api/v1/orders/{token}/redeem-promo - apply the order's recovery code.
+///
+/// Applies the per-order abandoned-cart promo: recomputes `total` and
+/// `display_total` (locked FX rate), snapshots `discount_amount`/`promo_code`,
+/// and records the usage row — all atomically. Every payment provider reads
+/// `orders.total` at payment-creation time, so the discounted amount flows
+/// through every checkout path without provider changes.
+///
+/// Guards (re-checked atomically inside the transaction): order must be
+/// `pending_payment`, have no existing discount, have no crypto payment row
+/// (address-bound amounts can't change), and the code must be the one minted
+/// for THIS order. Idempotent: re-applying an already-used code returns the
+/// current discounted order.
+pub async fn redeem_promo(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+    Json(body): Json<RedeemPromoRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = state.order_repo();
+    let promo_repo = state.promo_repo();
+
+    let order = repo
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    if order.status != "pending_payment" {
+        return Err(CoreError::Conflict(
+            "This order is no longer awaiting payment".into(),
+        ));
+    }
+    if order.discount_amount != Decimal::ZERO {
+        return Err(CoreError::Conflict(
+            "This order already has a discount applied".into(),
+        ));
+    }
+
+    // Order-scoped single query: only the code minted for THIS order may
+    // redeem here (a JOIN on the order's attached promo, so a code that
+    // exists elsewhere in the system is treated exactly like a typo).
+    let promo = promo_repo
+        .find_attached_recovery_promo(order.id, body.code.trim())
+        .await?
+        .ok_or_else(|| CoreError::BadRequest("This code does not apply to this order".into()))?;
+
+    // Single source of truth for the amount: the same validate_promo the
+    // worker used to render the email's store-credit figure.
+    let validation = validate_recovery_promo(&promo, order.subtotal, order.shipping_cost);
+    if !validation.valid {
+        return Err(CoreError::BadRequest(
+            validation
+                .error
+                .unwrap_or_else(|| "This code is no longer valid".into()),
+        ));
+    }
+    let discount = validation.discount_amount.round_dp(2);
+    // total = subtotal + shipping − discount + insurance_fee (creation math).
+    let new_total = order.subtotal + order.shipping_cost - discount + order.insurance_fee;
+    let new_display_total = (new_total * order.fx_rate_locked).round_dp(2);
+
+    match repo
+        .redeem_abandoned_promo(
+            order.id,
+            promo.id,
+            &promo.code,
+            &order.email,
+            discount,
+            new_total,
+            new_display_total,
+        )
+        .await?
+    {
+        RecoveryRedeemOutcome::Applied(updated)
+        | RecoveryRedeemOutcome::AlreadyApplied(updated) => {
+            let items = repo.get_items(updated.id).await?;
+            Ok(Json(ApiResponse::ok(serde_json::json!({
+                "order": updated,
+                "items": items,
+            }))))
+        }
+        RecoveryRedeemOutcome::RaceRejected => Err(CoreError::Conflict(
+            "The order changed while applying your code — please refresh and try again".into(),
+        )),
+    }
 }
 
 #[derive(Debug, Deserialize)]

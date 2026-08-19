@@ -1,0 +1,709 @@
+//! Dev-only email previews.
+//!
+//! Renders **every** template that can be sent to a user with hardcoded
+//! dummy data, so the byte-exact HTML that ships can be reviewed without
+//! sending anything. Two consumers:
+//!
+//! 1. `GET /api/v1/dev/email-previews` (ecom-http, flag-gated) — live
+//!    rendering for the frontend `/preview/emails` page, any locale.
+//! 2. `examples/email_previews.rs` — static export for environments where
+//!    the API isn't running (writes one `.html` per template + `index.json`).
+//!
+//! The dummy fixtures intentionally mirror the shared frontend preview cart
+//! (TB-500, BPC-157, Bacteriostatic Water) so line items look familiar.
+//! All amounts are in GBP and are dummy values — none of this is real data.
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+
+use crate::i18n;
+use crate::templates::{
+    self, AbandonedCartData, ContactNotificationData, EmailGlobals, InvoiceEmailData,
+    InvoiceEmailItem, OrderConfirmationData, OrderDeliveredData, OrderItemData, OrderShippedData,
+    PaymentReceivedData, RefundApprovedData, RefundProcessedData, RefundRejectedData,
+    RefundRequestedData, ReorderDigestItemData, ReorderReminderDigestData,
+    SubscriptionCancelledData, SubscriptionInvoiceData, SubscriptionPausedData,
+};
+
+/// One rendered email preview.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmailPreview {
+    /// Template name (matches `templates::template_names::*`).
+    pub template: String,
+    /// Human-readable label for the preview sidebar.
+    pub label: String,
+    /// Which code path actually sends this email (for orientation).
+    pub sender: String,
+    /// i18n subject key, empty when the template has no subject line.
+    pub subject_key: String,
+    /// Rendered (localized) subject line.
+    pub subject: String,
+    /// Fully rendered HTML body.
+    pub html: String,
+}
+
+/// Render every sendable template with dummy data for the given locale.
+///
+/// Order is fixed: lifecycle → recovery → refunds → subscriptions → admin.
+/// Rendering failures are collected per-template with context so one broken
+/// template can't hide the rest.
+///
+/// # Errors
+///
+/// Returns an error if any template fails to render.
+pub fn render_all(globals: &EmailGlobals) -> Result<Vec<EmailPreview>> {
+    let mut previews = Vec::new();
+    for (name, builder) in ALL_BUILDERS {
+        let built =
+            builder(globals).with_context(|| format!("Failed to build preview for {name}"))?;
+        previews.push(built);
+    }
+    Ok(previews)
+}
+
+/// A (name, builder) pair — kept as a static list so the sidebar order is
+/// stable and every template is covered.
+type Builder = fn(&EmailGlobals) -> Result<EmailPreview>;
+
+const ALL_BUILDERS: &[(&str, Builder)] = &[
+    ("order_confirmation", build_order_confirmation),
+    ("payment_received", build_payment_received),
+    ("order_shipped", build_order_shipped),
+    ("order_delivered", build_order_delivered),
+    ("invoice", build_invoice),
+    ("abandoned_cart", build_abandoned_cart),
+    ("reorder_reminder_digest", build_reorder_digest),
+    ("refund_approved", build_refund_approved),
+    ("refund_processed", build_refund_processed),
+    ("refund_rejected", build_refund_rejected),
+    ("refund_requested", build_refund_requested),
+    ("subscription_invoice", build_subscription_invoice),
+    ("subscription_paused", build_subscription_paused),
+    ("subscription_cancelled", build_subscription_cancelled),
+    ("contact_notification", build_contact_notification),
+];
+
+// ═══════════════════════════════════════════════════════════════
+// Shared dummy fixtures
+// ═══════════════════════════════════════════════════════════════
+
+const FIRST_NAME: &str = "Jane";
+const ORDER_NUMBER: &str = "KP-20260801-0042";
+const ORDER_TOKEN: &str = "DEMO-ORDER-TOKEN";
+const ORDER_DATE: &str = "01 Aug 2026";
+const CUSTOMER_EMAIL: &str = "jane.doe@example.com";
+
+/// The shared preview cart: TB-500 5mg, BPC-157 5mg ×2, Bac water 10mL.
+fn sample_items() -> Vec<OrderItemData> {
+    vec![
+        OrderItemData {
+            product_name: "TB-500".into(),
+            variant_name: "5mg vial".into(),
+            price: "34.99".into(),
+            quantity: 1,
+            line_total: "34.99".into(),
+        },
+        OrderItemData {
+            product_name: "BPC-157".into(),
+            variant_name: "5mg vial".into(),
+            price: "29.99".into(),
+            quantity: 2,
+            line_total: "59.98".into(),
+        },
+        OrderItemData {
+            product_name: "Bacteriostatic Water".into(),
+            variant_name: "10mL".into(),
+            price: "3.00".into(),
+            quantity: 1,
+            line_total: "3.00".into(),
+        },
+    ]
+}
+
+/// 34.99 + 59.98 + 3.00 — the sum of [`sample_items`] line totals.
+const SAMPLE_SUBTOTAL: &str = "97.97";
+const SAMPLE_SHIPPING: &str = "0.00";
+const SAMPLE_TOTAL: &str = "97.97";
+
+/// Non-GBP display hint so reviewers can see the `(≈ …)` row; empty in
+/// production for GBP orders.
+const SAMPLE_DISPLAY_HINT: &str = "1243.20 SEK";
+
+fn sample_shipping_address() -> String {
+    "12 Rosewood Lane\nManchester\nM1 2AB\nUnited Kingdom".to_string()
+}
+
+fn subject(globals: &EmailGlobals, key: &str, args: &[(&str, &str)]) -> String {
+    i18n::subject(&globals.locale, key, args)
+}
+
+/// Wrap a rendered body into an [`EmailPreview`].
+fn preview(
+    template: &str,
+    label: &str,
+    sender: &str,
+    subject_key: &str,
+    subject: String,
+    globals: &EmailGlobals,
+    data: &impl Serialize,
+) -> Result<EmailPreview> {
+    let html = templates::render(template, data, globals)
+        .with_context(|| format!("Failed to render {template}"))?;
+    Ok(EmailPreview {
+        template: template.to_string(),
+        label: label.to_string(),
+        sender: sender.to_string(),
+        subject_key: subject_key.to_string(),
+        subject,
+        html,
+    })
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Order lifecycle
+// ═══════════════════════════════════════════════════════════════
+
+fn build_order_confirmation(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = OrderConfirmationData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        order_date: ORDER_DATE.into(),
+        total: SAMPLE_TOTAL.into(),
+        shipping: SAMPLE_SHIPPING.into(),
+        // Insurance opted in so the row is visible.
+        insurance_fee: "2.50".into(),
+        item_count: 3,
+        items: sample_items(),
+        order_token: ORDER_TOKEN.into(),
+        // Wire CTA shown — this is the bank-transfer checkout path.
+        wire_payment_url: format!(
+            "{}/payment/wire?token={ORDER_TOKEN}&order_id=DEMO-ORDER-ID",
+            globals.base_url
+        ),
+        shipping_address: Some(sample_shipping_address()),
+        payment_method_key: "method_bank_transfer".into(),
+        currency: "GBP".into(),
+        display_total_hint: SAMPLE_DISPLAY_HINT.into(),
+    };
+    preview(
+        templates::template_names::ORDER_CONFIRMATION,
+        "Order Confirmation",
+        "Notifications worker — after checkout",
+        "subject_order_confirmation",
+        subject(
+            globals,
+            "subject_order_confirmation",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_payment_received(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = PaymentReceivedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        order_date: ORDER_DATE.into(),
+        // Crypto variant so reviewers see the coin/confirmations rows.
+        coin: "BTC".into(),
+        amount: "0.00042 BTC".into(),
+        subtotal: SAMPLE_SUBTOTAL.into(),
+        promo_code: String::new(),
+        promo_discount: "0.00".into(),
+        subtotal_after_promo: SAMPLE_SUBTOTAL.into(),
+        shipping: SAMPLE_SHIPPING.into(),
+        gbp_total: SAMPLE_TOTAL.into(),
+        currency: "GBP".into(),
+        confirmations: 3,
+        order_token: ORDER_TOKEN.into(),
+        items: sample_items(),
+        shipping_address: Some(sample_shipping_address()),
+        payment_method_key: "method_crypto".into(),
+    };
+    preview(
+        templates::template_names::PAYMENT_RECEIVED,
+        "Payment Received",
+        "Notifications worker — on payment confirmation",
+        "subject_payment_received",
+        subject(
+            globals,
+            "subject_payment_received",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_order_shipped(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = OrderShippedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        carrier: "Royal Mail".into(),
+        tracking_number: "RM4 1234 5678 9".into(),
+        tracking_url: "https://www.royalmail.com/track-your-item#/RM4%201234%205678%209".into(),
+    };
+    preview(
+        templates::template_names::ORDER_SHIPPED,
+        "Order Shipped",
+        "Notifications worker — on dispatch",
+        "subject_order_shipped",
+        subject(
+            globals,
+            "subject_order_shipped",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_order_delivered(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = OrderDeliveredData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+    };
+    preview(
+        templates::template_names::ORDER_DELIVERED,
+        "Order Delivered",
+        "Notifications worker — delivery confirmation",
+        "subject_order_delivered",
+        subject(
+            globals,
+            "subject_order_delivered",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let invoice_number = "INV-202608-0042";
+    let data = InvoiceEmailData {
+        first_name: FIRST_NAME.into(),
+        invoice_number: invoice_number.into(),
+        invoice_date: ORDER_DATE.into(),
+        due_date: "15 Aug 2026".into(),
+        order_number: ORDER_NUMBER.into(),
+        order_token: ORDER_TOKEN.into(),
+        seller_name: "Kingston Peptides".into(),
+        seller_legal_name: "Kingston Trade Solutions Ltd".into(),
+        seller_email: "support@kingstonpeptides.com".into(),
+        seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
+        seller_company_number: "17291602".into(),
+        seller_vat_number: "GB123456789".into(),
+        buyer_name: "Jane Doe".into(),
+        buyer_email: CUSTOMER_EMAIL.into(),
+        buyer_address: "12 Rosewood Lane\nManchester\nM1 2AB\nUnited Kingdom".into(),
+        items: vec![
+            InvoiceEmailItem {
+                description: "TB-500 5mg vial".into(),
+                quantity: 1,
+                unit_price: "£34.99".into(),
+                line_total: "£34.99".into(),
+            },
+            InvoiceEmailItem {
+                description: "BPC-157 5mg vial".into(),
+                quantity: 2,
+                unit_price: "£29.99".into(),
+                line_total: "£59.98".into(),
+            },
+            InvoiceEmailItem {
+                description: "Bacteriostatic Water 10mL".into(),
+                quantity: 1,
+                unit_price: "£3.00".into(),
+                line_total: "£3.00".into(),
+            },
+        ],
+        subtotal: format!("£{SAMPLE_SUBTOTAL}"),
+        shipping: format!("£{SAMPLE_SHIPPING}"),
+        insurance: "£2.50".into(),
+        tax_rate: "20%".into(),
+        tax_amount: "£19.59".into(),
+        total: "£105.36".into(),
+        // 15% recovery promo applied (leading minus + code shown).
+        discount: "−£14.70".into(),
+        promo_code: Some("ABCDEFGH".into()),
+        currency: "GBP".into(),
+        tax_display: "VAT".into(),
+        payment_method: "Bank Transfer".into(),
+        payment_status: "paid".into(),
+        payment_status_label: "Paid".into(),
+        disclaimer: "For research use only. Not for human consumption.".into(),
+        terms_url: format!("{}/terms", globals.storefront_base_url),
+    };
+    preview(
+        templates::template_names::INVOICE,
+        "Invoice",
+        "Invoice sender — with PDF attachment",
+        "subject_invoice",
+        subject(
+            globals,
+            "subject_invoice",
+            &[
+                ("invoice_number", invoice_number),
+                ("seller_name", "Kingston Peptides"),
+            ],
+        ),
+        globals,
+        &data,
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Recovery & retention
+// ═══════════════════════════════════════════════════════════════
+
+fn build_abandoned_cart(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = AbandonedCartData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        total: SAMPLE_TOTAL.into(),
+        currency: "GBP".into(),
+        display_total_hint: SAMPLE_DISPLAY_HINT.into(),
+        credit_amount: "141.75 SEK".into(),
+        promo_code: "ABCDEFGH".into(),
+        discount_percent: "15".into(),
+        promo_expiry: "12 Sep 2026".into(),
+        items: sample_items(),
+        order_token: ORDER_TOKEN.into(),
+        unsubscribe_url: format!(
+            "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
+            globals.base_url
+        ),
+    };
+    preview(
+        templates::template_names::ABANDONED_CART,
+        "Abandoned Cart",
+        "Abandoned-cart worker — after 24h unpaid",
+        "subject_abandoned_cart",
+        subject(
+            globals,
+            "subject_abandoned_cart",
+            &[("amount", "141.75 SEK")],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = ReorderReminderDigestData {
+        first_name: FIRST_NAME.into(),
+        items: vec![
+            ReorderDigestItemData {
+                product_name: "TB-500".into(),
+                variant_name: "5mg vial".into(),
+                product_slug: "tb-500".into(),
+            },
+            ReorderDigestItemData {
+                product_name: "BPC-157".into(),
+                variant_name: "5mg vial".into(),
+                product_slug: "bpc-157".into(),
+            },
+        ],
+        unsubscribe_url: format!(
+            "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
+            globals.base_url
+        ),
+    };
+    preview(
+        templates::template_names::REORDER_REMINDER_DIGEST,
+        "Reorder Reminder (digest)",
+        "Reorder-reminder worker — one email per customer",
+        "subject_reorder_digest",
+        subject(globals, "subject_reorder_digest", &[]),
+        globals,
+        &data,
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Refunds
+// ═══════════════════════════════════════════════════════════════
+
+fn build_refund_approved(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = RefundApprovedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        amount: "£97.97".into(),
+        refund_method: "Original payment method".into(),
+        return_instructions: "Please return the unused vials in their original \
+                              packaging. A prepaid returns label is attached."
+            .into(),
+        timeline: "5–7 working days".into(),
+    };
+    preview(
+        templates::template_names::REFUND_APPROVED,
+        "Refund Approved",
+        "Refund notifications — admin approves",
+        "subject_refund_approved",
+        subject(
+            globals,
+            "subject_refund_approved",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_refund_processed(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = RefundProcessedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        amount: "£97.97".into(),
+        refund_method: "Original payment method".into(),
+        transaction_reference: "REF-2026-0001234".into(),
+    };
+    preview(
+        templates::template_names::REFUND_PROCESSED,
+        "Refund Processed",
+        "Refund notifications — payment released",
+        "subject_refund_processed",
+        subject(
+            globals,
+            "subject_refund_processed",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_refund_rejected(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = RefundRejectedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        amount: "£97.97".into(),
+        reason: "The vials were opened, so they cannot be restocked.".into(),
+    };
+    preview(
+        templates::template_names::REFUND_REJECTED,
+        "Refund Rejected",
+        "Refund notifications — admin declines",
+        "subject_refund_rejected",
+        subject(
+            globals,
+            "subject_refund_rejected",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_refund_requested(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = RefundRequestedData {
+        order_number: ORDER_NUMBER.into(),
+        customer_email: CUSTOMER_EMAIL.into(),
+        amount: "£97.97".into(),
+        reason_category: "Damaged on arrival".into(),
+        customer_message: "The BPC-157 vial arrived with a cracked stopper.".into(),
+    };
+    preview(
+        templates::template_names::REFUND_REQUESTED,
+        "Refund Requested (admin)",
+        "Refund notifications — customer requests",
+        "subject_refund_requested",
+        subject(
+            globals,
+            "subject_refund_requested",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Subscriptions
+// ═══════════════════════════════════════════════════════════════
+
+fn build_subscription_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = SubscriptionInvoiceData {
+        first_name: FIRST_NAME.into(),
+        product_name: "TB-500".into(),
+        variant_name: "5mg vial".into(),
+        cycle_number: 3,
+        total: "£34.99".into(),
+        order_number: ORDER_NUMBER.into(),
+        order_token: ORDER_TOKEN.into(),
+    };
+    preview(
+        templates::template_names::SUBSCRIPTION_INVOICE,
+        "Subscription Invoice",
+        "Notifications worker — per cycle",
+        "subject_subscription_invoice",
+        subject(
+            globals,
+            "subject_subscription_invoice",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_subscription_paused(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = SubscriptionPausedData {
+        first_name: FIRST_NAME.into(),
+        product_name: "TB-500".into(),
+        variant_name: "5mg vial".into(),
+        quantity: 1,
+        price: "£34.99".into(),
+        resume_date: Some("01 Sep 2026".into()),
+    };
+    preview(
+        templates::template_names::SUBSCRIPTION_PAUSED,
+        "Subscription Paused",
+        "Notifications worker — customer pauses",
+        "subject_subscription_paused",
+        subject(globals, "subject_subscription_paused", &[]),
+        globals,
+        &data,
+    )
+}
+
+fn build_subscription_cancelled(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = SubscriptionCancelledData {
+        first_name: FIRST_NAME.into(),
+        product_name: "TB-500".into(),
+        variant_name: "5mg vial".into(),
+        quantity: 1,
+        price: "£34.99".into(),
+    };
+    preview(
+        templates::template_names::SUBSCRIPTION_CANCELLED,
+        "Subscription Cancelled",
+        "Notifications worker — customer cancels",
+        "subject_subscription_cancelled",
+        subject(globals, "subject_subscription_cancelled", &[]),
+        globals,
+        &data,
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Admin / static
+// ═══════════════════════════════════════════════════════════════
+
+fn build_contact_notification(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = ContactNotificationData {
+        name: "Visitor Name".into(),
+        email: "visitor@example.com".into(),
+        subject: "Question about TB-500".into(),
+        message: "Hi, do you ship to Sweden? How long does delivery usually take?".into(),
+    };
+    preview(
+        templates::template_names::CONTACT_NOTIFICATION,
+        "Contact Form Notification (admin)",
+        "Contact-form route — sent to site admins",
+        "subject_contact_notification",
+        subject(globals, "subject_contact_notification", &[]),
+        globals,
+        &data,
+    )
+}
+
+// NOTE: `welcome_1/2/3.html` exist on disk but are NOT registered in the
+// Tera engine and have no send path — they cannot be sent, so they are
+// intentionally absent from the preview list.
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::templates::{EmailGlobals, template_names};
+
+    fn test_globals(locale: &str) -> EmailGlobals {
+        let mut brand = ecom_core::BrandConfig::default();
+        brand.brand.name = "Test Peptides".into();
+        brand.brand.domain = "test.example.com".into();
+        brand.localization.default_locale = "en".into();
+        brand.localization.email_enabled_locales = vec!["en".into(), "sv".into()];
+        EmailGlobals::from_brand(&brand, "https://test.example.com".into(), locale.into())
+    }
+
+    /// Every registered (sendable) template must have a preview, and no
+    /// template outside the sendable set may appear.
+    #[test]
+    fn render_all_covers_exactly_the_registered_templates() {
+        let previews = render_all(&test_globals("en")).expect("all templates render");
+        let rendered: HashSet<&str> = previews.iter().map(|p| p.template.as_str()).collect();
+
+        let expected = [
+            template_names::ORDER_CONFIRMATION,
+            template_names::PAYMENT_RECEIVED,
+            template_names::ORDER_SHIPPED,
+            template_names::ORDER_DELIVERED,
+            template_names::CONTACT_NOTIFICATION,
+            template_names::SUBSCRIPTION_INVOICE,
+            template_names::SUBSCRIPTION_PAUSED,
+            template_names::SUBSCRIPTION_CANCELLED,
+            template_names::ABANDONED_CART,
+            template_names::REORDER_REMINDER_DIGEST,
+            template_names::INVOICE,
+            template_names::REFUND_APPROVED,
+            template_names::REFUND_PROCESSED,
+            template_names::REFUND_REJECTED,
+            template_names::REFUND_REQUESTED,
+        ];
+        for name in expected {
+            assert!(rendered.contains(name), "missing preview for {name}");
+        }
+        assert_eq!(rendered.len(), expected.len(), "unexpected extra previews");
+    }
+
+    /// `welcome_1/2/3` are unregistered dead files — they must never appear.
+    #[test]
+    fn unregistered_welcome_templates_are_excluded() {
+        let previews = render_all(&test_globals("en")).expect("renders");
+        assert!(
+            !previews.iter().any(|p| p.template.starts_with("welcome")),
+            "welcome templates are not registered in Tera and cannot be sent"
+        );
+    }
+
+    #[test]
+    fn every_preview_has_subject_and_html() {
+        let previews = render_all(&test_globals("en")).expect("renders");
+        for p in &previews {
+            assert!(!p.html.is_empty(), "{} rendered empty html", p.template);
+            assert!(
+                p.html.contains("</html>"),
+                "{} does not look like a full document",
+                p.template
+            );
+            assert!(
+                !p.subject_key.is_empty() || p.subject.contains("static"),
+                "{} missing a subject",
+                p.template
+            );
+        }
+    }
+
+    /// Subject lines go through the i18n catalog — a non-English locale must
+    /// render the localized subject (the `{amount}` arg passes through).
+    #[test]
+    fn subjects_are_localized() {
+        let previews = render_all(&test_globals("sv")).expect("renders");
+        let ac = previews
+            .iter()
+            .find(|p| p.template == template_names::ABANDONED_CART)
+            .expect("abandoned cart preview");
+        assert!(ac.subject.contains("141.75 SEK"), "got: {}", ac.subject);
+        assert!(
+            ac.subject
+                != subject(
+                    &test_globals("en"),
+                    "subject_abandoned_cart",
+                    &[("amount", "141.75 SEK")]
+                ),
+            "sv subject should differ from en"
+        );
+    }
+}

@@ -556,9 +556,28 @@ pub struct AbandonedCartData {
     pub first_name: String,
     /// Order number.
     pub order_number: String,
-    /// Total amount.
+    /// Order total in GBP.
     pub total: String,
-    /// Order items.
+    /// ISO 4217 currency code of the order (e.g. `"GBP"`). Rendered
+    /// alongside every amount in the items table and the total row —
+    /// mirrors the order-confirmation email convention.
+    pub currency: String,
+    /// Display-currency total hint (e.g. `"2128.77 SEK"`), empty for GBP
+    /// orders — mirrors the order-confirmation email convention.
+    #[serde(default)]
+    pub display_total_hint: String,
+    /// The store-credit equivalent of the recovery discount, pre-formatted
+    /// in the customer's display currency (e.g. `"2128.77 SEK"`). Computed
+    /// with the same `validate_promo` the redeem route applies, so the shown
+    /// amount equals the applied amount by construction.
+    pub credit_amount: String,
+    /// The single-use recovery promo code (e.g. `ABCDEFGH`).
+    pub promo_code: String,
+    /// Discount percent (e.g. `"15"`), rendered next to the code.
+    pub discount_percent: String,
+    /// Promo expiry date, pre-formatted (e.g. `"12 Sep 2026"`).
+    pub promo_expiry: String,
+    /// Order items (structured — quantity/price are mapped correctly).
     pub items: Vec<OrderItemData>,
     /// Secure token for order lookup.
     pub order_token: String,
@@ -1416,6 +1435,12 @@ mod tests {
             "insurance": "",
             "insurance_fee": "2.50",
             "display_total_hint": "",
+            "currency": "GBP",
+            // Abandoned-cart recovery fields (rendered by abandoned_cart.html).
+            "credit_amount": "4.50 GBP",
+            "promo_code": "ABCDEFGH",
+            "discount_percent": "15",
+            "promo_expiry": "12 Sep 2026",
             "item_count": 1,
             "items": [],
             "order_token": "abc123",
@@ -1503,6 +1528,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Regression test for the abandoned-cart email's quantity/price mapping
+    /// and the recovery-promo copy.
+    ///
+    /// The legacy `name|variant|qty|line_total` / `;;` string encoding swapped
+    /// the quantity and line-total columns, so the email rendered the qty as
+    /// the unit price and the line total as the qty. Structured rows killed
+    /// the parsing; this test pins the *rendered output* so the mapping can
+    /// never silently regress again. Also asserts the store-credit framing
+    /// (code box, display-currency amount, expiry) renders for a non-GBP order.
+    #[test]
+    fn abandoned_cart_renders_correct_quantities_and_recovery_copy() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260812-0042",
+            "total": "179.97",
+            "currency": "GBP",
+            "display_total_hint": "2128.77 SEK",
+            "credit_amount": "2128.77 SEK",
+            "promo_code": "ABCDEFGH",
+            "discount_percent": "15",
+            "promo_expiry": "12 Sep 2026",
+            "items": [{
+                "product_name": "TB-500",
+                "variant_name": "10mg vial",
+                "price": "59.99",
+                "quantity": 3,
+                "line_total": "179.97"
+            }],
+            "order_token": "tok",
+            "unsubscribe_url": ""
+        });
+        let html = render(template_names::ABANDONED_CART, &data, &globals)
+            .expect("abandoned_cart template should render");
+
+        // Qty-bug regression: qty 3, unit price 59.99, line total 179.97 —
+        // the old bug would have printed 179.97 as the qty and 3 as the price.
+        assert!(html.contains("<td>3</td>"), "qty cell wrong: {html}");
+        assert!(
+            html.contains("59.99 GBP"),
+            "unit price + currency missing: {html}"
+        );
+        assert!(
+            html.contains("179.97 GBP"),
+            "line total + currency missing: {html}"
+        );
+        // Total row carries the order currency alongside the display hint.
+        assert!(
+            html.contains("179.97 GBP (≈ 2128.77 SEK)"),
+            "total row wrong: {html}"
+        );
+
+        // Store-credit framing: code box, localised amount, expiry.
+        assert!(html.contains("ABCDEFGH"));
+        assert!(html.contains("2128.77 SEK"));
+        assert!(html.contains("12 Sep 2026"));
+        // No reservation promise — honest copy only.
+        assert!(!html.contains("saved them for you"));
     }
 
     /// Locale-parity test: every M6-translated key must be present
