@@ -141,17 +141,15 @@ impl DashMapRateLimiter {
 
 /// Rate limiter that transparently uses Redis when available.
 ///
-/// When Redis is configured but unavailable, rejects all requests
-/// (fail-closed) instead of silently falling back to a per-instance
-/// `DashMap` that weakens abuse protection across replicas.
+/// When Redis is configured but unavailable, falls back to a per-instance
+/// `DashMap` backend. The fallback is weaker than distributed Redis limits
+/// but availability always wins — an API that rejects every request is
+/// strictly worse than one with per-instance limits.
 #[derive(Clone)]
 pub enum RateLimiter {
     #[cfg(feature = "redis-rate-limit")]
     Redis(redis_impl::RedisRateLimiter),
     DashMap(DashMapRateLimiter),
-    /// Fail-closed mode: all requests are rejected. Used when Redis is
-    /// configured but unavailable, to prevent distributed rate-limit bypass.
-    FailClosed,
 }
 
 impl RateLimiter {
@@ -179,15 +177,12 @@ impl RateLimiter {
                 window_duration,
             ))
         } else {
-            // Redis was expected but unavailable — fail closed.
-            // This prevents an attacker from distributing requests across
-            // replicas to bypass per-instance DashMap limits.
-            tracing::error!(
+            tracing::warn!(
                 max_requests,
                 window_secs = window_duration.as_secs(),
-                "Rate limiter: Redis unavailable — failing closed (all requests rejected)"
+                "Rate limiter: Redis unavailable — falling back to per-instance DashMap"
             );
-            Self::FailClosed
+            Self::DashMap(DashMapRateLimiter::new(max_requests, window_duration))
         }
     }
 
@@ -229,7 +224,6 @@ impl RateLimiter {
             #[cfg(feature = "redis-rate-limit")]
             Self::Redis(r) => r.max_requests,
             Self::DashMap(d) => d.max_requests,
-            Self::FailClosed => 0,
         }
     }
 
@@ -251,7 +245,6 @@ impl RateLimiter {
             #[cfg(feature = "redis-rate-limit")]
             Self::Redis(r) => r.check_rate_limit(key).await,
             Self::DashMap(d) => d.check_rate_limit(key),
-            Self::FailClosed => Err(RateLimitResponse { retry_after: 60 }),
         }
     }
 }
@@ -344,18 +337,8 @@ where
             match limiter.check(&key).await {
                 Ok(()) => inner.call(req).await,
                 Err(rate_limit_resp) => {
-                    let (message, retry_after) = if matches!(limiter, RateLimiter::FailClosed) {
-                        (
-                            "Rate limiting is temporarily unavailable. Please try again later."
-                                .to_string(),
-                            60,
-                        )
-                    } else {
-                        (
-                            "Rate limit exceeded. Please try again later.".to_string(),
-                            rate_limit_resp.retry_after,
-                        )
-                    };
+                    let message = "Rate limit exceeded. Please try again later.".to_string();
+                    let retry_after = rate_limit_resp.retry_after;
                     let response = Response::builder()
                         .status(StatusCode::TOO_MANY_REQUESTS)
                         .header("content-type", "application/json")
