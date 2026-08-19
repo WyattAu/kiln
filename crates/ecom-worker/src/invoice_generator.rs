@@ -745,6 +745,16 @@ impl<'a> Renderer<'a> {
         let Ok(img) = reader.decode() else {
             return false;
         };
+        // Flatten the transparent logo onto the navy header bar BEFORE
+        // downscaling. Resizing straight-alpha RGBA with Lanczos bakes
+        // black fringes into every soft edge (the `image` crate resizes
+        // non-premultiplied), and the resulting soft-mask composites
+        // inconsistently across PDF viewers. Compositing onto the actual
+        // backdrop here — the same job the email template's `<img>` gets
+        // from the mail client on its white background — leaves an opaque
+        // image: clean edges in every viewer, and no SMask stream in the
+        // file.
+        let img = flatten_logo_on_navy(&img);
         // Cap the embedded width; the header logo renders ~14 mm tall
         // (~165 px at 300 dpi), so 600 px is already retina-sharp.
         let (w, h) = (img.width(), img.height());
@@ -814,6 +824,45 @@ impl<'a> Renderer<'a> {
         layer.set_fill_color(Color::Rgb(Rgb::new(1.0, 1.0, 1.0, None)));
         layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.bold);
     }
+}
+
+/// Composite a transparent (RGBA) logo onto the navy header background,
+/// returning an opaque RGB image.
+///
+/// The invoice logo is white-on-transparent. Embedding it as-is writes an
+/// RGB plane + soft-mask to the PDF, and downscaling straight-alpha RGBA
+/// with Lanczos bakes black fringes into every soft edge (the `image` crate
+/// resizes non-premultiplied); viewers then composite the mask
+/// inconsistently. Blending against the real backdrop here — the same job
+/// the email template's `<img>` gets from the mail client on its white
+/// background — removes the alpha entirely, so every viewer renders the
+/// same clean edge and the PDF carries no `SMask` stream.
+#[allow(clippy::cast_possible_truncation)] // blend output is provably ≤ 255
+fn flatten_logo_on_navy(
+    img: &printpdf::image_crate::DynamicImage,
+) -> printpdf::image_crate::DynamicImage {
+    use printpdf::image_crate::{Rgb, RgbImage};
+    // Header bar background as 8-bit RGB (`#1a1a2e`, the BRAND_* floats
+    // above rounded); the logo's transparent pixels melt into this colour.
+    const BG: [u8; 3] = [26, 26, 46];
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut out = RgbImage::new(w, h);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        let [red, green, blue, alpha] = px.0;
+        // Integer "over" compositing with 255-scale alpha and rounding —
+        // no floats, so the header colour and the blends are exact.
+        let blend = |c: u8, bgc: u8| {
+            ((u32::from(c) * u32::from(alpha) + u32::from(bgc) * u32::from(255 - alpha) + 127)
+                / 255) as u8
+        };
+        out.put_pixel(
+            x,
+            y,
+            Rgb([blend(red, BG[0]), blend(green, BG[1]), blend(blue, BG[2])]),
+        );
+    }
+    printpdf::image_crate::DynamicImage::ImageRgb8(out)
 }
 
 /// Replace characters the built-in Helvetica font cannot render.
@@ -914,6 +963,45 @@ mod tests {
             tail.windows(5).any(|w| w == b"%%EOF"),
             "missing %%EOF marker"
         );
+    }
+
+    #[test]
+    fn flatten_logo_on_navy_blends_soft_edges_onto_header() {
+        use printpdf::image_crate::{Rgba, RgbaImage};
+        let mut img = RgbaImage::new(3, 1);
+        img.put_pixel(0, 0, Rgba([255, 255, 255, 255])); // opaque → unchanged
+        img.put_pixel(1, 0, Rgba([255, 255, 255, 128])); // soft edge → blended
+        img.put_pixel(2, 0, Rgba([255, 255, 255, 0])); // transparent → header navy
+        let flat = flatten_logo_on_navy(&printpdf::image_crate::DynamicImage::ImageRgba8(img));
+        let rgb = flat.to_rgb8();
+        assert_eq!(rgb.get_pixel(0, 0).0, [255, 255, 255]);
+        // 255·0.502 + 26·0.498 ≈ 141; blue: 255·0.502 + 46·0.498 ≈ 151.
+        assert_eq!(rgb.get_pixel(1, 0).0, [141, 141, 151]);
+        assert_eq!(rgb.get_pixel(2, 0).0, [26, 26, 46]);
+        // No alpha channel survives — printpdf would write no SMask.
+        assert_eq!(flat.color(), printpdf::image_crate::ColorType::Rgb8);
+    }
+
+    #[test]
+    fn generates_pdf_with_embedded_logo() {
+        use printpdf::image_crate::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+        let mut img = RgbaImage::new(40, 10);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = if x < 30 && y < 8 {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            };
+        }
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
+            .expect("PNG encode");
+        let mut data = sample_data();
+        data.logo = Some(png);
+        let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
+        assert!(!bytes.is_empty(), "PDF bytes must not be empty");
+        assert_eq!(&bytes[..5], b"%PDF-");
     }
 
     #[test]
