@@ -424,6 +424,20 @@ fn build_abandoned_cart(globals: &EmailGlobals) -> Result<EmailPreview> {
 }
 
 fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
+    // Mirror the abandoned-cart fixture: a non-GBP customer whose digest
+    // shows the current GBP price converted at one fixed rate and formatted
+    // in the preview's locale — SEK only, never GBP. The "last ordered"
+    // labels are pre-rendered English (the worker localises them; the
+    // preview fixture is dummy data).
+    const DISPLAY_CURRENCY: &str = "SEK";
+    let rate = Decimal::new(126_896, 4); // 12.6896 SEK per GBP
+    let price = |gbp: &str| {
+        money::format_money(
+            Decimal::from_str(gbp).expect("static fixture price") * rate,
+            DISPLAY_CURRENCY,
+            &globals.locale,
+        )
+    };
     let data = ReorderReminderDigestData {
         first_name: FIRST_NAME.into(),
         items: vec![
@@ -431,13 +445,25 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 product_name: "TB-500".into(),
                 variant_name: "5mg vial".into(),
                 product_slug: "tb-500".into(),
+                image_url: None,
+                image_initial: "T".into(),
+                price: price("34.99"),
+                last_ordered_label: "Last ordered 3 weeks ago".into(),
             },
             ReorderDigestItemData {
                 product_name: "BPC-157".into(),
                 variant_name: "5mg vial".into(),
                 product_slug: "bpc-157".into(),
+                image_url: None,
+                image_initial: "B".into(),
+                price: price("29.99"),
+                last_ordered_label: "Last ordered 21 days ago".into(),
             },
         ],
+        more_label: String::new(),
+        promo_code: "ABCDEFGH".into(),
+        discount_percent: "20".into(),
+        promo_expiry: "12 Sep 2026".into(),
         unsubscribe_url: format!(
             "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
             globals.base_url
@@ -446,7 +472,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
     preview(
         templates::template_names::REORDER_REMINDER_DIGEST,
         "Reorder Reminder (digest)",
-        "Reorder-reminder worker — one email per customer",
+        "Reorder-reminder worker — loyalty gesture, one email per customer",
         "subject_reorder_digest",
         subject(globals, "subject_reorder_digest", &[]),
         globals,

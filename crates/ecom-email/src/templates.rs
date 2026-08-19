@@ -596,16 +596,36 @@ pub struct ReorderDigestItemData {
     pub variant_name: String,
     /// Product slug (for the reorder link).
     pub product_slug: String,
+    /// Variant image URL (empty = the template renders an initial-letter
+    /// placeholder instead).
+    pub image_url: Option<String>,
+    /// Initial letter of the product name, for the image placeholder.
+    pub image_initial: String,
+    /// Current price, pre-formatted in the customer's display currency
+    /// (e.g. `"1 243,20 kr"`).
+    pub price: String,
+    /// Localised "time since last order" label (e.g. `"Last ordered 3 weeks ago"`),
+    /// pre-rendered by the worker (the i18n engine has no plural rules).
+    pub last_ordered_label: String,
 }
 
 /// Data for the reorder reminder digest email (one email per customer,
-/// listing every product that is due for a reorder).
+/// listing every product that is due for a reorder, with one loyalty code).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReorderReminderDigestData {
     /// Customer first name.
     pub first_name: String,
-    /// Products due for a reorder.
+    /// Products due for a reorder (capped at 5 rows by the worker).
     pub items: Vec<ReorderDigestItemData>,
+    /// Localised "+N more favourites" line for items beyond the cap,
+    /// pre-rendered by the worker (empty = nothing beyond the cap).
+    pub more_label: String,
+    /// The single-use loyalty promo code (e.g. `ABCDEFGH`).
+    pub promo_code: String,
+    /// Discount percent (e.g. `"20"`), rendered next to the code.
+    pub discount_percent: String,
+    /// Promo expiry date, pre-formatted (e.g. `"12 Sep 2026"`).
+    pub promo_expiry: String,
     /// One-click unsubscribe URL (empty = omit the opt-out link).
     pub unsubscribe_url: String,
 }
@@ -1444,7 +1464,24 @@ mod tests {
             "discount_percent": "15",
             "promo_expiry": "12 Sep 2026",
             "item_count": 1,
-            "items": [],
+            // Reorder-digest fields (rendered by reorder_reminder_digest.html).
+            // One superset item so every item loop in every template renders.
+            "more_label": "",
+            "image_initial": "B",
+            "last_ordered_label": "Last ordered 3 weeks ago",
+            "items": [{
+                "product_name": "BPC-157",
+                "variant_name": "5mg vial",
+                "product_slug": "bpc-157",
+                "image_url": "",
+                "image_initial": "B",
+                "last_ordered_label": "Last ordered 3 weeks ago",
+                "price": "29.99",
+                "quantity": 1,
+                "line_total": "29.99",
+                "description": "BPC-157 (5mg vial)",
+                "unit_price": "29.99"
+            }],
             "order_token": "abc123",
             "wire_payment_url": "",
             "shipping_address": "42 Wonderland\nLondon\nEC2 2BB",
@@ -1605,6 +1642,70 @@ mod tests {
         assert!(!html.contains("saved them for you"));
     }
 
+    /// Regression test for the reorder digest revamp: loyalty-code box,
+    /// product table with per-row links + display-currency prices, the
+    /// "+N more" cap line, and the single "Claim our thanks" CTA. Pins the
+    /// rendered output so the structure can never silently regress (e.g. a
+    /// per-item CTA stack creeping back in).
+    #[test]
+    fn reorder_digest_renders_loyalty_code_and_product_table() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "items": [{
+                "product_name": "TB-500",
+                "variant_name": "5mg vial",
+                "product_slug": "tb-500",
+                "image_url": "",
+                "image_initial": "T",
+                "price": "219,50 kr",
+                "last_ordered_label": "Last ordered 3 weeks ago"
+            }],
+            "more_label": "+2 more favourites",
+            "promo_code": "THANKYOU20",
+            "discount_percent": "20",
+            "promo_expiry": "12 Sep 2026",
+            "unsubscribe_url": ""
+        });
+        let html = render(template_names::REORDER_REMINDER_DIGEST, &data, &globals)
+            .expect("reorder digest template should render");
+
+        // Loyalty gesture: code box, percent, expiry — all parametrised.
+        assert!(html.contains("THANKYOU20"), "code missing: {html}");
+        assert!(html.contains("20%"), "percent missing: {html}");
+        assert!(html.contains("12 Sep 2026"), "expiry missing: {html}");
+        // Product table: pre-rendered display-currency price + last-ordered
+        // label echoed verbatim; whole row links to the product page.
+        assert!(html.contains("219,50 kr"), "price missing: {html}");
+        assert!(
+            html.contains("Last ordered 3 weeks ago"),
+            "last-ordered label missing: {html}"
+        );
+        assert!(
+            html.contains(r#"href="https:&#x2F;&#x2F;acme.example.com/products/tb-500""#),
+            "per-row product link missing: {html}"
+        );
+        // Image placeholder (no image_url → initial letter).
+        assert!(
+            html.contains(">T<"),
+            "initial-letter placeholder missing: {html}"
+        );
+        // Cap line.
+        assert!(
+            html.contains("+2 more favourites"),
+            "+N more line missing: {html}"
+        );
+        // ONE CTA to /products — no per-item reorder buttons.
+        assert!(
+            html.contains(r#"href="https:&#x2F;&#x2F;acme.example.com/products""#),
+            "claim-CTA missing: {html}"
+        );
+        assert!(
+            !html.contains("Reorder Now"),
+            "legacy per-item button must be gone: {html}"
+        );
+    }
+
     /// Locale-parity test: every M6-translated key must be present
     /// (non-empty) in every supported non-English locale. Catches
     /// translator omissions at code-review time — without this check,
@@ -1661,7 +1762,7 @@ mod tests {
             "button_track_package",
             "button_pay_now",
             "button_complete_order",
-            "button_reorder_now",
+            "button_claim_thanks",
             "button_manage_subscription",
             // 6 body strings
             "order_confirmation_thanks",

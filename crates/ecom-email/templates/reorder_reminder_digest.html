@@ -1,17 +1,39 @@
 {% extends "base" %}
-{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_reorder_digest", lang=global.locale) }}{% endblock %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_reorder_digest", lang=global.locale, percent=discount_percent) }}{% endblock %}
 {% block content %}
   <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
-  <p>{{ t(key="reorder_reminder_intro", lang=global.locale) }}</p>
-  {% for item in items %}
-  <p style="font-size: 18px; font-weight: 600; margin: 16px 0 8px 0;">
-    {{ item.product_name }} ({{ item.variant_name }})
-  </p>
-  <p style="margin: 0 0 20px 0;">
-    <a href="{{ global.storefront_base_url }}/products/{{ item.product_slug }}" class="btn">{{ t(key="button_reorder_now", lang=global.locale) }}</a>
-  </p>
-  {% endfor %}
-  <p>{{ t(key="reorder_reminder_based_on", lang=global.locale) }}</p>
+  <p>{{ t(key="reorder_digest_intro", lang=global.locale, percent=discount_percent) }}</p>
+
+  <div style="margin: 24px 0; padding: 20px; border: 2px dashed {{ global.accent_color }}; border-radius: 12px; text-align: center;">
+    <p class="order-number" style="margin: 0 0 8px;">{{ promo_code }}</p>
+    <p style="margin: 0; color: #6b7280; font-size: 14px;">{{ t(key="reorder_code_intro", lang=global.locale, code=promo_code, percent=discount_percent) }}</p>
+  </div>
+  <p class="muted-note">{{ t(key="reorder_code_expiry", lang=global.locale, expiry_date=promo_expiry) }}</p>
+
+  <p>{{ t(key="reorder_digest_items_intro", lang=global.locale) }}</p>
+  <table class="item-table">
+    {% for item in items %}
+    <tr>
+      <td style="width: 56px; vertical-align: middle; text-align: left;">
+        {% if item.image_url %}
+        <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover;">
+        {% else %}
+        <span style="display: inline-block; width: 48px; height: 48px; border-radius: 8px; background: #f0f0ff; color: {{ global.accent_color }}; font-weight: 700; line-height: 48px; text-align: center;">{{ item.image_initial }}</span>
+        {% endif %}
+      </td>
+      <td>
+        <a href="{{ global.storefront_base_url }}/products/{{ item.product_slug }}" style="color: #1a1a2e; font-weight: 600; text-decoration: none;">{{ item.product_name }} ({{ item.variant_name }})</a>
+        <div style="color: #6b7280; font-size: 13px; margin-top: 2px;">{{ item.last_ordered_label }}</div>
+      </td>
+      <td style="text-align: right; white-space: nowrap; vertical-align: middle;">{{ item.price }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if more_label %}
+  <p class="muted-note">{{ more_label }}</p>
+  {% endif %}
+  <p><a href="{{ global.storefront_base_url }}/products" class="btn">{{ t(key="button_claim_thanks", lang=global.locale) }}</a></p>
+  <p class="muted-note">{{ t(key="reorder_prices_today", lang=global.locale) }}</p>
   <p class="muted-note">{{ global.payment_hint }}</p>
   {% if unsubscribe_url %}
   <p class="muted-note"><a href="{{ unsubscribe_url }}">{{ t(key="unsubscribe_link", lang=global.locale) }}</a></p>

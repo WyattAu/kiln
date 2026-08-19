@@ -15,6 +15,7 @@ pub mod invoice_sender;
 pub mod job_queue;
 pub mod notifications;
 pub mod payment_poller;
+pub mod promo_mint;
 pub mod regulatory_scanner;
 pub mod reorder_reminder;
 pub mod reservation_timeout_worker;

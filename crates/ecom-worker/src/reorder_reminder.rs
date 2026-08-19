@@ -2,23 +2,38 @@
 //!
 //! Periodically scans for customers who have ordered a consumable product at
 //! least twice, calculates the median days between their orders for each
-//! variant, and sends a reminder email when it has been >= 75% of their median
-//! cycle since their last order. At most one reminder is sent per cycle
-//! (deduplicated via the `reorder_reminders` table).
+//! variant, and sends a loyalty-gesture digest when it has been >= 75% of
+//! their median cycle since their last order.
+//!
+//! Each digest carries a single-use promo code (default 20% off, 14-day
+//! validity) minted via [`Self::mint_loyalty_promo`]. The code is anchored to
+//! the customer's email in `reorder_loyalty_codes` only AFTER a successful
+//! send, and `find_reorder_candidates` gates on that anchor — so a failed
+//! send retries cleanly next cycle, and a customer receives at most ONE
+//! reorder email per promo window (the cooldown kills the per-variant
+//! "time to reorder" spam). Per-variant dedup via `reorder_reminders` still
+//! prevents repeats within a cycle.
 
 #![allow(clippy::too_many_lines)]
 
 use std::sync::Arc;
 
 use anyhow::Result;
+use chrono::{Duration, Utc};
 use ecom_db::repositories::order_repo::OrderRepo;
+use ecom_db::repositories::promo_repo::{CreatePromoCode, PromoCodeRow, PromoRepo};
+use ecom_email::money;
 use ecom_email::templates::{self, EmailGlobals};
+use rust_decimal::Decimal;
 use sqlx::PgPool;
 use std::time::Duration as StdDuration;
 use tokio::time;
 
 use crate::email_queue::EmailSender;
 use crate::feature_check::is_cycle_enabled;
+use crate::promo_mint::{
+    MAX_PROMO_MINT_ATTEMPTS, format_discount_percent, is_unique_violation, recovery_promo_code,
+};
 use crate::worker_lock::WorkerLock;
 
 /// Configuration for the reorder reminder worker.
@@ -29,6 +44,10 @@ pub struct ReorderReminderConfig {
     /// HMAC secret used to sign the one-click unsubscribe link (`JWT_SECRET`).
     /// Empty = omit the opt-out link from the email.
     pub unsubscribe_secret: String,
+    /// Discount percent of the minted loyalty promo. Default: 20.
+    pub discount_pct: Decimal,
+    /// Validity of the minted loyalty promo, in days. Default: 14.
+    pub promo_valid_days: i64,
 }
 
 impl Default for ReorderReminderConfig {
@@ -36,8 +55,70 @@ impl Default for ReorderReminderConfig {
         Self {
             interval_secs: 86_400,
             unsubscribe_secret: String::new(),
+            discount_pct: Decimal::new(20, 0),
+            promo_valid_days: 14,
         }
     }
+}
+
+/// Maximum product rows in one digest; the rest collapse into a
+/// "+N more favourites" line.
+const MAX_DIGEST_ITEMS: usize = 5;
+
+/// Human label for "time since the last order", localised per customer.
+/// Spans under 14 days use day keys; longer spans convert to weeks. The
+/// i18n engine has no plural rules, so the singular/plural key is chosen
+/// here and the result is a pre-rendered string.
+// `{n}` / `{count}` are i18n template placeholders, not format args — the
+// lint's `format!("{{n}}")` workaround just trips `useless_format` instead.
+#[allow(clippy::literal_string_with_formatting_args)]
+fn last_ordered_label(last_order_date: chrono::DateTime<Utc>, locale: &str) -> String {
+    let days = (Utc::now() - last_order_date).num_days().max(1);
+    let (key, n) = if days < 14 {
+        (
+            if days == 1 {
+                "reorder_last_ordered_days_one"
+            } else {
+                "reorder_last_ordered_days_many"
+            },
+            days,
+        )
+    } else {
+        let weeks = days / 7;
+        (
+            if weeks == 1 {
+                "reorder_last_ordered_weeks_one"
+            } else {
+                "reorder_last_ordered_weeks_many"
+            },
+            weeks,
+        )
+    };
+    ecom_email::i18n::lookup(locale, key).replace("{n}", &n.to_string())
+}
+
+/// First character of a product name, uppercased, for the email's
+/// initial-letter image placeholder.
+fn initial_letter(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+}
+
+/// Localised "+N more favourites" line for items beyond the digest cap.
+/// Empty when nothing exceeds the cap. Singular/plural key chosen here.
+#[allow(clippy::literal_string_with_formatting_args)] // placeholder, not a format arg
+fn more_items_label(extra: usize, locale: &str) -> String {
+    if extra == 0 {
+        return String::new();
+    }
+    let key = if extra == 1 {
+        "reorder_more_items_one"
+    } else {
+        "reorder_more_items_many"
+    };
+    ecom_email::i18n::lookup(locale, key).replace("{count}", &extra.to_string())
 }
 
 /// The reorder reminder worker.
@@ -114,6 +195,49 @@ impl ReorderReminderWorker {
         }
     }
 
+    /// Mint a fresh loyalty promo for a reorder digest (single-use percentage
+    /// code). The candidate query gates on "no unexpired code exists for this
+    /// email", so a fresh code is always correct here — the loyalty anchor
+    /// row is written only after a successful send.
+    async fn mint_loyalty_promo(&self, email: &str) -> Result<Option<PromoCodeRow>> {
+        let promo_repo = PromoRepo::new(self.pool.clone());
+        let valid_until = Utc::now() + Duration::days(self.config.promo_valid_days);
+        for _ in 0..MAX_PROMO_MINT_ATTEMPTS {
+            let input = CreatePromoCode {
+                code: recovery_promo_code(),
+                // Human-readable label for the admin panel: identifies whose
+                // loyalty gesture this code was minted for.
+                description: Some(format!("{email}'s reorder loyalty")),
+                discount_type: "percentage".to_string(),
+                discount_value: self.config.discount_pct,
+                // Uncapped like the abandoned-cart recovery code: a percentage
+                // is self-bounded, and caps are GBP-denominated.
+                min_order_amount: Some(Decimal::ZERO),
+                max_discount_amount: None,
+                max_uses: Some(1),
+                max_uses_per_customer: Some(1),
+                valid_from: Some(Utc::now()),
+                valid_until: Some(valid_until),
+                is_active: true,
+                applicable_category: None,
+                target_sku: None,
+            };
+            match promo_repo.create(input).await {
+                Ok(row) => return Ok(Some(row)),
+                Err(e) if is_unique_violation(&e) => {
+                    tracing::debug!(error = %e, "Reorder loyalty promo code collision, retrying");
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        tracing::error!(
+            email = %email,
+            attempts = MAX_PROMO_MINT_ATTEMPTS,
+            "Failed to mint reorder loyalty promo"
+        );
+        Ok(None)
+    }
+
     /// Execute one reorder reminder cycle.
     pub async fn run_cycle(&self) -> Result<u64> {
         // Cheap pre-check first: dev / CI instances that never wired up the
@@ -145,18 +269,35 @@ impl ReorderReminderWorker {
 
         let mut sent = 0u64;
         for (email, group) in group_by_email(&candidates) {
-            // Per-customer locale: pull the customer's most recent order locale
-            // so the reminder email is in the language they originally used.
-            let customer_globals = self.email_globals.with_locale(group[0].locale.clone());
+            let c0 = group[0];
+            let locale = c0.locale.clone();
+            // Per-customer locale + currency: every row shares the most recent
+            // order's values, so one digest renders in one language/currency.
+            let customer_globals = self.email_globals.with_locale(locale.clone());
+            let rate = c0.fx_rate_locked;
+            let display_currency = &c0.display_currency;
 
-            let items = group
+            // Mint the one-time loyalty promo (the candidate query guarantees
+            // no unexpired code exists for this email yet).
+            let Some(promo) = self.mint_loyalty_promo(email).await? else {
+                continue;
+            };
+
+            let items: Vec<templates::ReorderDigestItemData> = group
                 .iter()
+                .take(MAX_DIGEST_ITEMS)
                 .map(|c| templates::ReorderDigestItemData {
                     product_name: c.product_name.clone(),
                     variant_name: c.variant_name.clone(),
                     product_slug: c.product_slug.clone(),
+                    image_url: c.image_url.clone(),
+                    image_initial: initial_letter(&c.product_name),
+                    price: money::format_money(c.price_gbp * rate, display_currency, &locale),
+                    last_ordered_label: last_ordered_label(c.last_order_date, &locale),
                 })
                 .collect();
+            let more_label =
+                more_items_label(group.len().saturating_sub(MAX_DIGEST_ITEMS), &locale);
 
             let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
                 email,
@@ -165,8 +306,15 @@ impl ReorderReminderWorker {
             );
 
             let data = templates::ReorderReminderDigestData {
-                first_name: group[0].first_name.clone(),
+                first_name: c0.first_name.clone(),
                 items,
+                more_label,
+                promo_code: promo.code.clone(),
+                discount_percent: format_discount_percent(self.config.discount_pct),
+                promo_expiry: promo
+                    .valid_until
+                    .map(|d| d.format("%d %b %Y").to_string())
+                    .unwrap_or_default(),
                 unsubscribe_url,
             };
 
@@ -180,8 +328,20 @@ impl ReorderReminderWorker {
             ) {
                 Ok(html) => match sender.send(email, &subject, &html).await {
                     Ok(()) => {
-                        // Record the reminder per variant so we don't send another
-                        // for this cycle.
+                        // Anchor the loyalty code AFTER a successful send: a
+                        // failed send leaves no trace and retries next cycle,
+                        // while the anchor (plus the query gate) guarantees at
+                        // most one digest per promo window.
+                        if let Err(e) = repo.upsert_reorder_loyalty_code(email, promo.id).await {
+                            tracing::error!(
+                                email = %email,
+                                error = %e,
+                                "Failed to record reorder loyalty code; next cycle may duplicate"
+                            );
+                        }
+                        // Record the reminder per variant so we don't send
+                        // another for this cycle. On mark failure the gate
+                        // still suppresses duplicates (the email was sent).
                         for candidate in &group {
                             if let Err(e) = repo
                                 .mark_reorder_sent(
@@ -202,6 +362,7 @@ impl ReorderReminderWorker {
                         tracing::info!(
                             email = %email,
                             products = group.len(),
+                            promo_code = %promo.code,
                             "Reorder reminder digest sent"
                         );
                         sent += 1;
@@ -257,6 +418,8 @@ mod tests {
         let config = ReorderReminderConfig::default();
         assert_eq!(config.interval_secs, 86_400);
         assert_eq!(config.unsubscribe_secret, "");
+        assert_eq!(config.discount_pct, Decimal::new(20, 0));
+        assert_eq!(config.promo_valid_days, 14);
     }
 
     #[test]
@@ -272,6 +435,10 @@ mod tests {
             last_order_date: chrono::Utc::now(),
             median_cycle_days: 30.0,
             locale: "en".into(),
+            display_currency: "GBP".into(),
+            fx_rate_locked: Decimal::ONE,
+            price_gbp: Decimal::new(3499, 2),
+            image_url: None,
         };
         let candidates = vec![mk("b@x.com", "B"), mk("a@x.com", "A1"), mk("a@x.com", "A2")];
         let groups = group_by_email(&candidates);
@@ -283,10 +450,61 @@ mod tests {
     }
 
     #[test]
+    fn last_ordered_label_days_and_weeks() {
+        let now = chrono::Utc::now();
+        assert_eq!(
+            last_ordered_label(now - Duration::days(1), "en"),
+            "Last ordered 1 day ago"
+        );
+        assert_eq!(
+            last_ordered_label(now - Duration::days(5), "en"),
+            "Last ordered 5 days ago"
+        );
+        // Under 14 days the label stays in days; 14+ converts to weeks.
+        assert_eq!(
+            last_ordered_label(now - Duration::days(7), "en"),
+            "Last ordered 7 days ago"
+        );
+        assert_eq!(
+            last_ordered_label(now - Duration::days(14), "en"),
+            "Last ordered 2 weeks ago"
+        );
+        assert_eq!(
+            last_ordered_label(now - Duration::days(21), "en"),
+            "Last ordered 3 weeks ago"
+        );
+    }
+
+    #[test]
+    fn last_ordered_label_clamps_today_to_one_day() {
+        // An order placed minutes ago must not render as "0 days ago".
+        assert_eq!(
+            last_ordered_label(chrono::Utc::now() - Duration::minutes(10), "en"),
+            "Last ordered 1 day ago"
+        );
+    }
+
+    #[test]
+    fn initial_letter_uppercases_first_char() {
+        assert_eq!(initial_letter("TB-500"), "T");
+        assert_eq!(initial_letter("bpc-157"), "B");
+        assert_eq!(initial_letter(""), "");
+    }
+
+    #[test]
+    fn more_items_label_singular_plural_and_empty() {
+        assert_eq!(more_items_label(0, "en"), "");
+        assert_eq!(more_items_label(1, "en"), "+1 more favourite");
+        assert_eq!(more_items_label(3, "en"), "+3 more favourites");
+        assert_eq!(more_items_label(2, "sv"), "+2 ytterligare favoriter");
+    }
+
+    #[test]
     fn reorder_reminder_config_clone() {
         let config = ReorderReminderConfig {
             interval_secs: 3600,
             unsubscribe_secret: String::new(),
+            ..ReorderReminderConfig::default()
         };
         let cloned = config.clone();
         assert_eq!(config.interval_secs, cloned.interval_secs);

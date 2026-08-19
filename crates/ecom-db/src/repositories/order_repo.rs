@@ -986,8 +986,12 @@ impl OrderRepo {
                    o.created_at AS order_date
                  FROM order_items oi
                  JOIN orders o ON o.id = oi.order_id
+                 -- Never remind for discontinued products: excluding them here
+                 -- keeps them out of the reorder-cycle history entirely.
                  JOIN product_variants pv ON pv.id = oi.product_variant_id
-                 JOIN products p ON p.id = pv.product_id                  -- Only successfully paid orders count as purchase history:
+                                            AND pv.is_active
+                 JOIN products p ON p.id = pv.product_id
+                  -- Only successfully paid orders count as purchase history:
                   -- pending/abandoned orders must not create a fake reorder cycle.
                   WHERE o.status IN ('paid', 'processing', 'shipped', 'delivered')
                     AND o.email NOT LIKE '%@anonymized.local'
@@ -1020,26 +1024,74 @@ impl OrderRepo {
                  HAVING COUNT(order_date) >= 2
                )
                SELECT
-                 email, first_name, product_variant_id, product_name,
-                 variant_name, product_slug, last_order_date,
-                 COALESCE(median_days, 0)::float8 AS median_cycle_days,
-                 (SELECT o2.locale FROM orders o2
-                    WHERE o2.email = agg.email
-                    ORDER BY o2.created_at DESC LIMIT 1) AS locale
+                 agg.email, agg.first_name, agg.product_variant_id, agg.product_name,
+                 agg.variant_name, agg.product_slug, agg.last_order_date,
+                 COALESCE(agg.median_days, 0)::float8 AS median_cycle_days,
+                 -- Locale + display currency from the customer's most recent
+                 -- order (one LATERAL instead of three correlated subqueries),
+                 -- so every row of one digest renders in one currency.
+                 mo.locale, mo.display_currency, mo.fx_rate_locked,
+                 pv.image_url, pv.price AS price_gbp
                FROM agg
-               WHERE median_days IS NOT NULL
-                 AND median_days > 0
-                 AND now() >= last_order_date + (median_days * 0.75 * INTERVAL '1 day')
+               JOIN product_variants pv ON pv.id = agg.product_variant_id
+               CROSS JOIN LATERAL (
+                 SELECT o2.locale,
+                        COALESCE(o2.display_currency, 'GBP') AS display_currency,
+                        COALESCE(o2.fx_rate_locked, 1.0) AS fx_rate_locked
+                 FROM orders o2
+                 WHERE o2.email = agg.email
+                 ORDER BY o2.created_at DESC
+                 LIMIT 1
+               ) mo
+               WHERE agg.median_days IS NOT NULL
+                 AND agg.median_days > 0
+                 -- Current stock, not history: a product can be restocked or
+                 -- sell out without rewriting the customer's order history.
+                 AND pv.stock > 0
+                 AND now() >= agg.last_order_date + (agg.median_days * 0.75 * INTERVAL '1 day')
                  AND NOT EXISTS (
                    SELECT 1 FROM reorder_reminders rr
                    WHERE rr.email = agg.email
                      AND rr.product_variant_id = agg.product_variant_id
                      AND rr.created_at >= agg.last_order_date
                  )
+                 -- Cooldown gate: at most one digest per customer while an
+                 -- unexpired loyalty code exists (one email per promo window).
+                 -- The row is written only after a successful send, so a
+                 -- failed send retries cleanly next cycle.
+                 AND NOT EXISTS (
+                   SELECT 1 FROM reorder_loyalty_codes rlc
+                   JOIN promo_codes pc ON pc.id = rlc.promo_code_id
+                   WHERE rlc.email = agg.email
+                     AND pc.valid_until > now()
+                 )
+               ORDER BY agg.last_order_date DESC
                LIMIT 100",
         )
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// Anchor a minted loyalty promo to a customer's email after a successful
+    /// reorder digest send. One row per email: the candidate query gates a
+    /// new digest until the promo expires, and a fresh code replaces the old
+    /// row once it does.
+    pub async fn upsert_reorder_loyalty_code(
+        &self,
+        email: &str,
+        promo_code_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"INSERT INTO reorder_loyalty_codes (email, promo_code_id)
+               VALUES ($1, $2)
+               ON CONFLICT (email) DO UPDATE
+                 SET promo_code_id = EXCLUDED.promo_code_id, created_at = now()",
+        )
+        .bind(email)
+        .bind(promo_code_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Record that a reorder reminder was sent for an email + variant pair,
@@ -1287,6 +1339,17 @@ pub struct ReorderCandidate {
     /// Locale of the customer's most recent order — used to render the
     /// reminder email in their language.
     pub locale: String,
+    /// Display currency of the customer's most recent order (all rows of one
+    /// digest share it, so the email renders in a single currency).
+    pub display_currency: String,
+    /// GBP→display FX rate locked on the customer's most recent order.
+    pub fx_rate_locked: rust_decimal::Decimal,
+    /// Current product-variant price in GBP (converted to the display
+    /// currency by the worker for the email).
+    pub price_gbp: rust_decimal::Decimal,
+    /// Variant image URL (`None` = the template renders an initial-letter
+    /// placeholder instead).
+    pub image_url: Option<String>,
 }
 
 // ── Typed accessor methods (Phase 1 of newtype migration) ─────────
