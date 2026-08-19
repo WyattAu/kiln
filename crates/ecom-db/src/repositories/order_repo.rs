@@ -714,8 +714,11 @@ impl OrderRepo {
                  AND o.abandoned_reminder_sent_at IS NULL
                  -- Orders that already have a discount got a deal at checkout;
                  -- a recovery promo cannot stack (UNIQUE(order_id) on usages),
-                 -- so don't promise one.
+                 -- so don't promise one. `promo_code_id` catches free-shipping
+                 -- promos too, which leave `discount_amount` at 0 but still
+                 -- occupy the order's single promo slot.
                  AND o.discount_amount = 0
+                 AND o.promo_code_id IS NULL
                  -- Customers who reported a wire transfer are waiting on
                  -- manual confirmation — don't nag them.
                  AND o.wire_payment_reported_at IS NULL
@@ -756,11 +759,18 @@ impl OrderRepo {
     }
 
     /// Mark an order's abandoned cart reminder as sent.
+    ///
+    /// Only marks orders that are still `pending_payment` — a customer who
+    /// paid or redeemed while the email was in flight no longer needs the
+    /// flag (the candidate query filters by status anyway, so this is purely
+    /// semantic, but it keeps the "sent" flag honest).
     pub async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE orders SET abandoned_reminder_sent_at = now() WHERE id = $1")
-            .bind(order_id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE orders SET abandoned_reminder_sent_at = now() WHERE id = $1 AND status = 'pending_payment'",
+        )
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

@@ -1087,6 +1087,19 @@ pub trait PromoPort: Send + Sync {
         code: &str,
     ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
+    /// Find the recovery promo attached to an order by its code (see
+    /// [`promo_repo::PromoRepo::find_attached_recovery_promo`]).
+    async fn find_attached_recovery_promo(
+        &self,
+        order_id: Uuid,
+        code: &str,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
+    /// Find the recovery promo attached to an order, if any (see
+    /// [`promo_repo::PromoRepo::find_recovery_promo_for_order`]).
+    async fn find_recovery_promo_for_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error>;
     async fn list_active(
         &self,
         page: i64,

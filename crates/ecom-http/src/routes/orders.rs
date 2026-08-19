@@ -898,8 +898,10 @@ pub async fn get_order_by_token(
         && order.discount_amount == Decimal::ZERO
     {
         let mut found = None;
-        if let Some(promo_id) = repo.get_abandoned_promo_id(order.id).await?
-            && let Some(promo) = state.promo_repo().find_by_id(promo_id).await?
+        if let Some(promo) = state
+            .promo_repo()
+            .find_recovery_promo_for_order(order.id)
+            .await?
         {
             let validation = validate_recovery_promo(&promo, order.subtotal, order.shipping_cost);
             if validation.valid {
@@ -974,24 +976,13 @@ pub async fn redeem_promo(
         ));
     }
 
-    let promo_id = repo
-        .get_abandoned_promo_id(order.id)
-        .await?
-        .ok_or_else(|| {
-            CoreError::BadRequest("No recovery code is available for this order".into())
-        })?;
-
+    // Order-scoped single query: only the code minted for THIS order may
+    // redeem here (a JOIN on the order's attached promo, so a code that
+    // exists elsewhere in the system is treated exactly like a typo).
     let promo = promo_repo
-        .find_by_code(body.code.trim())
+        .find_attached_recovery_promo(order.id, body.code.trim())
         .await?
-        .ok_or_else(|| CoreError::BadRequest("Invalid promo code".into()))?;
-
-    // Order-scoped: only the code minted for THIS order may redeem here.
-    if promo.id != promo_id {
-        return Err(CoreError::BadRequest(
-            "This code does not apply to this order".into(),
-        ));
-    }
+        .ok_or_else(|| CoreError::BadRequest("This code does not apply to this order".into()))?;
 
     // Single source of truth for the amount: the same validate_promo the
     // worker used to render the email's store-credit figure.

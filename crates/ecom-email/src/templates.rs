@@ -558,6 +558,10 @@ pub struct AbandonedCartData {
     pub order_number: String,
     /// Order total in GBP.
     pub total: String,
+    /// ISO 4217 currency code of the order (e.g. `"GBP"`). Rendered
+    /// alongside every amount in the items table and the total row —
+    /// mirrors the order-confirmation email convention.
+    pub currency: String,
     /// Display-currency total hint (e.g. `"2128.77 SEK"`), empty for GBP
     /// orders — mirrors the order-confirmation email convention.
     #[serde(default)]
@@ -567,7 +571,7 @@ pub struct AbandonedCartData {
     /// with the same `validate_promo` the redeem route applies, so the shown
     /// amount equals the applied amount by construction.
     pub credit_amount: String,
-    /// The single-use recovery promo code (e.g. `COMEBACK-XXXXXXXX`).
+    /// The single-use recovery promo code (e.g. `ABCDEFGH`).
     pub promo_code: String,
     /// Discount percent (e.g. `"15"`), rendered next to the code.
     pub discount_percent: String,
@@ -1431,9 +1435,10 @@ mod tests {
             "insurance": "",
             "insurance_fee": "2.50",
             "display_total_hint": "",
+            "currency": "GBP",
             // Abandoned-cart recovery fields (rendered by abandoned_cart.html).
             "credit_amount": "4.50 GBP",
-            "promo_code": "COMEBACK-ABCDEFGH",
+            "promo_code": "ABCDEFGH",
             "discount_percent": "15",
             "promo_expiry": "12 Sep 2026",
             "item_count": 1,
@@ -1541,9 +1546,10 @@ mod tests {
             "first_name": "Alice",
             "order_number": "KP-20260812-0042",
             "total": "179.97",
+            "currency": "GBP",
             "display_total_hint": "2128.77 SEK",
             "credit_amount": "2128.77 SEK",
-            "promo_code": "COMEBACK-ABCDEFGH",
+            "promo_code": "ABCDEFGH",
             "discount_percent": "15",
             "promo_expiry": "12 Sep 2026",
             "items": [{
@@ -1562,11 +1568,22 @@ mod tests {
         // Qty-bug regression: qty 3, unit price 59.99, line total 179.97 —
         // the old bug would have printed 179.97 as the qty and 3 as the price.
         assert!(html.contains("<td>3</td>"), "qty cell wrong: {html}");
-        assert!(html.contains("59.99"), "unit price missing: {html}");
-        assert!(html.contains("179.97"), "line total missing: {html}");
+        assert!(
+            html.contains("59.99 GBP"),
+            "unit price + currency missing: {html}"
+        );
+        assert!(
+            html.contains("179.97 GBP"),
+            "line total + currency missing: {html}"
+        );
+        // Total row carries the order currency alongside the display hint.
+        assert!(
+            html.contains("179.97 GBP (≈ 2128.77 SEK)"),
+            "total row wrong: {html}"
+        );
 
         // Store-credit framing: code box, localised amount, expiry.
-        assert!(html.contains("COMEBACK-ABCDEFGH"));
+        assert!(html.contains("ABCDEFGH"));
         assert!(html.contains("2128.77 SEK"));
         assert!(html.contains("12 Sep 2026"));
         // No reservation promise — honest copy only.

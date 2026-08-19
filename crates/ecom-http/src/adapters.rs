@@ -1980,6 +1980,19 @@ impl PromoPort for PromoAdapter {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error> {
         self.repo.find_by_id(id).await
     }
+    async fn find_attached_recovery_promo(
+        &self,
+        order_id: Uuid,
+        code: &str,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error> {
+        self.repo.find_attached_recovery_promo(order_id, code).await
+    }
+    async fn find_recovery_promo_for_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<promo_repo::PromoCodeRow>, sqlx::Error> {
+        self.repo.find_recovery_promo_for_order(order_id).await
+    }
     async fn list_active(
         &self,
         page: i64,

@@ -254,6 +254,17 @@ pub struct Config {
     #[arg(long, env = "ABANDONED_CART_PROMO_VALID_DAYS", default_value_t = 14)]
     pub abandoned_cart_promo_valid_days: i64,
 
+    /// Max reminders to send per abandoned-cart cycle. Default: 50.
+    #[arg(long, env = "ABANDONED_CART_BATCH_SIZE", default_value_t = 50)]
+    pub abandoned_cart_batch_size: i64,
+
+    /// Enable the dev-only email-preview endpoint
+    /// (`GET /api/v1/dev/email-previews`). Default: false. Renders every
+    /// sendable template with hardcoded dummy data (no PII); intended for
+    /// local dev / staging only — never enable in production.
+    #[arg(long, env = "EMAIL_PREVIEWS_ENABLED", default_value_t = false)]
+    pub email_previews_enabled: bool,
+
     // ── Server-Side Conversions API (CAPI) ────────────────────────
     /// Meta (Facebook) Pixel ID for server-side conversion tracking.
     #[arg(long, env = "META_PIXEL_ID", default_value = "")]

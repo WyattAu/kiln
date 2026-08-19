@@ -168,6 +168,51 @@ impl PromoRepo {
             .await
     }
 
+    /// Find the recovery promo attached to an order by its code.
+    ///
+    /// One JOIN instead of the route doing `get_abandoned_promo_id` +
+    /// `find_by_code` + an id comparison: returns `Some` only when the order
+    /// has a recovery promo attached AND `code` matches it. `None` covers
+    /// both "no code attached" and "this code is not the order's code".
+    pub async fn find_attached_recovery_promo(
+        &self,
+        order_id: Uuid,
+        code: &str,
+    ) -> Result<Option<PromoCodeRow>, sqlx::Error> {
+        let code = normalize_code(code);
+        let query = format!(
+            r"SELECT {PROMO_COLUMNS}
+               FROM promo_codes p
+               JOIN orders o ON o.abandoned_cart_promo_code_id = p.id
+              WHERE o.id = $1 AND p.code = $2"
+        );
+        sqlx::query_as::<_, PromoCodeRow>(&query)
+            .bind(order_id)
+            .bind(code)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Find the recovery promo attached to an order, if any.
+    ///
+    /// Merges the order-detail route's `get_abandoned_promo_id` + `find_by_id`
+    /// pair into a single query on the order-detail hot path.
+    pub async fn find_recovery_promo_for_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<PromoCodeRow>, sqlx::Error> {
+        let query = format!(
+            r"SELECT {PROMO_COLUMNS}
+               FROM promo_codes p
+               JOIN orders o ON o.abandoned_cart_promo_code_id = p.id
+              WHERE o.id = $1"
+        );
+        sqlx::query_as::<_, PromoCodeRow>(&query)
+            .bind(order_id)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
     /// List currently-active (and within validity window) promo codes with pagination.
     pub async fn list_active(
         &self,

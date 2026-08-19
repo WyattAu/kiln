@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{Duration, Utc};
-use ecom_db::repositories::order_repo::{AbandonedCartCandidate, OrderRepo};
+use ecom_db::repositories::order_repo::{AbandonedCartCandidate, OrderRepo, OrderRow};
 use ecom_db::repositories::promo_repo::{
     CreatePromoCode, PromoCodeRow, PromoRepo, recovery_credit_amount, validate_recovery_promo,
 };
@@ -48,8 +48,6 @@ pub struct AbandonedCartConfig {
     pub discount_pct: Decimal,
     /// Validity of the minted recovery promo, in days. Default: 14.
     pub promo_valid_days: i64,
-    /// Prefix of the minted code (e.g. `COMEBACK` → `COMEBACK-XXXXXXXX`).
-    pub promo_prefix: String,
 }
 
 impl Default for AbandonedCartConfig {
@@ -61,7 +59,6 @@ impl Default for AbandonedCartConfig {
             unsubscribe_secret: String::new(),
             discount_pct: Decimal::new(15, 0),
             promo_valid_days: 14,
-            promo_prefix: "COMEBACK".to_string(),
         }
     }
 }
@@ -74,32 +71,59 @@ const MAX_PROMO_MINT_ATTEMPTS: usize = 5;
 /// Code alphabet without look-alike characters (no `0/O`, `1/I/L`).
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/// Generate an 8-character random code suffix (32 bits of entropy).
+/// Generate an 8-character random code suffix (40 bits of entropy).
 ///
-/// Derived from a random UUID's hex nibbles mapped onto [`CODE_ALPHABET`], so
-/// no RNG dependency is needed. Deliberately *not* a hash of the email: a
-/// deterministic code would leak PII when screenshotted/shared, and would be
-/// guessable for known addresses. Idempotency is handled by the
-/// `abandoned_cart_promo_code_id` FK on the order, not by code derivation.
+/// The first 5 bytes of a random UUID (40 bits) are split into 5-bit base32
+/// groups, so every entry of the 32-char [`CODE_ALPHABET`] is reachable (a
+/// hex-nibble mapping could only ever hit the first 16). No RNG dependency
+/// needed. Deliberately *not* a hash of the email: a deterministic code would
+/// leak PII when screenshotted/shared, and would be guessable for known
+/// addresses. Idempotency is handled by the `abandoned_cart_promo_code_id`
+/// FK on the order, not by code derivation.
 fn promo_code_suffix() -> String {
-    let hex = Uuid::new_v4().simple().to_string();
-    hex.as_bytes()
-        .iter()
-        .take(8)
-        .map(|b| {
-            let idx = match b {
-                b'0'..=b'9' => b - b'0',
-                _ => b - b'a' + 10,
-            };
-            CODE_ALPHABET[usize::from(idx)] as char
+    let uuid = Uuid::new_v4();
+    let bytes = uuid.as_bytes();
+    (0..8)
+        .map(|i| {
+            let bit = i * 5;
+            let byte = bit / 8;
+            let offset = bit % 8;
+            // Extract 5 bits starting at `offset` of `bytes[byte]`, spilling
+            // into the next byte when the group crosses a byte boundary.
+            let mut idx = bytes[byte] >> offset;
+            if offset > 3 {
+                idx |= bytes[byte + 1] << (8 - offset);
+            }
+            CODE_ALPHABET[usize::from(idx & 0x1F)] as char
         })
         .collect()
 }
 
-/// Build a full recovery code, e.g. `COMEBACK-XXXXXXXX`.
+/// Build a full recovery code, e.g. `ABCDEFGH`.
 #[must_use]
-pub fn recovery_promo_code(prefix: &str) -> String {
-    format!("{prefix}-{}", promo_code_suffix())
+pub fn recovery_promo_code() -> String {
+    promo_code_suffix()
+}
+
+/// Format a discount percentage for the email copy: `15`, not `15.00`.
+/// Money gets two decimals via [`templates::format_amount`]; percentages
+/// are rendered without scale.
+#[must_use]
+fn format_discount_percent(d: Decimal) -> String {
+    format!("{}", d.normalize())
+}
+
+/// Whether an order is still recoverable right now: still `pending_payment`,
+/// no wire transfer reported (customer is waiting on manual confirmation),
+/// and no existing discount — either a real one (`discount_amount > 0`) or a
+/// free-shipping promo (which leaves `discount_amount` at 0 but occupies the
+/// order's single promo slot via the `promo_code` snapshot).
+#[must_use]
+fn is_still_recoverable(order: &OrderRow) -> bool {
+    order.status == "pending_payment"
+        && order.wire_payment_reported_at.is_none()
+        && order.discount_amount == Decimal::ZERO
+        && order.promo_code.is_none()
 }
 
 /// Whether a sqlx error is a Postgres unique-violation (`23505`).
@@ -164,22 +188,10 @@ impl AbandonedCartWorker {
 
         loop {
             interval.tick().await;
-            // Distributed lock: skip cycle if another instance holds the lock
-            if let Some(ref lock) = self.worker_lock
-                && !lock
-                    .try_acquire("abandoned_cart", self.config.interval_secs * 2)
-                    .await
-                    .unwrap_or(false)
-            {
-                tracing::debug!("abandoned_cart: lock held by another instance, skipping");
-                continue;
-            }
-
+            // The distributed lock is acquired inside `run_cycle` (not here)
+            // so the admin manual-trigger endpoint gets the same protection.
             if let Err(e) = self.run_cycle().await {
                 tracing::error!(error = %e, "Abandoned cart worker cycle failed");
-            }
-            if let Some(ref lock) = self.worker_lock {
-                lock.release("abandoned_cart").await;
             }
         }
     }
@@ -207,11 +219,11 @@ impl AbandonedCartWorker {
         let valid_until = Utc::now() + Duration::days(self.config.promo_valid_days);
         for _ in 0..MAX_PROMO_MINT_ATTEMPTS {
             let input = CreatePromoCode {
-                code: recovery_promo_code(&self.config.promo_prefix),
-                description: Some(format!(
-                    "Abandoned-cart recovery promo for order {}",
-                    candidate.order_number
-                )),
+                code: recovery_promo_code(),
+                // Human-readable label shown in the admin panel and on the
+                // order page: identifies whose abandoned cart this code was
+                // minted for (the order number is already on the order row).
+                description: Some(format!("{}'s abandoned cart", candidate.email)),
                 discount_type: "percentage".to_string(),
                 discount_value: self.config.discount_pct,
                 // No currency-ambiguous caps: `min_order_amount`/`max_discount_amount`
@@ -261,7 +273,36 @@ impl AbandonedCartWorker {
     }
 
     /// Execute one abandoned cart recovery cycle.
+    ///
+    /// The distributed lock lives here (not in [`Self::run`]) so every caller
+    /// — the scheduled loop AND the admin manual-trigger endpoint — gets the
+    /// same single-instance protection: a manual run while the hourly tick is
+    /// in flight is skipped instead of double-sending the same batch.
     pub async fn run_cycle(&self) -> Result<u64> {
+        let locked = if let Some(ref lock) = self.worker_lock {
+            if !lock
+                .try_acquire("abandoned_cart", self.config.interval_secs * 2)
+                .await
+                .unwrap_or(false)
+            {
+                tracing::debug!("abandoned_cart: lock held by another instance, skipping");
+                return Ok(0);
+            }
+            true
+        } else {
+            false
+        };
+
+        let result = self.run_cycle_inner().await;
+        if locked && let Some(ref lock) = self.worker_lock {
+            lock.release("abandoned_cart").await;
+        }
+        result
+    }
+
+    /// The actual cycle body — runs under the distributed lock (see
+    /// [`Self::run_cycle`]).
+    async fn run_cycle_inner(&self) -> Result<u64> {
         // Cheap pre-check first: dev / CI instances that never wired up the
         // email sender must not hit the DB just to bail out.
         let Some(ref sender) = self.sender else {
@@ -295,10 +336,7 @@ impl AbandonedCartWorker {
             let Some(current) = order_repo.find_by_id(candidate.id).await? else {
                 continue;
             };
-            if current.status != "pending_payment"
-                || current.wire_payment_reported_at.is_some()
-                || current.discount_amount != Decimal::ZERO
-            {
+            if !is_still_recoverable(&current) {
                 continue;
             }
 
@@ -331,7 +369,7 @@ impl AbandonedCartWorker {
                 .valid_until
                 .map(|d| d.format("%d %b %Y").to_string())
                 .unwrap_or_default();
-            let discount_percent = templates::format_amount(self.config.discount_pct);
+            let discount_percent = format_discount_percent(self.config.discount_pct);
 
             let items: Vec<OrderItemData> = candidate
                 .items
@@ -367,6 +405,7 @@ impl AbandonedCartWorker {
                 first_name: candidate.first_name.clone(),
                 order_number: candidate.order_number.clone(),
                 total: templates::format_amount(candidate.total.round_dp(2)),
+                currency: templates::DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
                 display_total_hint,
                 credit_amount,
                 promo_code: promo.code.clone(),
@@ -389,6 +428,20 @@ impl AbandonedCartWorker {
                 &customer_globals,
             ) {
                 Ok(html) => {
+                    // Re-check before send: the customer may have paid, wire-
+                    // reported, or redeemed between the mint and now. Cheap
+                    // PK lookup; only runs for orders about to be emailed.
+                    let Some(current) = order_repo.find_by_id(candidate.id).await? else {
+                        continue;
+                    };
+                    if !is_still_recoverable(&current) {
+                        tracing::debug!(
+                            order_id = %candidate.id,
+                            "Order changed after promo mint; skipping reminder"
+                        );
+                        continue;
+                    }
+
                     let subject = ecom_email::i18n::subject(
                         &customer_globals.locale,
                         "subject_abandoned_cart",
@@ -409,8 +462,19 @@ impl AbandonedCartWorker {
                         Ok(()) => {
                             // Mark as sent. On send failure we deliberately do
                             // NOT mark — the next cycle reuses the same promo
-                            // and retries the email.
-                            let _ = order_repo.mark_abandoned_reminder_sent(candidate.id).await;
+                            // and retries the email. A mark failure must be
+                            // logged loudly: silently swallowing it would
+                            // re-send the reminder next cycle (same promo,
+                            // but duplicate nagging).
+                            if let Err(e) =
+                                order_repo.mark_abandoned_reminder_sent(candidate.id).await
+                            {
+                                tracing::error!(
+                                    order_id = %candidate.id,
+                                    error = %e,
+                                    "Failed to mark abandoned-cart reminder sent; next cycle will retry"
+                                );
+                            }
 
                             tracing::info!(
                                 order_id = %candidate.id,
@@ -453,23 +517,20 @@ mod tests {
         assert_eq!(config.unsubscribe_secret, "");
         assert_eq!(config.discount_pct, Decimal::new(15, 0));
         assert_eq!(config.promo_valid_days, 14);
-        assert_eq!(config.promo_prefix, "COMEBACK");
     }
 
     #[test]
-    fn recovery_promo_code_has_prefix_and_suffix() {
-        let code = recovery_promo_code("COMEBACK");
-        assert!(code.starts_with("COMEBACK-"), "got: {code}");
-        // 6-char prefix + 1 dash + 8-char suffix.
-        assert_eq!(code.len(), "COMEBACK-".len() + 8, "got: {code}");
+    fn recovery_promo_code_is_8_random_chars() {
+        let code = recovery_promo_code();
+        assert_eq!(code.len(), 8, "got: {code}");
+        assert!(!code.contains('-'), "got: {code}");
     }
 
     #[test]
     fn recovery_promo_code_uses_only_unambiguous_alphabet() {
         for _ in 0..100 {
-            let code = recovery_promo_code("COMEBACK");
-            let suffix = code.strip_prefix("COMEBACK-").expect("prefix");
-            for ch in suffix.chars() {
+            let code = recovery_promo_code();
+            for ch in code.chars() {
                 assert!(
                     CODE_ALPHABET.contains(&(ch as u8)),
                     "look-alike or invalid char in code: {code}"
@@ -480,11 +541,37 @@ mod tests {
 
     #[test]
     fn recovery_promo_codes_are_unique_across_generations() {
-        // 32-bit entropy + the UNIQUE constraint backstop; a sample of 1000
-        // must have zero collisions (birthday bound ≈ sqrt(2^32) ≈ 65k).
+        // 40-bit entropy + the UNIQUE constraint backstop; a sample of 1000
+        // must have zero collisions (birthday bound ≈ sqrt(2^40) ≈ 1M).
         let codes: std::collections::HashSet<String> =
-            (0..1000).map(|_| recovery_promo_code("COMEBACK")).collect();
+            (0..1000).map(|_| recovery_promo_code()).collect();
         assert_eq!(codes.len(), 1000);
+    }
+
+    #[test]
+    fn recovery_promo_code_reaches_full_alphabet() {
+        // The base32 mapping must make all 32 alphabet entries reachable
+        // (a hex-nibble mapping only ever hits the first 16). With 40 bits
+        // of entropy and 2000 samples, every char appears with probability
+        // ≈ 1 − 32·(31/32)^2000 ≈ 1; the 28 bound is far below that.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..2000 {
+            for ch in promo_code_suffix().chars() {
+                seen.insert(ch);
+            }
+        }
+        assert!(
+            seen.len() >= 28,
+            "expected most of the 32-char alphabet, saw {}",
+            seen.len()
+        );
+    }
+
+    #[test]
+    fn format_discount_percent_omits_zero_scale() {
+        assert_eq!(format_discount_percent(Decimal::new(15, 0)), "15");
+        assert_eq!(format_discount_percent(Decimal::new(125, 1)), "12.5");
+        assert_eq!(format_discount_percent(Decimal::new(15, 2)), "0.15");
     }
 
     #[test]

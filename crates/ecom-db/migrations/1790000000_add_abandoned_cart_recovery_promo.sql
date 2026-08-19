@@ -1,6 +1,6 @@
 -- Abandoned-cart recovery promo: attach one single-use promo code per order.
 --
--- The abandoned-cart worker mints a `COMEBACK-...` code (15% off, 14-day
+-- The abandoned-cart worker mints a random code (15% off, 14-day
 -- validity) and stores its id here so re-runs reuse the same code instead of
 -- minting duplicates (crash between mint and send, send failure retried next
 -- cycle, etc.). Redemption (POST /orders/{token}/redeem-promo) requires the

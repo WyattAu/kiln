@@ -40,15 +40,20 @@ pub async fn run_abandoned_cart_cycle(
     let config = AbandonedCartConfig {
         interval_secs: state.config().abandoned_cart_interval_secs,
         abandonment_hours: state.config().abandoned_cart_hours,
-        batch_size: 50,
+        batch_size: state.config().abandoned_cart_batch_size,
         unsubscribe_secret: state.config().jwt_secret.clone(),
         discount_pct: state.config().abandoned_cart_discount_pct,
         promo_valid_days: state.config().abandoned_cart_promo_valid_days,
-        promo_prefix: "COMEBACK".to_string(),
     };
 
-    let worker =
+    // Same distributed lock as the scheduled cycle: a manual run while the
+    // hourly tick is in flight is skipped (`sent: 0`) instead of double-
+    // sending the same batch.
+    let mut worker =
         AbandonedCartWorker::new(state.pool().clone(), config, globals).with_sender(sender);
+    if let Some(lock) = state.worker_lock() {
+        worker = worker.with_worker_lock(lock.clone());
+    }
     let sent = worker
         .run_cycle()
         .await
