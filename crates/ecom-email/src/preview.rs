@@ -296,7 +296,6 @@ fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
         seller_email: "support@kingstonpeptides.com".into(),
         seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
         seller_company_number: "17291602".into(),
-        seller_vat_number: "GB123456789".into(),
         buyer_name: "Jane Doe".into(),
         buyer_email: CUSTOMER_EMAIL.into(),
         buyer_address: "12 Rosewood Lane\nManchester\nM1 2AB\nUnited Kingdom".into(),
@@ -445,7 +444,11 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 product_name: "TB-500".into(),
                 variant_name: "5mg vial".into(),
                 product_slug: "tb-500".into(),
-                image_url: None,
+                // Real product thumbnail — mirrors what the worker sends
+                // from `product_variants.image_url` (R2 CDN).
+                image_url: Some(
+                    "https://images.kingstonpeptides.com/variants/084d232e-72d3-4f80-9093-b00d03900e9c/1783650707574-MTT10_A_1to1_PNG.webp".into(),
+                ),
                 image_initial: "T".into(),
                 price: price("34.99"),
                 last_ordered_label: "Last ordered 3 weeks ago".into(),
@@ -454,7 +457,9 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 product_name: "BPC-157".into(),
                 variant_name: "5mg vial".into(),
                 product_slug: "bpc-157".into(),
-                image_url: None,
+                image_url: Some(
+                    "https://images.kingstonpeptides.com/variants/6d897df9-6300-4787-9e79-31c62f84c722/1783372212592-BAC10_A_1to1_PNG.webp".into(),
+                ),
                 image_initial: "B".into(),
                 price: price("29.99"),
                 last_ordered_label: "Last ordered 21 days ago".into(),

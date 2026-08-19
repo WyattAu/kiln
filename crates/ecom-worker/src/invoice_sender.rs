@@ -41,8 +41,6 @@ pub struct BrandInfo {
     pub address: String,
     /// Companies House number (or equivalent).
     pub company_number: String,
-    /// VAT / tax registration number.
-    pub vat_number: String,
     /// Default tax rate, e.g. `0.20` for 20% VAT.
     pub tax_rate: Decimal,
     /// Display name for the tax regime (`VAT`, `Sales Tax`, `MwSt`, ...).
@@ -249,7 +247,6 @@ pub fn assemble_invoice_data(
         seller_email: brand.email.clone(),
         seller_address: brand.address.clone(),
         seller_company_number: brand.company_number.clone(),
-        seller_vat_number: brand.vat_number.clone(),
         buyer_name: format!("{} {}", order.first_name, order.last_name)
             .trim()
             .to_string(),
@@ -299,7 +296,6 @@ fn render_invoice_html(
         seller_email: data.seller_email.clone(),
         seller_address: data.seller_address.clone(),
         seller_company_number: data.seller_company_number.clone(),
-        seller_vat_number: data.seller_vat_number.clone(),
         buyer_name: data.buyer_name.clone(),
         buyer_email: data.buyer_email.clone(),
         buyer_address: flatten_address(data.buyer_address.as_ref()),

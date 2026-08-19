@@ -99,8 +99,6 @@ pub struct InvoiceData {
     pub seller_address: String,
     /// Seller company registration number.
     pub seller_company_number: String,
-    /// Seller VAT / tax registration number.
-    pub seller_vat_number: String,
 
     // Buyer information — sourced from the order.
     /// Buyer full name.
@@ -272,9 +270,6 @@ impl Layout {
             for line in data.seller_address.lines() {
                 seller_lines.push(line.to_string());
             }
-        }
-        if !data.seller_vat_number.is_empty() {
-            seller_lines.push(format!("VAT No.: {}", data.seller_vat_number));
         }
         seller_lines.push(format!("Email: {}", data.seller_email));
 
@@ -906,7 +901,6 @@ mod tests {
             seller_email: "billing@kp-ecommerce.com".to_string(),
             seller_address: "1 Enterprise Way\nLondon\nE1 1AA".to_string(),
             seller_company_number: "12345678".to_string(),
-            seller_vat_number: "GB123456789".to_string(),
             buyer_name: "Jane Doe".to_string(),
             buyer_email: "jane@example.com".to_string(),
             buyer_address: Some(serde_json::json!({

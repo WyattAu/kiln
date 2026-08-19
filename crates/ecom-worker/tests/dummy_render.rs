@@ -60,7 +60,6 @@ fn build_dummy_invoice(invoice_number: &str, logo: Option<Vec<u8>>) -> InvoiceDa
         // while the visual assertion (no "Company No." in the PDF) is the
         // real check.
         seller_company_number: "17291602".to_string(),
-        seller_vat_number: String::new(),
         buyer_name: "Alice Andersson".to_string(),
         buyer_email: "alice@example.com".to_string(),
         buyer_address: Some(serde_json::json!({

@@ -668,8 +668,6 @@ pub struct InvoiceEmailData {
     pub seller_address: String,
     /// Seller company registration number.
     pub seller_company_number: String,
-    /// Seller VAT / tax registration number.
-    pub seller_vat_number: String,
     /// Buyer full name.
     pub buyer_name: String,
     /// Buyer email.
@@ -1442,6 +1440,7 @@ mod tests {
     /// (catches every missing key, not just the first) and immune to
     /// that base.html detail.
     #[test]
+    #[allow(clippy::too_many_lines)] // one row of dummy data per template
     fn every_template_renders_without_missing_translation_keys() {
         let globals = sample_globals();
 
@@ -1512,7 +1511,6 @@ mod tests {
             "seller_email": "info@acme.example.com",
             "seller_address": "1 Acme Way\nLondon\nEC1 1AA",
             "seller_company_number": "12345678",
-            "seller_vat_number": "GB123456789",
             "buyer_name": "Alice Smith",
             "buyer_email": "alice@example.com",
             "buyer_address": "42 Wonderland\nLondon\nEC2 2BB",

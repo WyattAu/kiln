@@ -757,7 +757,6 @@ pub fn brand_info_from_config(
         email,
         address: address_lines.join("\n"),
         company_number: brand.legal.company_number.clone(),
-        vat_number: brand.legal.vat_number.clone(),
         tax_rate: Decimal::from_str_exact(&format!("{}", config.tax_rate)).unwrap_or(Decimal::ZERO),
         tax_display_name: if config.tax_display_name.is_empty() {
             "VAT".to_string()
