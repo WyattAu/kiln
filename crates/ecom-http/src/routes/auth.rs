@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::middleware::auth::{
-    AuthUser, Claims, generate_access_token, generate_password_reset_token, generate_refresh_token,
-    validate_password_reset_token, validate_token,
+    AuthUser, Claims, extract_cookie, generate_access_token, generate_password_reset_token,
+    generate_refresh_token, validate_password_reset_token, validate_token,
 };
 use crate::state::AppState;
 
@@ -211,14 +211,27 @@ pub async fn register(
 
 #[derive(Debug, Deserialize)]
 pub struct RefreshRequest {
-    pub refresh_token: String,
+    pub refresh_token: Option<String>,
 }
 
 pub async fn refresh(
     State(state): State<AppState>,
-    Json(body): Json<RefreshRequest>,
+    headers: HeaderMap,
+    body: Option<Json<RefreshRequest>>,
 ) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
-    let claims = validate_token(&body.refresh_token, &state.config().jwt_secret)?;
+    // Cookie-first: the SPA's tokens live in HttpOnly cookies (JS cannot read
+    // them to send in the body), so the refresh token comes from the
+    // `refresh_token` cookie. The body token remains accepted as a fallback
+    // for clients still using the older body-based contract.
+    let refresh_token = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| extract_cookie(c, "refresh_token"))
+        .map(str::to_owned)
+        .or_else(|| body.and_then(|b| b.0.refresh_token))
+        .ok_or(CoreError::Unauthorized)?;
+
+    let claims = validate_token(&refresh_token, &state.config().jwt_secret)?;
 
     let new_claims = Claims {
         sub: claims.sub,

@@ -111,7 +111,7 @@ pub fn validate_password_reset_token(
 }
 
 /// Extract a cookie value from the raw `Cookie` header string.
-fn extract_cookie<'a>(cookie_header: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn extract_cookie<'a>(cookie_header: &'a str, name: &str) -> Option<&'a str> {
     cookie_header.split(';').find_map(|c| {
         let c = c.trim();
         c.strip_prefix(&format!("{name}="))
