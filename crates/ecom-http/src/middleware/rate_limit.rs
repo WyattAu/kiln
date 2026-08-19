@@ -15,14 +15,21 @@ mod redis_impl {
 
     /// Redis-backed sliding-window rate limiter.
     ///
-    /// Uses Redis sorted sets (ZSET) for the sliding window pattern.
-    /// Each key gets a ZSET where scores are timestamps in milliseconds.
-    /// Old entries are pruned via ZREMRANGEBYSCORE on each check.
+    /// Uses Redis sorted sets (`ZSET`) for the sliding window pattern.
+    /// Each key gets a `ZSET` where scores are timestamps in milliseconds.
+    /// Old entries are pruned via `ZREMRANGEBYSCORE` on each check.
+    ///
+    /// If Redis becomes unreachable at runtime (pool exhausted, connection
+    /// refused, auth failure), checks degrade to the per-instance `DashMap`
+    /// fallback so a Redis blip degrades limits instead of blacking out the
+    /// API. Redis is retried on every check, so the limiter self-heals once
+    /// the connection is restored.
     #[derive(Clone)]
     pub struct RedisRateLimiter {
         pool: Pool,
         pub max_requests: usize,
         window_duration: Duration,
+        fallback: DashMapRateLimiter,
     }
 
     impl RedisRateLimiter {
@@ -31,7 +38,13 @@ mod redis_impl {
                 pool,
                 max_requests,
                 window_duration,
+                fallback: DashMapRateLimiter::new(max_requests, window_duration),
             }
+        }
+
+        /// Fall back to the in-memory limiter when Redis is unreachable.
+        fn degraded(&self, key: &str) -> Result<(), RateLimitResponse> {
+            self.fallback.check_rate_limit(key)
         }
 
         /// Check rate limit using Redis sorted sets.
@@ -43,11 +56,9 @@ mod redis_impl {
         /// 4. EXPIRE key window_seconds — set TTL for automatic cleanup
         /// 5. If count >= max_requests — reject and calculate retry_after
         pub(crate) async fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
-            let mut conn = self
-                .pool
-                .get()
-                .await
-                .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+            let Ok(mut conn) = self.pool.get().await else {
+                return self.degraded(key);
+            };
 
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -58,37 +69,37 @@ mod redis_impl {
             let expire_seconds = self.window_duration.as_secs() as i64;
 
             // 1. Add current timestamp
-            let _: () = conn
-                .zadd(key, now_ms, now_ms)
-                .await
-                .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+            let _: () = match conn.zadd(key, now_ms, now_ms).await {
+                Ok(v) => v,
+                Err(_) => return self.degraded(key),
+            };
 
             // 2. Prune expired entries
             let cutoff = now_ms - window_ms;
-            let _: () = conn
-                .zrembyscore(key, 0, cutoff)
-                .await
-                .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+            let _: () = match conn.zrembyscore(key, 0, cutoff).await {
+                Ok(v) => v,
+                Err(_) => return self.degraded(key),
+            };
 
             // 3. Count remaining entries
-            let count: usize = conn
-                .zcard(key)
-                .await
-                .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+            let count: usize = match conn.zcard(key).await {
+                Ok(v) => v,
+                Err(_) => return self.degraded(key),
+            };
 
             // 4. Set TTL for automatic cleanup
-            let _: () = conn
-                .expire(key, expire_seconds)
-                .await
-                .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+            let _: () = match conn.expire(key, expire_seconds).await {
+                Ok(v) => v,
+                Err(_) => return self.degraded(key),
+            };
 
             // 5. Check limit
             if count >= self.max_requests {
                 // Get oldest entry to calculate retry_after
-                let oldest: Option<i64> = conn
-                    .zrange(key, 0, 0)
-                    .await
-                    .map_err(|_| RateLimitResponse { retry_after: 60 })?;
+                let oldest: Option<i64> = match conn.zrange(key, 0, 0).await {
+                    Ok(v) => v,
+                    Err(_) => return self.degraded(key),
+                };
                 let oldest_ms = oldest.unwrap_or(now_ms);
                 let retry_after_ms = (oldest_ms + window_ms) - now_ms;
                 let retry_after = (retry_after_ms / 1000).max(1) as u64;
@@ -466,6 +477,46 @@ mod tests {
         thread::sleep(Duration::from_millis(110));
 
         assert!(rt.block_on(limiter.check("key")).is_ok());
+    }
+}
+
+#[cfg(all(test, feature = "redis-rate-limit"))]
+mod redis_failover_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn make_pool(url: &str) -> deadpool_redis::Pool {
+        deadpool_redis::Config::from_url(url)
+            .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+            .unwrap()
+    }
+
+    #[test]
+    fn unavailable_redis_falls_back_to_dashmap() {
+        // No pool (unset / unreachable Redis at startup) must yield a working
+        // in-memory limiter, not a fail-closed blackout.
+        let limiter = RateLimiter::with_redis(5, Duration::from_mins(1), None);
+        assert!(matches!(limiter, RateLimiter::DashMap(_)));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for _ in 0..5 {
+            assert!(rt.block_on(limiter.check("key")).is_ok());
+        }
+        assert!(rt.block_on(limiter.check("key")).is_err());
+    }
+
+    #[test]
+    fn redis_errors_at_runtime_use_in_memory_fallback() {
+        // Port 1 on loopback refuses connections instantly — pool.get()
+        // fails, and the check must degrade to DashMap instead of erroring.
+        let pool = make_pool("redis://127.0.0.1:1");
+        let limiter = redis_impl::RedisRateLimiter::new(pool, 5, Duration::from_mins(1));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for _ in 0..5 {
+            assert!(rt.block_on(limiter.check_rate_limit("key")).is_ok());
+        }
+        assert!(rt.block_on(limiter.check_rate_limit("key")).is_err());
     }
 }
 
