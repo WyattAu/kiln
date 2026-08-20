@@ -91,6 +91,14 @@ const PROMO_COLUMNS: &str = r"id, code, description, discount_type, discount_val
        valid_from, valid_until, is_active, applicable_category, target_sku,
        created_at, updated_at";
 
+/// Same shape as [`PROMO_COLUMNS`] but table-qualified for queries that JOIN
+/// `promo_codes` against another table (e.g. `orders`) — an unqualified `id`
+/// is ambiguous there and fails at parse time with `42702`.
+const PROMO_COLUMNS_QUALIFIED: &str = r"p.id, p.code, p.description, p.discount_type, p.discount_value,
+       p.min_order_amount, p.max_discount_amount, p.max_uses, p.max_uses_per_customer,
+       p.valid_from, p.valid_until, p.is_active, p.applicable_category, p.target_sku,
+       p.created_at, p.updated_at";
+
 const fn default_true() -> bool {
     true
 }
@@ -181,7 +189,7 @@ impl PromoRepo {
     ) -> Result<Option<PromoCodeRow>, sqlx::Error> {
         let code = normalize_code(code);
         let query = format!(
-            r"SELECT {PROMO_COLUMNS}
+            r"SELECT {PROMO_COLUMNS_QUALIFIED}
                FROM promo_codes p
                JOIN orders o ON o.abandoned_cart_promo_code_id = p.id
               WHERE o.id = $1 AND p.code = $2"
@@ -202,7 +210,7 @@ impl PromoRepo {
         order_id: Uuid,
     ) -> Result<Option<PromoCodeRow>, sqlx::Error> {
         let query = format!(
-            r"SELECT {PROMO_COLUMNS}
+            r"SELECT {PROMO_COLUMNS_QUALIFIED}
                FROM promo_codes p
                JOIN orders o ON o.abandoned_cart_promo_code_id = p.id
               WHERE o.id = $1"
