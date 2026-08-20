@@ -5,14 +5,17 @@
 //! variant, and sends a loyalty-gesture digest when it has been >= 75% of
 //! their median cycle since their last order.
 //!
-//! Each digest carries a single-use promo code (default 20% off, 14-day
-//! validity) minted via [`Self::mint_loyalty_promo`]. The code is anchored to
-//! the customer's email in `reorder_loyalty_codes` only AFTER a successful
-//! send, and `find_reorder_candidates` gates on that anchor — so a failed
-//! send retries cleanly next cycle, and a customer receives at most ONE
-//! reorder email per promo window (the cooldown kills the per-variant
-//! "time to reorder" spam). Per-variant dedup via `reorder_reminders` still
-//! prevents repeats within a cycle.
+//! Each digest carries the customer's **stable** loyalty code (the `r1_…`
+//! code from the referral system, default 20% off, 30-day validity window)
+//! minted-or-recharged via [`ensure_referral_code`] — one recognizable code
+//! per customer across every window, refreshed to a fresh validity window
+//! and a reset usage slate each time. The code is anchored to the customer's
+//! email in `reorder_loyalty_codes` only AFTER a successful send, and
+//! `find_reorder_candidates` gates on that anchor — so a failed send
+//! retries cleanly next cycle, and a customer receives at most ONE reorder
+//! email per promo window (the cooldown kills the per-variant "time to
+//! reorder" spam). Per-variant dedup via `reorder_reminders` still prevents
+//! repeats within a cycle.
 
 #![allow(clippy::too_many_lines)]
 
@@ -20,20 +23,19 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{Duration, Utc};
+use ecom_db::referral::ensure_referral_code;
 use ecom_db::repositories::order_repo::OrderRepo;
-use ecom_db::repositories::promo_repo::{CreatePromoCode, PromoCodeRow, PromoRepo};
 use ecom_email::money;
 use ecom_email::templates::{self, EmailGlobals};
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use sqlx::PgPool;
 use std::time::Duration as StdDuration;
 use tokio::time;
 
 use crate::email_queue::EmailSender;
 use crate::feature_check::is_cycle_enabled;
-use crate::promo_mint::{
-    MAX_PROMO_MINT_ATTEMPTS, format_discount_percent, is_unique_violation, recovery_promo_code,
-};
+use crate::promo_mint::format_discount_percent;
 use crate::worker_lock::WorkerLock;
 
 /// Configuration for the reorder reminder worker.
@@ -44,10 +46,13 @@ pub struct ReorderReminderConfig {
     /// HMAC secret used to sign the one-click unsubscribe link (`JWT_SECRET`).
     /// Empty = omit the opt-out link from the email.
     pub unsubscribe_secret: String,
-    /// Discount percent of the minted loyalty promo. Default: 20.
+    /// Discount percent of the loyalty promo. Default: 20.
     pub discount_pct: Decimal,
-    /// Validity of the minted loyalty promo, in days. Default: 14.
+    /// Validity of the loyalty promo window, in days. Default: 30.
     pub promo_valid_days: i64,
+    /// `REFERRAL_ENCRYPTION_KEY`: required to mint/recharge the customer's
+    /// stable `r1_…` loyalty code. Empty = the worker skips its cycle.
+    pub referral_encryption_key: String,
 }
 
 impl Default for ReorderReminderConfig {
@@ -56,7 +61,8 @@ impl Default for ReorderReminderConfig {
             interval_secs: 86_400,
             unsubscribe_secret: String::new(),
             discount_pct: Decimal::new(20, 0),
-            promo_valid_days: 14,
+            promo_valid_days: 30,
+            referral_encryption_key: String::new(),
         }
     }
 }
@@ -195,49 +201,6 @@ impl ReorderReminderWorker {
         }
     }
 
-    /// Mint a fresh loyalty promo for a reorder digest (single-use percentage
-    /// code). The candidate query gates on "no unexpired code exists for this
-    /// email", so a fresh code is always correct here — the loyalty anchor
-    /// row is written only after a successful send.
-    async fn mint_loyalty_promo(&self, email: &str) -> Result<Option<PromoCodeRow>> {
-        let promo_repo = PromoRepo::new(self.pool.clone());
-        let valid_until = Utc::now() + Duration::days(self.config.promo_valid_days);
-        for _ in 0..MAX_PROMO_MINT_ATTEMPTS {
-            let input = CreatePromoCode {
-                code: recovery_promo_code(),
-                // Human-readable label for the admin panel: identifies whose
-                // loyalty gesture this code was minted for.
-                description: Some(format!("{email}'s reorder loyalty")),
-                discount_type: "percentage".to_string(),
-                discount_value: self.config.discount_pct,
-                // Uncapped like the abandoned-cart recovery code: a percentage
-                // is self-bounded, and caps are GBP-denominated.
-                min_order_amount: Some(Decimal::ZERO),
-                max_discount_amount: None,
-                max_uses: Some(1),
-                max_uses_per_customer: Some(1),
-                valid_from: Some(Utc::now()),
-                valid_until: Some(valid_until),
-                is_active: true,
-                applicable_category: None,
-                target_sku: None,
-            };
-            match promo_repo.create(input).await {
-                Ok(row) => return Ok(Some(row)),
-                Err(e) if is_unique_violation(&e) => {
-                    tracing::debug!(error = %e, "Reorder loyalty promo code collision, retrying");
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        tracing::error!(
-            email = %email,
-            attempts = MAX_PROMO_MINT_ATTEMPTS,
-            "Failed to mint reorder loyalty promo"
-        );
-        Ok(None)
-    }
-
     /// Execute one reorder reminder cycle.
     pub async fn run_cycle(&self) -> Result<u64> {
         // Cheap pre-check first: dev / CI instances that never wired up the
@@ -252,6 +215,16 @@ impl ReorderReminderWorker {
         // default is `true` so a missing row is permissive.
         if !is_cycle_enabled(&self.pool, "reorder_reminders", true).await? {
             tracing::info!("Reorder reminder emails disabled via feature flag, skipping cycle");
+            return Ok(0);
+        }
+
+        // The loyalty gesture reuses the customer's stable referral code;
+        // without the encryption key we can neither mint nor recharge it, so
+        // skip the cycle entirely instead of sending a code-less email.
+        if self.config.referral_encryption_key.is_empty() {
+            tracing::debug!(
+                "No referral encryption key configured, skipping reorder reminder cycle"
+            );
             return Ok(0);
         }
 
@@ -277,9 +250,31 @@ impl ReorderReminderWorker {
             let rate = c0.fx_rate_locked;
             let display_currency = &c0.display_currency;
 
-            // Mint the one-time loyalty promo (the candidate query guarantees
-            // no unexpired code exists for this email yet).
-            let Some(promo) = self.mint_loyalty_promo(email).await? else {
+            // Mint-or-recharge the customer's stable loyalty code. Every
+            // candidate has a paid order, so the payment pipeline already
+            // minted their `r1_…` code; this call refreshes it to a fresh
+            // validity window with the loyalty discount (and resets usage) —
+            // the same recognizable code in every digest. The candidate
+            // query gates on "no unexpired code exists for this email", so
+            // this is always a fresh window.
+            let Some(pct) = self.config.discount_pct.to_u8() else {
+                tracing::error!(
+                    email = %email,
+                    discount_pct = %self.config.discount_pct,
+                    "Reorder loyalty discount must be a whole number of percent"
+                );
+                continue;
+            };
+            let Some(issued) = ensure_referral_code(
+                &self.pool,
+                email,
+                &self.config.referral_encryption_key,
+                pct,
+                Some(self.config.promo_valid_days),
+            )
+            .await?
+            else {
+                tracing::warn!(email = %email, "Failed to mint reorder loyalty promo");
                 continue;
             };
 
@@ -309,12 +304,13 @@ impl ReorderReminderWorker {
                 first_name: c0.first_name.clone(),
                 items,
                 more_label,
-                promo_code: promo.code.clone(),
+                promo_code: issued.code.clone(),
                 discount_percent: format_discount_percent(self.config.discount_pct),
-                promo_expiry: promo
-                    .valid_until
-                    .map(|d| d.format("%d %b %Y").to_string())
-                    .unwrap_or_default(),
+                // The recharge opened the window from "now", so the expiry
+                // shown in the email matches the promo row's valid_until.
+                promo_expiry: (Utc::now() + Duration::days(self.config.promo_valid_days))
+                    .format("%d %b %Y")
+                    .to_string(),
                 unsubscribe_url,
             };
 
@@ -332,7 +328,10 @@ impl ReorderReminderWorker {
                         // failed send leaves no trace and retries next cycle,
                         // while the anchor (plus the query gate) guarantees at
                         // most one digest per promo window.
-                        if let Err(e) = repo.upsert_reorder_loyalty_code(email, promo.id).await {
+                        if let Err(e) = repo
+                            .upsert_reorder_loyalty_code(email, issued.promo_code_id)
+                            .await
+                        {
                             tracing::error!(
                                 email = %email,
                                 error = %e,
@@ -362,7 +361,7 @@ impl ReorderReminderWorker {
                         tracing::info!(
                             email = %email,
                             products = group.len(),
-                            promo_code = %promo.code,
+                            promo_code = %issued.code,
                             "Reorder reminder digest sent"
                         );
                         sent += 1;
@@ -419,7 +418,8 @@ mod tests {
         assert_eq!(config.interval_secs, 86_400);
         assert_eq!(config.unsubscribe_secret, "");
         assert_eq!(config.discount_pct, Decimal::new(20, 0));
-        assert_eq!(config.promo_valid_days, 14);
+        assert_eq!(config.promo_valid_days, 30);
+        assert_eq!(config.referral_encryption_key, "");
     }
 
     #[test]

@@ -307,8 +307,8 @@ pub struct Config {
     #[arg(long, env = "REORDER_REMINDER_DISCOUNT_PCT", default_value_t = rust_decimal::Decimal::new(20, 0))]
     pub reorder_reminder_discount_pct: rust_decimal::Decimal,
 
-    /// Validity (days) of the reorder-digest loyalty promo code. Default: 14.
-    #[arg(long, env = "REORDER_REMINDER_PROMO_VALID_DAYS", default_value_t = 14)]
+    /// Validity (days) of the reorder-digest loyalty promo window. Default: 30.
+    #[arg(long, env = "REORDER_REMINDER_PROMO_VALID_DAYS", default_value_t = 30)]
     pub reorder_reminder_promo_valid_days: i64,
 
     // ── Regulatory Compliance Scanner ─────────────────────────────

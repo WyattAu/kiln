@@ -232,11 +232,13 @@ async fn confirm_payment_impl(
     // Issue the customer's stable referral code only after payment is claimed
     // successfully. The encrypted token is safe to share; the server can
     // resolve its owner through the blind-indexed referral table.
-    if let Ok(Some(referral_code)) = crate::referral::ensure_referral_code(
+    if let Ok(Some(referral_code)) = ecom_db::referral::ensure_referral_code(
         state.pool(),
         &order.email,
         &state.config().referral_encryption_key,
         state.config().referral_discount_percent,
+        // Permanent referral code: never expires, never modified once minted.
+        None,
     )
     .await
         && let Some(sender) = state.email_sender()
@@ -244,7 +246,7 @@ async fn confirm_payment_impl(
         let referral_url = format!(
             "{}/?ref={}",
             state.config().public_base_url.trim_end_matches('/'),
-            referral_code
+            referral_code.code
         );
         let html = format!(
             "<p>Thank you for your payment, {}.</p><p>Share your personal referral link with friends: <a href=\"{referral_url}\">{referral_url}</a></p><p>They will receive a {}% discount on their first eligible purchase.</p>",

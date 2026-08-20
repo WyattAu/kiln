@@ -215,7 +215,7 @@ async fn create_order_inner(
     // by promoting only codes that are present in the customer-referral table.
     if body.promo_code.is_none()
         && let Some(code) = body.ref_code.as_deref()
-        && crate::referral::is_customer_referral_code(state.pool(), code)
+        && ecom_db::referral::is_customer_referral_code(state.pool(), code)
             .await
             .map_err(CoreError::Internal)?
     {

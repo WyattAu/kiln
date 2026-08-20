@@ -1,4 +1,15 @@
-//! Customer referral-code creation and reversible email protection.
+//! Customer referral/loyalty code creation and reversible email protection.
+//!
+//! A customer's stable, opaque `r1_…` code is derived from an HMAC-SHA256
+//! blind index of their canonical email plus an AES-GCM-encrypted email
+//! envelope — the plaintext email is never stored, and the server can
+//! resolve ownership only through the blind-indexed referral table.
+//!
+//! Callers either mint the code (the payment pipeline, permanent 10%
+//! referral codes) or mint-or-**recharge** it (the reorder-reminder worker,
+//! which refreshes the discount, opens a fresh validity window and resets
+//! per-customer usage so the customer's one recognizable code doubles as
+//! the loyalty gesture).
 
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
@@ -8,13 +19,24 @@ use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
+use rust_decimal::Decimal;
 use sha2::Sha256;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 const CODE_PREFIX: &str = "r1_";
 const AAD: &[u8] = b"kingston-peptides-customer-referral-v1";
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// A customer's stable code and the id of its attached `promo_codes` row.
+#[derive(Debug, Clone)]
+pub struct IssuedReferralCode {
+    /// The opaque `r1_…` code to share with the customer.
+    pub code: String,
+    /// Id of the attached promo row (anchors and usage tracking reference it).
+    pub promo_code_id: Uuid,
+}
 
 fn canonical_email(email: &str) -> String {
     email.trim().to_lowercase()
@@ -85,14 +107,24 @@ pub fn decrypt_referral_code(code: &str, encryption_key: &str) -> Result<String>
     String::from_utf8(plaintext).context("referral email is not valid UTF-8")
 }
 
-/// Create or retrieve the stable referral code for an email address and create
-/// its associated percentage promo code.
+/// Create or retrieve the stable referral code for an email address and
+/// create its associated percentage promo code.
+///
+/// When `validity_days` is `Some`, a newly minted promo gets a
+/// `valid_until` of that many days, and an existing code is **recharged**:
+/// the discount is refreshed to `discount_percent`, a fresh validity window
+/// opens, and per-customer usage is reset so the code is usable again in
+/// the new window. The payment pipeline passes `None` (permanent referral
+/// codes, never modified once minted); the reorder-reminder worker passes
+/// its promo window so the customer's single recognizable code doubles as
+/// the loyalty gesture.
 pub async fn ensure_referral_code(
     pool: &PgPool,
     email: &str,
     encryption_key: &str,
     discount_percent: u8,
-) -> Result<Option<String>> {
+    validity_days: Option<i64>,
+) -> Result<Option<IssuedReferralCode>> {
     if encryption_key.is_empty() {
         return Ok(None);
     }
@@ -102,30 +134,66 @@ pub async fn ensure_referral_code(
         return Ok(None);
     }
     let index = blind_index(&key, &email)?;
+    let discount = Decimal::from(discount_percent);
     let mut tx = pool.begin().await?;
 
-    if let Some(existing) = sqlx::query_scalar::<_, String>(
-        "SELECT code FROM customer_referral_codes WHERE email_blind_index = $1 AND is_active = true",
+    if let Some((code, promo_code_id)) = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT code, promo_code_id FROM customer_referral_codes WHERE email_blind_index = $1 AND is_active = true",
     )
     .bind(&index)
     .fetch_optional(&mut *tx)
     .await?
     {
+        // Recharge path: reorder reminders reopen the customer's existing
+        // stable code instead of minting a new one each window.
+        if let Some(days) = validity_days {
+            sqlx::query(
+                r"UPDATE promo_codes
+                     SET discount_value = $2,
+                         valid_from = now(),
+                         valid_until = now() + ($3::int * INTERVAL '1 day'),
+                         updated_at = now()
+                   WHERE id = $1",
+            )
+            .bind(promo_code_id)
+            .bind(discount)
+            .bind(days)
+            .execute(&mut *tx)
+            .await?;
+            // Fresh window = fresh slate: per-customer usage is counted
+            // cumulatively on the shared promo row, so without this reset a
+            // code spent in a previous window would be dead on arrival.
+            sqlx::query("DELETE FROM promo_code_usages WHERE promo_code_id = $1")
+                .bind(promo_code_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "UPDATE customer_referral_codes SET discount_percent = $2 WHERE promo_code_id = $1 AND is_active = true",
+            )
+            .bind(promo_code_id)
+            .bind(discount)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
-        return Ok(Some(existing));
+        return Ok(Some(IssuedReferralCode {
+            code,
+            promo_code_id,
+        }));
     }
 
     let (code, ciphertext) = encrypt_email(&key, &email)?;
-    let discount = rust_decimal::Decimal::from(discount_percent);
-    let promo_id: (uuid::Uuid,) = sqlx::query_as(
+    let promo_id: (Uuid,) = sqlx::query_as(
         r"INSERT INTO promo_codes
-             (code, description, discount_type, discount_value, max_uses_per_customer)
-           VALUES ($1, $2, 'percentage', $3, 1)
+             (code, description, discount_type, discount_value, max_uses_per_customer, valid_from, valid_until)
+           VALUES ($1, $2, 'percentage', $3, 1, now(),
+                   CASE WHEN $4::bigint IS NULL THEN NULL ELSE now() + ($4::int * INTERVAL '1 day') END)
            RETURNING id",
     )
     .bind(&code)
     .bind("Customer referral discount")
     .bind(discount)
+    .bind(validity_days)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -142,7 +210,10 @@ pub async fn ensure_referral_code(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Some(code))
+    Ok(Some(IssuedReferralCode {
+        code,
+        promo_code_id: promo_id.0,
+    }))
 }
 
 /// Return whether a submitted code belongs to an active customer referral.

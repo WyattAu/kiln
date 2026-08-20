@@ -2,6 +2,7 @@
 
 #![allow(missing_docs)]
 
+pub mod referral;
 pub mod repositories;
 
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -419,6 +420,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             HAVING COUNT(DISTINCT oi1.order_id) >= 2",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_co_purchases_ab
             ON mv_product_co_purchases(variant_a, variant_b)",
+        // An interrupted `REFRESH MATERIALIZED VIEW CONCURRENTLY` (e.g. a
+        // deploy killed during startup) leaves a `_tmp_idx` temp index that
+        // breaks every later concurrent refresh until dropped. Self-heal.
+        "DROP INDEX IF EXISTS mv_product_co_purchases__tmp_idx",
         // ── Tax rates table + seed defaults ────────────────────────────
         "CREATE TABLE IF NOT EXISTS tax_rates (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -446,8 +451,11 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             ('AU', 0.10, 'gst', 'GST'),
             ('NZ', 0.15, 'gst', 'GST')
         ON CONFLICT (country_code) DO NOTHING",
-        // Refresh the co-purchase view (harmless first-run failure is tolerated below).
-        "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_product_co_purchases",
+        // Deliberately NO synchronous `REFRESH MATERIALIZED VIEW CONCURRENTLY`
+        // here: it blocks startup on an ACCESS EXCLUSIVE lock when a concurrent
+        // deploy holds it (stalled a production deploy until Render timed out).
+        // The data_retention worker refreshes this view every cycle instead
+        // (post-bind, distributed lock, failure-tolerant).
         // ── v7 multi-currency FX lock columns (from 1785612000_orders_fx_lock) ──
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS display_currency CHAR(3) NOT NULL DEFAULT 'GBP'",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS display_total NUMERIC(10,2) NOT NULL DEFAULT 0.00",
@@ -473,11 +481,25 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
 
     let mut failures = 0usize;
     for sql in patches {
-        match sqlx::query(sql).execute(pool).await {
-            Ok(_) => {}
-            Err(e) => {
+        // Bound every statement: a lock-contended DDL (e.g. ACCESS EXCLUSIVE
+        // on a materialized view held by a concurrent deploy) would otherwise
+        // block indefinitely and stall the HTTP listener until the platform's
+        // port scan gives up. 30s is generous for this idempotent patch list;
+        // on timeout the patch is skipped and re-attempted on the next deploy.
+        let result =
+            tokio::time::timeout(Duration::from_secs(30), sqlx::query(sql).execute(pool)).await;
+        match result {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
                 failures += 1;
                 tracing::warn!(error = %e, sql = sql, "Schema patch failed");
+            }
+            Err(_) => {
+                failures += 1;
+                tracing::warn!(
+                    sql = sql,
+                    "Schema patch timed out — skipped, will retry next deploy"
+                );
             }
         }
     }

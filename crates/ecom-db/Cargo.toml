@@ -15,6 +15,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
+anyhow.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
+hmac.workspace = true
+rand.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
