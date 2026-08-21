@@ -260,6 +260,7 @@ pub trait OrderPort: Send + Sync {
             String,
             String,
             Decimal,
+            Decimal,
             String,
             String,
             DateTime<Utc>,
@@ -812,7 +813,7 @@ pub trait ShippingPort: Send + Sync {
     async fn find_order_contact_info(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String)>, sqlx::Error>;
+    ) -> Result<Option<(String, String, String, String)>, sqlx::Error>;
 }
 
 // ── Refunds ────────────────────────────────────────────────────────

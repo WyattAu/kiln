@@ -430,6 +430,7 @@ impl OrderPort for OrderAdapter {
             String,
             String,
             Decimal,
+            Decimal,
             String,
             String,
             DateTime<Utc>,
@@ -1455,7 +1456,7 @@ impl ShippingPort for ShippingAdapter {
     async fn find_order_contact_info(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    ) -> Result<Option<(String, String, String, String)>, sqlx::Error> {
         self.repo.find_order_contact_info(order_id).await
     }
 }

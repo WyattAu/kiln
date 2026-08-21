@@ -78,6 +78,10 @@ pub struct OrderEmailInfo {
     pub total: Decimal,
     /// Shipping cost.
     pub shipping_cost: Decimal,
+    /// Discount applied from a promo code (0 when none).
+    pub discount_amount: Decimal,
+    /// The promo code text (e.g. `"SAVE10"`), if one was applied.
+    pub promo_code: Option<String>,
     /// Secure token for the public order lookup URL.
     pub secure_token: String,
     /// Order creation timestamp.
@@ -791,7 +795,7 @@ impl SubscriptionRepo {
         order_id: Uuid,
     ) -> Result<Option<OrderEmailInfo>, sqlx::Error> {
         sqlx::query_as::<_, OrderEmailInfo>(
-            "SELECT order_number, email, first_name, total, shipping_cost, secure_token::TEXT AS secure_token, created_at, shipping_address, payment_method FROM orders WHERE id = $1",
+            "SELECT order_number, email, first_name, total, shipping_cost, discount_amount, promo_code, secure_token::TEXT AS secure_token, created_at, shipping_address, payment_method FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

@@ -551,27 +551,16 @@ fn resolve_shipping_info(
         ));
     }
     let carrier_lower = carrier.to_lowercase();
-    let carrier_display = match carrier_lower.as_str() {
-        "royal_mail" => "Royal Mail",
-        "evri" => "Evri",
-        _ => {
-            return Err(CoreError::BadRequest(format!(
-                "Invalid carrier '{carrier}'. Must be 'Royal Mail' or 'Evri'"
-            )));
-        }
-    };
-    let tracking_url = match carrier_lower.as_str() {
-        "royal_mail" => {
-            format!("https://www.royalmail.com/track-your-item#/tracking-results/{tracking}")
-        }
-        "evri" => format!("https://www.evri.com/track-a-parcel/{tracking}"),
-        _ => unreachable!("carrier validated above"),
-    };
-    Ok((
-        carrier_display.to_string(),
-        tracking.to_string(),
-        tracking_url,
-    ))
+    // Royal Mail only. The `Carrier` enum keeps legacy variants (e.g. `Evri`)
+    // so existing rows remain readable, but new shipments must use Royal Mail.
+    if carrier_lower != "royal_mail" {
+        return Err(CoreError::BadRequest(format!(
+            "Invalid carrier '{carrier}'. Must be 'Royal Mail'"
+        )));
+    }
+    let tracking_url =
+        format!("https://www.royalmail.com/track-your-item#/tracking-results/{tracking}");
+    Ok(("Royal Mail".to_string(), tracking.to_string(), tracking_url))
 }
 
 /// `POST /api/v1/admin/orders/{id}/release-stock`

@@ -1024,32 +1024,46 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
         ecom_email::templates::format_shipping_address(info.shipping_address.as_ref());
     let payment_method_key = ecom_email::templates::payment_method_key(&info.payment_method);
 
-    let data = ecom_email::templates::PaymentReceivedData {
-        first_name: info.first_name,
-        order_number: info.order_number.clone(),
-        order_date: order_date_display,
-        order_token: info.secure_token.clone(),
-        coin: "Direct Debit".to_string(),
-        amount: format!("{}", info.total),
-        subtotal: format!("{}", info.total),
-        promo_code: String::new(),
-        promo_discount: "0.00".to_string(),
-        subtotal_after_promo: format!("{}", info.total),
-        gbp_total: format!("{}", info.total),
-        shipping: format!("{}", info.shipping_cost),
-        currency: "GBP".to_string(),
-        confirmations: 1,
-        items: vec![],
-        shipping_address: shipping_address_display,
-        payment_method_key,
+    let html = if result == "failed" {
+        // Failed payment → dedicated template with a retry CTA.
+        let data = ecom_email::templates::PaymentFailedData {
+            first_name: info.first_name.clone(),
+            order_number: info.order_number.clone(),
+            amount: format!("{}", info.total),
+            order_token: info.secure_token.clone(),
+        };
+        state.render_email(ecom_email::templates::template_names::PAYMENT_FAILED, &data)
+    } else {
+        // Direct-debit orders have no line items snapshot here; the total
+        // breakdown is reconstructed from the order row so it adds up when
+        // a promo discount was applied.
+        let subtotal = info.total + info.discount_amount;
+        let data = ecom_email::templates::PaymentReceivedData {
+            first_name: info.first_name.clone(),
+            order_number: info.order_number.clone(),
+            order_date: order_date_display,
+            order_token: info.secure_token.clone(),
+            coin: "Direct Debit".to_string(),
+            amount: format!("{}", info.total),
+            subtotal: format!("{subtotal}"),
+            promo_code: info.promo_code.clone().unwrap_or_default(),
+            promo_discount: format!("{}", info.discount_amount),
+            subtotal_after_promo: format!("{}", info.total),
+            gbp_total: format!("{}", info.total),
+            shipping: format!("{}", info.shipping_cost),
+            currency: "GBP".to_string(),
+            confirmations: 1,
+            items: vec![],
+            shipping_address: shipping_address_display,
+            payment_method_key,
+        };
+        state.render_email(
+            ecom_email::templates::template_names::PAYMENT_RECEIVED,
+            &data,
+        )
     };
 
-    let html_result = state.render_email(
-        ecom_email::templates::template_names::PAYMENT_RECEIVED,
-        &data,
-    );
-
-    match html_result {
+    match html {
         Some(Ok(html)) => {
             let subject = if result == "failed" {
                 format!("Payment Issue - {}", info.order_number)
@@ -1061,7 +1075,7 @@ async fn send_payment_email(state: &AppState, order_id: Uuid, result: &str) {
             }
         }
         Some(Err(e)) => {
-            tracing::warn!(error = %e, "Failed to render payment_received template");
+            tracing::warn!(error = %e, "Failed to render GoCardless payment email");
         }
         None => {
             tracing::warn!("Email globals not configured — skipping GoCardless payment email");

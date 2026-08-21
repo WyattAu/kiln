@@ -898,20 +898,31 @@ async fn send_order_confirmation_email(
 
         // Render the template if email globals are configured; otherwise
         // skip the email (better than sending a malformed one with no brand
-        // info, footer, or links).
-        match state.render_email(
-            ecom_email::templates::template_names::ORDER_CONFIRMATION,
-            &data,
-        ) {
+        // info, footer, or links). The customer's checkout locale drives both
+        // the body translation and the subject line.
+        let globals = state
+            .email_globals()
+            .cloned()
+            .map(|g| g.with_locale(body.locale.clone()));
+        match globals.as_ref().map(|g| {
+            ecom_email::templates::render(
+                ecom_email::templates::template_names::ORDER_CONFIRMATION,
+                &data,
+                g,
+            )
+        }) {
             Some(Ok(html)) => {
-                if let Err(e) = sender
-                    .send(
-                        &body.email,
-                        &format!("Order Confirmation - {order_number}"),
-                        &html,
-                    )
-                    .await
-                {
+                let subject = globals.as_ref().map_or_else(
+                    || format!("Order Confirmation - {order_number}"),
+                    |g| {
+                        ecom_email::i18n::subject(
+                            &g.locale,
+                            "subject_order_confirmation",
+                            &[("order_number", order_number)],
+                        )
+                    },
+                );
+                if let Err(e) = sender.send(&body.email, &subject, &html).await {
                     tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
                 }
             }

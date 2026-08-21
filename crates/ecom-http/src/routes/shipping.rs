@@ -170,16 +170,21 @@ pub async fn create_shipment(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    // Validate carrier
+    // Validate carrier — Royal Mail only. The `Carrier` enum keeps legacy
+    // variants (e.g. `Evri`) so existing rows remain readable, but new
+    // shipments must use Royal Mail.
     let carrier_lower = body.carrier.to_lowercase();
-    if carrier_lower != "royal_mail" && carrier_lower != "evri" {
+    if carrier_lower != "royal_mail" {
         return Err(CoreError::BadRequest(format!(
-            "Invalid carrier '{}'. Must be 'royal_mail' or 'evri'",
+            "Invalid carrier '{}'. Must be 'royal_mail'",
             body.carrier
         )));
     }
 
-    let tracking_url = format!("https://track.{carrier_lower}.com/{}", body.tracking_number);
+    let tracking_url = format!(
+        "https://www.royalmail.com/track-your-item#/tracking-results/{}",
+        body.tracking_number
+    );
 
     let shipment = shipping_repo
         .create_shipment(
@@ -197,7 +202,7 @@ pub async fn create_shipment(
     if let Some(sender) = state.email_sender() {
         let order = shipping_repo.find_order_contact_info(body.order_id).await;
 
-        if let Ok(Some((order_number, email, first_name))) = order {
+        if let Ok(Some((order_number, email, first_name, locale))) = order {
             let data = ecom_email::templates::OrderShippedData {
                 first_name,
                 order_number: order_number.clone(),
@@ -206,19 +211,33 @@ pub async fn create_shipment(
                 tracking_url: tracking_url.clone(),
             };
 
-            let html_result =
-                state.render_email(ecom_email::templates::template_names::ORDER_SHIPPED, &data);
+            // Render with the customer's locale (clamped to the email locale
+            // allowlist), not the brand default.
+            let globals = state
+                .email_globals()
+                .cloned()
+                .map(|g| g.with_locale(locale));
+            let html_result = globals.as_ref().map(|g| {
+                ecom_email::templates::render(
+                    ecom_email::templates::template_names::ORDER_SHIPPED,
+                    &data,
+                    g,
+                )
+            });
 
             match html_result {
                 Some(Ok(html)) => {
-                    if let Err(e) = sender
-                        .send(
-                            &email,
-                            &format!("Your Order {order_number} Has Shipped"),
-                            &html,
-                        )
-                        .await
-                    {
+                    let subject = globals.as_ref().map_or_else(
+                        || format!("Your Order {order_number} Has Shipped"),
+                        |g| {
+                            ecom_email::i18n::subject(
+                                &g.locale,
+                                "subject_order_shipped",
+                                &[("order_number", &order_number)],
+                            )
+                        },
+                    );
+                    if let Err(e) = sender.send(&email, &subject, &html).await {
                         tracing::warn!(error = %e, "Failed to enqueue shipping notification email");
                     }
                 }

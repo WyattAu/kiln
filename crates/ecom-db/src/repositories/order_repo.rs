@@ -569,6 +569,7 @@ impl OrderRepo {
             String,
             String,
             Decimal,
+            Decimal,
             String,
             String,
             DateTime<Utc>,
@@ -584,13 +585,14 @@ impl OrderRepo {
                 String,
                 String,
                 Decimal,
+                Decimal,
                 String,
                 String,
                 DateTime<Utc>,
                 Option<serde_json::Value>,
             ),
         >(
-            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost, o.locale,
+            r"SELECT o.id, o.order_number, o.email, o.first_name, o.shipping_cost, o.total, o.locale,
                       o.secure_token::TEXT, o.created_at, o.shipping_address
                FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.id = $1",
         )

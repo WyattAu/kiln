@@ -186,13 +186,14 @@ pub struct TxInfo {
 ///
 /// Fields mirror the columns selected by
 /// `OrderRepo::find_brief_by_payment_id`:
-/// `(id, order_number, email, first_name, shipping_cost, locale, secure_token,
-/// created_at, shipping_address)`.
+/// `(id, order_number, email, first_name, shipping_cost, total, locale,
+/// secure_token, created_at, shipping_address)`.
 type OrderBrief = (
     Uuid,
     String,
     String,
     String,
+    Decimal,
     Decimal,
     String,
     String,
@@ -494,9 +495,9 @@ impl PaymentPoller {
     /// Send the payment-received email for a confirmed crypto payment.
     ///
     /// `payment` is `(id, coin, amount, confirmations)` from the payments repo.
-    /// `order` is the 9-tuple returned by `OrderRepo::find_brief_by_payment_id`:
-    /// `(id, order_number, email, first_name, shipping_cost, locale, secure_token,
-    /// created_at, shipping_address)`.
+    /// `order` is the 10-tuple returned by `OrderRepo::find_brief_by_payment_id`:
+    /// `(id, order_number, email, first_name, shipping_cost, total, locale,
+    /// secure_token, created_at, shipping_address)`.
     async fn send_crypto_payment_received(
         &self,
         notifications: &NotificationService,
@@ -510,12 +511,16 @@ impl PaymentPoller {
             email,
             first_name,
             shipping_cost,
+            total,
             locale,
             order_token,
             created_at,
             shipping_address,
         ) = order;
-        let gbp_total = &amount.to_string();
+        // The email shows the crypto amount received (`amount coin`) and the
+        // GBP settlement total separately; `total` is the order's actual GBP
+        // total, not the crypto amount.
+        let gbp_total = total.to_string();
         let order_date_display = created_at.format("%d %b %Y").to_string();
         let shipping_address_display =
             ecom_email::templates::format_shipping_address(shipping_address.as_ref());
@@ -529,12 +534,12 @@ impl PaymentPoller {
                 order_number,
                 &order_date_display,
                 coin,
-                gbp_total,
-                gbp_total, // subtotal (crypto path: same as total)
-                "",        // promo_code
-                "0.00",    // promo_discount
-                gbp_total, // subtotal_after_promo
-                gbp_total, // gbp_total
+                &amount.to_string(), // crypto amount paid, shown as `amount coin`
+                &gbp_total,          // subtotal (crypto path: same as total)
+                "",                  // promo_code
+                "0.00",              // promo_discount
+                &gbp_total,          // subtotal_after_promo
+                &gbp_total,          // gbp_total
                 &shipping_cost.to_string(),
                 "GBP", // currency
                 *confirmations,
@@ -569,8 +574,8 @@ impl PaymentPoller {
             // Hoist the destructure once so both the `send_payment_received`
             // call and the invoice-spawn locale lookup share the same owned values.
             // Tuple shape from `find_brief_by_payment_id`:
-            // (order_id, order_number, email, first_name, shipping_cost, locale,
-            // secure_token, created_at, shipping_address).
+            // (order_id, order_number, email, first_name, shipping_cost, total,
+            // locale, secure_token, created_at, shipping_address).
             if let (
                 Some(notifications),
                 Some(payment),
@@ -580,6 +585,7 @@ impl PaymentPoller {
                     email,
                     first_name,
                     shipping_cost,
+                    total,
                     locale,
                     order_token,
                     created_at,
@@ -590,13 +596,14 @@ impl PaymentPoller {
                 &payment_info,
                 order_info
                     .as_ref()
-                    .map(|(id, on, em, fn_, sc, loc, tok, cat, sa)| {
+                    .map(|(id, on, em, fn_, sc, tot, loc, tok, cat, sa)| {
                         (
                             *id,
                             on.clone(),
                             em.clone(),
                             fn_.clone(),
                             *sc,
+                            *tot,
                             loc.clone(),
                             tok.clone(),
                             *cat,
@@ -610,6 +617,7 @@ impl PaymentPoller {
                     email,
                     first_name,
                     shipping_cost,
+                    total,
                     locale.clone(),
                     order_token,
                     created_at,

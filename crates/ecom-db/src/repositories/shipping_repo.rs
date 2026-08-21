@@ -67,9 +67,9 @@ impl ShippingRepo {
     pub async fn find_order_contact_info(
         &self,
         order_id: Uuid,
-    ) -> Result<Option<(String, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (String, String, String)>(
-            "SELECT order_number, email, first_name FROM orders WHERE id = $1",
+    ) -> Result<Option<(String, String, String, String)>, sqlx::Error> {
+        sqlx::query_as::<_, (String, String, String, String)>(
+            "SELECT order_number, email, first_name, locale FROM orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)

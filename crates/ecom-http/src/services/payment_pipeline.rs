@@ -171,9 +171,9 @@ async fn confirm_payment_impl(
         let subtotal = order.subtotal;
         let shipping = order.shipping_cost;
         let total = order.total;
-        // Compute promo discount: if subtotal + shipping > total, there was a discount.
-        let promo_discount = (subtotal + shipping - total).max(rust_decimal::Decimal::ZERO);
-        let subtotal_after_promo = subtotal - promo_discount;
+        // Authoritative promo snapshot on the order row (0 when none).
+        let promo_discount = order.discount_amount;
+        let subtotal_after_promo = (subtotal - promo_discount).max(rust_decimal::Decimal::ZERO);
 
         let order_date_display = order.created_at.format("%d %b %Y").to_string();
         let shipping_address_display =
@@ -187,7 +187,7 @@ async fn confirm_payment_impl(
             coin: provider.to_string(),
             amount: format!("{total:.2}"),
             subtotal: format!("{subtotal:.2}"),
-            promo_code: String::new(), // Populated when promo info is available on the order
+            promo_code: order.promo_code.clone().unwrap_or_default(),
             promo_discount: format!("{promo_discount:.2}"),
             subtotal_after_promo: format!("{subtotal_after_promo:.2}"),
             shipping: format!("{shipping:.2}"),
@@ -200,19 +200,31 @@ async fn confirm_payment_impl(
             payment_method_key,
         };
 
-        match state.render_email(
-            ecom_email::templates::template_names::PAYMENT_RECEIVED,
-            &data,
-        ) {
+        // Render with the customer's locale (clamped to the email locale
+        // allowlist); the subject tracks the rendered body locale.
+        let globals = state
+            .email_globals()
+            .cloned()
+            .map(|g| g.with_locale(order.locale.clone()));
+        match globals.as_ref().map(|g| {
+            ecom_email::templates::render(
+                ecom_email::templates::template_names::PAYMENT_RECEIVED,
+                &data,
+                g,
+            )
+        }) {
             Some(Ok(html)) => {
-                if let Err(e) = sender
-                    .send(
-                        &order.email,
-                        &format!("Payment Received - {}", order.order_number),
-                        &html,
-                    )
-                    .await
-                {
+                let subject = globals.as_ref().map_or_else(
+                    || format!("Payment Received - {}", order.order_number),
+                    |g| {
+                        ecom_email::i18n::subject(
+                            &g.locale,
+                            "subject_payment_received",
+                            &[("order_number", &order.order_number)],
+                        )
+                    },
+                );
+                if let Err(e) = sender.send(&order.email, &subject, &html).await {
                     tracing::warn!(error = %e, "confirm_payment: failed to send payment received email");
                 }
             }
