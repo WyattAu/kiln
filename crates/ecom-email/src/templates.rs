@@ -2046,76 +2046,25 @@ mod tests {
         );
     }
 
-    /// Locale-parity test: every M6-translated key must be present
-    /// (non-empty) in every supported non-English locale. Catches
+    /// Strict locale-parity test: every key in the English catalog must be
+    /// present (non-empty) in every supported non-English locale. Catches
     /// translator omissions at code-review time — without this check,
     /// a missing translation silently falls back to the English value
     /// (per `i18n::lookup`'s known-locale fallback chain) and the
     /// email renders in English for that customer.
     ///
-    /// `LOCALES` covers the M6 first batch (`de`, `fr`, `sv`) and the
-    /// M7 second batch (`da`, `es`, `fi`, `it`, `nl`, `no`, `pl`). The
-    /// M7 entries are LLM-generated drafts and require professional
-    /// translator review per the §14 "Translator engagement" workflow
-    /// before customer-facing release.
-    ///
-    /// For full parity, replace the M6 30-key subset with a strict
-    /// all-keys check by iterating every key in the English set.
-    /// (The English catalog currently has 123 keys — see
-    /// `i18n::MESSAGES.get("en")` for the live count.)
+    /// `LOCALES` covers all 10 non-English locales (`de`, `fr`, `sv`,
+    /// `da`, `es`, `fi`, `it`, `nl`, `no`, `pl`). Before the audit
+    /// overhaul the non-English catalogs only carried a 97-key subset,
+    /// so ~80 keys per locale silently fell back to English; this test
+    /// enforces full parity going forward.
     #[test]
     fn email_catalog_parity() {
-        // The 30 keys translated in M6 (de/fr/sv). Adding a key to this
-        // list without adding the corresponding translations will fail
-        // this test at CI time.
-        // The 30 keys translated per the M6 spec — see §14 of
-        // `kp_ecom/docs/TRANSLATION_REVIEW.md` for the workflow and
-        // provenance. The historical anchor `M6_KEYS` is retained even
-        // though the test fn (`email_catalog_parity`) is milestone-agnostic.
-        const M6_KEYS: &[&str] = &[
-            // 8 customer-facing subjects
-            "subject_order_confirmation",
-            "subject_payment_received",
-            "subject_order_shipped",
-            "subject_order_delivered",
-            "subject_subscription_invoice",
-            "subject_subscription_paused",
-            "subject_subscription_cancelled",
-            "subject_abandoned_cart",
-            // greeting
-            "greeting",
-            // 9 labels
-            "label_order",
-            "label_order_number",
-            "label_subtotal",
-            "label_shipping",
-            "label_total",
-            "label_quantity",
-            "label_price",
-            "label_product",
-            "label_amount",
-            "label_promo_discount",
-            "label_subtotal_after_promo",
-            // 7 buttons
-            "button_view_order",
-            "button_complete_bank_transfer",
-            "button_track_package",
-            "button_pay_now",
-            "button_complete_order",
-            "button_claim_thanks",
-            "button_manage_subscription",
-            // 6 body strings
-            "order_confirmation_thanks",
-            "payment_received_we_received",
-            "order_delivered_title",
-            "order_shipped_great_news",
-            "subscription_paused_message",
-            "subscription_cancelled_message",
-        ];
-        const LOCALES: &[&str] = &[
-            "de", "fr", "sv", // M6 — first batch (commit a4a8fda)
-            "da", "es", "fi", "it", "nl", "no", "pl", // M7 — second batch
-        ];
+        const LOCALES: &[&str] = &["de", "fr", "sv", "da", "es", "fi", "it", "nl", "no", "pl"];
+
+        let english = i18n::MESSAGES
+            .get("en")
+            .expect("English catalog must be present");
 
         for locale in LOCALES {
             // `for locale in LOCALES` (where `LOCALES: &[&str]`) yields
@@ -2124,13 +2073,13 @@ mod tests {
             let catalog = i18n::MESSAGES
                 .get(*locale)
                 .unwrap_or_else(|| panic!("Locale `{locale}` missing from messages.json"));
-            for key in M6_KEYS {
-                let value = catalog.get(*key).unwrap_or_else(|| {
-                    panic!("Locale `{locale}` missing M6-translated key `{key}`")
+            for key in english.keys() {
+                let value = catalog.get(key).unwrap_or_else(|| {
+                    panic!("Locale `{locale}` missing key `{key}` present in English")
                 });
                 assert!(
                     !value.is_empty(),
-                    "Locale `{locale}` has empty value for M6-translated key `{key}`"
+                    "Locale `{locale}` has empty value for key `{key}`"
                 );
             }
         }
