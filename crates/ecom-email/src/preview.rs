@@ -135,7 +135,8 @@ const SAMPLE_TOTAL: &str = "97.97";
 
 /// Non-GBP display hint so reviewers can see the `(≈ …)` row; empty in
 /// production for GBP orders.
-const SAMPLE_DISPLAY_HINT: &str = "1243.20 SEK";
+// 90.47 GBP × 12.6896 SEK/GBP (matches the discount preview total).
+const SAMPLE_DISPLAY_HINT: &str = "1148.03 SEK";
 
 fn sample_shipping_address() -> String {
     "12 Rosewood Lane\nManchester\nM1 2AB\nUnited Kingdom".to_string()
@@ -219,8 +220,9 @@ fn build_payment_received(globals: &EmailGlobals) -> Result<EmailPreview> {
         order_number: ORDER_NUMBER.into(),
         order_date: ORDER_DATE.into(),
         // Crypto variant so reviewers see the coin/confirmations rows.
+        // `amount` is the bare quantity — the catalog key appends `{coin}`.
         coin: "BTC".into(),
-        amount: "0.00042 BTC".into(),
+        amount: "0.00042".into(),
         subtotal: SAMPLE_SUBTOTAL.into(),
         promo_code: String::new(),
         promo_discount: "0.00".into(),
@@ -297,8 +299,10 @@ fn build_order_shipped(globals: &EmailGlobals) -> Result<EmailPreview> {
         first_name: FIRST_NAME.into(),
         order_number: ORDER_NUMBER.into(),
         carrier: "Royal Mail".into(),
-        tracking_number: "RM4 1234 5678 9".into(),
-        tracking_url: "https://www.royalmail.com/track-your-item#/RM4%201234%205678%209".into(),
+        tracking_number: "RM4123456789GB".into(),
+        // Same URL shape the API builds for real shipments.
+        tracking_url: "https://www.royalmail.com/track-your-item#/tracking-results/RM4123456789GB"
+            .into(),
     };
     preview(
         templates::template_names::ORDER_SHIPPED,
@@ -457,7 +461,7 @@ fn build_abandoned_cart(globals: &EmailGlobals) -> Result<EmailPreview> {
         promo_expiry: "12 Sep 2026".into(),
         items,
         unsubscribe_url: format!(
-            "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
+            "{}/api/v1/emails/unsubscribe?email=jane%40example.com&token=preview",
             globals.base_url
         ),
     };
@@ -516,7 +520,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 ),
                 image_initial: "B".into(),
                 price: price("29.99"),
-                last_ordered_label: "Last ordered 21 days ago".into(),
+                last_ordered_label: "Last ordered 3 weeks ago".into(),
             },
         ],
         more_label: String::new(),
@@ -524,7 +528,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
         discount_percent: "20".into(),
         promo_expiry: "12 Sep 2026".into(),
         unsubscribe_url: format!(
-            "{}/api/v1/unsubscribe?token=DEMO-UNSUBSCRIBE",
+            "{}/api/v1/emails/unsubscribe?email=jane%40example.com&token=preview",
             globals.base_url
         ),
     };
