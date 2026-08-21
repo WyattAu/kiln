@@ -193,6 +193,7 @@ pub async fn send_delivered_email(
             &order.email,
             &order.first_name,
             &order.order_number,
+            &order.secure_token.to_string(),
             &order.locale,
         )
         .await

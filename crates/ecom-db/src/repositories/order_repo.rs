@@ -74,6 +74,10 @@ pub struct OrderItemRow {
     pub quantity: i32,
     pub batch_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+    /// Product variant image URL from `product_variants.image_url` (empty
+    /// when the variant has no image or the join misses). Used by email
+    /// templates to render item thumbnails.
+    pub image_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,7 +194,12 @@ impl OrderRepo {
 
     pub async fn get_items(&self, order_id: Uuid) -> Result<Vec<OrderItemRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderItemRow>(
-            "SELECT id, order_id, product_variant_id, product_name, variant_name, price, quantity, batch_id, created_at FROM order_items WHERE order_id = $1",
+            "SELECT oi.id, oi.order_id, oi.product_variant_id, oi.product_name, \
+                    oi.variant_name, oi.price, oi.quantity, oi.batch_id, \
+                    oi.created_at, pv.image_url \
+             FROM order_items oi \
+             LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id \
+             WHERE oi.order_id = $1",
         )
         .bind(order_id)
         .fetch_all(&self.pool)
@@ -697,15 +706,17 @@ impl OrderRepo {
                      o.display_currency, o.display_total, o.fx_rate_locked,
                      o.abandoned_cart_promo_code_id,
                      COALESCE(
-                       (SELECT json_agg(
-                         json_build_object(
-                           'product_name', oi.product_name,
-                           'variant_name', oi.variant_name,
-                           'price', oi.price,
-                           'quantity', oi.quantity,
-                           'line_total', oi.price * oi.quantity)
-                         ORDER BY oi.created_at)
-                         FROM order_items oi WHERE oi.order_id = o.id),
+                       (SELECT json_agg(                          json_build_object(
+                          'product_name', oi.product_name,
+                          'variant_name', oi.variant_name,
+                          'price', oi.price,
+                          'quantity', oi.quantity,
+                          'line_total', oi.price * oi.quantity,
+                          'image_url', pv.image_url)
+                        ORDER BY oi.created_at)
+                        FROM order_items oi
+                        LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+                        WHERE oi.order_id = o.id),
                        '[]'::jsonb
                      ) AS items
                FROM orders o
@@ -1301,6 +1312,9 @@ pub struct AbandonedCartItem {
     pub price: rust_decimal::Decimal,
     pub quantity: i32,
     pub line_total: rust_decimal::Decimal,
+    /// Product variant image URL (empty when the variant has no image).
+    #[serde(default)]
+    pub image_url: Option<String>,
 }
 
 /// Outcome of [`OrderRepo::redeem_abandoned_promo`].

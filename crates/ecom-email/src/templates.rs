@@ -382,6 +382,16 @@ pub struct OrderConfirmationData {
     pub shipping: String,
     /// Insurance fee in GBP (empty when insurance not selected).
     pub insurance_fee: String,
+    /// Whether the customer opted into shipping insurance. Drives whether
+    /// the "Delivery protection" row renders at all — hidden entirely
+    /// when the customer did not select it.
+    pub insurance_selected: bool,
+    /// Order subtotal in GBP (before any promo discount). Rendered so the
+    /// totals add up when a promo discount was applied.
+    pub subtotal: String,
+    /// Promo discount in GBP (empty string when no promo was applied).
+    #[serde(default)]
+    pub discount: String,
     /// Number of items in the order.
     pub item_count: usize,
     /// List of item descriptions.
@@ -425,6 +435,9 @@ pub struct OrderItemData {
     pub quantity: i32,
     /// Line total, pre-formatted (see struct docs).
     pub line_total: String,
+    /// Absolute product image URL (empty = the template omits the image).
+    #[serde(default)]
+    pub image_url: Option<String>,
 }
 
 /// Data for the payment received email.
@@ -473,6 +486,8 @@ pub struct OrderDeliveredData {
     pub first_name: String,
     /// Order number.
     pub order_number: String,
+    /// Secure token for order lookup URL (links to the order page).
+    pub order_token: String,
 }
 
 /// Data for the order shipped email.
@@ -516,6 +531,8 @@ pub struct SubscriptionInvoiceData {
     pub cycle_number: i32,
     /// Total amount due in GBP.
     pub total: String,
+    /// Due date, pre-formatted for display (e.g. "05 Aug 2026").
+    pub due_date: String,
     /// Order number.
     pub order_number: String,
     /// Secure token for order lookup URL.
@@ -533,7 +550,7 @@ pub struct SubscriptionPausedData {
     pub variant_name: String,
     /// Quantity per cycle.
     pub quantity: i32,
-    /// Price per cycle in GBP.
+    /// Price per cycle in GBP, pre-formatted with currency (e.g. `£34.99`).
     pub price: String,
     /// Auto-resume date, if set.
     pub resume_date: Option<String>,
@@ -550,7 +567,7 @@ pub struct SubscriptionCancelledData {
     pub variant_name: String,
     /// Quantity per cycle.
     pub quantity: i32,
-    /// Price per cycle in GBP.
+    /// Price per cycle in GBP, pre-formatted with currency (e.g. `£34.99`).
     pub price: String,
 }
 

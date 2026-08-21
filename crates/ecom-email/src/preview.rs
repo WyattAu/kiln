@@ -105,6 +105,7 @@ fn sample_items() -> Vec<OrderItemData> {
             price: "34.99".into(),
             quantity: 1,
             line_total: "34.99".into(),
+            image_url: None,
         },
         OrderItemData {
             product_name: "BPC-157".into(),
@@ -112,6 +113,7 @@ fn sample_items() -> Vec<OrderItemData> {
             price: "29.99".into(),
             quantity: 2,
             line_total: "59.98".into(),
+            image_url: None,
         },
         OrderItemData {
             product_name: "Bacteriostatic Water".into(),
@@ -119,6 +121,7 @@ fn sample_items() -> Vec<OrderItemData> {
             price: "3.00".into(),
             quantity: 1,
             line_total: "3.00".into(),
+            image_url: None,
         },
     ]
 }
@@ -175,6 +178,9 @@ fn build_order_confirmation(globals: &EmailGlobals) -> Result<EmailPreview> {
         shipping: SAMPLE_SHIPPING.into(),
         // Insurance opted in so the row is visible.
         insurance_fee: "2.50".into(),
+        insurance_selected: true,
+        subtotal: SAMPLE_SUBTOTAL.into(),
+        discount: String::new(),
         item_count: 3,
         items: sample_items(),
         order_token: ORDER_TOKEN.into(),
@@ -266,6 +272,7 @@ fn build_order_delivered(globals: &EmailGlobals) -> Result<EmailPreview> {
     let data = OrderDeliveredData {
         first_name: FIRST_NAME.into(),
         order_number: ORDER_NUMBER.into(),
+        order_token: ORDER_TOKEN.into(),
     };
     preview(
         templates::template_names::ORDER_DELIVERED,
@@ -594,6 +601,7 @@ fn build_subscription_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
         variant_name: "5mg vial".into(),
         cycle_number: 3,
         total: "£34.99".into(),
+        due_date: "05 Aug 2026".into(),
         order_number: ORDER_NUMBER.into(),
         order_token: ORDER_TOKEN.into(),
     };
@@ -673,10 +681,6 @@ fn build_contact_notification(globals: &EmailGlobals) -> Result<EmailPreview> {
     )
 }
 
-// NOTE: `welcome_1/2/3.html` exist on disk but are NOT registered in the
-// Tera engine and have no send path — they cannot be sent, so they are
-// intentionally absent from the preview list.
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -721,16 +725,6 @@ mod tests {
             assert!(rendered.contains(name), "missing preview for {name}");
         }
         assert_eq!(rendered.len(), expected.len(), "unexpected extra previews");
-    }
-
-    /// `welcome_1/2/3` are unregistered dead files — they must never appear.
-    #[test]
-    fn unregistered_welcome_templates_are_excluded() {
-        let previews = render_all(&test_globals("en")).expect("renders");
-        assert!(
-            !previews.iter().any(|p| p.template.starts_with("welcome")),
-            "welcome templates are not registered in Tera and cannot be sent"
-        );
     }
 
     #[test]

@@ -767,9 +767,9 @@ async fn send_order_confirmation_email(
     order_id: Uuid,
     order_number: &str,
     token: Uuid,
-    _subtotal: Decimal,
+    subtotal: Decimal,
     shipping: Decimal,
-    _discount: Decimal,
+    discount: Decimal,
     insurance_fee: Decimal,
     order_total: Decimal,
     display_currency: &str,
@@ -778,6 +778,20 @@ async fn send_order_confirmation_email(
     shipping_address: Option<serde_json::Value>,
     payment_method: &str,
 ) {
+    // Product thumbnails for the confirmation email: resolved from the
+    // persisted order items (LEFT JOIN to product_variants.image_url) so
+    // the email and the order page show the same images.
+    let image_map: std::collections::HashMap<Uuid, Option<String>> = state
+        .order_repo()
+        .get_items(order_id)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|i| (i.product_variant_id, i.image_url))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
         .map(|(v, qty)| OrderItemData {
@@ -786,6 +800,7 @@ async fn send_order_confirmation_email(
             price: format_amount(v.price),
             quantity: *qty,
             line_total: format_amount(v.price * Decimal::from(*qty)),
+            image_url: image_map.get(&v.id).cloned().flatten(),
         })
         .collect();
 
@@ -819,6 +834,13 @@ async fn send_order_confirmation_email(
                 &total_display,
                 &shipping_display,
                 &insurance_display,
+                body.shipping_insurance,
+                &format_amount(subtotal),
+                &if discount.is_zero() {
+                    String::new()
+                } else {
+                    format_amount(discount)
+                },
                 items_email.len(),
                 items_email,
                 &token_str,
@@ -857,6 +879,13 @@ async fn send_order_confirmation_email(
             total: total_display.clone(),
             shipping: shipping_display,
             insurance_fee: insurance_display,
+            insurance_selected: body.shipping_insurance,
+            subtotal: format_amount(subtotal),
+            discount: if discount.is_zero() {
+                String::new()
+            } else {
+                format_amount(discount)
+            },
             item_count: items_email.len(),
             items: items_email,
             order_token: token_str,

@@ -153,6 +153,7 @@ async fn confirm_payment_impl(
                         price: format!("{0:.2}", i.price),
                         quantity: i.quantity,
                         line_total: format!("{line_total:.2}"),
+                        image_url: i.image_url,
                     }
                 })
                 .collect(),

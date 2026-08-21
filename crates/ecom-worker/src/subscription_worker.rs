@@ -385,6 +385,9 @@ impl SubscriptionWorker {
                         );
                         "en".to_string()
                     });
+                // The cycle order is billed now — payment is due immediately,
+                // so the invoice's due date is today (matches the "Pay Now" CTA).
+                let due_date = chrono::Utc::now().format("%d %b %Y").to_string();
                 if let Err(e) = notifications
                     .send_subscription_invoice(
                         &email,
@@ -393,6 +396,7 @@ impl SubscriptionWorker {
                         &variant_name,
                         cycle_number,
                         &total,
+                        &due_date,
                         &order_number,
                         &order_token,
                         &locale,

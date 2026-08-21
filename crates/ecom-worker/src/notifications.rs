@@ -80,6 +80,9 @@ impl NotificationService {
         total: &str,
         shipping: &str,
         insurance_fee: &str,
+        insurance_selected: bool,
+        subtotal: &str,
+        discount: &str,
         item_count: usize,
         items: Vec<templates::OrderItemData>,
         order_token: &str,
@@ -106,6 +109,9 @@ impl NotificationService {
             total: total.to_string(),
             shipping: shipping.to_string(),
             insurance_fee: insurance_fee.to_string(),
+            insurance_selected,
+            subtotal: subtotal.to_string(),
+            discount: discount.to_string(),
             item_count,
             items,
             order_token: order_token.to_string(),
@@ -206,11 +212,13 @@ impl NotificationService {
         email: &str,
         first_name: &str,
         order_number: &str,
+        order_token: &str,
         locale: &str,
     ) -> Result<()> {
         let data = templates::OrderDeliveredData {
             first_name: first_name.to_string(),
             order_number: order_number.to_string(),
+            order_token: order_token.to_string(),
         };
 
         let globals = self.globals.with_locale(locale.to_string());
@@ -355,6 +363,7 @@ impl NotificationService {
         variant_name: &str,
         cycle_number: i32,
         total: &str,
+        due_date: &str,
         order_number: &str,
         order_token: &str,
         locale: &str,
@@ -365,6 +374,7 @@ impl NotificationService {
             variant_name: variant_name.to_string(),
             cycle_number,
             total: total.to_string(),
+            due_date: due_date.to_string(),
             order_number: order_number.to_string(),
             order_token: order_token.to_string(),
         };

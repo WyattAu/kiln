@@ -335,6 +335,7 @@ impl AbandonedCartWorker {
                         &candidate.display_currency,
                         &candidate.locale,
                     ),
+                    image_url: item.image_url.clone(),
                 })
                 .collect();
 
