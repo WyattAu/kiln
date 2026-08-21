@@ -17,19 +17,31 @@ use opentelemetry_sdk::{
 };
 use opentelemetry_semantic_conventions as semconv;
 use tracing_opentelemetry::layer;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::registry::LookupSpan;
 
-/// Initialise OpenTelemetry tracing if an OTLP endpoint is configured.
+/// Build an OpenTelemetry OTLP layer if an endpoint is configured.
 ///
-/// Returns the tracer provider (must be held alive for the app lifetime).
+/// Returns `(layer, provider)` so the caller can:
+/// 1. Compose the layer into a tracing subscriber with `.with(layer)`
+/// 2. Hold the provider alive for the app lifetime
+/// 3. Call `shutdown_tracing(provider)` on exit
+///
 /// If `OTEL_EXPORTER_OTLP_ENDPOINT` is not set, returns `None`.
 ///
 /// # Panics
 ///
 /// Panics if the OTLP exporter cannot be built (e.g. invalid TLS config).
 /// This only triggers when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
-pub fn init_tracing(service_name: &str, service_version: &str) -> Option<TracerProvider> {
+pub fn build_otel_layer<S>(
+    service_name: &str,
+    service_version: &str,
+) -> Option<(
+    tracing_opentelemetry::OpenTelemetryLayer<S, opentelemetry_sdk::trace::Tracer>,
+    TracerProvider,
+)>
+where
+    S: tracing::Subscriber + for<'span> LookupSpan<'span>,
+{
     let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok()?;
 
     tracing::info!(
@@ -66,9 +78,7 @@ pub fn init_tracing(service_name: &str, service_version: &str) -> Option<TracerP
     let tracer = provider.tracer(service_name.to_string());
     let otel_layer = layer().with_tracer(tracer);
 
-    let _ = tracing_subscriber::registry().with(otel_layer).try_init();
-
-    Some(provider)
+    Some((otel_layer, provider))
 }
 
 /// Gracefully shut down the tracer provider (flush pending spans).
