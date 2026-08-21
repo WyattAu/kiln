@@ -23,7 +23,7 @@ use crate::money;
 use crate::templates::{
     self, AbandonedCartData, ContactNotificationData, EmailGlobals, InvoiceEmailData,
     InvoiceEmailItem, OrderConfirmationData, OrderDeliveredData, OrderItemData, OrderShippedData,
-    PaymentFailedData, PaymentReceivedData, RefundApprovedData, RefundProcessedData,
+    PaymentFailedData, PaymentReceivedData, ReferralData, RefundApprovedData, RefundProcessedData,
     RefundRejectedData, RefundRequestedData, ReorderDigestItemData, ReorderReminderDigestData,
     SubscriptionCancelledData, SubscriptionInvoiceData, SubscriptionPausedData,
 };
@@ -72,6 +72,7 @@ const ALL_BUILDERS: &[(&str, Builder)] = &[
     ("order_confirmation", build_order_confirmation),
     ("payment_received", build_payment_received),
     ("payment_failed", build_payment_failed),
+    ("referral", build_referral),
     ("order_shipped", build_order_shipped),
     ("order_delivered", build_order_delivered),
     ("invoice", build_invoice),
@@ -263,6 +264,27 @@ fn build_payment_failed(globals: &EmailGlobals) -> Result<EmailPreview> {
             "subject_payment_failed",
             &[("order_number", ORDER_NUMBER)],
         ),
+        globals,
+        &data,
+    )
+}
+
+fn build_referral(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = ReferralData {
+        first_name: FIRST_NAME.into(),
+        referral_url: format!("{}/?ref=KP-ABC123", globals.base_url),
+        discount_percent: "10".into(),
+        unsubscribe_url: format!(
+            "{}/api/v1/emails/unsubscribe?email=jane%40example.com&token=preview",
+            globals.base_url
+        ),
+    };
+    preview(
+        templates::template_names::REFERRAL,
+        "Referral",
+        "Sent after a confirmed payment — invite a friend",
+        "subject_referral",
+        subject(globals, "subject_referral", &[("percent", "10")]),
         globals,
         &data,
     )
@@ -731,6 +753,7 @@ mod tests {
             template_names::ORDER_CONFIRMATION,
             template_names::PAYMENT_RECEIVED,
             template_names::PAYMENT_FAILED,
+            template_names::REFERRAL,
             template_names::ORDER_SHIPPED,
             template_names::ORDER_DELIVERED,
             template_names::CONTACT_NOTIFICATION,

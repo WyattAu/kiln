@@ -89,6 +89,8 @@ pub mod template_names {
     pub const PAYMENT_RECEIVED: &str = "payment_received";
     /// Payment failed notification.
     pub const PAYMENT_FAILED: &str = "payment_failed";
+    /// Referral invite sent after a confirmed payment.
+    pub const REFERRAL: &str = "referral";
     /// Order shipped notification.
     pub const ORDER_SHIPPED: &str = "order_shipped";
     /// Order delivered notification.
@@ -455,6 +457,20 @@ pub struct PaymentFailedData {
     pub order_token: String,
 }
 
+/// Data for the referral email (sent after a confirmed payment).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReferralData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Absolute referral URL carrying the customer's stable code.
+    pub referral_url: String,
+    /// Referral discount percent (e.g. `"10"`).
+    pub discount_percent: String,
+    /// One-click marketing unsubscribe URL (empty = omit the link).
+    #[serde(default)]
+    pub unsubscribe_url: String,
+}
+
 /// Data for the payment received email.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaymentReceivedData {
@@ -819,6 +835,10 @@ const RAW_TEMPLATES: &[(&str, &str)] = &[
     (
         template_names::PAYMENT_FAILED,
         include_str!("../templates/payment_failed.html"),
+    ),
+    (
+        template_names::REFERRAL,
+        include_str!("../templates/referral.html"),
     ),
     (
         template_names::ORDER_SHIPPED,
@@ -1334,6 +1354,45 @@ mod tests {
     }
 
     #[test]
+    fn referral_template_renders() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "referral_url": "https://kp.example.com/?ref=ABC123",
+            "discount_percent": "10",
+            "unsubscribe_url": "https://kp.example.com/api/v1/emails/unsubscribe?email=...",
+        });
+        let html = render("referral", &data, &globals).expect("referral must render");
+        assert!(
+            html.contains("referral link"),
+            "referral share copy missing: {html}"
+        );
+        assert!(html.contains("?ref=ABC123"), "referral URL missing: {html}");
+        assert!(
+            html.contains("Unsubscribe"),
+            "unsubscribe link missing: {html}"
+        );
+    }
+
+    #[test]
+    fn referral_template_omits_unsubscribe_when_empty() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "referral_url": "https://kp.example.com/?ref=ABC123",
+            "discount_percent": "10",
+            "unsubscribe_url": "",
+        });
+        let html = render("referral", &data, &globals).expect("referral must render");
+        assert!(
+            !html.contains("Unsubscribe"),
+            "unsubscribe link rendered when url empty: {html}"
+        );
+    }
+
+    #[test]
     fn refund_emails_guard_empty_optional_fields() {
         let globals = sample_globals();
         // Processed: no method, no reference -> no blank labels.
@@ -1722,6 +1781,9 @@ mod tests {
             "promo_code": "ABCDEFGH",
             "discount_percent": "15",
             "promo_expiry": "12 Sep 2026",
+            // Referral fields (rendered by referral.html).
+            "referral_url": "https://kp.example.com/?ref=ABC123",
+            "unsubscribe_url": "https://kp.example.com/api/v1/emails/unsubscribe?email=a%40b.com&token=x",
             "item_count": 1,
             // Reorder-digest fields (rendered by reorder_reminder_digest.html).
             // One superset item so every item loop in every template renders.

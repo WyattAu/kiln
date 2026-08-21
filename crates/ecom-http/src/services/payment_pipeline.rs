@@ -261,16 +261,50 @@ async fn confirm_payment_impl(
             state.config().public_base_url.trim_end_matches('/'),
             referral_code.code
         );
-        let html = format!(
-            "<p>Thank you for your payment, {}.</p><p>Share your personal referral link with friends: <a href=\"{referral_url}\">{referral_url}</a></p><p>They will receive a {}% discount on their first eligible purchase.</p>",
-            order.first_name,
-            state.config().referral_discount_percent
+        let discount_percent = state.config().referral_discount_percent.to_string();
+        // One-click unsubscribe (HMAC-signed, same secret the unsubscribe
+        // route verifies with) so recipients can opt out of these invites.
+        let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
+            &order.email,
+            &state.config().jwt_secret,
+            &state.config().public_base_url,
         );
-        if let Err(error) = sender
-            .send(&order.email, "Your Kingston Peptides referral link", &html)
-            .await
-        {
-            tracing::warn!(error = %error, order_id = %order_id, "failed to send referral email");
+        let data = ecom_email::templates::ReferralData {
+            first_name: order.first_name.clone(),
+            referral_url,
+            discount_percent,
+            unsubscribe_url,
+        };
+        let globals = state
+            .email_globals()
+            .cloned()
+            .map(|g| g.with_locale(order.locale.clone()));
+        match globals.as_ref().map(|g| {
+            ecom_email::templates::render(ecom_email::templates::template_names::REFERRAL, &data, g)
+        }) {
+            Some(Ok(html)) => {
+                let subject = globals.as_ref().map_or_else(
+                    || "Your Kingston Peptides referral link".to_string(),
+                    |g| {
+                        ecom_email::i18n::subject(
+                            &g.locale,
+                            "subject_referral",
+                            &[("percent", &data.discount_percent)],
+                        )
+                    },
+                );
+                if let Err(error) = sender.send(&order.email, &subject, &html).await {
+                    tracing::warn!(error = %error, order_id = %order_id, "failed to send referral email");
+                }
+            }
+            Some(Err(error)) => {
+                tracing::warn!(error = %error, order_id = %order_id, "failed to render referral template");
+            }
+            None => {
+                tracing::warn!(
+                    "confirm_payment: email globals not configured — skipping referral email"
+                );
+            }
         }
     }
 

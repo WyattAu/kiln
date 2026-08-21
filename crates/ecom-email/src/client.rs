@@ -53,6 +53,9 @@ pub struct EmailClient {
     log_tx: Option<EmailLogSender>,
     /// BCC recipients (sent on every email for marketing follow-up).
     bcc: Option<Vec<String>>,
+    /// Reply-To address — customer replies land here instead of a `noreply@`
+    /// address (which is unmonitored and hurts deliverability).
+    reply_to: Option<String>,
 }
 
 /// Resend API request body.
@@ -64,6 +67,8 @@ struct SendEmailRequest {
     html: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<Vec<Attachment>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +128,7 @@ impl EmailClient {
             api_url: "https://api.resend.com".to_string(),
             log_tx: None,
             bcc: None,
+            reply_to: None,
         }
     }
 
@@ -146,7 +152,26 @@ impl EmailClient {
         client.api_url = api_url;
         // BCC on every email (for Trustpilot review follow-up, etc.)
         client.bcc = std::env::var("EMAIL_BCC").ok().map(|addr| vec![addr]);
+        // Replies should reach a monitored inbox. Explicit `EMAIL_REPLY_TO`
+        // wins; otherwise replies go back to the sender address unless it is
+        // an unmonitored `noreply@` (in which case we fall back to a
+        // `hello@` variant on the same domain).
+        client.reply_to = std::env::var("EMAIL_REPLY_TO").ok().or_else(|| {
+            if client.from_email.starts_with("noreply@") {
+                let domain = client.from_email.trim_start_matches("noreply@");
+                Some(format!("hello@{domain}"))
+            } else {
+                Some(client.from_email.clone())
+            }
+        });
         Ok(client)
+    }
+
+    /// Override the Reply-To address used on every send.
+    #[must_use]
+    pub fn with_reply_to(mut self, reply_to: String) -> Self {
+        self.reply_to = Some(reply_to);
+        self
     }
 
     /// Send an HTML email to a single recipient.
@@ -179,7 +204,8 @@ impl EmailClient {
             to: vec![to.to_string()],
             subject: subject.to_string(),
             html: html.to_string(),
-            text: None,
+            text: Some(html_to_text(html)),
+            reply_to: self.reply_to.clone(),
             attachments: None,
             bcc: self.bcc.clone(),
         };
@@ -208,7 +234,8 @@ impl EmailClient {
             to: vec![to.to_string()],
             subject: subject.to_string(),
             html: html.to_string(),
-            text: None,
+            text: Some(html_to_text(html)),
+            reply_to: self.reply_to.clone(),
             attachments: Some(attachments),
             bcc: self.bcc.clone(),
         };
@@ -216,6 +243,10 @@ impl EmailClient {
     }
 
     /// Send an HTML email with optional plain-text fallback.
+    ///
+    /// When `text` is `None`, a plain-text version is derived from the HTML
+    /// (tags stripped, links kept as `label (url)`) so clients that block
+    /// HTML still get the full message.
     ///
     /// # Errors
     ///
@@ -228,13 +259,15 @@ impl EmailClient {
         text: Option<&str>,
     ) -> Result<EmailResult> {
         let from = format!("{} <{}>", self.from_name, self.from_email);
+        let text = text.map_or_else(|| html_to_text(html), String::from);
 
         let body = SendEmailRequest {
             from,
             to: vec![to.to_string()],
             subject: subject.to_string(),
             html: html.to_string(),
-            text: text.map(String::from),
+            text: Some(text),
+            reply_to: self.reply_to.clone(),
             attachments: None,
             bcc: self.bcc.clone(),
         };
@@ -383,6 +416,74 @@ impl EmailClient {
     }
 }
 
+/// Derive a plain-text fallback from rendered HTML.
+///
+/// Strips tags, preserves link destinations as `text (url)`, collapses
+/// whitespace, and decodes the most common HTML entities. Good enough for a
+/// text/plain part that must carry the full message to HTML-blocking
+/// clients without matching the visual layout.
+fn html_to_text(html: &str) -> String {
+    // Keep link text plus the URL in parentheses so recipients can follow
+    // links in plain-text clients.
+    let mut result = String::with_capacity(html.len() / 2);
+    let mut chars = html.chars();
+    let mut href: Option<String> = None;
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => {
+                // Collect the tag, capturing `href="..."` for anchors.
+                let mut tag = String::new();
+                for t in chars.by_ref() {
+                    if t == '>' {
+                        break;
+                    }
+                    tag.push(t);
+                }
+                let lower = tag.to_ascii_lowercase();
+                if lower.starts_with("a ") || lower.starts_with("a\n") {
+                    href = tag
+                        .split('"')
+                        .nth(1)
+                        .map(str::to_string)
+                        .filter(|u| !u.is_empty());
+                } else if lower.starts_with("/a")
+                    && let Some(url) = href.take()
+                {
+                    result.push_str(" (");
+                    result.push_str(&url);
+                    result.push(')');
+                }
+            }
+            '&' => {
+                // Decode the most common entities; anything else is dropped.
+                let entity: String = chars.by_ref().take_while(|e| *e != ';').collect();
+                match entity.as_str() {
+                    "amp" => result.push('&'),
+                    "lt" => result.push('<'),
+                    "gt" => result.push('>'),
+                    "quot" => result.push('"'),
+                    "#39" | "apos" => result.push('\''),
+                    "nbsp" => result.push(' '),
+                    _ => {}
+                }
+            }
+            '\n' | '\r' | '\t' => {
+                // Collapse runs of whitespace into a single space.
+                if !result.ends_with(' ') && !result.is_empty() {
+                    result.push(' ');
+                }
+            }
+            ' ' => {
+                if !result.ends_with(' ') {
+                    result.push(' ');
+                }
+            }
+            _ => result.push(c),
+        }
+    }
+    result.trim().to_string()
+}
+
 /// Best-effort inference of the template name from the subject line.
 /// Used when the caller doesn't explicitly provide a template name.
 fn infer_template_name(subject: &str) -> String {
@@ -413,6 +514,24 @@ fn infer_template_name(subject: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_to_text_strips_tags_and_keeps_links() {
+        let html = "<p>Hi <strong>Jane</strong>,</p><p>View your order: <a href=\"https://kp.example.com/order/abc\">View Order</a></p>";
+        let text = html_to_text(html);
+        assert!(text.contains("Hi Jane,"), "bold text lost: {text}");
+        assert!(
+            text.contains("View Order (https://kp.example.com/order/abc)"),
+            "link URL not preserved: {text}"
+        );
+    }
+
+    #[test]
+    fn html_to_text_decodes_common_entities() {
+        let html = "<p>It&apos;s 50% &amp; more &lt;fun&gt;</p>";
+        let text = html_to_text(html);
+        assert_eq!(text, "It's 50% & more <fun>");
+    }
 
     #[test]
     fn email_client_from_env_fails_with_empty_key() {
