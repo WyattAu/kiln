@@ -364,8 +364,11 @@ fn payment_methods_hint(payments: &PaymentConfig) -> String {
         "Pay using a secure payment method from the order page.".to_string()
     } else if labels.len() == 1 {
         format!("Pay using {}.", labels[0])
+    } else if labels.len() == 2 {
+        // Two items: no comma ("Pay using Bank Transfer or Cryptocurrency.")
+        format!("Pay using {} or {}.", labels[0], labels[1])
     } else {
-        let last = labels.last().expect("checked len > 1 above");
+        let last = labels.last().expect("checked len > 2 above");
         let head = &labels[..labels.len() - 1];
         format!("Pay using {}, or {last}.", head.join(", "))
     }
@@ -1614,6 +1617,23 @@ mod tests {
         // surrounding "Pay using ... or ...". wording).
         let occurrences = hint.matches("Bank Transfer").count();
         assert_eq!(occurrences, 1, "got hint: {hint}");
+    }
+
+    #[test]
+    fn payment_hint_two_items_uses_plain_or() {
+        // Two providers → "Pay using Bank Transfer or Cryptocurrency.",
+        // no comma before "or" (a comma there reads like an afterthought).
+        let mut cfg = PaymentConfig::default();
+        cfg.providers
+            .entry("wallid".to_string())
+            .or_default()
+            .enabled = true;
+        cfg.providers
+            .entry("crypto".to_string())
+            .or_default()
+            .enabled = true;
+        let hint = payment_methods_hint(&cfg);
+        assert_eq!(hint, "Pay using Bank Transfer or Cryptocurrency.");
     }
 
     /// `with_locale` passes through any locale listed in
