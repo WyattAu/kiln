@@ -6,7 +6,8 @@ use axum::body::Body;
 use axum::http::{Request, Response};
 use tower::{Layer, Service};
 use tracing::info;
-use uuid::Uuid;
+
+use super::correlation_id::CorrelationId;
 
 /// Tower layer that logs request start/end with a correlation ID.
 #[derive(Clone, Debug)]
@@ -20,8 +21,8 @@ impl<S> Layer<S> for RequestLoggingLayer {
     }
 }
 
-/// Tower service that generates a correlation ID, logs request lifecycle, and
-/// attaches the ID to the response header.
+/// Tower service that extracts the correlation ID from request extensions,
+/// logs request lifecycle, and attaches the ID to the response header.
 #[derive(Clone, Debug)]
 pub struct RequestLoggingService<S> {
     inner: S,
@@ -41,9 +42,15 @@ where
     }
 
     fn call(&mut self, req: Request<Body>) -> Self::Future {
-        let correlation_id = Uuid::new_v4().to_string();
         let method = req.method().clone();
         let path = req.uri().path().to_owned();
+
+        // Extract the correlation ID set by correlation_id_middleware.
+        // Falls back to a generated ID if the middleware hasn't run yet.
+        let correlation_id = req
+            .extensions()
+            .get::<CorrelationId>()
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), |c| c.0.clone());
         let cid = correlation_id.clone();
 
         info!(method = %method, path = %path, correlation_id = %cid, "request started");
@@ -60,9 +67,6 @@ where
             );
 
             let status = response.status().as_u16();
-
-            // HTTP metrics are recorded by the metrics_middleware layer
-            // (Prometheus counters/histograms). No need for atomic counters here.
 
             info!(
                 status,

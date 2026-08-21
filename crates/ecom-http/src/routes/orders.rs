@@ -1484,6 +1484,90 @@ mod tests {
     }
 
     #[test]
+    fn rail_guard_full_matrix() {
+        // Comprehensive matrix: every (country, payment_method) combination
+        let mk = |country: &str, method: &str| CreateOrderRequest {
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+            }],
+            shipping_address: Some(serde_json::json!({"country": country})),
+            billing_address: None,
+            payment_method: method.into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+            chosen_display_currency: None,
+            shipping_insurance: false,
+        };
+
+        // Fena: GB only
+        for c in ["GB", "gb"] {
+            assert!(
+                validate_order_request(&mk(c, "fena")).is_ok(),
+                "fena+{c} should pass"
+            );
+        }
+        for c in ["US", "FR", "DE", "IE", "NL", "ES", "AU", "NZ", "JP"] {
+            assert!(
+                validate_order_request(&mk(c, "fena")).is_err(),
+                "fena+{c} should fail"
+            );
+        }
+
+        // Wallid: BE, FR, IE, NL, PT, ES only
+        for c in ["BE", "FR", "IE", "NL", "PT", "ES"] {
+            assert!(
+                validate_order_request(&mk(c, "wallid")).is_ok(),
+                "wallid+{c} should pass"
+            );
+        }
+        for c in ["GB", "US", "DE", "AU", "NZ", "JP"] {
+            assert!(
+                validate_order_request(&mk(c, "wallid")).is_err(),
+                "wallid+{c} should fail"
+            );
+        }
+
+        // Prohibited countries: AU, NZ, JP (any payment method)
+        for c in ["AU", "NZ", "JP"] {
+            for m in ["crypto", "wire_transfer", "fena", "wallid"] {
+                assert!(
+                    validate_order_request(&mk(c, m)).is_err(),
+                    "{m}+{c} should fail (prohibited)"
+                );
+            }
+        }
+
+        // Crypto and wire_transfer: no country gate (except prohibited)
+        for c in ["GB", "US", "FR", "DE", "BE", "IE", "NL", "PT", "ES"] {
+            assert!(
+                validate_order_request(&mk(c, "crypto")).is_ok(),
+                "crypto+{c} should pass"
+            );
+            assert!(
+                validate_order_request(&mk(c, "wire_transfer")).is_ok(),
+                "wire+{c} should pass"
+            );
+        }
+
+        // No shipping address defaults to GB
+        let mut no_addr = mk("GB", "crypto");
+        no_addr.shipping_address = None;
+        assert!(validate_order_request(&no_addr).is_ok());
+
+        // Empty items always fails
+        let mut empty = mk("GB", "crypto");
+        empty.items = vec![];
+        assert!(validate_order_request(&empty).is_err());
+    }
+
+    #[test]
     fn extract_country_defaults_to_gb() {
         let body = CreateOrderRequest {
             email: "a@b.com".into(),
