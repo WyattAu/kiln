@@ -77,7 +77,10 @@ fn dummy_brand() -> BrandConfig {
     brand.brand.legal_name = "Kingston Trade Solutions Ltd".into();
     brand.localization.default_locale = "en".into();
     brand.email.accent_color = "#2563eb".into();
-    brand.email.footer_text = "Kingston Trade Solutions Ltd — For research use only.".into();
+    // Deliberately excludes the company name — the footer legal line below
+    // renders `legal_name` + company number + registered office, so including
+    // the name here would duplicate it in every email.
+    brand.email.footer_text = "For research use only.".into();
     brand.legal.company_number = "17291602".into();
     brand.legal.terms_url = "/terms".into();
     brand.legal.privacy_url = "/privacy".into();
