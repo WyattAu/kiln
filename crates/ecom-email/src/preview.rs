@@ -176,13 +176,15 @@ fn build_order_confirmation(globals: &EmailGlobals) -> Result<EmailPreview> {
         first_name: FIRST_NAME.into(),
         order_number: ORDER_NUMBER.into(),
         order_date: ORDER_DATE.into(),
-        total: SAMPLE_TOTAL.into(),
+        // 97.97 + 0.00 shipping + 2.50 insurance − 10.00 promo = 90.47.
+        total: "90.47".into(),
         shipping: SAMPLE_SHIPPING.into(),
         // Insurance opted in so the row is visible.
         insurance_fee: "2.50".into(),
         insurance_selected: true,
         subtotal: SAMPLE_SUBTOTAL.into(),
-        discount: String::new(),
+        // Promo applied so the discount row renders (free-shipping promo).
+        discount: "10.00".into(),
         item_count: 3,
         items: sample_items(),
         order_token: ORDER_TOKEN.into(),
