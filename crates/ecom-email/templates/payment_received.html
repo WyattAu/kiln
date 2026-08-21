@@ -13,6 +13,12 @@
       <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_payment_method", lang=global.locale) }}</td>
       <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key=payment_method_key, lang=global.locale) }}</td>
     </tr>
+    {% if payment_method_key == "method_crypto" and coin and amount %}
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_amount_paid", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key="crypto_paid_detail", lang=global.locale, amount=amount, coin=coin, confirmations=confirmations) }}</td>
+    </tr>
+    {% endif %}
   </table>
 
   {% if items %}
@@ -22,40 +28,47 @@
         <th>{{ t(key="label_product", lang=global.locale) }}</th>
         <th>{{ t(key="label_qty", lang=global.locale) }}</th>
         <th>{{ t(key="label_price", lang=global.locale) }}</th>
+        <th>{{ t(key="label_amount", lang=global.locale) }}</th>
       </tr>
     </thead>
     <tbody>
       {% for item in items %}
       <tr>
-        <td>{{ item.product_name }} ({{ item.variant_name }})</td>
+        <td>
+          {% if item.image_url %}
+          <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; vertical-align: middle;">
+          {% endif %}
+          {{ item.product_name }} ({{ item.variant_name }})
+        </td>
         <td>{{ item.quantity }}</td>
-        <td>{{ item.line_total }}</td>
+        <td>{{ item.price }} {{ currency }}</td>
+        <td>{{ item.line_total }} {{ currency }}</td>
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="2">{{ t(key="label_subtotal", lang=global.locale) }}</td>
+        <td colspan="3">{{ t(key="label_subtotal", lang=global.locale) }}</td>
         <td>{{ subtotal }} {{ currency }}</td>
       </tr>
       {% if promo_code and promo_discount != "0.00" %}
       <tr>
-        <td colspan="2" style="color: #166534;">
+        <td colspan="3" style="color: #166534;">
           {{ t(key="label_promo_discount", lang=global.locale) }} ({{ promo_code }})
         </td>
         <td style="color: #166534;">-{{ promo_discount }} {{ currency }}</td>
       </tr>
       <tr>
-        <td colspan="2">{{ t(key="label_subtotal_after_promo", lang=global.locale) }}</td>
+        <td colspan="3">{{ t(key="label_subtotal_after_promo", lang=global.locale) }}</td>
         <td>{{ subtotal_after_promo }} {{ currency }}</td>
       </tr>
       {% endif %}
       <tr>
-        <td colspan="2">{{ t(key="label_shipping", lang=global.locale) }}</td>
-        <td>{{ shipping }} {{ currency }}</td>
+        <td colspan="3">{{ t(key="label_shipping", lang=global.locale) }}</td>
+        <td>{% if shipping == "0.00" %}{{ t(key="label_free", lang=global.locale) }}{% else %}{{ shipping }} {{ currency }}{% endif %}</td>
       </tr>
       <tr class="total-row">
-        <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
+        <td colspan="3">{{ t(key="label_total", lang=global.locale) }}</td>
         <td>{{ gbp_total }} {{ currency }}</td>
       </tr>
     </tfoot>

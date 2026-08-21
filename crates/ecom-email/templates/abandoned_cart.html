@@ -17,7 +17,12 @@
     <tbody>
       {% for item in items %}
       <tr>
-        <td>{{ item.product_name }} ({{ item.variant_name }})</td>
+        <td>
+          {% if item.image_url %}
+          <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; vertical-align: middle;">
+          {% endif %}
+          {{ item.product_name }} ({{ item.variant_name }})
+        </td>
         <td>{{ item.quantity }}</td>
         <td>{{ item.price }}</td>
         <td>{{ item.line_total }}</td>

@@ -6,12 +6,24 @@
 
   <div class="amount-box">
     <p class="amount">{{ amount }}</p>
+    {% if refund_method %}
     <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_refund_method", lang=global.locale, refund_method=refund_method) }}</p>
+    {% endif %}
   </div>
 
+  {% if return_instructions %}
   <h3>{{ t(key="refund_approved_return_title", lang=global.locale) }}</h3>
   <p class="meta">{{ return_instructions }}</p>
+  {% endif %}
 
+  {% if timeline %}
   <h3>{{ t(key="refund_approved_when", lang=global.locale) }}</h3>
   <p class="meta">{{ timeline }}</p>
+  {% endif %}
+
+  {% if global.refund_url %}
+  <p>
+    <a href="{{ global.refund_url }}" class="btn">{{ t(key="button_refund_policy", lang=global.locale) }}</a>
+  </p>
+  {% endif %}
 {% endblock %}

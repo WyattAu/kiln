@@ -4,8 +4,12 @@
   <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
   <p><strong>{{ t(key="refund_rejected_thank_you", lang=global.locale, order_number=order_number) }}</strong></p>
   <p><strong>{{ t(key="refund_rejected_unable", lang=global.locale, amount=amount) }}</strong></p>
+  {% if reason %}
   <p class="meta">{{ t(key="label_reason", lang=global.locale, reason=reason) }}</p>
+  {% endif %}
+  {% if global.contact_email %}
   <p class="meta">
-    {{ t(key="refund_rejected_error_info", lang=global.locale) }}
+    {{ t(key="refund_rejected_error_info", lang=global.locale, email=global.contact_email) }}
   </p>
+  {% endif %}
 {% endblock %}

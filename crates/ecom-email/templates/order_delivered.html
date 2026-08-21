@@ -6,5 +6,10 @@
   <h2>{{ t(key="order_delivered_title", lang=global.locale) }}</h2>
   <p><strong>{{ t(key="order_delivered_was_delivered", lang=global.locale, order_number=order_number) }}</strong></p>
   <p>{{ t(key="order_delivered_thanks", lang=global.locale, brand_name=global.brand_name) }}</p>
-  <p><a href="{{ global.storefront_base_url }}" class="btn">{{ t(key="button_shop_again", lang=global.locale) }}</a></p>
+  <p>
+    <a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
+  </p>
+  <p>
+    <a href="{{ global.storefront_base_url }}" class="btn" style="background: #6b7280;">{{ t(key="button_shop_again", lang=global.locale) }}</a>
+  </p>
 {% endblock %}

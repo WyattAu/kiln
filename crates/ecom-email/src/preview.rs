@@ -23,8 +23,8 @@ use crate::money;
 use crate::templates::{
     self, AbandonedCartData, ContactNotificationData, EmailGlobals, InvoiceEmailData,
     InvoiceEmailItem, OrderConfirmationData, OrderDeliveredData, OrderItemData, OrderShippedData,
-    PaymentReceivedData, RefundApprovedData, RefundProcessedData, RefundRejectedData,
-    RefundRequestedData, ReorderDigestItemData, ReorderReminderDigestData,
+    PaymentFailedData, PaymentReceivedData, RefundApprovedData, RefundProcessedData,
+    RefundRejectedData, RefundRequestedData, ReorderDigestItemData, ReorderReminderDigestData,
     SubscriptionCancelledData, SubscriptionInvoiceData, SubscriptionPausedData,
 };
 
@@ -71,6 +71,7 @@ type Builder = fn(&EmailGlobals) -> Result<EmailPreview>;
 const ALL_BUILDERS: &[(&str, Builder)] = &[
     ("order_confirmation", build_order_confirmation),
     ("payment_received", build_payment_received),
+    ("payment_failed", build_payment_failed),
     ("order_shipped", build_order_shipped),
     ("order_delivered", build_order_delivered),
     ("invoice", build_invoice),
@@ -238,6 +239,28 @@ fn build_payment_received(globals: &EmailGlobals) -> Result<EmailPreview> {
         subject(
             globals,
             "subject_payment_received",
+            &[("order_number", ORDER_NUMBER)],
+        ),
+        globals,
+        &data,
+    )
+}
+
+fn build_payment_failed(globals: &EmailGlobals) -> Result<EmailPreview> {
+    let data = PaymentFailedData {
+        first_name: FIRST_NAME.into(),
+        order_number: ORDER_NUMBER.into(),
+        amount: format!("£{SAMPLE_TOTAL}"),
+        order_token: ORDER_TOKEN.into(),
+    };
+    preview(
+        templates::template_names::PAYMENT_FAILED,
+        "Payment Failed",
+        "GoCardless webhook — payment declined",
+        "subject_payment_failed",
+        subject(
+            globals,
+            "subject_payment_failed",
             &[("order_number", ORDER_NUMBER)],
         ),
         globals,
@@ -486,7 +509,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
         "Reorder Reminder (digest)",
         "Reorder-reminder worker — loyalty gesture, one email per customer",
         "subject_reorder_digest",
-        subject(globals, "subject_reorder_digest", &[]),
+        subject(globals, "subject_reorder_digest", &[("percent", "20")]),
         globals,
         &data,
     )
@@ -707,6 +730,7 @@ mod tests {
         let expected = [
             template_names::ORDER_CONFIRMATION,
             template_names::PAYMENT_RECEIVED,
+            template_names::PAYMENT_FAILED,
             template_names::ORDER_SHIPPED,
             template_names::ORDER_DELIVERED,
             template_names::CONTACT_NOTIFICATION,

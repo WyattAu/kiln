@@ -87,6 +87,8 @@ pub mod template_names {
     pub const ORDER_CONFIRMATION: &str = "order_confirmation";
     /// Payment received notification.
     pub const PAYMENT_RECEIVED: &str = "payment_received";
+    /// Payment failed notification.
+    pub const PAYMENT_FAILED: &str = "payment_failed";
     /// Order shipped notification.
     pub const ORDER_SHIPPED: &str = "order_shipped";
     /// Order delivered notification.
@@ -438,6 +440,19 @@ pub struct OrderItemData {
     /// Absolute product image URL (empty = the template omits the image).
     #[serde(default)]
     pub image_url: Option<String>,
+}
+
+/// Data for the payment failed email (sent to the customer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaymentFailedData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Order number.
+    pub order_number: String,
+    /// Order total that failed to be paid, pre-formatted with currency.
+    pub amount: String,
+    /// Secure token for the public order lookup URL (retry link).
+    pub order_token: String,
 }
 
 /// Data for the payment received email.
@@ -802,6 +817,10 @@ const RAW_TEMPLATES: &[(&str, &str)] = &[
         include_str!("../templates/payment_received.html"),
     ),
     (
+        template_names::PAYMENT_FAILED,
+        include_str!("../templates/payment_failed.html"),
+    ),
+    (
         template_names::ORDER_SHIPPED,
         include_str!("../templates/order_shipped.html"),
     ),
@@ -1079,6 +1098,9 @@ mod tests {
             "total": "195.30",
             "shipping": "0.00",
             "insurance_fee": "0.00",
+            "insurance_selected": true,
+            "subtotal": "195.30",
+            "discount": "",
             "display_total_hint": "2128.77 SEK",
             "item_count": 1,
             "items": [],
@@ -1090,7 +1112,7 @@ mod tests {
         });
         let html =
             render("order_confirmation", &data, &globals).expect("order_confirmation must render");
-        // The insurance row renders even when the fee is 0.00, and the
+        // Opted-in insurance renders the "Delivery protection" row, and the
         // display-currency hint sits next to the GBP total.
         assert!(
             html.contains("Delivery protection"),
@@ -1110,6 +1132,73 @@ mod tests {
             !gbp_html.contains("(≈"),
             "GBP order must not show an approximation hint: {gbp_html}"
         );
+    }
+
+    #[test]
+    fn order_confirmation_hides_insurance_row_when_not_selected() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "total": "195.30",
+            "shipping": "0.00",
+            "insurance_fee": "0.00",
+            "insurance_selected": false,
+            "subtotal": "195.30",
+            "discount": "",
+            "display_total_hint": "",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+            "wire_payment_url": "",
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+            "currency": "GBP",
+        });
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
+        assert!(
+            !html.contains("Delivery protection"),
+            "insurance row must be hidden when not selected: {html}"
+        );
+        // Free shipping renders as FREE, never "0.00 GBP".
+        assert!(
+            html.contains(">FREE<") || html.contains("FREE") && !html.contains("0.00 GBP"),
+            "free shipping should render as FREE: {html}"
+        );
+    }
+
+    #[test]
+    fn order_confirmation_renders_promo_discount_row() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "total": "83.27",
+            "shipping": "0.00",
+            "insurance_fee": "0.00",
+            "insurance_selected": false,
+            "subtotal": "97.97",
+            "discount": "14.70",
+            "display_total_hint": "",
+            "item_count": 3,
+            "items": [],
+            "order_token": "abc123",
+            "wire_payment_url": "",
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+            "currency": "GBP",
+        });
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
+        assert!(
+            html.contains("Promo Discount"),
+            "promo discount row missing: {html}"
+        );
+        assert!(html.contains("-14.70 GBP"), "discount amount wrong: {html}");
+        assert!(html.contains("97.97 GBP"), "subtotal missing: {html}");
     }
 
     #[test]
@@ -1149,6 +1238,153 @@ mod tests {
         assert!(
             html2.contains("Track Your Package"),
             "track button must render: {html2}"
+        );
+    }
+
+    #[test]
+    fn order_shipped_omits_track_button_when_url_missing() {
+        let globals = sample_globals();
+        // Tracking number present but no URL: the number renders, the
+        // "Track Your Package" button must NOT render (it would otherwise
+        // point at a broken/empty href).
+        let data = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260101-0001",
+            "carrier": "Royal Mail",
+            "tracking_number": "RM123456789GB",
+            "tracking_url": "",
+        });
+        let html = render("order_shipped", &data, &globals).expect("order_shipped must render");
+        assert!(
+            html.contains("RM123456789GB"),
+            "tracking number must render: {html}"
+        );
+        assert!(
+            !html.contains("Track Your Package"),
+            "track button must be hidden without a URL: {html}"
+        );
+
+        // Empty carrier must not render a blank "Carrier: " label.
+        let no_carrier = serde_json::json!({
+            "first_name": "Alice",
+            "order_number": "KP-20260101-0001",
+            "carrier": "",
+            "tracking_number": "RM123456789GB",
+            "tracking_url": "https://www.royalmail.com/track-your-item#/RM123456789GB",
+        });
+        let html2 = render("order_shipped", &no_carrier, &globals).expect("order_shipped renders");
+        assert!(
+            !html2.contains("Carrier:"),
+            "blank carrier label must not render: {html2}"
+        );
+    }
+
+    #[test]
+    fn payment_received_renders_crypto_details() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "coin": "BTC",
+            "amount": "0.00042",
+            "subtotal": "97.97",
+            "promo_code": "",
+            "promo_discount": "0.00",
+            "subtotal_after_promo": "97.97",
+            "shipping": "0.00",
+            "gbp_total": "97.97",
+            "currency": "GBP",
+            "confirmations": 3,
+            "order_token": "abc123",
+            "items": [],
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+        });
+        let html =
+            render("payment_received", &data, &globals).expect("payment_received must render");
+        assert!(
+            html.contains("0.00042 BTC with 3 confirmations"),
+            "crypto paid detail missing: {html}"
+        );
+        assert!(
+            html.contains("Amount Paid"),
+            "amount-paid label missing: {html}"
+        );
+    }
+
+    #[test]
+    fn payment_failed_template_renders() {
+        let globals = sample_globals();
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "amount": "£97.97",
+            "order_token": "abc123",
+        });
+        let html = render("payment_failed", &data, &globals).expect("payment_failed must render");
+        // The apostrophe in the catalog text is auto-escaped to `&#x27;` by
+        // Tera, so match on the apostrophe-free part of the sentence.
+        assert!(
+            html.contains("process your payment"),
+            "failed-payment intro missing: {html}"
+        );
+        assert!(html.contains("Pay Now"), "retry CTA missing: {html}");
+        assert!(html.contains("£97.97"), "failed amount missing: {html}");
+    }
+
+    #[test]
+    fn refund_emails_guard_empty_optional_fields() {
+        let globals = sample_globals();
+        // Processed: no method, no reference -> no blank labels.
+        let processed = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "amount": "£97.97",
+            "refund_method": "",
+            "transaction_reference": "",
+        });
+        let html =
+            render("refund_processed", &processed, &globals).expect("refund_processed must render");
+        assert!(!html.contains("Method:"), "blank method label: {html}");
+        assert!(
+            !html.contains("Reference:"),
+            "blank reference label: {html}"
+        );
+
+        // Rejected: no reason -> no blank "Reason:" label.
+        let rejected = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "amount": "£97.97",
+            "reason": "",
+        });
+        let html2 =
+            render("refund_rejected", &rejected, &globals).expect("refund_rejected must render");
+        assert!(!html2.contains("Reason:"), "blank reason label: {html2}");
+
+        // Approved: no instructions/timeline -> no empty sections.
+        let approved = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "amount": "£97.97",
+            "refund_method": "",
+            "return_instructions": "",
+            "timeline": "",
+        });
+        let html3 =
+            render("refund_approved", &approved, &globals).expect("refund_approved must render");
+        assert!(
+            !html3.contains("Return Instructions"),
+            "empty return-instructions section: {html3}"
+        );
+        assert!(
+            !html3.contains("When will I receive my funds?"),
+            "empty timeline section: {html3}"
+        );
+        assert!(
+            !html3.contains("Refund method:"),
+            "blank method label: {html3}"
         );
     }
 
@@ -1200,6 +1436,9 @@ mod tests {
             "shipping": "3.00",
             "insurance": "",
             "insurance_fee": "2.50",
+            "insurance_selected": true,
+            "subtotal": "7.50",
+            "discount": "",
             "display_total_hint": "",
             "item_count": 1,
             "items": [],
@@ -1473,6 +1712,10 @@ mod tests {
             "insurance": "",
             "insurance_fee": "2.50",
             "display_total_hint": "",
+            "insurance_selected": true,
+            "subtotal": "29.99",
+            "discount": "",
+            "due_date": "05 Aug 2026",
             "currency": "GBP",
             // Abandoned-cart recovery fields (rendered by abandoned_cart.html).
             "credit_amount": "4.50 GBP",

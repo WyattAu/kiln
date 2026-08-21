@@ -314,8 +314,11 @@ impl ReorderReminderWorker {
                 unsubscribe_url,
             };
 
-            let subject =
-                ecom_email::i18n::subject(&customer_globals.locale, "subject_reorder_digest", &[]);
+            let subject = ecom_email::i18n::subject(
+                &customer_globals.locale,
+                "subject_reorder_digest",
+                &[("percent", &data.discount_percent)],
+            );
 
             match templates::render(
                 templates::template_names::REORDER_REMINDER_DIGEST,
