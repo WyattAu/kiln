@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS public.auth_refresh_uses (
 CREATE TABLE IF NOT EXISTS public.auth_mfa_factors (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id     uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    kind        text NOT NULL CHECK (kind IN ('totp', 'webauthn', 'recovery')),
+    kind        text NOT NULL CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge')),
     -- TOTP: AES-GCM encrypted base32 secret. WebAuthn: serialized credential.
     -- Recovery: SHA-256 hashed code.
     payload     text NOT NULL,
