@@ -15,6 +15,10 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // trust model as /auth/login. Needed by the login-step UI which has no
     // CSRF token yet (no session exists).
     "/api/v1/auth/mfa/verify",
+    // Staff first-login bootstrap: enrollment is authorized by the
+    // pending-login token in the body (password already verified).
+    "/api/v1/auth/mfa/totp/enroll",
+    "/api/v1/auth/mfa/totp/confirm",
     // Email verification links arrive via GET/POST from an email link —
     // token-in-body authentication, not cookies.
     "/api/v1/auth/verify-email",
@@ -232,6 +236,10 @@ mod tests {
             // trust model as /auth/login. Needed by the login-step UI which has no
             // CSRF token yet (no session exists).
             "/api/v1/auth/mfa/verify",
+            // Staff first-login bootstrap: enrollment is authorized by the
+            // pending-login token in the body (password already verified).
+            "/api/v1/auth/mfa/totp/enroll",
+            "/api/v1/auth/mfa/totp/confirm",
             // Email verification links arrive via GET/POST from an email link —
             // token-in-body authentication, not cookies.
             "/api/v1/auth/verify-email",
