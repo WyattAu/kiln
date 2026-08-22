@@ -84,13 +84,19 @@ fn build_auth_headers(
     Ok(headers)
 }
 
+/// Normalize an email address: trim surrounding whitespace and lowercase.
+fn normalize_email(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
 pub async fn login(
     State(state): State<AppState>,
     Json(body): Json<LoginRequest>,
 ) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
     let repo = state.user_repo();
+    let email = normalize_email(&body.email);
     let user = repo
-        .find_by_email(&body.email)
+        .find_by_email(&email)
         .await?
         .ok_or(CoreError::Unauthorized)?;
 
@@ -146,7 +152,8 @@ pub async fn register(
 ) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
     let repo = state.user_repo();
 
-    if body.email.is_empty() || body.password.is_empty() {
+    let email = normalize_email(&body.email);
+    if email.is_empty() || body.password.is_empty() {
         return Err(CoreError::Validation(
             "Email and password are required".into(),
         ));
@@ -167,14 +174,12 @@ pub async fn register(
         .map_err(|e: argon2::password_hash::Error| CoreError::Internal(e.into()))?
         .to_string();
 
+    // Names are optional on the frontend; trim and default to empty strings.
+    let first = body.first_name.trim().to_string();
+    let last = body.last_name.trim().to_string();
+
     let user = repo
-        .create(
-            &body.email,
-            &password_hash,
-            "viewer",
-            &body.first_name,
-            &body.last_name,
-        )
+        .create(&email, &password_hash, "viewer", &first, &last)
         .await?;
 
     let claims = Claims {
@@ -367,8 +372,9 @@ pub async fn update_profile(
         .parse()
         .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
 
+    let email = normalize_email(&body.email);
     let user = repo
-        .update_profile(user_id, &body.first_name, &body.last_name, &body.email)
+        .update_profile(user_id, &body.first_name, &body.last_name, &email)
         .await?;
 
     Ok(Json(ApiResponse::ok(UserResponse {
@@ -620,7 +626,8 @@ pub async fn forgot_password(
     Json(body): Json<ForgotPasswordRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.user_repo();
-    if let Some(user) = repo.find_by_email(&body.email).await? {
+    let email = normalize_email(&body.email);
+    if let Some(user) = repo.find_by_email(&email).await? {
         let token =
             generate_password_reset_token(&user.id.to_string(), &state.config().jwt_secret)?;
         let base_url = state.config().public_base_url.clone();

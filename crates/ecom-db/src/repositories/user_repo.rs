@@ -28,11 +28,15 @@ impl UserRepo {
         Self { pool }
     }
 
-    /// Find a user by email address.
+    /// Find a user by email address (case-insensitive).
+    ///
+    /// Follow-up migration (do not create here): add a functional index so the
+    /// `LOWER(email)` comparison can use it without a full table scan:
+    /// `CREATE UNIQUE INDEX CONCURRENTLY users_email_lower_idx ON users (LOWER(email));`
     pub async fn find_by_email(&self, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
             r"SELECT id, email, password_hash, role::text, first_name, last_name, created_at, updated_at
-               FROM users WHERE email = $1",
+               FROM users WHERE LOWER(email) = LOWER($1)",
         )
         .bind(email)
         .fetch_optional(&self.pool)
@@ -113,9 +117,9 @@ impl UserRepo {
         Ok(())
     }
 
-    /// Find all user IDs matching an email address (GDPR erasure lookup).
+    /// Find all user IDs matching an email address (GDPR erasure lookup, case-insensitive).
     pub async fn find_ids_by_email(&self, email: &str) -> Result<Vec<Uuid>, sqlx::Error> {
-        sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        sqlx::query_scalar("SELECT id FROM users WHERE LOWER(email) = LOWER($1)")
             .bind(email)
             .fetch_all(&self.pool)
             .await
