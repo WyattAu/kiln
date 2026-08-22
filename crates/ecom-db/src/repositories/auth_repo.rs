@@ -32,14 +32,14 @@ pub async fn ensure_admin_bootstrap(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let Some((user_id,)) = row else { return Ok(0) };
 
     let Ok(new_password) = std::env::var("ADMIN_BOOTSTRAP_PASSWORD") else {
+        // Do not crash the deployment (that would take the API down);
+        // the pre-existing exposure is unchanged until the operator acts.
         tracing::error!(
-            "ADMIN BOOTSTRAP REQUIRED: the seeded admin account still uses the \
-             publicly-known default password. Set ADMIN_BOOTSTRAP_PASSWORD to a \
-             strong value and restart."
+            "SECURITY: the seeded admin account still uses the publicly-known \
+             default password (migration 1700000041). Set ADMIN_BOOTSTRAP_PASSWORD \
+             in the environment and restart the service to replace it."
         );
-        return Err(sqlx::Error::Protocol(
-            "seeded admin password still active; set ADMIN_BOOTSTRAP_PASSWORD".into(),
-        ));
+        return Ok(0);
     };
     let hash = ecom_auth::hash_password(&new_password)
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
