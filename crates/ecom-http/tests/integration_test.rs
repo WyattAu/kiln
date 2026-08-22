@@ -562,6 +562,7 @@ mod insurance_fee_tests {
 mod payment_method_validation_tests {
     use ecom_core::brand_config::FeatureFlags;
 
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn flags_with(
         fena: bool,
         crypto: bool,

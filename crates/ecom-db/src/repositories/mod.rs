@@ -4,6 +4,7 @@ pub mod alert_repo;
 pub mod analytics_repo;
 pub mod api_key_repo;
 pub mod audit_repo;
+pub mod auth_repo;
 pub mod bacs_dd_repo;
 pub mod batch_repo;
 pub mod blog_repo;

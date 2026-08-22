@@ -18,7 +18,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::middleware::auth::{AuthUser, validate_token};
+use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
 /// In-memory idempotency cache for order creation.
@@ -754,7 +754,13 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
                 c.strip_prefix("access_token=")
             })
         })
-        .and_then(|token| validate_token(token, &state.config().jwt_secret).ok())
+        .and_then(|token| {
+            // Dual-validation window: legacy tokens still accepted here
+            // (order attribution only — not an authz decision).
+            let allow_legacy = std::env::var("AUTH_STRICT_TOKENS").map_or(true, |v| v != "1");
+            ecom_auth::validate_access_token(token, &state.token_secrets().session, allow_legacy)
+                .ok()
+        })
         .and_then(|claims| claims.sub.parse::<Uuid>().ok())
 }
 

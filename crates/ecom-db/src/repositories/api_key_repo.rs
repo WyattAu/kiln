@@ -47,30 +47,56 @@ impl ApiKeyRepo {
         Self { pool }
     }
 
-    /// Create a new API key and return the plaintext key.
+    /// Create a new API key and return the row plus the plaintext key
+    /// (shown once; only the SHA-256 hash is stored).
     pub async fn create(
         &self,
         input: &CreateApiKey,
         user_id: Option<Uuid>,
+        expires_at: Option<DateTime<Utc>>,
     ) -> Result<(ApiKeyRow, String), sqlx::Error> {
-        // Generate a random API key using UUID
-        let raw_key = format!("kp_live_{}", Uuid::new_v4().to_string().replace('-', ""));
-        let key_prefix = raw_key[..16].to_string();
-        // Use UUID as simple hash proxy (not cryptographically secure, but sufficient for key storage)
-        let key_hash = Uuid::new_v4().to_string();
+        let generated = ecom_auth::generate_api_key();
 
         let row = sqlx::query_as::<_, ApiKeyRow>(
-            "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, permissions) VALUES ($1, $2, $3, $4, $5) RETURNING id, key_prefix, name, user_id, permissions, is_active, last_used_at, expires_at, created_at",
+            "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, permissions, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, key_prefix, name, user_id, permissions, is_active, last_used_at, expires_at, created_at",
         )
-        .bind(&key_hash)
-        .bind(&key_prefix)
+        .bind(&generated.hash)
+        .bind(&generated.display_prefix)
         .bind(&input.name)
         .bind(user_id)
         .bind(input.permissions.clone().unwrap_or_default())
+        .bind(expires_at)
         .fetch_one(&self.pool)
         .await?;
 
-        Ok((row, raw_key))
+        Ok((row, generated.raw))
+    }
+
+    /// Find an active key by its full raw value (hash lookup).
+    pub async fn find_active_by_raw_key(
+        &self,
+        raw: &str,
+    ) -> Result<Option<ApiKeyRow>, sqlx::Error> {
+        let hash = ecom_auth::hash_api_key(raw);
+        let row: Option<ApiKeyRow> = sqlx::query_as(
+            "SELECT id, key_prefix, name, user_id, permissions, is_active, last_used_at, expires_at, created_at FROM api_keys \
+             WHERE key_hash = $1 AND is_active AND (expires_at IS NULL OR expires_at > now())",
+        )
+        .bind(&hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Record last use (best-effort; failures logged, not propagated).
+    pub async fn touch_last_used(&self, key_id: Uuid) {
+        if let Err(e) = sqlx::query("UPDATE api_keys SET last_used_at = now() WHERE id = $1")
+            .bind(key_id)
+            .execute(&self.pool)
+            .await
+        {
+            tracing::warn!(key_id = %key_id, error = %e, "failed to update api key last_used_at");
+        }
     }
 
     /// List all API keys.
