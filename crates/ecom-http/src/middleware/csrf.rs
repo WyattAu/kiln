@@ -10,6 +10,14 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/auth/refresh",
     "/api/v1/auth/forgot-password",
     "/api/v1/auth/reset-password",
+    // MFA challenge completion authenticates via the pending-token in the
+    // body (minted only after password verification), not cookies — same
+    // trust model as /auth/login. Needed by the login-step UI which has no
+    // CSRF token yet (no session exists).
+    "/api/v1/auth/mfa/verify",
+    // Email verification links arrive via GET/POST from an email link —
+    // token-in-body authentication, not cookies.
+    "/api/v1/auth/verify-email",
     "/api/v1/orders",
     "/api/v1/orders/validate",
     "/api/v1/orders/validate-prices",
@@ -219,6 +227,14 @@ mod tests {
             "/api/v1/auth/refresh",
             "/api/v1/auth/forgot-password",
             "/api/v1/auth/reset-password",
+            // MFA challenge completion authenticates via the pending-token in the
+            // body (minted only after password verification), not cookies — same
+            // trust model as /auth/login. Needed by the login-step UI which has no
+            // CSRF token yet (no session exists).
+            "/api/v1/auth/mfa/verify",
+            // Email verification links arrive via GET/POST from an email link —
+            // token-in-body authentication, not cookies.
+            "/api/v1/auth/verify-email",
             "/api/v1/orders",
             "/api/v1/orders/validate",
             "/api/v1/orders/validate-prices",
