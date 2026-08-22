@@ -11,7 +11,7 @@ use ecom_core::CoreError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::middleware::auth::{AuthUser, extract_cookie};
+use crate::middleware::auth::{AuthUser, MaybeUser, extract_cookie};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -999,15 +999,43 @@ pub struct TotpEnrollResponse {
 
 /// `POST /auth/mfa/totp/enroll` — begin TOTP enrollment (authenticated).
 /// The secret is stored unconfirmed and cannot be used until confirmed.
+/// Resolve `(user_id, email)` from either an authenticated session or a
+/// valid pre-MFA pending token. Staff MUST enroll TOTP before they can
+/// hold a session (chicken-and-egg), so enrollment endpoints accept the
+/// pending token — which is only minted after successful password
+/// verification — as proof of identity.
+fn resolve_enrollment_identity(
+    state: &AppState,
+    maybe: Option<AuthUser>,
+    pending_token: Option<&str>,
+) -> Result<(Uuid, String), CoreError> {
+    if let Some(auth) = maybe {
+        let uid: Uuid = auth
+            .user_id
+            .parse()
+            .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+        return Ok((uid, auth.email));
+    }
+    let token = pending_token.ok_or(CoreError::Unauthorized)?;
+    let claims = ecom_auth::validate_mfa_pending_token(token, &state.token_secrets().session)?;
+    let uid: Uuid = claims.sub.parse().map_err(|_| CoreError::Unauthorized)?;
+    Ok((uid, claims.email))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct EnrollmentAuth {
+    /// Pending-login token (staff first-login bootstrap).
+    pub pending_token: Option<String>,
+}
+
 pub async fn totp_enroll(
     State(state): State<AppState>,
-    auth: AuthUser,
+    MaybeUser(maybe): MaybeUser,
+    body: Option<Json<EnrollmentAuth>>,
 ) -> Result<Json<ApiResponse<TotpEnrollResponse>>, CoreError> {
-    let user_id: Uuid = auth
-        .user_id
-        .parse()
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
-    let enrollment = ecom_auth::generate_totp_enrollment(&auth.email, "Kingston Peptides")?;
+    let pending = body.and_then(|b| b.0.pending_token);
+    let (user_id, email) = resolve_enrollment_identity(&state, maybe, pending.as_deref())?;
+    let enrollment = ecom_auth::generate_totp_enrollment(&email, "Kingston Peptides")?;
     let factor_id = state
         .mfa()
         .add_factor(user_id, "totp", &enrollment.secret_base32, None)
@@ -1022,19 +1050,19 @@ pub async fn totp_enroll(
 pub struct TotpConfirmRequest {
     pub enrollment_id: String,
     pub code: String,
+    /// Pending-login token (staff first-login bootstrap).
+    pub pending_token: Option<String>,
 }
 
 /// `POST /auth/mfa/totp/confirm` — confirm enrollment with a valid code;
 /// generates recovery codes (returned exactly once).
 pub async fn totp_confirm(
     State(state): State<AppState>,
-    auth: AuthUser,
+    MaybeUser(maybe): MaybeUser,
     Json(body): Json<TotpConfirmRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let user_id: Uuid = auth
-        .user_id
-        .parse()
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let (user_id, email) =
+        resolve_enrollment_identity(&state, maybe, body.pending_token.as_deref())?;
     let factor_id: Uuid = body
         .enrollment_id
         .parse()
@@ -1048,12 +1076,7 @@ pub async fn totp_confirm(
     if pending.id != factor_id {
         return Err(CoreError::BadRequest("Enrollment mismatch".into()));
     }
-    if !ecom_auth::verify_totp(
-        &pending.payload,
-        &auth.email,
-        "Kingston Peptides",
-        &body.code,
-    )? {
+    if !ecom_auth::verify_totp(&pending.payload, &email, "Kingston Peptides", &body.code)? {
         return Err(CoreError::BadRequest("Invalid code".into()));
     }
     state.mfa().confirm_factor(factor_id).await?;
