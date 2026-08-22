@@ -182,6 +182,9 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
             updated_at timestamptz NOT NULL DEFAULT now()\
         )",
         "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz",
+        // Registration issues role='customer'; databases whose migration
+        // runner drifted before 1700000026 never gained the enum value.
+        "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
         // Repair the kind CHECK on tables created before webauthn_challenge
         // existed (single-flight: drop then re-add; failures only warn).
         "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",
