@@ -10,6 +10,7 @@ use axum::{
 };
 
 mod activity;
+mod admin_api_keys;
 mod admin_batches;
 mod admin_blog_posts;
 mod admin_claims;
@@ -162,25 +163,59 @@ fn api_v1() -> Router<AppState> {
         .route("/health/db", get(health::health_db))
         // Tenant config (public, no auth)
         .route("/tenant/config", get(tenant_config::tenant_config))
-        // Auth
-        .route("/auth/login", post(auth::login))
-        .route("/auth/register", post(auth::register))
-        .route("/auth/logout", post(auth::logout))
-        .route("/auth/refresh", post(auth::refresh))
-        .route("/auth/me", get(auth::me))
-        .route("/auth/change-password", post(auth::change_password))
-        .route("/auth/forgot-password", post(auth::forgot_password))
-        .route("/auth/reset-password", post(auth::reset_password))
-        .route(
-            "/auth/profile",
-            get(auth::get_profile).put(auth::update_profile),
+        // Auth — stricter per-IP rate limit (login brute-force surface)
+        .merge(
+            Router::new()
+                // Auth
+                .route("/auth/login", post(auth::login))
+                .route("/auth/register", post(auth::register))
+                .route("/auth/logout", post(auth::logout))
+                .route("/auth/refresh", post(auth::refresh))
+                .route("/auth/me", get(auth::me))
+                .route("/auth/change-password", post(auth::change_password))
+                .route("/auth/forgot-password", post(auth::forgot_password))
+                .route("/auth/reset-password", post(auth::reset_password))
+                // ecom-auth: session management (device listing + revocation)
+                .route("/auth/sessions", get(auth::list_sessions))
+                .route("/auth/sessions/revoke-all", post(auth::revoke_all_sessions))
+                .route("/auth/sessions/{id}", delete(auth::revoke_session))
+                // ecom-auth: MFA
+                .route("/auth/mfa/totp/enroll", post(auth::totp_enroll))
+                .route("/auth/mfa/totp/confirm", post(auth::totp_confirm))
+                .route("/auth/mfa/verify", post(auth::mfa_verify))
+                // ecom-auth: WebAuthn passkeys
+                .route(
+                    "/auth/webauthn/register/options",
+                    post(auth::webauthn_register_options),
+                )
+                .route(
+                    "/auth/webauthn/register",
+                    post(auth::webauthn_register_finish),
+                )
+                .route(
+                    "/auth/webauthn/auth/options",
+                    post(auth::webauthn_auth_options),
+                )
+                .route("/auth/webauthn/auth", post(auth::webauthn_auth_finish))
+                // ecom-auth: email verification (never gates checkout)
+                .route("/auth/verify-email", post(auth::verify_email))
+                .route("/auth/verify-email/resend", post(auth::resend_verification))
+                // ecom-auth: step-up ("sudo mode") for sensitive operations
+                .route("/auth/step-up", post(auth::step_up))
+                .route(
+                    "/auth/profile",
+                    get(auth::get_profile).put(auth::update_profile),
+                )
+                .route("/auth/profile/address", post(auth::create_address))
+                .route(
+                    "/auth/profile/address/{id}",
+                    put(auth::update_address).delete(auth::delete_address),
+                )
+                // Public Products
+                .layer(crate::middleware::rate_limit::RateLimitLayer::new(
+                    crate::middleware::rate_limit::RateLimiter::auth_limiter(),
+                )),
         )
-        .route("/auth/profile/address", post(auth::create_address))
-        .route(
-            "/auth/profile/address/{id}",
-            put(auth::update_address).delete(auth::delete_address),
-        )
-        // Public Products
         .route("/products", get(products::list_products))
         .route("/products/search", get(products::search_products))
         .route("/products/suggest", get(products::search_suggestions))
@@ -376,6 +411,12 @@ fn api_v1() -> Router<AppState> {
             delete(admin_products::delete_variant_image),
         )
         // Admin Batches
+        .route(
+            "/admin/api-keys",
+            get(admin_api_keys::list).post(admin_api_keys::create),
+        )
+        .route("/admin/api-keys/{id}", delete(admin_api_keys::delete))
+        .route("/admin/api-keys/{id}/usage", get(admin_api_keys::usage))
         .route(
             "/admin/batches",
             get(admin_batches::list_batches).post(admin_batches::create_batch),

@@ -1,23 +1,25 @@
-use argon2::password_hash::SaltString;
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::header::{HeaderMap, HeaderValue, SET_COOKIE};
+use ecom_auth::{
+    self, Claims, MfaGate, RefreshOutcome, SessionStore, evaluate_mfa_gate, policy_for,
+    validate_password_policy,
+};
+
 use ecom_core::ApiResponse;
 use ecom_core::CoreError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::middleware::auth::{
-    AuthUser, Claims, extract_cookie, generate_access_token, generate_password_reset_token,
-    generate_refresh_token, validate_password_reset_token, validate_token,
-};
+use crate::middleware::auth::{AuthUser, MaybeUser, extract_cookie};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
+    /// TOTP code (when the account has MFA configured).
+    pub totp_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -29,6 +31,18 @@ pub struct AuthResponse {
     pub refresh_token: Option<String>,
     /// CSRF token for double-submit (cookie-based auth in dev).
     pub csrf_token: Option<String>,
+    /// Set when MFA is required before a session can be issued: a
+    /// short-lived pending token to present at `/auth/mfa/verify`.
+    pub mfa_required: Option<MfaRequiredInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MfaRequiredInfo {
+    pub pending_token: String,
+    /// Staff without any enrolled factor must enroll first.
+    pub enrollment_required: bool,
+    /// Days left to enroll a passkey (staff grace window).
+    pub passkey_deadline_days: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,6 +60,189 @@ fn random_token() -> String {
     std::iter::repeat_with(|| format!("{:02x}", rng.random::<u8>()))
         .take(32)
         .collect()
+}
+
+/// Create a session and mint a full typed access/refresh pair.
+async fn issue_session(
+    state: &AppState,
+    user_id: &str,
+    email: &str,
+    role: &str,
+    user_agent: Option<&str>,
+    ip: Option<&str>,
+) -> Result<(HeaderMap, String, String, String), CoreError> {
+    let policy = policy_for(parse_user_role(role)?);
+    let session = state
+        .auth_sessions()
+        .create_session(user_id, user_agent, ip, policy.refresh_ttl_secs)
+        .await?;
+    let claims = Claims {
+        sub: user_id.to_string(),
+        email: email.to_string(),
+        role: role.to_string(),
+        exp: 0,
+        iat: 0,
+        typ: None,
+        jti: None,
+        sid: None,
+        fam: Some(session.family_id.clone()),
+    };
+    let secrets = state.token_secrets();
+    let access = ecom_auth::generate_access_token(&claims, &session.id, &secrets.session)?;
+    let refresh = ecom_auth::generate_refresh_token(
+        &claims,
+        &session.id,
+        &session.family_id,
+        &secrets.session,
+    )?;
+    let csrf_value = random_token();
+    let headers = build_auth_headers(&access, &refresh, &csrf_value)?;
+    Ok((headers, access, refresh, csrf_value))
+}
+
+#[allow(clippy::too_many_lines)]
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
+    let repo = state.user_repo();
+    let email = normalize_email(&body.email);
+    let user = repo
+        .find_by_email(&email)
+        .await?
+        .ok_or(CoreError::Unauthorized)?;
+
+    // Per-account lockout (do not reveal lock state to the caller).
+    if state.login_attempts().is_locked(user.id).await? {
+        tracing::warn!(user_id = %user.id, "login attempt on locked account");
+        return Err(CoreError::Unauthorized);
+    }
+
+    if !ecom_auth::verify_password(&body.password, &user.password_hash)? {
+        state.login_attempts().record_failure(user.id).await?;
+        return Err(CoreError::Unauthorized);
+    }
+
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .map(str::to_owned);
+
+    let role = parse_user_role(&user.role)?;
+    let policy = policy_for(role);
+    let (has_totp, _has_passkey) = state.mfa().enrollment_state(user.id).await?;
+
+    // Inline TOTP (when the client already collected a code).
+    if has_totp {
+        let Some(code) = body.totp_code.as_deref() else {
+            let pending = ecom_auth::generate_mfa_pending_token(
+                &user.id.to_string(),
+                &user.email,
+                &user.role,
+                &state.token_secrets().session,
+            )?;
+            return Ok(clear_with_json(AuthResponse {
+                user: user_response(&user),
+                access_token: None,
+                refresh_token: None,
+                csrf_token: None,
+                mfa_required: Some(MfaRequiredInfo {
+                    pending_token: pending,
+                    enrollment_required: false,
+                    passkey_deadline_days: policy.passkey_grace_days,
+                }),
+            }));
+        };
+        let factors = state.mfa().confirmed_factors(user.id, &["totp"]).await?;
+        let ok = factors.iter().any(|f| {
+            ecom_auth::verify_totp(&f.payload, &user.email, "Kingston Peptides", code)
+                .unwrap_or(false)
+        });
+        if !ok {
+            state.login_attempts().record_failure(user.id).await?;
+            return Err(CoreError::Unauthorized);
+        }
+    } else {
+        // No TOTP configured — evaluate the policy gate.
+        match evaluate_mfa_gate(policy, has_totp, false) {
+            MfaGate::EnrollmentRequired {
+                passkey_deadline_days,
+            } => {
+                let pending = ecom_auth::generate_mfa_pending_token(
+                    &user.id.to_string(),
+                    &user.email,
+                    &user.role,
+                    &state.token_secrets().session,
+                )?;
+                return Ok(clear_with_json(AuthResponse {
+                    user: user_response(&user),
+                    access_token: None,
+                    refresh_token: None,
+                    csrf_token: None,
+                    mfa_required: Some(MfaRequiredInfo {
+                        pending_token: pending,
+                        enrollment_required: true,
+                        passkey_deadline_days,
+                    }),
+                }));
+            }
+            MfaGate::Challenge | MfaGate::NotRequired => {}
+        }
+    }
+
+    state.login_attempts().record_success(user.id).await?;
+    repo.update_last_login(user.id).await?;
+
+    let (auth_headers, access, refresh, csrf_value) = issue_session(
+        &state,
+        &user.id.to_string(),
+        &user.email,
+        &user.role,
+        user_agent.as_deref(),
+        ip.as_deref(),
+    )
+    .await?;
+
+    let body = AuthResponse {
+        user: user_response(&user),
+        access_token: Some(access),
+        refresh_token: Some(refresh),
+        csrf_token: Some(csrf_value),
+        mfa_required: None,
+    };
+
+    Ok((auth_headers, Json(ApiResponse::ok(body))))
+}
+
+fn user_response(user: &ecom_db::repositories::user_repo::UserRow) -> UserResponse {
+    UserResponse {
+        id: user.id.to_string(),
+        email: user.email.clone(),
+        role: user.role.clone(),
+        first_name: user.first_name.clone(),
+        last_name: user.last_name.clone(),
+    }
+}
+
+fn clear_with_json(body: AuthResponse) -> (HeaderMap, Json<ApiResponse<AuthResponse>>) {
+    (HeaderMap::new(), Json(ApiResponse::ok(body)))
+}
+
+fn parse_user_role(s: &str) -> Result<ecom_core::enums::UserRole, CoreError> {
+    match s {
+        "admin" => Ok(ecom_core::enums::UserRole::Admin),
+        "manager" => Ok(ecom_core::enums::UserRole::Manager),
+        "viewer" => Ok(ecom_core::enums::UserRole::Viewer),
+        "customer" => Ok(ecom_core::enums::UserRole::Customer),
+        _ => Err(CoreError::Internal(anyhow::anyhow!("unknown role: {s}"))),
+    }
 }
 
 fn build_auth_headers(
@@ -88,56 +285,6 @@ fn build_auth_headers(
 fn normalize_email(s: &str) -> String {
     s.trim().to_lowercase()
 }
-
-pub async fn login(
-    State(state): State<AppState>,
-    Json(body): Json<LoginRequest>,
-) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
-    let repo = state.user_repo();
-    let email = normalize_email(&body.email);
-    let user = repo
-        .find_by_email(&email)
-        .await?
-        .ok_or(CoreError::Unauthorized)?;
-
-    let parsed_hash = PasswordHash::new(&user.password_hash)
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid password hash")))?;
-    Argon2::default()
-        .verify_password(body.password.as_bytes(), &parsed_hash)
-        .map_err(|_| CoreError::Unauthorized)?;
-
-    let claims = Claims {
-        sub: user.id.to_string(),
-        email: user.email.clone(),
-        role: user.role.clone(),
-        exp: 0,
-        iat: 0,
-    };
-
-    let access = generate_access_token(&claims, &state.config().jwt_secret)?;
-    let refresh = generate_refresh_token(&claims, &state.config().jwt_secret)?;
-    let csrf_value = random_token();
-
-    repo.update_last_login(user.id).await?;
-
-    let headers = build_auth_headers(&access, &refresh, &csrf_value)?;
-
-    let body = AuthResponse {
-        user: UserResponse {
-            id: user.id.to_string(),
-            email: user.email,
-            role: user.role,
-            first_name: user.first_name,
-            last_name: user.last_name,
-        },
-        access_token: Some(access),
-        refresh_token: Some(refresh),
-        csrf_token: Some(csrf_value),
-    };
-
-    Ok((headers, Json(ApiResponse::ok(body))))
-}
-
 #[derive(Debug, Deserialize)]
 pub struct RegisterRequest {
     pub email: String,
@@ -148,6 +295,7 @@ pub struct RegisterRequest {
 
 pub async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<RegisterRequest>,
 ) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
     let repo = state.user_repo();
@@ -158,60 +306,76 @@ pub async fn register(
             "Email and password are required".into(),
         ));
     }
-    if body.password.len() < 8
-        || !body.password.chars().any(char::is_uppercase)
-        || !body.password.chars().any(char::is_lowercase)
-        || !body.password.chars().any(|c| c.is_ascii_digit())
-    {
-        return Err(CoreError::Validation(
-            "Password must be at least 8 characters with uppercase, lowercase, and a digit".into(),
-        ));
-    }
+    validate_password_policy(&body.password)?;
 
-    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
-    let password_hash = Argon2::default()
-        .hash_password(body.password.as_bytes(), &salt)
-        .map_err(|e: argon2::password_hash::Error| CoreError::Internal(e.into()))?
-        .to_string();
+    let password_hash = ecom_auth::hash_password(&body.password)?;
 
     // Names are optional on the frontend; trim and default to empty strings.
     let first = body.first_name.trim().to_string();
     let last = body.last_name.trim().to_string();
 
     let user = repo
-        .create(&email, &password_hash, "viewer", &first, &last)
+        .create(
+            &email,
+            &password_hash,
+            // Customers register as customers (staff roles are assigned
+            // out-of-band); 'viewer' was a pre-ecom-auth artifact.
+            "customer",
+            &first,
+            &last,
+        )
         .await?;
-
-    let claims = Claims {
-        sub: user.id.to_string(),
-        email: user.email.clone(),
-        role: user.role.clone(),
-        exp: 0,
-        iat: 0,
-    };
-
-    let access = generate_access_token(&claims, &state.config().jwt_secret)?;
-    let refresh = generate_refresh_token(&claims, &state.config().jwt_secret)?;
-    let csrf_value = random_token();
 
     repo.update_last_login(user.id).await?;
 
-    let headers = build_auth_headers(&access, &refresh, &csrf_value)?;
+    // Issue a verification email (non-blocking; unverified accounts can
+    // still browse and checkout — verification gates only email changes).
+    let secrets = state.token_secrets();
+    if let Ok(vtoken) =
+        ecom_auth::generate_email_verification_token(&user.id.to_string(), &secrets.verification)
+    {
+        let base_url = state.config().public_base_url.clone();
+        let link = format!("{base_url}/account/verify-email?token={vtoken}");
+        if let Some(sender) = state.email_sender() {
+            let html = format!(
+                "<html><body><h2>Welcome to Kingston Peptides</h2><p>Confirm your email address:</p><p><a href='{link}'>{link}</a></p><p>This link expires in 24 hours.</p></body></html>"
+            );
+            if let Err(e) = sender.send(&user.email, "Verify your email", &html).await {
+                tracing::warn!(error = %e, "failed to send verification email");
+            }
+        }
+    }
+
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .map(str::to_owned);
+
+    let (auth_headers, access, refresh, csrf_value) = issue_session(
+        &state,
+        &user.id.to_string(),
+        &user.email,
+        &user.role,
+        user_agent.as_deref(),
+        ip.as_deref(),
+    )
+    .await?;
 
     let resp = AuthResponse {
-        user: UserResponse {
-            id: user.id.to_string(),
-            email: user.email,
-            role: user.role,
-            first_name: user.first_name,
-            last_name: user.last_name,
-        },
+        user: user_response(&user),
         access_token: Some(access),
         refresh_token: Some(refresh),
         csrf_token: Some(csrf_value),
+        mfa_required: None,
     };
 
-    Ok((headers, Json(ApiResponse::ok(resp))))
+    Ok((auth_headers, Json(ApiResponse::ok(resp))))
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,9 +389,8 @@ pub async fn refresh(
     body: Option<Json<RefreshRequest>>,
 ) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
     // Cookie-first: the SPA's tokens live in HttpOnly cookies (JS cannot read
-    // them to send in the body), so the refresh token comes from the
-    // `refresh_token` cookie. The body token remains accepted as a fallback
-    // for clients still using the older body-based contract.
+    // them to send in the body). Body token remains a fallback for clients
+    // using the older contract.
     let refresh_token = headers
         .get(axum::http::header::COOKIE)
         .and_then(|v| v.to_str().ok())
@@ -236,36 +399,90 @@ pub async fn refresh(
         .or_else(|| body.and_then(|b| b.0.refresh_token))
         .ok_or(CoreError::Unauthorized)?;
 
-    let claims = validate_token(&refresh_token, &state.config().jwt_secret)?;
+    let secrets = state.token_secrets();
+    let claims = ecom_auth::validate_refresh_token(&refresh_token, &secrets.session);
 
-    let new_claims = Claims {
-        sub: claims.sub,
-        email: claims.email,
-        role: claims.role,
-        exp: 0,
-        iat: 0,
+    #[allow(clippy::single_match_else)]
+    let (sub, email, _role_from_token) = match claims {
+        // Typed refresh token — rotate the family with reuse detection.
+        Ok(c) => {
+            let fam = c.fam.clone().unwrap_or_default();
+            let jti = c.jti.clone().unwrap_or_default();
+            match state.auth_sessions().rotate_refresh(&fam, &jti).await? {
+                RefreshOutcome::Rotated { .. } => (c.sub, c.email, c.role),
+                RefreshOutcome::ReuseDetected => {
+                    tracing::warn!("refresh reuse detected — forcing re-login");
+                    return Err(CoreError::Unauthorized);
+                }
+                RefreshOutcome::Invalid => return Err(CoreError::Unauthorized),
+            }
+        }
+        // Legacy refresh token (dual-validation window): migrate it into a
+        // fresh typed session. Acceptable only while legacy cookies exist.
+        Err(_) => {
+            let allow_legacy = std::env::var("AUTH_STRICT_TOKENS").map_or(true, |v| v != "1");
+            if !allow_legacy {
+                return Err(CoreError::Unauthorized);
+            }
+            let legacy = ecom_auth::validate_access_token(&refresh_token, &secrets.session, true)
+                .map_err(|_| CoreError::Unauthorized)?;
+            // Only accept legacy tokens whose TTL marks them as refresh
+            // tokens (exp - iat == 7 days) to avoid minting sessions from
+            // stolen legacy access tokens.
+            let ttl = legacy.exp - legacy.iat;
+            if ttl != ecom_auth::REFRESH_TOKEN_TTL_SECS {
+                return Err(CoreError::Unauthorized);
+            }
+            (legacy.sub, legacy.email, legacy.role)
+        }
     };
 
-    let access = generate_access_token(&new_claims, &state.config().jwt_secret)?;
-    let refresh = generate_refresh_token(&new_claims, &state.config().jwt_secret)?;
-    let csrf_value = random_token();
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .map(str::to_owned);
 
-    let headers = build_auth_headers(&access, &refresh, &csrf_value)?;
+    // Re-fetch role from the store so a demoted user cannot keep refreshing
+    // into their old role.
+    let user_id: Uuid = sub.parse().map_err(|_| CoreError::Unauthorized)?;
+    let user = state
+        .user_repo()
+        .find_by_id(user_id)
+        .await?
+        .ok_or(CoreError::Unauthorized)?;
+    let role = user.role;
+
+    let (auth_headers, access, refresh, csrf_value) = issue_session(
+        &state,
+        &sub,
+        &email,
+        &role,
+        user_agent.as_deref(),
+        ip.as_deref(),
+    )
+    .await?;
 
     let body = AuthResponse {
         user: UserResponse {
-            id: new_claims.sub,
-            email: new_claims.email,
-            role: new_claims.role,
+            id: sub,
+            email,
+            role,
             first_name: String::new(),
             last_name: String::new(),
         },
         access_token: Some(access),
         refresh_token: Some(refresh),
         csrf_token: Some(csrf_value),
+        mfa_required: None,
     };
 
-    Ok((headers, Json(ApiResponse::ok(body))))
+    Ok((auth_headers, Json(ApiResponse::ok(body))))
 }
 
 pub async fn me(
@@ -521,9 +738,16 @@ pub async fn update_address(
 }
 
 pub async fn logout(
+    State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<(HeaderMap, Json<ApiResponse<LogoutResponse>>), CoreError> {
     tracing::info!(user_id = %auth.user_id, "User logged out");
+
+    // Server-side revocation for typed sessions (logout is no longer just a
+    // cookie clear). Legacy tokens have no session to revoke.
+    if let Some(sid) = auth.session_id.clone() {
+        state.auth_sessions().revoke_session(&sid).await?;
+    }
 
     let mut headers = HeaderMap::new();
 
@@ -572,15 +796,7 @@ pub async fn change_password(
         .parse()
         .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
 
-    if body.new_password.len() < 8
-        || !body.new_password.chars().any(char::is_uppercase)
-        || !body.new_password.chars().any(char::is_lowercase)
-        || !body.new_password.chars().any(|c| c.is_ascii_digit())
-    {
-        return Err(CoreError::Validation(
-            "Password must be at least 8 characters with uppercase, lowercase, and a digit".into(),
-        ));
-    }
+    validate_password_policy(&body.new_password)?;
 
     let repo = state.user_repo();
     let user = repo
@@ -588,22 +804,19 @@ pub async fn change_password(
         .await?
         .ok_or(CoreError::NotFound("User not found".into()))?;
 
-    let parsed_hash = PasswordHash::new(&user.password_hash)
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid password hash")))?;
+    if !ecom_auth::verify_password(&body.current_password, &user.password_hash)? {
+        return Err(CoreError::Unauthorized);
+    }
 
-    Argon2::default()
-        .verify_password(body.current_password.as_bytes(), &parsed_hash)
-        .map_err(|_| CoreError::Unauthorized)?;
-
-    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
-    let new_hash = Argon2::default()
-        .hash_password(body.new_password.as_bytes(), &salt)
-        .map_err(|e: argon2::password_hash::Error| CoreError::Internal(e.into()))?
-        .to_string();
-
+    let new_hash = ecom_auth::hash_password(&body.new_password)?;
     repo.update_password(user_id, &new_hash).await?;
 
-    tracing::info!(user_id = %user_id, "Password changed");
+    // Invalidate every session — a password change must evict all devices.
+    state
+        .auth_sessions()
+        .revoke_all_for_user(&user_id.to_string())
+        .await?;
+    tracing::info!(user_id = %user_id, "Password changed; all sessions revoked");
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "message": "Password changed successfully"
@@ -628,8 +841,10 @@ pub async fn forgot_password(
     let repo = state.user_repo();
     let email = normalize_email(&body.email);
     if let Some(user) = repo.find_by_email(&email).await? {
-        let token =
-            generate_password_reset_token(&user.id.to_string(), &state.config().jwt_secret)?;
+        let token = ecom_auth::generate_password_reset_token(
+            &user.id.to_string(),
+            &state.token_secrets().reset,
+        )?;
         let base_url = state.config().public_base_url.clone();
         let reset_link = format!("{base_url}/account/reset-password?token={token}");
 
@@ -675,32 +890,25 @@ pub async fn reset_password(
     State(state): State<AppState>,
     Json(body): Json<ResetPasswordRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    if body.new_password.len() < 8
-        || !body.new_password.chars().any(char::is_uppercase)
-        || !body.new_password.chars().any(char::is_lowercase)
-        || !body.new_password.chars().any(|c| c.is_ascii_digit())
-    {
-        return Err(CoreError::Validation(
-            "Password must be at least 8 characters with uppercase, lowercase, and a digit".into(),
-        ));
-    }
+    validate_password_policy(&body.new_password)?;
 
-    let claims = validate_password_reset_token(&body.token, &state.config().jwt_secret)?;
+    let claims =
+        ecom_auth::validate_password_reset_token(&body.token, &state.token_secrets().reset)?;
     let user_id: Uuid = claims
         .sub
         .parse()
         .map_err(|_| CoreError::BadRequest("Invalid reset token".into()))?;
 
-    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
-    let new_hash = Argon2::default()
-        .hash_password(body.new_password.as_bytes(), &salt)
-        .map_err(|e: argon2::password_hash::Error| CoreError::Internal(e.into()))?
-        .to_string();
-
+    let new_hash = ecom_auth::hash_password(&body.new_password)?;
     let repo = state.user_repo();
     repo.update_password(user_id, &new_hash).await?;
 
-    tracing::info!(user_id = %user_id, "Password reset via email token");
+    // A reset evicts every existing session (including the requester's).
+    state
+        .auth_sessions()
+        .revoke_all_for_user(&user_id.to_string())
+        .await?;
+    tracing::info!(user_id = %user_id, "Password reset via email token; all sessions revoked");
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "message": "Password reset successfully"
@@ -710,4 +918,626 @@ pub async fn reset_password(
 #[derive(Debug, Serialize)]
 pub struct LogoutResponse {
     pub message: String,
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Session management (device listing + revocation)
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Serialize)]
+pub struct SessionResponse {
+    pub id: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+    pub current: bool,
+}
+
+/// `GET /auth/sessions` — list the caller's live sessions.
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<Vec<SessionResponse>>>, CoreError> {
+    let sessions = state.auth_sessions().list_sessions(&auth.user_id).await?;
+    let resp = sessions
+        .into_iter()
+        .map(|s| SessionResponse {
+            id: s.id.clone(),
+            created_at: s.created_at,
+            expires_at: s.expires_at,
+            user_agent: s.user_agent,
+            ip: s.ip,
+            current: Some(s.id) == auth.session_id,
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(resp)))
+}
+
+/// `DELETE /auth/sessions/{id}` — revoke one of the caller's sessions.
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(session_id): Path<String>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    // Ownership check: only sessions belonging to the caller can be revoked.
+    let sessions = state.auth_sessions().list_sessions(&auth.user_id).await?;
+    if !sessions.iter().any(|s| s.id == session_id) {
+        return Err(CoreError::NotFound("Session not found".into()));
+    }
+    state.auth_sessions().revoke_session(&session_id).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Session revoked"
+    }))))
+}
+
+/// `POST /auth/sessions/revoke-all` — logout everywhere.
+pub async fn revoke_all_sessions(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let n = state
+        .auth_sessions()
+        .revoke_all_for_user(&auth.user_id)
+        .await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": format!("Revoked {n} session(s)")
+    }))))
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// MFA — TOTP enrollment, challenge verification, recovery codes
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Serialize)]
+pub struct TotpEnrollResponse {
+    /// otpauth:// URL for QR display.
+    pub otpauth_url: String,
+    /// Enrollment id to present at /auth/mfa/totp/confirm.
+    pub enrollment_id: String,
+}
+
+/// `POST /auth/mfa/totp/enroll` — begin TOTP enrollment (authenticated).
+/// The secret is stored unconfirmed and cannot be used until confirmed.
+/// Resolve `(user_id, email)` from either an authenticated session or a
+/// valid pre-MFA pending token. Staff MUST enroll TOTP before they can
+/// hold a session (chicken-and-egg), so enrollment endpoints accept the
+/// pending token — which is only minted after successful password
+/// verification — as proof of identity.
+fn resolve_enrollment_identity(
+    state: &AppState,
+    maybe: Option<AuthUser>,
+    pending_token: Option<&str>,
+) -> Result<(Uuid, String), CoreError> {
+    if let Some(auth) = maybe {
+        let uid: Uuid = auth
+            .user_id
+            .parse()
+            .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+        return Ok((uid, auth.email));
+    }
+    let token = pending_token.ok_or(CoreError::Unauthorized)?;
+    let claims = ecom_auth::validate_mfa_pending_token(token, &state.token_secrets().session)?;
+    let uid: Uuid = claims.sub.parse().map_err(|_| CoreError::Unauthorized)?;
+    Ok((uid, claims.email))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct EnrollmentAuth {
+    /// Pending-login token (staff first-login bootstrap).
+    pub pending_token: Option<String>,
+}
+
+pub async fn totp_enroll(
+    State(state): State<AppState>,
+    MaybeUser(maybe): MaybeUser,
+    body: Option<Json<EnrollmentAuth>>,
+) -> Result<Json<ApiResponse<TotpEnrollResponse>>, CoreError> {
+    let pending = body.and_then(|b| b.0.pending_token);
+    let (user_id, email) = resolve_enrollment_identity(&state, maybe, pending.as_deref())?;
+    let enrollment = ecom_auth::generate_totp_enrollment(&email, "Kingston Peptides")?;
+    let factor_id = state
+        .mfa()
+        .add_factor(user_id, "totp", &enrollment.secret_base32, None)
+        .await?;
+    Ok(Json(ApiResponse::ok(TotpEnrollResponse {
+        otpauth_url: enrollment.otpauth_url,
+        enrollment_id: factor_id.to_string(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TotpConfirmRequest {
+    pub enrollment_id: String,
+    pub code: String,
+    /// Pending-login token (staff first-login bootstrap).
+    pub pending_token: Option<String>,
+}
+
+/// `POST /auth/mfa/totp/confirm` — confirm enrollment with a valid code;
+/// generates recovery codes (returned exactly once).
+pub async fn totp_confirm(
+    State(state): State<AppState>,
+    MaybeUser(maybe): MaybeUser,
+    Json(body): Json<TotpConfirmRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let (user_id, email) =
+        resolve_enrollment_identity(&state, maybe, body.pending_token.as_deref())?;
+    let factor_id: Uuid = body
+        .enrollment_id
+        .parse()
+        .map_err(|_| CoreError::BadRequest("Invalid enrollment id".into()))?;
+
+    let pending = state
+        .mfa()
+        .pending_factor(user_id, "totp")
+        .await?
+        .ok_or(CoreError::NotFound("No pending enrollment".into()))?;
+    if pending.id != factor_id {
+        return Err(CoreError::BadRequest("Enrollment mismatch".into()));
+    }
+    if !ecom_auth::verify_totp(&pending.payload, &email, "Kingston Peptides", &body.code)? {
+        return Err(CoreError::BadRequest("Invalid code".into()));
+    }
+    state.mfa().confirm_factor(factor_id).await?;
+
+    // Recovery codes (plaintext shown once; only hashes stored).
+    let codes = ecom_auth::generate_recovery_codes(8);
+    for code in &codes {
+        state
+            .mfa()
+            .add_factor(
+                user_id,
+                "recovery",
+                &ecom_auth::hash_recovery_code(code),
+                None,
+            )
+            .await?;
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "TOTP enabled",
+        "recovery_codes": codes
+    }))))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MfaVerifyRequest {
+    pub pending_token: String,
+    pub code: String,
+}
+
+/// `POST /auth/mfa/verify` — complete a pending login with a TOTP or
+/// recovery code; issues the real session on success.
+pub async fn mfa_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<MfaVerifyRequest>,
+) -> Result<(HeaderMap, Json<ApiResponse<AuthResponse>>), CoreError> {
+    let secrets = state.token_secrets();
+    let pending = ecom_auth::validate_mfa_pending_token(&body.pending_token, &secrets.session)?;
+    let user_id: Uuid = pending.sub.parse().map_err(|_| CoreError::Unauthorized)?;
+
+    // Try TOTP factors, then recovery codes (single use).
+    let mut authenticated = false;
+    for factor in state.mfa().confirmed_factors(user_id, &["totp"]).await? {
+        if ecom_auth::verify_totp(
+            &factor.payload,
+            &pending.email,
+            "Kingston Peptides",
+            &body.code,
+        )? {
+            state.mfa().touch_used(factor.id).await?;
+            authenticated = true;
+            break;
+        }
+    }
+    if !authenticated {
+        for factor in state
+            .mfa()
+            .confirmed_factors(user_id, &["recovery"])
+            .await?
+        {
+            if factor.payload == ecom_auth::hash_recovery_code(&body.code) {
+                // Recovery codes are single-use.
+                state.mfa().delete_factor(factor.id, user_id).await?;
+                authenticated = true;
+                break;
+            }
+        }
+    }
+    if !authenticated {
+        state.login_attempts().record_failure(user_id).await?;
+        return Err(CoreError::Unauthorized);
+    }
+
+    state.login_attempts().record_success(user_id).await?;
+    state.user_repo().update_last_login(user_id).await?;
+
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .map(str::to_owned);
+
+    let (auth_headers, access, refresh, csrf_value) = issue_session(
+        &state,
+        &pending.sub,
+        &pending.email,
+        &pending.role,
+        user_agent.as_deref(),
+        ip.as_deref(),
+    )
+    .await?;
+
+    Ok((
+        auth_headers,
+        Json(ApiResponse::ok(AuthResponse {
+            user: UserResponse {
+                id: pending.sub,
+                email: pending.email,
+                role: pending.role,
+                first_name: String::new(),
+                last_name: String::new(),
+            },
+            access_token: Some(access),
+            refresh_token: Some(refresh),
+            csrf_token: Some(csrf_value),
+            mfa_required: None,
+        })),
+    ))
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Email verification
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyEmailTokenRequest {
+    pub token: String,
+}
+
+/// `POST /auth/verify-email` — confirm an email with a verification token.
+pub async fn verify_email(
+    State(state): State<AppState>,
+    Json(body): Json<VerifyEmailTokenRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let claims = ecom_auth::validate_email_verification_token(
+        &body.token,
+        &state.token_secrets().verification,
+    )?;
+    let user_id: Uuid = claims
+        .sub
+        .parse()
+        .map_err(|_| CoreError::BadRequest("Invalid verification token".into()))?;
+    state.email_verification().mark_verified(user_id).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Email verified"
+    }))))
+}
+
+/// `POST /auth/verify-email/resend` — re-send the verification email.
+pub async fn resend_verification(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    if state.email_verification().is_verified(user_id).await? {
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "message": "Email already verified"
+        }))));
+    }
+    let token = ecom_auth::generate_email_verification_token(
+        &auth.user_id,
+        &state.token_secrets().verification,
+    )?;
+    let base_url = state.config().public_base_url.clone();
+    let link = format!("{base_url}/account/verify-email?token={token}");
+    if let Some(sender) = state.email_sender() {
+        let html = format!(
+            "<html><body><h2>Verify your email</h2><p><a href='{link}'>{link}</a></p><p>This link expires in 24 hours.</p></body></html>"
+        );
+        if let Err(e) = sender.send(&auth.email, "Verify your email", &html).await {
+            tracing::warn!(error = %e, "failed to send verification email");
+        }
+    }
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Verification email sent"
+    }))))
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Step-up ("sudo mode") for sensitive staff operations
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Deserialize)]
+pub struct StepUpRequest {
+    /// Password confirmation, or a TOTP code when the caller prefers.
+    pub password: Option<String>,
+    pub totp_code: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StepUpResponse {
+    /// Elevation token to present as `X-Step-Up-Token` on sensitive calls.
+    pub step_up_token: String,
+    pub expires_in_secs: i64,
+}
+
+/// `POST /auth/step-up` — prove recent identity; returns a 5-minute
+/// elevation token accepted by sensitive staff endpoints.
+pub async fn step_up(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<StepUpRequest>,
+) -> Result<Json<ApiResponse<StepUpResponse>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+
+    // Password confirmation, or TOTP for accounts without one configured.
+    if let Some(password) = body.password.as_deref() {
+        let user = state
+            .user_repo()
+            .find_by_id(user_id)
+            .await?
+            .ok_or(CoreError::Unauthorized)?;
+        if !ecom_auth::verify_password(password, &user.password_hash)? {
+            return Err(CoreError::Unauthorized);
+        }
+    } else if let Some(code) = body.totp_code.as_deref() {
+        let factors = state.mfa().confirmed_factors(user_id, &["totp"]).await?;
+        let ok = factors.iter().any(|f| {
+            ecom_auth::verify_totp(&f.payload, &auth.email, "Kingston Peptides", code)
+                .unwrap_or(false)
+        });
+        if !ok {
+            return Err(CoreError::Unauthorized);
+        }
+    } else {
+        return Err(CoreError::BadRequest(
+            "Provide password or totp_code".into(),
+        ));
+    }
+
+    let token = ecom_auth::generate_step_up_token(&auth.user_id, &state.token_secrets().step_up)?;
+    Ok(Json(ApiResponse::ok(StepUpResponse {
+        step_up_token: token,
+        expires_in_secs: ecom_auth::STEP_UP_TTL_SECS,
+    })))
+}
+
+/// Validate an `X-Step-Up-Token` header for an operation.
+pub fn check_step_up(
+    state: &AppState,
+    auth: &AuthUser,
+    headers: &HeaderMap,
+    operation: &str,
+) -> Result<(), CoreError> {
+    let policy = policy_for(auth.role);
+    if !ecom_auth::requires_step_up(policy, operation) {
+        return Ok(());
+    }
+    let token = headers
+        .get("x-step-up-token")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            CoreError::Forbidden(format!(
+                "This operation requires recent authentication — call /auth/step-up ({operation})"
+            ))
+        })?;
+    let claims = ecom_auth::validate_step_up_token(token, &state.token_secrets().step_up)?;
+    if claims.sub != auth.user_id {
+        return Err(CoreError::Forbidden("Step-up token mismatch".into()));
+    }
+    Ok(())
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// WebAuthn passkeys
+// ═════════════════════════════════════════════════════════════════════
+
+/// Build the `WebAuthn` relying party from env: `WEBAUTHN_RP_ID`
+/// (default: the host of `PUBLIC_BASE_URL`) and `WEBAUTHN_ORIGIN`
+/// (default: `PUBLIC_BASE_URL`).
+fn webauthn_rp(state: &AppState) -> Result<ecom_auth::webauthn::Webauthn, CoreError> {
+    let base = state.config().public_base_url.clone();
+    let origin = std::env::var("WEBAUTHN_ORIGIN").unwrap_or_else(|_| base.clone());
+    let rp_id = std::env::var("WEBAUTHN_RP_ID").unwrap_or_else(|_| {
+        url::Url::parse(&base)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_else(|| "kingstonpeptides.com".to_string())
+    });
+    ecom_auth::build_webauthn(&rp_id, &origin)
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebauthnOptionsResponse {
+    /// JSON to hand directly to `navigator.credentials.create()` /
+    /// `navigator.credentials.get()`.
+    pub options: serde_json::Value,
+    /// Challenge handle to present at the finish endpoint.
+    pub challenge_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WebauthnFinishRequest {
+    pub challenge_id: String,
+    /// The `navigator.credentials` result serialized to JSON.
+    pub credential: serde_json::Value,
+}
+
+/// `POST /auth/webauthn/register/options` — begin passkey enrollment.
+pub async fn webauthn_register_options(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<WebauthnOptionsResponse>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let wa = webauthn_rp(&state)?;
+    let (options, challenge) = ecom_auth::start_registration(&wa, &auth.user_id, &auth.email)?;
+    let payload = serde_json::to_string(&challenge).map_err(|e| CoreError::Internal(e.into()))?;
+    let challenge_id = state
+        .mfa()
+        .add_factor(
+            user_id,
+            "webauthn_challenge",
+            &payload,
+            Some(chrono::Utc::now() + chrono::Duration::seconds(ecom_auth::CHALLENGE_TTL_SECS)),
+        )
+        .await?
+        .to_string();
+    Ok(Json(ApiResponse::ok(WebauthnOptionsResponse {
+        options,
+        challenge_id,
+    })))
+}
+
+/// `POST /auth/webauthn/register` — complete passkey enrollment.
+pub async fn webauthn_register_finish(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<WebauthnFinishRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let challenge_id: Uuid = body
+        .challenge_id
+        .parse()
+        .map_err(|_| CoreError::BadRequest("Invalid challenge id".into()))?;
+
+    // Fetch + consume the challenge (single use).
+    let challenge = state
+        .mfa()
+        .pending_factor(user_id, "webauthn_challenge")
+        .await?
+        .ok_or(CoreError::BadRequest("Challenge expired".into()))?;
+    if challenge.id != challenge_id
+        || challenge
+            .grace_deadline
+            .is_some_and(|d| d < chrono::Utc::now())
+    {
+        return Err(CoreError::BadRequest("Challenge expired".into()));
+    }
+    state.mfa().delete_factor(challenge_id, user_id).await?;
+
+    let envelope: ecom_auth::WebauthnChallenge = serde_json::from_str(&challenge.payload)
+        .map_err(|_| CoreError::BadRequest("Invalid challenge payload".into()))?;
+    let ecom_auth::WebauthnChallenge::Registration {
+        state: state_json, ..
+    } = envelope
+    else {
+        return Err(CoreError::BadRequest("Wrong challenge kind".into()));
+    };
+
+    let wa = webauthn_rp(&state)?;
+    let passkey = ecom_auth::finish_registration(&wa, &state_json, &body.credential)?;
+    let stored = ecom_auth::encode_passkey(&passkey)?;
+    let grace = policy_for(auth.role)
+        .passkey_grace_days
+        .map(|d| chrono::Utc::now() + chrono::Duration::days(d));
+    state
+        .mfa()
+        .add_factor(user_id, "webauthn", &stored, grace)
+        .await?
+        .to_string();
+    // Immediately confirmed — the ceremony IS the proof of possession.
+    let pid = state.mfa().pending_factor(user_id, "webauthn").await?;
+    if let Some(p) = pid {
+        state.mfa().confirm_factor(p.id).await?;
+    }
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Passkey enrolled"
+    }))))
+}
+
+/// `POST /auth/webauthn/auth/options` — begin passkey authentication.
+pub async fn webauthn_auth_options(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<WebauthnOptionsResponse>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let factors = state
+        .mfa()
+        .confirmed_factors(user_id, &["webauthn"])
+        .await?;
+    let keys: Vec<_> = factors
+        .iter()
+        .filter_map(|f| ecom_auth::decode_passkey(&f.payload).ok())
+        .collect();
+    if keys.is_empty() {
+        return Err(CoreError::BadRequest("No passkey enrolled".into()));
+    }
+    let wa = webauthn_rp(&state)?;
+    let (options, challenge) = ecom_auth::start_authentication(&wa, &keys)?;
+    let payload = serde_json::to_string(&challenge).map_err(|e| CoreError::Internal(e.into()))?;
+    let challenge_id = state
+        .mfa()
+        .add_factor(
+            user_id,
+            "webauthn_challenge",
+            &payload,
+            Some(chrono::Utc::now() + chrono::Duration::seconds(ecom_auth::CHALLENGE_TTL_SECS)),
+        )
+        .await?
+        .to_string();
+    Ok(Json(ApiResponse::ok(WebauthnOptionsResponse {
+        options,
+        challenge_id,
+    })))
+}
+
+/// `POST /auth/webauthn/auth` — complete passkey authentication.
+pub async fn webauthn_auth_finish(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<WebauthnFinishRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let challenge_id: Uuid = body
+        .challenge_id
+        .parse()
+        .map_err(|_| CoreError::BadRequest("Invalid challenge id".into()))?;
+    let challenge = state
+        .mfa()
+        .pending_factor(user_id, "webauthn_challenge")
+        .await?
+        .ok_or(CoreError::BadRequest("Challenge expired".into()))?;
+    if challenge.id != challenge_id {
+        return Err(CoreError::BadRequest("Challenge expired".into()));
+    }
+    state.mfa().delete_factor(challenge_id, user_id).await?;
+    let envelope: ecom_auth::WebauthnChallenge = serde_json::from_str(&challenge.payload)
+        .map_err(|_| CoreError::BadRequest("Invalid challenge payload".into()))?;
+    let ecom_auth::WebauthnChallenge::Authentication {
+        state: state_json, ..
+    } = envelope
+    else {
+        return Err(CoreError::BadRequest("Wrong challenge kind".into()));
+    };
+    let wa = webauthn_rp(&state)?;
+    ecom_auth::finish_authentication(&wa, &state_json, &body.credential)?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Passkey verified"
+    }))))
 }

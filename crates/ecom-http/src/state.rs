@@ -99,6 +99,13 @@ pub struct AppState {
     activity_feed: Arc<dyn ActivityFeedPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
+    // ecom-auth: session store, MFA, lockout, verification, API keys
+    auth_sessions: Arc<ecom_db::repositories::auth_repo::AuthSessionRepo>,
+    mfa: Arc<ecom_db::repositories::auth_repo::MfaRepo>,
+    login_attempts: Arc<ecom_db::repositories::auth_repo::LoginAttemptRepo>,
+    email_verification: Arc<ecom_db::repositories::auth_repo::EmailVerificationRepo>,
+    api_keys: Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo>,
+    token_secrets: ecom_auth::TokenSecrets,
 }
 
 impl AppState {
@@ -133,7 +140,22 @@ impl AppState {
         })
         .await;
         let stock_service = StockService::new(pool.clone());
+        let token_secrets = ecom_auth::TokenSecrets::from_env();
         Self {
+            auth_sessions: Arc::new(ecom_db::repositories::auth_repo::AuthSessionRepo::new(
+                pool.clone(),
+            )),
+            mfa: Arc::new(ecom_db::repositories::auth_repo::MfaRepo::new(pool.clone())),
+            login_attempts: Arc::new(ecom_db::repositories::auth_repo::LoginAttemptRepo::new(
+                pool.clone(),
+            )),
+            email_verification: Arc::new(
+                ecom_db::repositories::auth_repo::EmailVerificationRepo::new(pool.clone()),
+            ),
+            api_keys: Arc::new(ecom_db::repositories::api_key_repo::ApiKeyRepo::new(
+                pool.clone(),
+            )),
+            token_secrets,
             catalog: Arc::new(CatalogAdapter::new(pool.clone())),
             orders: Arc::new(OrderAdapter::new(pool.clone())),
             users: Arc::new(UserAdapter::new(pool.clone())),
@@ -591,7 +613,6 @@ impl AppState {
     pub fn activity_feed_repo(&self) -> &Arc<dyn ActivityFeedPort> {
         &self.activity_feed
     }
-
     /// Get the circuit breaker registry (for payment provider resilience).
     #[must_use]
     pub const fn circuit_breakers(&self) -> &CircuitBreakerRegistry {
@@ -602,6 +623,44 @@ impl AppState {
     #[must_use]
     pub const fn stock_service(&self) -> &StockService {
         &self.stock_service
+    }
+
+    /// Session store (ecom-auth port implementation).
+    #[must_use]
+    pub const fn auth_sessions(&self) -> &Arc<ecom_db::repositories::auth_repo::AuthSessionRepo> {
+        &self.auth_sessions
+    }
+
+    /// MFA factor repository.
+    #[must_use]
+    pub const fn mfa(&self) -> &Arc<ecom_db::repositories::auth_repo::MfaRepo> {
+        &self.mfa
+    }
+
+    /// Login-attempt lockout repository.
+    #[must_use]
+    pub const fn login_attempts(&self) -> &Arc<ecom_db::repositories::auth_repo::LoginAttemptRepo> {
+        &self.login_attempts
+    }
+
+    /// Email-verification repository.
+    #[must_use]
+    pub const fn email_verification(
+        &self,
+    ) -> &Arc<ecom_db::repositories::auth_repo::EmailVerificationRepo> {
+        &self.email_verification
+    }
+
+    /// API-key repository.
+    #[must_use]
+    pub const fn api_keys(&self) -> &Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo> {
+        &self.api_keys
+    }
+
+    /// Purpose-separated token signing secrets.
+    #[must_use]
+    pub const fn token_secrets(&self) -> &ecom_auth::TokenSecrets {
+        &self.token_secrets
     }
 }
 

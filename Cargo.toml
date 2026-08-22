@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ecom-core",
+    "crates/ecom-auth",
     "crates/ecom-db",
     "crates/ecom-http",
     "crates/ecom-wallet",
@@ -71,6 +72,9 @@ rust_decimal = { version = "1.37", features = ["serde", "serde-str"] }
 jsonwebtoken = "9.3"
 argon2 = { version = "0.5", features = ["std"] }
 totp-rs = { version = "5.7", features = ["gen_secret", "otpauth"] }
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+constant_time_eq = "0.3"
+zeroize = "1"
 
 # Email templates
 tera = "1.20"
@@ -138,6 +142,7 @@ mime = "0.3"
 
 # Misc
 rand = "0.9"
+url = "2"
 dotenvy = "0.15"
 pulldown-cmark = "0.9"
 

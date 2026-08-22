@@ -130,6 +130,82 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 /// Apply emergency schema patches for columns that migration checksum
 /// mismatches may have prevented from being created.
 ///
+/// Idempotent auth-schema ensure (ecom-auth).
+///
+/// The sqlx migration runner aborts at the first historical checksum
+/// mismatch on long-lived databases and `run_migrations` deliberately
+/// tolerates that — which means NEW migrations after the drift point
+/// never execute there. This patch guarantees the auth tables exist
+/// regardless of migration-runner state. Mirrors migration
+/// `1790000003_ecom_auth_core.sql`.
+///
+/// Returns the number of failed statements (0 = fully applied).
+pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
+    const STATEMENTS: &[&str] = &[
+        "CREATE TABLE IF NOT EXISTS public.auth_sessions (\
+            id uuid PRIMARY KEY,\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            family_id uuid NOT NULL,\
+            created_at timestamptz NOT NULL DEFAULT now(),\
+            expires_at timestamptz NOT NULL,\
+            revoked_at timestamptz,\
+            user_agent text,\
+            ip text\
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user\
+            ON public.auth_sessions (user_id) WHERE revoked_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family\
+            ON public.auth_sessions (family_id)",
+        "CREATE TABLE IF NOT EXISTS public.auth_refresh_uses (\
+            family_id uuid NOT NULL,\
+            jti uuid NOT NULL,\
+            used_at timestamptz NOT NULL DEFAULT now(),\
+            PRIMARY KEY (family_id, jti)\
+        )",
+        "CREATE TABLE IF NOT EXISTS public.auth_mfa_factors (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            kind text NOT NULL CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge')),\
+            payload text NOT NULL,\
+            label text,\
+            confirmed_at timestamptz,\
+            grace_deadline timestamptz,\
+            last_used_at timestamptz,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_auth_mfa_user\
+            ON public.auth_mfa_factors (user_id) WHERE confirmed_at IS NOT NULL",
+        "CREATE TABLE IF NOT EXISTS public.auth_login_attempts (\
+            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            failed_count integer NOT NULL DEFAULT 0,\
+            locked_until timestamptz,\
+            updated_at timestamptz NOT NULL DEFAULT now()\
+        )",
+        "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz",
+        // Registration issues role='customer'; databases whose migration
+        // runner drifted before 1700000026 never gained the enum value.
+        "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+        // Repair the kind CHECK on tables created before webauthn_challenge
+        // existed (single-flight: drop then re-add; failures only warn).
+        "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",
+        "ALTER TABLE public.auth_mfa_factors ADD CONSTRAINT auth_mfa_factors_kind_check\
+         CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge'))",
+        "UPDATE public.api_keys SET is_active = false\
+         WHERE key_hash LIKE '%-%' AND LENGTH(key_hash) = 36",
+    ];
+    let mut failures = 0usize;
+    for sql in STATEMENTS {
+        if let Err(e) = sqlx::query(sql).execute(pool).await {
+            tracing::warn!(error = %e, sql = %sql, "auth schema patch failed");
+            failures += 1;
+        }
+    }
+    if failures == 0 {
+        tracing::info!("auth schema patches applied");
+    }
+    failures
+}
+
 /// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.
 /// Returns the number of failed patches (0 = all succeeded).
 #[allow(clippy::too_many_lines)]
