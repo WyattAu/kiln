@@ -161,6 +161,7 @@ impl NotificationService {
         tracking_number: &str,
         tracking_url: Option<&str>,
         locale: &str,
+        order_token: &str,
     ) -> Result<()> {
         let globals = self.globals.with_locale(locale.to_string());
         let data = templates::OrderShippedData {
@@ -172,6 +173,7 @@ impl NotificationService {
             // from the clamped globals (matching rendered locale).
             tracking_url: tracking_url
                 .map_or_else(|| globals.storefront_base_url.clone(), str::to_string),
+            order_token: order_token.to_string(),
         };
 
         let html = templates::render(templates::template_names::ORDER_SHIPPED, &data, &globals)
@@ -438,7 +440,11 @@ impl NotificationService {
         )
         .context("Failed to render subscription paused template")?;
 
-        let subject = i18n::subject(&globals.locale, "subject_subscription_paused", &[]);
+        let subject = i18n::subject(
+            &globals.locale,
+            "subject_subscription_paused",
+            &[("product_name", product_name)],
+        );
         self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(
@@ -482,7 +488,11 @@ impl NotificationService {
         )
         .context("Failed to render subscription cancelled template")?;
 
-        let subject = i18n::subject(&globals.locale, "subject_subscription_cancelled", &[]);
+        let subject = i18n::subject(
+            &globals.locale,
+            "subject_subscription_cancelled",
+            &[("product_name", product_name)],
+        );
         self.sender.send(email, &subject, &html).await?;
 
         tracing::info!(

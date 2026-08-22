@@ -155,6 +155,7 @@ pub async fn send_shipping_email(
             &tracking_number,
             Some(&tracking_url),
             &order.locale,
+            &order.secure_token.to_string(),
         )
         .await
         .map_err(CoreError::Internal)?;

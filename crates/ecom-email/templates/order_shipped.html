@@ -27,4 +27,8 @@
     {{ t(key="order_shipped_tracking_follows", lang=global.locale) }}
   </p>
   {% endif %}
+
+  <p>
+    <a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
+  </p>
 {% endblock %}

@@ -131,6 +131,12 @@ impl AbandonedCartWorker {
             "Starting abandoned cart worker"
         );
 
+        if self.config.unsubscribe_secret.is_empty() {
+            tracing::warn!(
+                "UNSUBSCRIBE_SECRET not configured — marketing emails will omit unsubscribe links (CAN-SPAM/GDPR risk)"
+            );
+        }
+
         loop {
             interval.tick().await;
             // The distributed lock is acquired inside `run_cycle` (not here)

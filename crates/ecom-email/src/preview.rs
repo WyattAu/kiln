@@ -303,6 +303,7 @@ fn build_order_shipped(globals: &EmailGlobals) -> Result<EmailPreview> {
         // Same URL shape the API builds for real shipments.
         tracking_url: "https://www.royalmail.com/track-your-item#/tracking-results/RM4123456789GB"
             .into(),
+        order_token: ORDER_TOKEN.into(),
     };
     preview(
         templates::template_names::ORDER_SHIPPED,

@@ -202,13 +202,14 @@ pub async fn create_shipment(
     if let Some(sender) = state.email_sender() {
         let order = shipping_repo.find_order_contact_info(body.order_id).await;
 
-        if let Ok(Some((order_number, email, first_name, locale))) = order {
+        if let Ok(Some((order_number, email, first_name, locale, order_token))) = order {
             let data = ecom_email::templates::OrderShippedData {
                 first_name,
                 order_number: order_number.clone(),
                 carrier: body.carrier.clone(),
                 tracking_number: body.tracking_number.clone(),
                 tracking_url: tracking_url.clone(),
+                order_token,
             };
 
             // Render with the customer's locale (clamped to the email locale

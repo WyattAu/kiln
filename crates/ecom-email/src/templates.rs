@@ -537,6 +537,8 @@ pub struct OrderShippedData {
     pub tracking_number: String,
     /// Tracking URL.
     pub tracking_url: String,
+    /// Secure token for order lookup URL (links to the order page).
+    pub order_token: String,
 }
 
 /// Data for the contact form notification.
@@ -1233,6 +1235,7 @@ mod tests {
             "carrier": "",
             "tracking_number": "",
             "tracking_url": "",
+            "order_token": "abc123",
         });
         let html = render("order_shipped", &data, &globals).expect("order_shipped must render");
         assert!(
@@ -1251,6 +1254,7 @@ mod tests {
             "carrier": "Royal Mail",
             "tracking_number": "RM123456789GB",
             "tracking_url": "https://track.royal_mail.com/RM123456789GB",
+            "order_token": "abc123",
         });
         let html2 =
             render("order_shipped", &with_tracking, &globals).expect("order_shipped must render");
@@ -1276,6 +1280,7 @@ mod tests {
             "carrier": "Royal Mail",
             "tracking_number": "RM123456789GB",
             "tracking_url": "",
+            "order_token": "abc123",
         });
         let html = render("order_shipped", &data, &globals).expect("order_shipped must render");
         assert!(
@@ -1294,6 +1299,7 @@ mod tests {
             "carrier": "",
             "tracking_number": "RM123456789GB",
             "tracking_url": "https://www.royalmail.com/track-your-item#/RM123456789GB",
+            "order_token": "abc123",
         });
         let html2 = render("order_shipped", &no_carrier, &globals).expect("order_shipped renders");
         assert!(
@@ -1327,7 +1333,7 @@ mod tests {
         let html =
             render("payment_received", &data, &globals).expect("payment_received must render");
         assert!(
-            html.contains("0.00042 BTC with 3 confirmations"),
+            html.contains("0.00042 BTC — 3 confirmation"),
             "crypto paid detail missing: {html}"
         );
         assert!(

@@ -178,6 +178,12 @@ impl ReorderReminderWorker {
             "Starting reorder reminder worker"
         );
 
+        if self.config.unsubscribe_secret.is_empty() {
+            tracing::warn!(
+                "UNSUBSCRIBE_SECRET not configured — marketing emails will omit unsubscribe links (CAN-SPAM/GDPR risk)"
+            );
+        }
+
         loop {
             interval.tick().await;
             // Distributed lock: skip cycle if another instance holds the lock
