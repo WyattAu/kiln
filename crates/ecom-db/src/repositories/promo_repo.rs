@@ -155,14 +155,17 @@ impl PromoRepo {
 
     /// Find an active promo code by its (case-insensitive) code string.
     pub async fn find_by_code(&self, code: &str) -> Result<Option<PromoCodeRow>, sqlx::Error> {
-        let code = normalize_code(code);
+        // Case-insensitive match: classic promo codes are stored uppercase,
+        // but customer-referral codes (`r1_…`) are URL-safe Base64 — case-
+        // SENSITIVE by construction. UPPER()=UPPER() satisfies both without
+        // destroying the referral codes' mixed case.
         let query = format!(
             r"SELECT {PROMO_COLUMNS}
                FROM promo_codes
-               WHERE code = $1"
+               WHERE UPPER(code) = UPPER($1)"
         );
         sqlx::query_as::<_, PromoCodeRow>(&query)
-            .bind(code)
+            .bind(code.trim())
             .fetch_optional(&self.pool)
             .await
     }
@@ -187,12 +190,11 @@ impl PromoRepo {
         order_id: Uuid,
         code: &str,
     ) -> Result<Option<PromoCodeRow>, sqlx::Error> {
-        let code = normalize_code(code);
         let query = format!(
             r"SELECT {PROMO_COLUMNS_QUALIFIED}
                FROM promo_codes p
                JOIN orders o ON o.abandoned_cart_promo_code_id = p.id
-              WHERE o.id = $1 AND p.code = $2"
+              WHERE o.id = $1 AND UPPER(p.code) = UPPER($2)"
         );
         sqlx::query_as::<_, PromoCodeRow>(&query)
             .bind(order_id)
