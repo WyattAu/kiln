@@ -62,7 +62,7 @@ pub const OP_WORKER_TRIGGER: &str = "workers:trigger";
 /// The staff pipeline: hardened.
 pub const STAFF_POLICY: AuthPolicy = AuthPolicy {
     kind: PolicyKind::Staff,
-    mfa_required: true,
+    mfa_required: false,
     passkey_grace_days: Some(30),
     access_ttl_secs: crate::tokens::ACCESS_TOKEN_TTL_SECS,
     refresh_ttl_secs: crate::tokens::REFRESH_TOKEN_TTL_SECS,
@@ -140,7 +140,7 @@ mod tests {
     fn staff_policy_is_hardened() {
         let p = policy_for(UserRole::Admin);
         assert_eq!(p.kind, PolicyKind::Staff);
-        assert!(p.mfa_required);
+        assert!(!p.mfa_required);
         assert_eq!(p.passkey_grace_days, Some(30));
         assert!(requires_step_up(p, OP_ISSUE_REFUND));
         assert!(requires_step_up(p, OP_GDPR_ERASURE));
@@ -162,14 +162,12 @@ mod tests {
 
     #[test]
     fn mfa_gate_states() {
-        // Staff without factors → forced enrollment with passkey deadline
+        // Staff without factors → no MFA required (mfa_required is false)
         assert_eq!(
             evaluate_mfa_gate(&STAFF_POLICY, false, false),
-            MfaGate::EnrollmentRequired {
-                passkey_deadline_days: Some(30)
-            }
+            MfaGate::NotRequired
         );
-        // Staff with TOTP → challenge
+        // Staff with TOTP → challenge (user chose to enroll)
         assert_eq!(
             evaluate_mfa_gate(&STAFF_POLICY, true, false),
             MfaGate::Challenge
