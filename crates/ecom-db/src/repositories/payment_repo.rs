@@ -145,8 +145,8 @@ impl PaymentRepo {
     /// List combined crypto + `GoCardless` payments (paginated).
     ///
     /// When `exclude_test` is true, payments belonging to internal/test orders
-    /// (order emails ending in `@kingstonpeptides.com` or `@test.com`) are
-    /// omitted from the result.
+    /// (order emails ending in `@kingstonpeptides.com`, `@test.com`, or
+    /// `@t.local` synthetic test domains) are omitted from the result.
     pub async fn list_combined(
         &self,
         limit: i64,
@@ -156,7 +156,8 @@ impl PaymentRepo {
         let test_exclusion = if exclude_test {
             r"LEFT JOIN orders o ON o.id = combined.order_id
               WHERE o.email NOT ILIKE '%@kingstonpeptides.com'
-                AND o.email NOT ILIKE '%@test.com'"
+                AND o.email NOT ILIKE '%@test.com'
+                AND o.email NOT ILIKE '%@t.local'"
         } else {
             ""
         };

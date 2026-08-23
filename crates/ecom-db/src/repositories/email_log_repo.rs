@@ -48,8 +48,8 @@ pub struct EmailLogFilters {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
-    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`
-    /// or `@test.com`) from admin listings.
+    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
+    /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }
@@ -124,7 +124,7 @@ impl EmailLogRepo {
         }
         if filters.exclude_test.unwrap_or(false) {
             conditions.push(
-                "recipient NOT ILIKE '%@kingstonpeptides.com' AND recipient NOT ILIKE '%@test.com'"
+                "recipient NOT ILIKE '%@kingstonpeptides.com' AND recipient NOT ILIKE '%@test.com' AND recipient NOT ILIKE '%@t.local'"
                     .to_string(),
             );
         }

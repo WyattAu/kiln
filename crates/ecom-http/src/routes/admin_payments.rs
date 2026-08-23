@@ -11,7 +11,8 @@ pub struct ListPaymentsQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
     /// Exclude payments for internal/test orders (order emails ending in
-    /// `@kingstonpeptides.com` or `@test.com`).
+    /// `@kingstonpeptides.com`, `@test.com`, or `@t.local` synthetic test
+    /// domains).
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }

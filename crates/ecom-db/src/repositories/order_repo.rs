@@ -92,8 +92,8 @@ pub struct OrderFilters {
     /// "Transfer Complete" button) that are still awaiting confirmation.
     #[serde(default)]
     pub wire_reported: Option<bool>,
-    /// Exclude internal/test orders (emails ending in `@kingstonpeptides.com`
-    /// or `@test.com`) from admin listings.
+    /// Exclude internal/test orders (emails ending in `@kingstonpeptides.com`,
+    /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }
@@ -117,7 +117,7 @@ impl OrderRepo {
         let wire_reported = filters.wire_reported.unwrap_or(false);
         let exclude_test = filters.exclude_test.unwrap_or(false);
         let test_exclusion = if exclude_test {
-            "AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com'"
+            "AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'"
         } else {
             ""
         };
@@ -148,7 +148,8 @@ impl OrderRepo {
         } else {
             let where_clause = if exclude_test {
                 "WHERE email NOT ILIKE '%@kingstonpeptides.com' \
-                 AND email NOT ILIKE '%@test.com' "
+                 AND email NOT ILIKE '%@test.com' \
+                 AND email NOT ILIKE '%@t.local' "
                     .to_string()
             } else {
                 String::new()
@@ -211,7 +212,7 @@ impl OrderRepo {
     pub async fn update_status(&self, id: Uuid, status: &str) -> Result<OrderRow, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = $2::order_status, updated_at = now() WHERE id = $1
-               RETURNING id, order_number, email, first_name, last_name, phone, notes,
+               RETURNING id, order_number, email, user_id, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -399,7 +400,7 @@ impl OrderRepo {
     pub async fn cancel(&self, id: Uuid) -> Result<OrderRow, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = 'cancelled', updated_at = now() WHERE id = $1
-               RETURNING id, order_number, email, first_name, last_name, phone, notes,
+               RETURNING id, order_number, email, user_id, first_name, last_name, phone, notes,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,

@@ -21,8 +21,8 @@ pub struct EmailListQuery {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
-    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`
-    /// or `@test.com`).
+    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
+    /// `@test.com`, or `@t.local` synthetic test domains).
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }
