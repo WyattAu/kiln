@@ -29,15 +29,16 @@ pub use policy::{
 };
 pub use port::{IdentityProvider, RefreshOutcome, SessionRecord, SessionStore, UserIdentity};
 pub use tokens::{
-    ACCESS_TOKEN_TTL_SECS, Claims, EMAIL_VERIFICATION_TTL_SECS, EmailVerificationClaims,
-    MFA_PENDING_TTL_SECS, MfaPendingClaims, PASSWORD_RESET_TTL_SECS, PasswordResetClaims,
-    REFRESH_TOKEN_TTL_SECS, STEP_UP_TTL_SECS, StepUpClaims, TOKEN_TYPE_ACCESS,
-    TOKEN_TYPE_EMAIL_VERIFICATION, TOKEN_TYPE_MFA_PENDING, TOKEN_TYPE_PASSWORD_RESET,
-    TOKEN_TYPE_REFRESH, TOKEN_TYPE_STEP_UP, TokenSecrets, generate_access_token,
+    ACCESS_TOKEN_TTL_SECS, Claims, EMAIL_CHANGE_TTL_SECS, EMAIL_VERIFICATION_TTL_SECS,
+    EmailChangeClaims, EmailVerificationClaims, MFA_PENDING_TTL_SECS, MfaPendingClaims,
+    PASSWORD_RESET_TTL_SECS, PasswordResetClaims, REFRESH_TOKEN_TTL_SECS, STEP_UP_TTL_SECS,
+    StepUpClaims, TOKEN_TYPE_ACCESS, TOKEN_TYPE_EMAIL_CHANGE, TOKEN_TYPE_EMAIL_VERIFICATION,
+    TOKEN_TYPE_MFA_PENDING, TOKEN_TYPE_PASSWORD_RESET, TOKEN_TYPE_REFRESH, TOKEN_TYPE_STEP_UP,
+    TokenSecrets, generate_access_token, generate_email_change_token,
     generate_email_verification_token, generate_mfa_pending_token, generate_password_reset_token,
     generate_refresh_token, generate_step_up_token, validate_access_token,
-    validate_email_verification_token, validate_mfa_pending_token, validate_password_reset_token,
-    validate_refresh_token, validate_step_up_token,
+    validate_email_change_token, validate_email_verification_token, validate_mfa_pending_token,
+    validate_password_reset_token, validate_refresh_token, validate_step_up_token,
 };
 pub use totp::{
     TotpEnrollment, generate_recovery_codes, generate_totp_enrollment, hash_recovery_code,

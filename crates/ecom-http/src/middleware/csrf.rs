@@ -22,6 +22,8 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // Email verification links arrive via GET/POST from an email link —
     // token-in-body authentication, not cookies.
     "/api/v1/auth/verify-email",
+    // Email-change confirmation arrives from an email link (token in body).
+    "/api/v1/auth/email-change/confirm",
     "/api/v1/orders",
     "/api/v1/orders/validate",
     "/api/v1/orders/validate-prices",
@@ -243,6 +245,8 @@ mod tests {
             // Email verification links arrive via GET/POST from an email link —
             // token-in-body authentication, not cookies.
             "/api/v1/auth/verify-email",
+            // Email-change confirmation arrives from an email link (token in body).
+            "/api/v1/auth/email-change/confirm",
             "/api/v1/orders",
             "/api/v1/orders/validate",
             "/api/v1/orders/validate-prices",

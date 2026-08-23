@@ -11,6 +11,8 @@ pub struct OrderRow {
     pub id: Uuid,
     pub order_number: String,
     pub email: String,
+    /// Owning customer account (NULL for guest orders).
+    pub user_id: Option<Uuid>,
     pub first_name: String,
     pub last_name: String,
     pub phone: Option<String>,
@@ -122,7 +124,7 @@ impl OrderRepo {
         let (sql, count_sql) = if wire_reported {
             (
                 format!(
-                    r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                    r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                               subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -153,7 +155,7 @@ impl OrderRepo {
             };
             (
                 format!(
-                    r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+                    r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                               subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -179,7 +181,7 @@ impl OrderRepo {
 
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -242,7 +244,7 @@ impl OrderRepo {
 
     pub async fn find_by_token(&self, token: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -287,7 +289,7 @@ impl OrderRepo {
         let offset = (page - 1) * limit;
 
         let rows = sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -315,7 +317,7 @@ impl OrderRepo {
         order_number: &str,
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -336,7 +338,7 @@ impl OrderRepo {
         order_number: &str,
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -353,7 +355,7 @@ impl OrderRepo {
     /// List all orders for a customer by email.
     pub async fn list_by_email(&self, email: &str) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -373,7 +375,7 @@ impl OrderRepo {
         from_date: Option<&str>,
         to_date: Option<&str>,
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
-        let base = r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+        let base = r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -950,7 +952,7 @@ impl OrderRepo {
         since_mins: i64,
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
-            r"SELECT id, order_number, email, first_name, last_name, phone, notes,
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -1247,7 +1249,7 @@ impl OrderRepo {
         limit: i64,
     ) -> Result<Vec<(Uuid, String, String, String, String)>, sqlx::Error> {
         sqlx::query_as::<_, (Uuid, String, String, String, String)>(
-            r"SELECT id, order_number, email, first_name, locale
+            r"SELECT id, order_number, email, user_id, first_name, locale
                 FROM orders
                WHERE status = 'paid'::order_status
                  AND invoice_sent_at IS NULL

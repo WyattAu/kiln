@@ -11,6 +11,7 @@ pub struct UserRow {
     pub role: String,
     pub first_name: String,
     pub last_name: String,
+    pub email_verified_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -35,7 +36,7 @@ impl UserRepo {
     /// `CREATE UNIQUE INDEX CONCURRENTLY users_email_lower_idx ON users (LOWER(email));`
     pub async fn find_by_email(&self, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
-            r"SELECT id, email, password_hash, role::text, first_name, last_name, created_at, updated_at
+            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at
                FROM users WHERE LOWER(email) = LOWER($1)",
         )
         .bind(email)
@@ -55,7 +56,7 @@ impl UserRepo {
         sqlx::query_as::<_, UserRow>(
             r"INSERT INTO users (email, password_hash, role, first_name, last_name)
                VALUES ($1, $2, $3::user_role, $4, $5)
-               RETURNING id, email, password_hash, role::text, first_name, last_name, created_at, updated_at",
+               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at",
         )
         .bind(email)
         .bind(password_hash)
@@ -78,7 +79,7 @@ impl UserRepo {
     /// Find a user by ID.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<UserRow>, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
-            r"SELECT id, email, password_hash, role::text, first_name, last_name, created_at, updated_at
+            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at
                FROM users WHERE id = $1",
         )
         .bind(id)
@@ -86,25 +87,35 @@ impl UserRepo {
         .await
     }
 
-    /// Update user profile (`first_name`, `last_name`, email).
+    /// Update profile names. Email changes go through the dual-confirm
+    /// email-change flow (`auth_repo`) — they can never bypass re-verification.
     pub async fn update_profile(
         &self,
         id: Uuid,
         first_name: &str,
         last_name: &str,
-        email: &str,
     ) -> Result<UserRow, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
-            r"UPDATE users SET first_name = $2, last_name = $3, email = $4, updated_at = now()
+            r"UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
                WHERE id = $1
-               RETURNING id, email, password_hash, role::text, first_name, last_name, created_at, updated_at",
+               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at",
         )
         .bind(id)
         .bind(first_name)
         .bind(last_name)
-        .bind(email)
         .fetch_one(&self.pool)
         .await
+    }
+
+    /// Set a user's email and clear their verification state (email-change
+    /// confirm path — the new address starts unverified until re-confirmed).
+    pub async fn update_email(&self, id: Uuid, new_email: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE users SET email = $2, email_verified_at = NULL, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(new_email)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Update a user's password hash.

@@ -41,6 +41,10 @@ pub const TOKEN_TYPE_PASSWORD_RESET: &str = "password_reset";
 pub const TOKEN_TYPE_EMAIL_VERIFICATION: &str = "email_verification";
 pub const TOKEN_TYPE_STEP_UP: &str = "step_up";
 pub const TOKEN_TYPE_MFA_PENDING: &str = "mfa_pending";
+pub const TOKEN_TYPE_EMAIL_CHANGE: &str = "email_change";
+
+/// Email-change confirmation token time-to-live in seconds (24 hours).
+pub const EMAIL_CHANGE_TTL_SECS: i64 = 86_400;
 
 /// Resolved signing secrets, one per token purpose.
 ///
@@ -356,6 +360,60 @@ pub fn validate_step_up_token(token: &str, secret: &str) -> Result<StepUpClaims,
     Ok(data.claims)
 }
 
+/// JWT claims for an email-change confirmation token.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct EmailChangeClaims {
+    pub sub: String,
+    pub new_email: String,
+    pub exp: i64,
+    pub iat: i64,
+    pub purpose: String,
+    /// Mirrors the purpose so this token can never deserialize into
+    /// [`Claims`] as a typ-less "legacy" access token.
+    #[serde(default)]
+    pub typ: Option<String>,
+}
+
+/// Generate an email-change confirmation JWT (24 hour TTL).
+pub fn generate_email_change_token(
+    user_id: &str,
+    new_email: &str,
+    secret: &str,
+) -> Result<String, CoreError> {
+    let now = Utc::now().timestamp();
+    let claims = EmailChangeClaims {
+        sub: user_id.to_string(),
+        new_email: new_email.to_string(),
+        exp: now + EMAIL_CHANGE_TTL_SECS,
+        iat: now,
+        purpose: TOKEN_TYPE_EMAIL_CHANGE.to_string(),
+        typ: Some(TOKEN_TYPE_EMAIL_CHANGE.to_string()),
+    };
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|e| CoreError::Internal(e.into()))
+}
+
+/// Validate an email-change JWT, enforcing the purpose claim.
+pub fn validate_email_change_token(
+    token: &str,
+    secret: &str,
+) -> Result<EmailChangeClaims, CoreError> {
+    let data = decode::<EmailChangeClaims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    )
+    .map_err(|_| CoreError::Unauthorized)?;
+    if data.claims.purpose != TOKEN_TYPE_EMAIL_CHANGE {
+        return Err(CoreError::Unauthorized);
+    }
+    Ok(data.claims)
+}
+
 /// JWT claims for a pre-MFA pending login.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MfaPendingClaims {
@@ -547,4 +605,19 @@ mod tests {
         // the session secret happens to be equal (purpose claim holds).
         assert!(validate_password_reset_token(&r, "reset-secret").is_ok());
     }
+}
+#[test]
+fn email_change_token_purpose_enforced() {
+    let t = generate_email_change_token("u1", "new@x.com", SECRET).unwrap();
+    let c = validate_email_change_token(&t, SECRET).unwrap();
+    assert_eq!(c.sub, "u1");
+    assert_eq!(c.new_email, "new@x.com");
+    // Cannot cross-purposes.
+    assert!(validate_email_verification_token(&t, SECRET).is_err());
+    assert!(matches!(
+        validate_access_token(&t, SECRET, true),
+        Err(CoreError::Unauthorized)
+    ));
+    // Cross-secret rejection.
+    assert!(validate_email_change_token(&t, "other").is_err());
 }

@@ -180,6 +180,7 @@ mod tests {
 
     fn make_order(total: Decimal, age_days: i64) -> OrderRow {
         OrderRow {
+            user_id: None,
             id: Uuid::new_v4(),
             order_number: "KP-TEST".into(),
             email: "cust@example.com".into(),

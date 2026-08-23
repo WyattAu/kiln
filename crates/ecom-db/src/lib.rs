@@ -185,6 +185,16 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         // Registration issues role='customer'; databases whose migration
         // runner drifted before 1700000026 never gained the enum value.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+        "CREATE TABLE IF NOT EXISTS public.auth_email_changes (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            old_email text NOT NULL,\
+            new_email text NOT NULL,\
+            token_hash text NOT NULL UNIQUE,\
+            expires_at timestamptz NOT NULL,\
+            confirmed_at timestamptz,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
         // Repair the kind CHECK on tables created before webauthn_challenge
         // existed (single-flight: drop then re-add; failures only warn).
         "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",

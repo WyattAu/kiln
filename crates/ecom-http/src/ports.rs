@@ -340,9 +340,9 @@ pub trait UserPort: Send + Sync {
         id: Uuid,
         first_name: &str,
         last_name: &str,
-        email: &str,
     ) -> Result<user_repo::UserRow, sqlx::Error>;
     async fn update_password(&self, id: Uuid, password_hash: &str) -> Result<(), sqlx::Error>;
+    async fn update_email(&self, id: Uuid, new_email: &str) -> Result<(), sqlx::Error>;
     async fn find_ids_by_email(&self, email: &str) -> Result<Vec<Uuid>, sqlx::Error>;
     async fn anonymize_by_email(
         &self,

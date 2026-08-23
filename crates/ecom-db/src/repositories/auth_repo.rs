@@ -513,3 +513,75 @@ impl EmailVerificationRepo {
         Ok(row.0.is_some())
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// Email change (dual-confirm)
+// ─────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct EmailChangeRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub old_email: String,
+    pub new_email: String,
+    pub token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub confirmed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone)]
+pub struct EmailChangeRepo {
+    pool: PgPool,
+}
+
+impl EmailChangeRepo {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Record a pending change (single active row per user; older pending
+    /// rows are invalidated).
+    pub async fn create(
+        &self,
+        user_id: Uuid,
+        old_email: &str,
+        new_email: &str,
+        token_hash: &str,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE auth_email_changes SET confirmed_at = now() \
+             WHERE user_id = $1 AND confirmed_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO auth_email_changes (user_id, old_email, new_email, token_hash, expires_at) \
+             VALUES ($1, $2, $3, $4, now() + interval '24 hours')",
+        )
+        .bind(user_id)
+        .bind(old_email)
+        .bind(new_email)
+        .bind(token_hash)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Consume a token exactly once: matches hash, must be unconfirmed and
+    /// unexpired. Returns the row on success.
+    pub async fn consume(&self, token_hash: &str) -> Result<Option<EmailChangeRow>, sqlx::Error> {
+        let row: Option<EmailChangeRow> = sqlx::query_as(
+            "UPDATE auth_email_changes SET confirmed_at = now() \
+             WHERE token_hash = $1 AND confirmed_at IS NULL AND expires_at > now() \
+             RETURNING id, user_id, old_email, new_email, token_hash, expires_at, confirmed_at",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+}

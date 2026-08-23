@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::middleware::auth::{AuthUser, MaybeUser, extract_cookie};
 use crate::state::AppState;
+use sha2::Digest;
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
@@ -52,6 +53,12 @@ pub struct UserResponse {
     pub role: String,
     pub first_name: String,
     pub last_name: String,
+    /// RFC3339 timestamp when the email was verified (null = unverified).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_verified_at: Option<String>,
+    /// Whether any confirmed MFA factor exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mfa_enabled: Option<bool>,
 }
 
 fn random_token() -> String {
@@ -228,6 +235,8 @@ fn user_response(user: &ecom_db::repositories::user_repo::UserRow) -> UserRespon
         role: user.role.clone(),
         first_name: user.first_name.clone(),
         last_name: user.last_name.clone(),
+        email_verified_at: user.email_verified_at.map(|t| t.to_rfc3339()),
+        mfa_enabled: None,
     }
 }
 
@@ -475,6 +484,8 @@ pub async fn refresh(
             role,
             first_name: String::new(),
             last_name: String::new(),
+            email_verified_at: None,
+            mfa_enabled: None,
         },
         access_token: Some(access),
         refresh_token: Some(refresh),
@@ -498,6 +509,7 @@ pub async fn me(
         .find_by_id(user_id)
         .await?
         .ok_or(CoreError::NotFound("User not found".into()))?;
+    let (has_totp, _has_passkey) = state.mfa().enrollment_state(user_id).await?;
 
     Ok(Json(ApiResponse::ok(UserResponse {
         id: user.id.to_string(),
@@ -505,6 +517,8 @@ pub async fn me(
         role: user.role,
         first_name: user.first_name,
         last_name: user.last_name,
+        email_verified_at: user.email_verified_at.map(|t| t.to_rfc3339()),
+        mfa_enabled: Some(has_totp),
     })))
 }
 
@@ -559,14 +573,12 @@ pub async fn get_profile(
         })
         .collect();
 
+    let (has_totp, _has_passkey) = state.mfa().enrollment_state(user_id).await?;
+    let mut user_resp = user_response(&user);
+    user_resp.mfa_enabled = Some(has_totp);
+
     Ok(Json(ApiResponse::ok(ProfileResponse {
-        user: UserResponse {
-            id: user.id.to_string(),
-            email: user.email,
-            role: user.role,
-            first_name: user.first_name,
-            last_name: user.last_name,
-        },
+        user: user_resp,
         addresses: address_responses,
     })))
 }
@@ -575,7 +587,6 @@ pub async fn get_profile(
 pub struct UpdateProfileRequest {
     pub first_name: String,
     pub last_name: String,
-    pub email: String,
 }
 
 pub async fn update_profile(
@@ -589,18 +600,11 @@ pub async fn update_profile(
         .parse()
         .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
 
-    let email = normalize_email(&body.email);
     let user = repo
-        .update_profile(user_id, &body.first_name, &body.last_name, &email)
+        .update_profile(user_id, &body.first_name, &body.last_name)
         .await?;
 
-    Ok(Json(ApiResponse::ok(UserResponse {
-        id: user.id.to_string(),
-        email: user.email,
-        role: user.role,
-        first_name: user.first_name,
-        last_name: user.last_name,
-    })))
+    Ok(Json(ApiResponse::ok(user_response(&user))))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1184,6 +1188,8 @@ pub async fn mfa_verify(
                 role: pending.role,
                 first_name: String::new(),
                 last_name: String::new(),
+                email_verified_at: None,
+                mfa_enabled: None,
             },
             access_token: Some(access),
             refresh_token: Some(refresh),
@@ -1540,4 +1546,205 @@ pub async fn webauthn_auth_finish(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "message": "Passkey verified"
     }))))
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Email change (dual-confirm)
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Deserialize)]
+pub struct EmailChangeRequest {
+    pub new_email: String,
+    pub current_password: String,
+}
+
+/// `POST /auth/email-change/request` — password-confirmed request; sends a
+/// confirmation link to the NEW address and a security notice to the OLD
+/// one. Generic responses avoid leaking account state.
+pub async fn email_change_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<EmailChangeRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+    let new_email = normalize_email(&body.new_email);
+    if new_email.is_empty() || !new_email.contains('@') {
+        return Err(CoreError::BadRequest("Invalid email address".into()));
+    }
+    if new_email.eq_ignore_ascii_case(&auth.email) {
+        return Err(CoreError::BadRequest(
+            "New email must differ from the current email".into(),
+        ));
+    }
+
+    let user = state
+        .user_repo()
+        .find_by_id(user_id)
+        .await?
+        .ok_or(CoreError::Unauthorized)?;
+    if !ecom_auth::verify_password(&body.current_password, &user.password_hash)? {
+        return Err(CoreError::Unauthorized);
+    }
+    if state.user_repo().find_by_email(&new_email).await?.is_some() {
+        // Do not reveal whether the address is taken — generic success.
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "message": "If the address is available, a confirmation link has been sent"
+        }))));
+    }
+
+    let token = ecom_auth::generate_email_change_token(
+        &user.id.to_string(),
+        &new_email,
+        &state.token_secrets().verification,
+    )?;
+    let mut h = sha2::Sha256::new();
+    h.update(token.as_bytes());
+    let token_hash = hex::encode(h.finalize());
+    state
+        .email_changes()
+        .create(user.id, &user.email, &new_email, &token_hash)
+        .await?;
+
+    let base_url = state.config().public_base_url.clone();
+    let link = format!("{base_url}/account/email-change?token={token}");
+    if let Some(sender) = state.email_sender() {
+        // To the NEW address: actionable confirmation (24h expiry).
+        let html = format!(
+            "<html><body><h2>Confirm your new email address</h2>\
+             <p>You requested changing your Kingston Peptides account email to this address.</p>\
+             <p><a href='{link}'>Confirm the change</a></p>\
+             <p>This link expires in 24 hours and can be used once.</p></body></html>"
+        );
+        if let Err(e) = sender
+            .send(&new_email, "Confirm your email change", &html)
+            .await
+        {
+            tracing::warn!(error = %e, "failed to send email-change confirmation");
+        }
+        // To the OLD address: security notice, no action link.
+        let notice = format!(
+            "<html><body><h2>Email change requested</h2>\
+             <p>A request was made to change your account email to {new_email}.</p>\
+             <p>If this was not you, change your password immediately.</p></body></html>"
+        );
+        if let Err(e) = sender
+            .send(
+                &user.email,
+                "Security notice: email change requested",
+                &notice,
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "failed to send email-change notice");
+        }
+    }
+    tracing::info!(user_id = %user.id, "email change requested");
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "If the address is available, a confirmation link has been sent"
+    }))))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailChangeConfirmRequest {
+    pub token: String,
+}
+
+/// `POST /auth/email-change/confirm` — consume the single-use token, set
+/// the new email (unverified), revoke every OTHER session.
+pub async fn email_change_confirm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Json<EmailChangeConfirmRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use ecom_auth::SessionStore as _;
+
+    let claims =
+        ecom_auth::validate_email_change_token(&body.token, &state.token_secrets().verification)?;
+    let mut h = sha2::Sha256::new();
+    h.update(body.token.as_bytes());
+    let token_hash = hex::encode(h.finalize());
+
+    let row = state
+        .email_changes()
+        .consume(&token_hash)
+        .await?
+        .ok_or(CoreError::BadRequest(
+            "Invalid or expired confirmation link".into(),
+        ))?;
+
+    // Token sub must match the recorded user (defense in depth).
+    if row.user_id.to_string() != claims.sub || row.new_email != claims.new_email {
+        return Err(CoreError::BadRequest("Invalid confirmation link".into()));
+    }
+
+    state
+        .user_repo()
+        .update_email(row.user_id, &row.new_email)
+        .await?;
+
+    // Revoke every session; the actor may keep the current one when it is
+    // identifiable via cookie (same-user session header absent otherwise).
+    state
+        .auth_sessions()
+        .revoke_all_for_user(&row.user_id.to_string())
+        .await?;
+    let _ = &headers;
+    tracing::info!(user_id = %row.user_id, "email changed; sessions revoked");
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Email updated. Please sign in again."
+    }))))
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Referral code (customer view)
+// ═════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Serialize)]
+pub struct ReferralCodeResponse {
+    /// The opaque `r1_…` share code.
+    pub code: String,
+    /// Ready-to-share link.
+    pub share_url: String,
+    /// Discount the referred friend receives (percent).
+    pub discount_percent: u8,
+}
+
+/// `GET /account/referral` — the caller's own referral code (mints on
+/// first view; no validity recharge — permanent codes only).
+pub async fn referral_code(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<ApiResponse<ReferralCodeResponse>>, CoreError> {
+    let issued = ecom_db::referral::ensure_referral_code(
+        state.pool(),
+        &auth.email,
+        &state.config().referral_encryption_key,
+        state.config().referral_discount_percent,
+        None,
+    )
+    .await
+    .map_err(CoreError::Internal)?;
+
+    let Some(issued) = issued else {
+        // Feature disabled (no encryption key configured).
+        return Err(CoreError::NotFound(
+            "Referral program is not available".into(),
+        ));
+    };
+
+    let share_url = format!(
+        "{}/?ref={}",
+        state.config().public_base_url.trim_end_matches('/'),
+        issued.code
+    );
+    Ok(Json(ApiResponse::ok(ReferralCodeResponse {
+        code: issued.code,
+        share_url,
+        discount_percent: state.config().referral_discount_percent,
+    })))
 }

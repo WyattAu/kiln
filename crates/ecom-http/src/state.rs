@@ -105,6 +105,7 @@ pub struct AppState {
     login_attempts: Arc<ecom_db::repositories::auth_repo::LoginAttemptRepo>,
     email_verification: Arc<ecom_db::repositories::auth_repo::EmailVerificationRepo>,
     api_keys: Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo>,
+    email_changes: Arc<ecom_db::repositories::auth_repo::EmailChangeRepo>,
     token_secrets: ecom_auth::TokenSecrets,
 }
 
@@ -153,6 +154,9 @@ impl AppState {
                 ecom_db::repositories::auth_repo::EmailVerificationRepo::new(pool.clone()),
             ),
             api_keys: Arc::new(ecom_db::repositories::api_key_repo::ApiKeyRepo::new(
+                pool.clone(),
+            )),
+            email_changes: Arc::new(ecom_db::repositories::auth_repo::EmailChangeRepo::new(
                 pool.clone(),
             )),
             token_secrets,
@@ -655,6 +659,12 @@ impl AppState {
     #[must_use]
     pub const fn api_keys(&self) -> &Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo> {
         &self.api_keys
+    }
+
+    /// Email-change (dual-confirm) repository.
+    #[must_use]
+    pub const fn email_changes(&self) -> &Arc<ecom_db::repositories::auth_repo::EmailChangeRepo> {
+        &self.email_changes
     }
 
     /// Purpose-separated token signing secrets.

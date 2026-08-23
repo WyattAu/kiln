@@ -202,6 +202,16 @@ fn api_v1() -> Router<AppState> {
                 .route("/auth/verify-email/resend", post(auth::resend_verification))
                 // ecom-auth: step-up ("sudo mode") for sensitive operations
                 .route("/auth/step-up", post(auth::step_up))
+                // ecom-auth: email change (dual-confirm) + referral view
+                .route(
+                    "/auth/email-change/request",
+                    post(auth::email_change_request),
+                )
+                .route(
+                    "/auth/email-change/confirm",
+                    post(auth::email_change_confirm),
+                )
+                .route("/account/referral", get(auth::referral_code))
                 .route(
                     "/auth/profile",
                     get(auth::get_profile).put(auth::update_profile),

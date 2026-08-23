@@ -99,12 +99,21 @@ impl DataRetentionWorker {
         let notifications_deleted = self.delete_old_notifications().await?;
         let audit_archived = self.archive_old_audit_logs().await?;
         let co_purchases_refreshed = self.refresh_co_purchases().await?;
+        // Loyalty points expire 365 days after award; sweep them here.
+        let loyalty_expired = match self.expire_loyalty_points().await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(error = %e, "loyalty expiry failed (non-fatal)");
+                0
+            }
+        };
 
         tracing::info!(
             orders_anonymized = anonymized,
             notifications_deleted = notifications_deleted,
             audit_logs_archived = audit_archived,
             co_purchases_refreshed,
+            loyalty_expired,
             "Data retention cycle complete"
         );
 
@@ -183,6 +192,14 @@ impl DataRetentionWorker {
                 Ok(false)
             }
         }
+    }
+
+    /// Expire loyalty points past their 365-day window (daily sweep; the
+    /// retention worker runs every 24h by default).
+    async fn expire_loyalty_points(&self) -> Result<u64, sqlx::Error> {
+        ecom_db::repositories::loyalty_repo::LoyaltyRepo::new(self.pool.clone())
+            .expire_old_points()
+            .await
     }
 }
 

@@ -242,6 +242,25 @@ async fn confirm_payment_impl(
         tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send invoice");
     }
 
+    // ── Loyalty: award points for account-holders (idempotent per order) ──
+    // 1 point per whole £ of the pre-shipping, post-promo subtotal; capped
+    // defensively. Guest orders (no user_id) earn nothing. Failures are
+    // warn-only — loyalty must never block payment confirmation.
+    if let Some(owner) = order.user_id {
+        let base = order.subtotal - order.discount_amount;
+        let whole_pounds = rust_decimal::prelude::ToPrimitive::to_i64(&base.floor())
+            .unwrap_or(0)
+            .clamp(0, 100_000);
+        if whole_pounds > 0
+            && let Err(e) = state
+                .loyalty_repo()
+                .award_for_order(owner, order.id, whole_pounds as i32)
+                .await
+        {
+            tracing::warn!(error = %e, order_id = %order_id, "loyalty award failed (non-fatal)");
+        }
+    }
+
     // Issue the customer's stable referral code only after payment is claimed
     // successfully. The encrypted token is safe to share; the server can
     // resolve its owner through the blind-indexed referral table.
