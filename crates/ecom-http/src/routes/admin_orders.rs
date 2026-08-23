@@ -491,20 +491,30 @@ pub async fn confirm_wire_payment(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    if order.payment_method != "wire_transfer" {
-        return Err(CoreError::Conflict(
-            "Order was not paid by wire transfer".into(),
-        ));
-    }
-    if order.status != "pending_payment" {
+    // Manual confirmation runs the FULL pipeline (email, invoice, loyalty,
+    // referral — unlike the bare PATCH status flip) for every manual-verify
+    // rail: wire transfer by nature, plus the bank rails whose redirect or
+    // webhook confirmation may have been lost (the reconciler normally
+    // covers these; this is the admin escape hatch).
+    let provider_label = match order.payment_method.as_str() {
+        "wire_transfer" => "WireTransfer",
+        "fena" => "Fena",
+        "wallid" => "Wallid",
+        other => {
+            return Err(CoreError::Conflict(format!(
+                "Manual payment confirmation is not available for payment method {other}"
+            )));
+        }
+    };
+    if order.status != "pending_payment" && order.status != "under_review" {
         return Err(CoreError::Conflict(format!(
-            "Order status is {}, expected pending_payment",
+            "Order status is {}, expected pending_payment or under_review",
             order.status
         )));
     }
 
     let confirmed =
-        crate::services::payment_pipeline::confirm_payment_allow_drift(&state, id, "WireTransfer")
+        crate::services::payment_pipeline::confirm_payment_allow_drift(&state, id, provider_label)
             .await?;
 
     Ok(Json(ApiResponse::ok(serde_json::json!({

@@ -100,6 +100,38 @@ impl WallidRepo {
         Ok(result.rows_affected() > 0)
     }
 
+    /// List pending Wallid payments within the reconciliation horizon
+    /// whose order is still awaiting payment.
+    pub async fn list_pending_for_reconciliation(
+        &self,
+        max_age_hours: i64,
+    ) -> Result<Vec<WallidPaymentRow>, sqlx::Error> {
+        sqlx::query_as::<_, WallidPaymentRow>(
+            r"SELECT p.* FROM wallid_payments p
+               JOIN orders o ON o.id = p.order_id
+               WHERE p.status = 'pending'
+                 AND o.status IN ('pending_payment', 'under_review')
+                 AND p.created_at > now() - make_interval(hours => $1::int)
+               ORDER BY p.created_at ASC
+               LIMIT 100",
+        )
+        .bind(max_age_hours)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Mark a payment abandoned (past the reconciliation horizon;
+    /// wallid vocab has no 'abandoned' so 'expired' carries the meaning).
+    pub async fn mark_abandoned(&self, wallid_payment_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE wallid_payments SET status = 'expired', updated_at = now()              WHERE wallid_payment_id = $1",
+        )
+        .bind(wallid_payment_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn mark_failed(&self, wallid_payment_id: &str) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             r"UPDATE wallid_payments SET

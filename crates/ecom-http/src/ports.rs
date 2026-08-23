@@ -1027,6 +1027,15 @@ pub trait FenaPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Option<fena_repo::FenaStatusRow>, sqlx::Error>;
+    async fn latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<fena_repo::FenaPaymentRow>, sqlx::Error>;
+    async fn list_pending_for_reconciliation(
+        &self,
+        max_age_hours: i64,
+    ) -> Result<Vec<fena_repo::FenaPaymentRow>, sqlx::Error>;
+    async fn mark_abandoned(&self, payment_id: Uuid) -> Result<(), sqlx::Error>;
     async fn find_by_fena_payment_id(
         &self,
         fena_payment_id: &str,
@@ -1401,6 +1410,11 @@ pub trait WallidPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Option<wallid_repo::WallidPaymentRow>, sqlx::Error>;
+    async fn list_pending_for_reconciliation(
+        &self,
+        max_age_hours: i64,
+    ) -> Result<Vec<wallid_repo::WallidPaymentRow>, sqlx::Error>;
+    async fn mark_abandoned(&self, wallid_payment_id: &str) -> Result<(), sqlx::Error>;
     async fn find_by_wallid_id(
         &self,
         wallid_payment_id: &str,

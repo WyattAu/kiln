@@ -37,7 +37,7 @@ mod customers;
 mod email_previews;
 mod emails;
 mod export;
-mod fena;
+pub mod fena;
 mod fx;
 mod gdpr;
 mod gocardless;

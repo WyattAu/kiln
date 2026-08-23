@@ -32,6 +32,26 @@ pub struct FenaPaymentResponse {
 
 pub type FenaStatusResponse = FenaStatusRow;
 
+/// Whether a Fena status string (any casing, from API or webhook) means
+/// the payment succeeded and money has moved.
+#[must_use]
+pub fn fena_status_is_paid(status: &str) -> bool {
+    matches!(
+        status.to_ascii_lowercase().as_str(),
+        "paid" | "completed" | "success" | "succeeded" | "settled"
+    )
+}
+
+/// Whether a Fena status string is a definitive terminal failure (money
+/// will never arrive; stock reservation should be released).
+#[must_use]
+pub fn fena_status_is_terminal_failure(status: &str) -> bool {
+    matches!(
+        status.to_ascii_lowercase().as_str(),
+        "failed" | "expired" | "cancelled" | "canceled" | "rejected"
+    )
+}
+
 /// `POST /api/v1/fena/payment/verify/{order_id}`
 ///
 /// Called by the frontend when the customer returns from the Fena checkout
@@ -49,16 +69,16 @@ pub async fn verify_payment(
     let repo = state.fena_repo();
     let config = state.config();
 
-    // Look up the Fena payment for this order via direct SQL
-    let row: Option<(Uuid, String, String)> =
-        sqlx::query_as("SELECT id, fena_payment_id, status FROM fena_payments WHERE order_id = $1")
-            .bind(order_id)
-            .fetch_optional(state.pool())
-            .await
-            .map_err(|e| CoreError::Internal(anyhow::anyhow!("DB error: {e}")))?;
-
-    let (payment_id, fena_payment_id, db_status) =
+    // NEWEST payment row only — historical rows for retried checkouts are
+    // stale and must never be status-checked (indeterminate-row bug fix).
+    let row = repo
+        .latest_by_order(order_id)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("DB error: {e}")))?;
+    let payment =
         row.ok_or_else(|| CoreError::NotFound("No Fena payment found for this order".into()))?;
+    let (payment_id, fena_payment_id, db_status) =
+        (payment.id, payment.fena_payment_id, payment.status);
 
     // Call the Fena public status check API
     let client = crate::http_client::build_http_client();
@@ -103,10 +123,7 @@ pub async fn verify_payment(
     let paid_amount = data["paidAmount"].as_str().unwrap_or("0.00");
 
     let is_paid = is_fully_paid
-        || fena_status.eq_ignore_ascii_case("paid")
-        || fena_status.eq_ignore_ascii_case("completed")
-        || fena_status.eq_ignore_ascii_case("success")
-        || fena_status.eq_ignore_ascii_case("settled")
+        || fena_status_is_paid(fena_status)
         || (paid_amount != "0.00" && !paid_amount.is_empty());
 
     if is_paid && db_status != "paid" {
@@ -324,7 +341,15 @@ pub async fn webhook(
     let computed = hex::encode(mac.finalize().into_bytes());
 
     if !constant_time_eq::constant_time_eq(computed.as_bytes(), signature_header.as_bytes()) {
-        tracing::warn!("Fena webhook signature mismatch");
+        // Loud on purpose: if Fena's real scheme differs from our assumed
+        // X-Fena-Signature HMAC contract, every delivery lands here — that
+        // must be visible in logs/Sentry, not a silent 401.
+        tracing::error!(
+            header_present = !signature_header.is_empty(),
+            header_len = signature_header.len(),
+            computed_len = computed.len(),
+            "Fena webhook signature mismatch — delivery REJECTED. If this repeats,              Fena's signing scheme differs from the assumed X-Fena-Signature              HMAC-SHA256(raw body, FENA_WEBHOOK_SECRET, hex) contract; check              their webhook documentation."
+        );
         return Err(CoreError::Unauthorized);
     }
 
@@ -348,25 +373,76 @@ async fn process_webhook(
     repo.update_payment_status(payment_id, &body.status, body.paid_at)
         .await?;
 
-    match body.status.as_str() {
-        "paid" => {
-            // Unified payment confirmation (idempotent — handles email + invoice).
-            let _ =
-                crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await;
+    if fena_status_is_paid(&body.status) {
+        // Unified payment confirmation (idempotent — handles email + invoice).
+        if let Err(e) =
+            crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await
+        {
+            tracing::error!(error = %e, order_id = %order_id, "Fena webhook confirm_payment failed");
         }
-        "failed" | "expired" | "cancelled" => {
-            // Release stock reservation on payment failure.
-            if let Err(e) = state.stock_service().release_reservation(order_id).await {
-                tracing::warn!(error = %e, order_id = %order_id, "Failed to release stock on Fena payment {}", body.status);
-            }
-            tracing::info!(order_id = %order_id, status = %body.status, "Fena payment failed/expired — stock released");
+    } else if fena_status_is_terminal_failure(&body.status) {
+        // Release stock reservation on payment failure.
+        if let Err(e) = state.stock_service().release_reservation(order_id).await {
+            tracing::warn!(error = %e, order_id = %order_id, "Failed to release stock on Fena payment {}", body.status);
         }
-        other => {
-            tracing::debug!(status = other, order_id = %order_id, "Fena webhook: non-final status");
-        }
+        tracing::info!(order_id = %order_id, status = %body.status, "Fena payment failed/expired — stock released");
+    } else {
+        tracing::debug!(status = %body.status, order_id = %order_id, "Fena webhook: non-final status");
     }
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "ok": true,
     }))))
+}
+
+#[cfg(test)]
+mod vocab_tests {
+    use super::fena_status_is_paid;
+    use super::fena_status_is_terminal_failure;
+
+    #[test]
+    fn paid_vocabulary_matches_any_casing() {
+        for s in [
+            "paid",
+            "Paid",
+            "PAID",
+            "completed",
+            "Completed",
+            "success",
+            "succeeded",
+            "settled",
+        ] {
+            assert!(fena_status_is_paid(s), "{s} should be paid");
+        }
+    }
+
+    #[test]
+    fn non_paid_statuses_rejected() {
+        for s in ["pending", "processing", "unknown", "", "partially_paid"] {
+            assert!(!fena_status_is_paid(s), "{s} should NOT be paid");
+        }
+    }
+
+    #[test]
+    fn terminal_failure_vocabulary() {
+        for s in [
+            "failed",
+            "Failed",
+            "expired",
+            "cancelled",
+            "Canceled",
+            "rejected",
+        ] {
+            assert!(
+                fena_status_is_terminal_failure(s),
+                "{s} should be terminal failure"
+            );
+        }
+        for s in ["paid", "pending", "processing"] {
+            assert!(
+                !fena_status_is_terminal_failure(s),
+                "{s} should NOT be terminal failure"
+            );
+        }
+    }
 }

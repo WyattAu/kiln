@@ -19,8 +19,13 @@ use crate::worker_lock::WorkerLock;
 pub struct ReservationTimeoutConfig {
     /// How often to check for stale reservations.
     pub interval_secs: u64,
-    /// Timeout for card/bank payments (minutes).
+    /// Timeout for card payments (minutes).
     pub card_timeout_mins: i64,
+    /// Timeout for open-banking rails (fena/wallid) — aligned with the
+    /// payment reconciler's horizon: stock is only released when the
+    /// provider reports a terminal state (or the horizon lapses), never
+    /// on a blind timer while money can still arrive.
+    pub bank_rail_timeout_mins: i64,
     /// Timeout for crypto payments (minutes).
     pub crypto_timeout_mins: i64,
     /// Timeout for Direct Debit payments (minutes) — DD takes 5 days to clear.
@@ -32,6 +37,7 @@ impl Default for ReservationTimeoutConfig {
         Self {
             interval_secs: 300, // 5 minutes
             card_timeout_mins: 30,
+            bank_rail_timeout_mins: 24 * 60, // 24h — reconciler-aligned
             crypto_timeout_mins: 120,
             dd_timeout_mins: 6 * 24 * 60, // 6 days
         }
@@ -70,6 +76,7 @@ impl ReservationTimeoutWorker {
         tracing::info!(
             interval_secs = self.config.interval_secs,
             card_timeout_mins = self.config.card_timeout_mins,
+            bank_rail_timeout_mins = self.config.bank_rail_timeout_mins,
             crypto_timeout_mins = self.config.crypto_timeout_mins,
             "Reservation timeout worker started"
         );
@@ -108,9 +115,15 @@ impl ReservationTimeoutWorker {
                   WHERE oi.order_id = o.id AND oi.batch_id IS NOT NULL
               )
               AND (
-                  -- Card/bank payments: 30 min timeout
-                  (o.payment_method IN ('stripe', 'fena', 'wallid', 'gocardless_ibp', 'bacs_dd', 'paypal')
+                  -- Card payments: 30 min timeout
+                  (o.payment_method IN ('stripe', 'gocardless_ibp', 'bacs_dd', 'paypal')
                    AND o.created_at < NOW() - make_interval(mins => $1::int))
+                  OR
+                  -- Open-banking rails: reconciler-aligned 24h horizon —
+                  -- the reconciler releases truthfully on terminal states,
+                  -- this is only the backstop.
+                  (o.payment_method IN ('fena', 'wallid')
+                   AND o.created_at < NOW() - make_interval(mins => $4::int))
                   OR
                   -- Crypto: 120 min timeout (blockchain confirmations)
                   (o.payment_method = 'crypto'
@@ -122,6 +135,7 @@ impl ReservationTimeoutWorker {
               )",
         )
         .bind(self.config.card_timeout_mins)
+        .bind(self.config.bank_rail_timeout_mins)
         .bind(self.config.crypto_timeout_mins)
         .bind(self.config.dd_timeout_mins)
         .fetch_all(&self.pool)

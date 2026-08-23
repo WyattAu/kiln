@@ -67,6 +67,11 @@ impl FenaRepo {
     }
 
     /// Insert a new FENA payment row. Returns the new row id.
+    ///
+    /// Deduplicates per order: any older `pending` rows for the same order
+    /// are flipped to `superseded` so status checks can never read a stale
+    /// retry row (create-without-dedupe previously left verify reading an
+    /// indeterminate row).
     pub async fn create_payment(
         &self,
         order_id: Uuid,
@@ -74,7 +79,14 @@ impl FenaRepo {
         amount: Decimal,
         checkout_url: &str,
     ) -> Result<Uuid, sqlx::Error> {
-        sqlx::query_scalar(
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE fena_payments SET status = 'superseded', updated_at = now()              WHERE order_id = $1 AND status = 'pending'",
+        )
+        .bind(order_id)
+        .execute(&mut *tx)
+        .await?;
+        let id: Uuid = sqlx::query_scalar(
             r"INSERT INTO fena_payments (order_id, fena_payment_id, amount, status, checkout_url)
                VALUES ($1, $2, $3, 'pending', $4)
                RETURNING id",
@@ -83,8 +95,10 @@ impl FenaRepo {
         .bind(fena_payment_id)
         .bind(amount)
         .bind(checkout_url)
-        .fetch_one(&self.pool)
-        .await
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
     }
 
     /// Fetch the latest FENA payment status for an order.
@@ -144,6 +158,57 @@ impl FenaRepo {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// List pending Fena payments created within the reconciliation
+    /// horizon (reconciler input). Only rows whose order is still
+    /// awaiting payment are returned.
+    pub async fn list_pending_for_reconciliation(
+        &self,
+        max_age_hours: i64,
+    ) -> Result<Vec<FenaPaymentRow>, sqlx::Error> {
+        sqlx::query_as::<_, FenaPaymentRow>(
+            r"SELECT p.id, p.order_id, p.fena_payment_id, p.amount, p.status,
+                      p.checkout_url, p.paid_at, p.created_at, p.updated_at
+               FROM fena_payments p
+               JOIN orders o ON o.id = p.order_id
+               WHERE p.status = 'pending'
+                 AND o.status IN ('pending_payment', 'under_review')
+                 AND p.created_at > now() - make_interval(hours => $1::int)
+               ORDER BY p.created_at ASC
+               LIMIT 100",
+        )
+        .bind(max_age_hours)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Mark a payment abandoned (past the reconciliation horizon).
+    pub async fn mark_abandoned(&self, payment_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE fena_payments SET status = 'abandoned', updated_at = now() WHERE id = $1",
+        )
+        .bind(payment_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Latest payment row for an order (newest-first — the ONLY row any
+    /// status check should trust; historical rows may be stale retries).
+    pub async fn latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<FenaPaymentRow>, sqlx::Error> {
+        sqlx::query_as::<_, FenaPaymentRow>(
+            r"SELECT id, order_id, fena_payment_id, amount, status, checkout_url,
+                      paid_at, created_at, updated_at
+               FROM fena_payments WHERE order_id = $1
+               ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
     }
 
     /// Fetch email recipient details for an order.

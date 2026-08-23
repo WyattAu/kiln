@@ -118,6 +118,22 @@ async fn confirm_payment_impl(
         }
     }
 
+    // ── Reservation guard (bank-rail late confirmations) ────────────
+    // Open-banking payments can settle after the blind reservation timeout
+    // released the stock. Money arriving is a fact — confirm — but never
+    // oversell: released lines are atomically re-reserved through the same
+    // FIFO service; on shortfall the order parks in under_review for an
+    // admin decision instead of silently going negative.
+    if let Err(guard_err) = ensure_reservations(state, order_id).await {
+        tracing::error!(
+            error = %guard_err,
+            order_id = %order_id,
+            provider,
+            "confirm_payment: stock shortfall on late confirmation — order moved to under_review for admin resolution"
+        );
+        return Ok(false);
+    }
+
     // ── Mark order as paid ─────────────────────────────────────────
     let claimed = repo.mark_paid_if_unpaid(order_id).await.map_err(|e| {
         tracing::error!(error = ?e, order_id = %order_id, "confirm_payment: failed to claim paid transition");
@@ -356,4 +372,64 @@ async fn confirm_payment_impl(
     crate::metrics_registry::record_order_created(provider, total_f64);
 
     Ok(true)
+}
+
+/// Ensure every order line holds a batch reservation; re-reserve released
+/// lines. On `InsufficientStock` the order is transitioned to
+/// `under_review` (a valid transition from both `pending_payment` and
+/// `under_review` itself) and an error is returned so the caller skips
+/// side effects; the paid claim is never made on a short order.
+async fn ensure_reservations(state: &AppState, order_id: Uuid) -> Result<(), CoreError> {
+    use crate::services::stock_service::{ReserveItem, StockError};
+
+    let items = state
+        .order_repo()
+        .get_items(order_id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let released: Vec<ReserveItem> = items
+        .iter()
+        .filter(|i| i.batch_id.is_none())
+        .map(|i| ReserveItem {
+            variant_id: i.product_variant_id,
+            quantity: i.quantity,
+        })
+        .collect();
+
+    if released.is_empty() {
+        return Ok(());
+    }
+
+    tracing::warn!(
+        order_id = %order_id,
+        lines = released.len(),
+        "confirm_payment: reservation was released before payment arrived — re-reserving"
+    );
+
+    match state
+        .stock_service()
+        .reserve_for_order(order_id, &released)
+        .await
+    {
+        Ok(()) => {
+            tracing::info!(order_id = %order_id, "confirm_payment: stock re-reserved successfully");
+            Ok(())
+        }
+        Err(StockError::InsufficientStock { .. }) => {
+            // Park for admin resolution — stock will be restocked, the
+            // order partially fulfilled, or refunded manually.
+            sqlx::query(
+                "UPDATE orders SET status = 'under_review', updated_at = now()                  WHERE id = $1 AND status IN ('pending_payment', 'under_review')",
+            )
+            .bind(order_id)
+            .execute(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+            Err(CoreError::Internal(anyhow::anyhow!(
+                "insufficient stock to re-reserve late payment"
+            )))
+        }
+        Err(e) => Err(CoreError::Internal(e.into())),
+    }
 }
