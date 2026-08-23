@@ -1748,3 +1748,62 @@ pub async fn referral_code(
         discount_percent: state.config().referral_discount_percent,
     })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct TotpDisableRequest {
+    pub code: String,
+}
+
+/// `POST /auth/mfa/totp/disable` — remove all MFA factors after verifying a
+/// live TOTP or recovery code (proves the caller still controls a factor).
+pub async fn totp_disable(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<TotpDisableRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let user_id: Uuid = auth
+        .user_id
+        .parse()
+        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
+
+    // Verify against TOTP first, then recovery codes.
+    let mut verified = false;
+    for factor in state.mfa().confirmed_factors(user_id, &["totp"]).await? {
+        if ecom_auth::verify_totp(
+            &factor.payload,
+            &auth.email,
+            "Kingston Peptides",
+            &body.code,
+        )? {
+            verified = true;
+            break;
+        }
+    }
+    if !verified {
+        for factor in state
+            .mfa()
+            .confirmed_factors(user_id, &["recovery"])
+            .await?
+        {
+            if factor.payload == ecom_auth::hash_recovery_code(&body.code) {
+                state.mfa().delete_factor(factor.id, user_id).await?;
+                verified = true;
+                break;
+            }
+        }
+    }
+    if !verified {
+        return Err(CoreError::Unauthorized);
+    }
+
+    // Remove every factor of the account (TOTP + remaining recovery + passkeys).
+    for kind in ["totp", "recovery", "webauthn"] {
+        for factor in state.mfa().confirmed_factors(user_id, &[kind]).await? {
+            state.mfa().delete_factor(factor.id, user_id).await?;
+        }
+    }
+    tracing::info!(user_id = %user_id, "MFA disabled");
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "message": "Two-factor authentication disabled"
+    }))))
+}

@@ -605,19 +605,18 @@ mod tests {
         // the session secret happens to be equal (purpose claim holds).
         assert!(validate_password_reset_token(&r, "reset-secret").is_ok());
     }
-}
-#[test]
-fn email_change_token_purpose_enforced() {
-    let t = generate_email_change_token("u1", "new@x.com", SECRET).unwrap();
-    let c = validate_email_change_token(&t, SECRET).unwrap();
-    assert_eq!(c.sub, "u1");
-    assert_eq!(c.new_email, "new@x.com");
-    // Cannot cross-purposes.
-    assert!(validate_email_verification_token(&t, SECRET).is_err());
-    assert!(matches!(
-        validate_access_token(&t, SECRET, true),
-        Err(CoreError::Unauthorized)
-    ));
-    // Cross-secret rejection.
-    assert!(validate_email_change_token(&t, "other").is_err());
+
+    #[test]
+    fn email_change_token_purpose_enforced() {
+        let t = generate_email_change_token("u1", "new@x.com", SECRET).unwrap();
+        let c = validate_email_change_token(&t, SECRET).unwrap();
+        assert_eq!(c.sub, "u1");
+        assert_eq!(c.new_email, "new@x.com");
+        assert!(validate_email_verification_token(&t, SECRET).is_err());
+        assert!(matches!(
+            validate_access_token(&t, SECRET, true),
+            Err(CoreError::Unauthorized)
+        ));
+        assert!(validate_email_change_token(&t, "other").is_err());
+    }
 }

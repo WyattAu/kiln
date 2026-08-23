@@ -182,6 +182,7 @@ fn api_v1() -> Router<AppState> {
                 // ecom-auth: MFA
                 .route("/auth/mfa/totp/enroll", post(auth::totp_enroll))
                 .route("/auth/mfa/totp/confirm", post(auth::totp_confirm))
+                .route("/auth/mfa/totp/disable", post(auth::totp_disable))
                 .route("/auth/mfa/verify", post(auth::mfa_verify))
                 // ecom-auth: WebAuthn passkeys
                 .route(
