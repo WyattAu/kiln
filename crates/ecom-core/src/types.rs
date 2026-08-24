@@ -329,46 +329,39 @@ pub struct Address {
     pub created_at: DateTime<Utc>,
 }
 
-/// A single measured purity/content entry for a batch constituent.
+/// A single measured content entry for a batch constituent.
 ///
-/// Populated by admins from Janoshik (or manufacturer) test reports and
-/// surfaced on the product page as a headline stat block. A single-peptide
-/// batch has exactly one entry; a blend (e.g. GLOW) has one per peptide.
+/// Purity and third-party verification are product-level assay facts. Content
+/// remains batch-level because the tested vial size can differ by variant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(missing_docs)]
 pub struct BatchConstituent {
     pub name: String,
-    pub purity_percent: Decimal,
     pub content_mg: Decimal,
     pub unit: String,
+}
+
+/// A product-level assay row. Blended products have one row per analyte.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub struct ProductAssayConstituent {
+    pub name: String,
+    pub purity_percent: Decimal,
     pub verified_by_janoshik: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub janoshik_test_id: Option<String>,
 }
 
-/// Allowed `unit` values for a [`BatchConstituent`].
+/// Allowed content units for a [`BatchConstituent`].
 const CONSTITUENT_UNITS: [&str; 3] = ["mg", "µg", "g"];
 
-/// Validate a batch's constituent list.
-///
-/// Rules:
-/// - `name` must be non-empty after trimming.
-/// - `purity_percent` must be within `0.0..=100.0`.
-/// - `content_mg` must be strictly positive.
-/// - `unit` must be one of `mg`, `µg`, `g`.
-/// - `verified_by_janoshik == true` requires a non-empty `janoshik_test_id`.
+/// Validate a batch's content list.
 pub fn validate_constituents(constituents: &[BatchConstituent]) -> Result<(), CoreError> {
     for c in constituents {
         if c.name.trim().is_empty() {
             return Err(CoreError::Validation(
                 "Constituent name must not be empty".into(),
             ));
-        }
-        if c.purity_percent < Decimal::ZERO || c.purity_percent > Decimal::from(100) {
-            return Err(CoreError::Validation(format!(
-                "Purity for '{}' must be between 0 and 100",
-                c.name
-            )));
         }
         if c.content_mg <= Decimal::ZERO {
             return Err(CoreError::Validation(format!(
@@ -382,13 +375,31 @@ pub fn validate_constituents(constituents: &[BatchConstituent]) -> Result<(), Co
                 c.unit, c.name
             )));
         }
+    }
+    Ok(())
+}
+
+/// Validate product-level purity and verification data.
+pub fn validate_assay_constituents(
+    constituents: &[ProductAssayConstituent],
+) -> Result<(), CoreError> {
+    for c in constituents {
+        if c.name.trim().is_empty() {
+            return Err(CoreError::Validation("Assay name must not be empty".into()));
+        }
+        if c.purity_percent < Decimal::ZERO || c.purity_percent > Decimal::from(100) {
+            return Err(CoreError::Validation(format!(
+                "Purity for '{}' must be between 0 and 100",
+                c.name
+            )));
+        }
         if c.verified_by_janoshik
             && c.janoshik_test_id
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty())
         {
             return Err(CoreError::Validation(format!(
-                "Janoshik test ID is required for verified constituent '{}'",
+                "Janoshik test ID is required for verified assay '{}'",
                 c.name
             )));
         }
@@ -686,9 +697,15 @@ mod tests {
     fn valid_constituent() -> BatchConstituent {
         BatchConstituent {
             name: "BPC-157".into(),
-            purity_percent: Decimal::from(99).checked_add(Decimal::new(42, 2)).unwrap(),
             content_mg: Decimal::new(512, 2),
             unit: "mg".into(),
+        }
+    }
+
+    fn valid_assay() -> ProductAssayConstituent {
+        ProductAssayConstituent {
+            name: "BPC-157".into(),
+            purity_percent: Decimal::from(99).checked_add(Decimal::new(42, 2)).unwrap(),
             verified_by_janoshik: true,
             janoshik_test_id: Some("162963-BPC157".into()),
         }
@@ -707,13 +724,6 @@ mod tests {
     }
 
     #[test]
-    fn purity_out_of_range_rejected() {
-        let mut c = valid_constituent();
-        c.purity_percent = Decimal::from(101);
-        assert!(validate_constituents(&[c]).is_err());
-    }
-
-    #[test]
     fn zero_content_rejected() {
         let mut c = valid_constituent();
         c.content_mg = Decimal::ZERO;
@@ -728,18 +738,29 @@ mod tests {
     }
 
     #[test]
-    fn janoshik_verified_requires_test_id() {
-        let mut c = valid_constituent();
-        c.verified_by_janoshik = true;
-        c.janoshik_test_id = None;
-        assert!(validate_constituents(&[c]).is_err());
+    fn valid_assay_passes() {
+        assert!(validate_assay_constituents(&[valid_assay()]).is_ok());
     }
 
     #[test]
-    fn manufacturer_reported_does_not_require_test_id() {
-        let mut c = valid_constituent();
+    fn assay_purity_out_of_range_rejected() {
+        let mut c = valid_assay();
+        c.purity_percent = Decimal::from(101);
+        assert!(validate_assay_constituents(&[c]).is_err());
+    }
+
+    #[test]
+    fn assay_janoshik_requires_test_id() {
+        let mut c = valid_assay();
+        c.janoshik_test_id = None;
+        assert!(validate_assay_constituents(&[c]).is_err());
+    }
+
+    #[test]
+    fn unverified_assay_does_not_require_test_id() {
+        let mut c = valid_assay();
         c.verified_by_janoshik = false;
         c.janoshik_test_id = None;
-        assert!(validate_constituents(&[c]).is_ok());
+        assert!(validate_assay_constituents(&[c]).is_ok());
     }
 }

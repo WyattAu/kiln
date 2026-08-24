@@ -3,6 +3,7 @@ use std::path::{Path as StdPath, PathBuf};
 
 use axum::Json;
 use axum::extract::{Multipart, Path, Query, State};
+use ecom_core::types::{ProductAssayConstituent, validate_assay_constituents};
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
     CreateProduct, ProductRow, ProductWithVariants, RankingProductRow, UpdateProduct, VariantRow,
@@ -302,6 +303,11 @@ pub async fn create_product(
     Json(mut body): Json<CreateProduct>,
 ) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
     body.slug = normalize_product_slug(&body.slug)?;
+    if let Some(assays) = body.assay_constituents.as_ref() {
+        let parsed: Vec<ProductAssayConstituent> = serde_json::from_value(assays.clone())
+            .map_err(|e| CoreError::BadRequest(format!("Invalid assay payload: {e}")))?;
+        validate_assay_constituents(&parsed)?;
+    }
     let repo = state.product_repo();
     let product = repo.create(body).await.map_err(map_product_write_error)?;
 
@@ -318,6 +324,11 @@ pub async fn update_product(
     Path(id): Path<Uuid>,
     Json(mut body): Json<UpdateProduct>,
 ) -> Result<Json<ApiResponse<ProductRow>>, CoreError> {
+    if let Some(assays) = body.assay_constituents.as_ref() {
+        let parsed: Vec<ProductAssayConstituent> = serde_json::from_value(assays.clone())
+            .map_err(|e| CoreError::BadRequest(format!("Invalid assay payload: {e}")))?;
+        validate_assay_constituents(&parsed)?;
+    }
     let repo = state.product_repo();
     let previous = repo
         .find_by_id(id)

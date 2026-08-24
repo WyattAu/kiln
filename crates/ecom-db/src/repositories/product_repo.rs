@@ -23,6 +23,8 @@ pub struct ProductRow {
     pub properties: serde_json::Value,
     pub min_price: Decimal,
     pub purity_label: Option<String>,
+    /// Product-level purity and Janoshik verification rows.
+    pub assay_constituents: serde_json::Value,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
     /// Auto-computed: image of the highest-mass variant (or NULL).
@@ -92,6 +94,7 @@ pub struct SearchResult {
     pub properties: serde_json::Value,
     pub min_price: Decimal,
     pub purity_label: Option<String>,
+    pub assay_constituents: serde_json::Value,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
     pub display_image: Option<String>,
@@ -149,6 +152,7 @@ pub struct CreateProduct {
     pub properties: Option<serde_json::Value>,
     pub min_price: Option<Decimal>,
     pub purity_label: Option<String>,
+    pub assay_constituents: Option<serde_json::Value>,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
 }
@@ -169,6 +173,7 @@ pub struct UpdateProduct {
     pub properties: Option<serde_json::Value>,
     pub min_price: Option<Decimal>,
     pub purity_label: Option<String>,
+    pub assay_constituents: Option<serde_json::Value>,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
 }
@@ -351,7 +356,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE is_active = true
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
@@ -377,7 +382,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                ORDER BY is_active DESC, name ASC
                LIMIT $1 OFFSET $2",
@@ -401,7 +406,7 @@ impl ProductRepo {
     ) -> Result<Option<ProductWithVariants>, sqlx::Error> {
         let product = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE slug = $1",
         )
         .bind(slug)
@@ -439,7 +444,7 @@ impl ProductRepo {
 
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE is_active = true AND search_vector @@ to_tsquery('english', $1)
                ORDER BY ts_rank(search_vector, to_tsquery('english', $1)) DESC
@@ -503,7 +508,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                       created_at, updated_at, long_description, category, other_names, hidden_names,
-                      properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -547,10 +552,10 @@ impl ProductRepo {
     /// Create a new product.
     pub async fn create(&self, input: CreateProduct) -> Result<ProductRow, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
-            r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
         )
         .bind(input.name)
         .bind(input.slug)
@@ -563,6 +568,7 @@ impl ProductRepo {
         .bind(input.properties.unwrap_or_else(|| serde_json::json!({})))
         .bind(input.min_price.unwrap_or(Decimal::ZERO))
         .bind(input.purity_label)
+        .bind(input.assay_constituents.unwrap_or_else(|| serde_json::json!([])))
         .bind(input.hs_code)
         .bind(input.country_of_origin)
         .fetch_one(&self.pool)
@@ -593,12 +599,13 @@ impl ProductRepo {
                properties = COALESCE($12, properties),
                min_price = COALESCE($13, min_price),
                purity_label = COALESCE($14, purity_label),
-               hs_code = COALESCE($15, hs_code),
-               country_of_origin = COALESCE($16, country_of_origin),
+               assay_constituents = COALESCE($15, assay_constituents),
+               hs_code = COALESCE($16, hs_code),
+               country_of_origin = COALESCE($17, country_of_origin),
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
         )
         .bind(id)
         .bind(input.name)
@@ -614,6 +621,7 @@ impl ProductRepo {
         .bind(input.properties)
         .bind(input.min_price)
         .bind(input.purity_label)
+        .bind(input.assay_constituents)
         .bind(input.hs_code)
         .bind(input.country_of_origin)
         .fetch_one(&mut *tx)
@@ -657,7 +665,7 @@ impl ProductRepo {
         let rows = sqlx::query_as::<_, SearchResult>(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses,
+                      other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses,
                       ts_rank_cd(search_vector, to_tsquery('english', $1))::float8 AS relevance_score
                FROM products
                WHERE is_active = true
@@ -788,7 +796,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -839,7 +847,7 @@ impl ProductRepo {
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products WHERE id = $1",
         )
         .bind(id)
@@ -1241,7 +1249,7 @@ impl ProductRepo {
     pub async fn list_popular(&self, limit: i64) -> Result<Vec<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
                FROM products
                WHERE is_active = true AND popularity_rank > 0
                ORDER BY popularity_rank ASC NULLS LAST
@@ -1359,7 +1367,7 @@ impl ProductRepo {
                 p.popularity_rank, p.created_at as product_created_at,
                 p.updated_at as product_updated_at, p.long_description, p.category,
                 p.other_names, p.hidden_names, p.properties, p.min_price, p.purity_label,
-                p.hs_code, p.country_of_origin,
+                p.assay_constituents, p.hs_code, p.country_of_origin,
                 p.display_image, p.display_price, p.compare_at_price,
                 pv.id as variant_id, pv.product_id as product_id_fk, pv.name as variant_name,
                 pv.sku, pv.price, pv.compare_at_price, pv.stock, pv.is_active as variant_is_active,
@@ -1663,6 +1671,7 @@ pub struct VariantBatchRow {
     pub properties: serde_json::Value,
     pub min_price: Decimal,
     pub purity_label: Option<String>,
+    pub assay_constituents: serde_json::Value,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
     pub display_image: Option<String>,
