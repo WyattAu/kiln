@@ -159,7 +159,7 @@ impl EmailClient {
         client.reply_to = std::env::var("EMAIL_REPLY_TO").ok().or_else(|| {
             if client.from_email.starts_with("noreply@") {
                 let domain = client.from_email.trim_start_matches("noreply@");
-                Some(format!("hello@{domain}"))
+                Some(format!("info@{domain}"))
             } else {
                 Some(client.from_email.clone())
             }
