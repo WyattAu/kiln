@@ -969,6 +969,22 @@ impl PaymentPoller {
         let body: serde_json::Value = response.json().await?;
 
         if body.get("status").and_then(|v| v.as_str()) != Some("1") {
+            // "0" with message "No transactions found" is the genuine
+            // empty case; anything else (rate limit "Max rate limit
+            // reached", missing key, proxy errors) means we could NOT
+            // actually check — log loudly so throttling never silently
+            // starves a payment to expiry.
+            let msg = body
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            if msg != "No transactions found" {
+                tracing::warn!(
+                    explorer = %url,
+                    message = %msg,
+                    "Etherscan-family API refused the query — payment check inconclusive (possible rate limit)"
+                );
+            }
             return Ok(None);
         }
 

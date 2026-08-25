@@ -364,6 +364,8 @@ async fn create_order_inner(
         fx_rate_source: &fx_rate_source,
         fx_rate_lock_expires_at,
         items: &items_for_repo,
+        // Refund quota applies automatically for signed-in customers.
+        apply_credit: user_id.is_some(),
         applied_promo: applied_promo.map(|p| AppliedPromo {
             promo_code_id: p.promo_code_id,
             code: p.code,
@@ -402,8 +404,10 @@ async fn create_order_inner(
         .await
     {
         tracing::error!(error = %e, order_id = %order_id, "Stock reservation failed — cancelling order");
-        // Cancel the order since we can't fulfil it.
+        // Cancel the order since we can't fulfil it. Any applied refund
+        // quota is returned to the customer's balance.
         let _ = state.order_repo().cancel(order_id).await;
+        let _ = state.store_credit().restore_order_credit(order_id).await;
         return Err(CoreError::BadRequest(
             "Insufficient stock to complete your order. Please try again with a smaller quantity."
                 .into(),

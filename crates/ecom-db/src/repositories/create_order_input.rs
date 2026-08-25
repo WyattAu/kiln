@@ -71,6 +71,9 @@ pub struct CreateOrderInput<'a> {
     // ── Identity & payment ──────────────────────────────────────────
     /// Authenticated user ID (if logged in).
     pub user_id: Option<Uuid>,
+    /// When true, apply the customer's refund-quota credit inside the
+    /// creation transaction (atomic balance deduction + total reduction).
+    pub apply_credit: bool,
     /// Payment method selected at checkout.
     pub payment_method: &'a str,
     /// Locale for transactional email rendering (e.g. `"en"`, `"de"`).
@@ -146,6 +149,7 @@ impl<'a> CreateOrderInput<'a> {
             shipping_address,
             billing_address,
             user_id,
+            apply_credit: false,
             payment_method,
             locale: "en",
             display_currency: "GBP",

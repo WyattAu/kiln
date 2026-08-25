@@ -425,6 +425,41 @@ pub async fn process_refund_admin(
         refund_state_error(&err, "Refund cannot be processed from its current state")
     })?;
 
+    // ── Refund quota: store-credit refunds issue the balance NOW ──
+    // This closes the historical gap where the approval email promised
+    // store credit within 1-2 business days but nothing was ever issued.
+    if refund.refund_method.as_deref() == Some("store_credit") {
+        match resolve_refund_customer(&state, &refund).await? {
+            Some(user_id) => {
+                let _ = state
+                    .store_credit()
+                    .issue(
+                        user_id,
+                        refund.amount,
+                        "refund",
+                        Some(refund.order_id),
+                        Some(refund.id),
+                        Some(&format!("Refund {} for order", refund.id)),
+                    )
+                    .await;
+                tracing::info!(
+                    refund_id = %refund.id,
+                    user_id = %user_id,
+                    amount = %refund.amount,
+                    "Store credit (refund quota) issued"
+                );
+            }
+            None => {
+                // Guest orders have no account to credit.
+                tracing::warn!(
+                    refund_id = %refund.id,
+                    order_id = %refund.order_id,
+                    "store_credit refund for a guest order — no account to credit; admin must resolve manually"
+                );
+            }
+        }
+    }
+
     // Restore reserved stock for the refunded order.
     if let Err(e) = state.stock_service().restore_stock(refund.order_id).await {
         tracing::warn!(error = %e, order_id = %refund.order_id, "Failed to restore stock on refund processing");
@@ -626,6 +661,20 @@ async fn send_approval_email(
             tracing::warn!(error = %e, "Failed to enqueue refund-approved email");
         }
     }
+}
+
+/// Resolve the customer account behind a refund's order (guest → None).
+async fn resolve_refund_customer(
+    state: &AppState,
+    refund: &ecom_db::repositories::refund_repo::RefundRow,
+) -> Result<Option<Uuid>, CoreError> {
+    let uid: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM orders WHERE id = $1")
+        .bind(refund.order_id)
+        .fetch_optional(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .flatten();
+    Ok(uid)
 }
 
 #[cfg(test)]

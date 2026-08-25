@@ -450,6 +450,8 @@ pub async fn cancel_order(
     let needs_refund = order.status == "paid";
 
     let updated = repo.cancel(id).await?;
+    // Return any applied refund quota to the customer.
+    let _ = state.store_credit().restore_order_credit(id).await;
 
     // Restore reserved stock.
     if let Err(e) = state.stock_service().restore_stock(id).await {
@@ -614,6 +616,7 @@ pub async fn release_stock(
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("Stock release failed: {e}")))?;
 
     // Also cancel the order so abandoned-cart worker doesn't email about it.
+    let _ = state.store_credit().restore_order_credit(id).await;
     if let Err(e) = state.order_repo().cancel(id).await {
         tracing::error!(error = %e, order_id = %id, "Admin cancel order failed");
     }

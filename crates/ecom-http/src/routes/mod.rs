@@ -60,6 +60,7 @@ mod reviews;
 mod seo;
 mod shipping;
 mod stock;
+mod store_credit;
 mod stripe;
 mod subscriptions;
 mod tax;
@@ -376,6 +377,8 @@ fn api_v1() -> Router<AppState> {
         // Email preferences (public)
         .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
+        .route("/account/credit", get(store_credit::balance))
+        .route("/account/credit/history", get(store_credit::history))
         .route("/account/export", get(gdpr::self_export))
         .route("/account/erasure", post(gdpr::self_erasure))
         // GDPR
@@ -431,6 +434,11 @@ fn api_v1() -> Router<AppState> {
         )
         .route("/admin/api-keys/{id}", delete(admin_api_keys::delete))
         .route("/admin/api-keys/{id}/usage", get(admin_api_keys::usage))
+        .route(
+            "/admin/store-credit/{user_id}",
+            get(store_credit::admin_view),
+        )
+        .route("/admin/store-credit/grant", post(store_credit::admin_grant))
         .route(
             "/admin/batches",
             get(admin_batches::list_batches).post(admin_batches::create_batch),

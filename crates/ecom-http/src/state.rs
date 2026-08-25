@@ -106,6 +106,7 @@ pub struct AppState {
     email_verification: Arc<ecom_db::repositories::auth_repo::EmailVerificationRepo>,
     api_keys: Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo>,
     email_changes: Arc<ecom_db::repositories::auth_repo::EmailChangeRepo>,
+    store_credit: Arc<ecom_db::repositories::store_credit_repo::StoreCreditRepo>,
     token_secrets: ecom_auth::TokenSecrets,
 }
 
@@ -159,6 +160,9 @@ impl AppState {
             email_changes: Arc::new(ecom_db::repositories::auth_repo::EmailChangeRepo::new(
                 pool.clone(),
             )),
+            store_credit: Arc::new(
+                ecom_db::repositories::store_credit_repo::StoreCreditRepo::new(pool.clone()),
+            ),
             token_secrets,
             catalog: Arc::new(CatalogAdapter::new(pool.clone())),
             orders: Arc::new(OrderAdapter::new(pool.clone())),
@@ -659,6 +663,14 @@ impl AppState {
     #[must_use]
     pub const fn api_keys(&self) -> &Arc<ecom_db::repositories::api_key_repo::ApiKeyRepo> {
         &self.api_keys
+    }
+
+    /// Store credit (refund quota) repository.
+    #[must_use]
+    pub const fn store_credit(
+        &self,
+    ) -> &Arc<ecom_db::repositories::store_credit_repo::StoreCreditRepo> {
+        &self.store_credit
     }
 
     /// Email-change (dual-confirm) repository.

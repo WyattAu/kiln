@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    allow(clippy::significant_drop_tightening, clippy::duration_suboptimal_units)
+)]
 //! Durable background writer for the email audit log.
 //!
 //! Consumes [`EmailLogEvent`]s from the channel attached to
@@ -277,7 +281,7 @@ mod tests {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.calls += 1;
             if state.calls <= state.fail_first {
-                return Err(sqlx::Error::Io(std::io::Error::other("mock failure")));
+                return Err(sqlx::Error::Protocol("mock fail".into()));
             }
             state.rows += batch.len();
             state.received.extend(batch);
@@ -354,7 +358,7 @@ mod tests {
         let sink = MockSink::failing_first(usize::MAX);
         let config = EmailLogWriterConfig {
             max_pending: 2,
-            flush_interval: Duration::from_secs(3_600),
+            flush_interval: Duration::from_secs(3600), // test default
             ..EmailLogWriterConfig::default()
         };
         let handle = tokio::spawn(run(rx, sink.clone(), config));

@@ -134,6 +134,7 @@ mod tests {
     fn make_order(total_pence: i64) -> OrderRow {
         OrderRow {
             user_id: None,
+            credit_applied: Decimal::ZERO,
             id: Uuid::new_v4(),
             order_number: "TEST-001".into(),
             email: "test@example.com".into(),

@@ -28,6 +28,8 @@ pub struct OrderRow {
     pub insurance_enabled: bool,
     /// Snapshot of the insurance fee charged (brand-config `insurance_cost`).
     pub insurance_fee: Decimal,
+    /// Refund-quota credit applied at creation (reduces `total`).
+    pub credit_applied: Decimal,
     /// When the customer reported their wire transfer as sent via the
     /// "Transfer Complete" button. `None` = not reported yet.
     pub wire_payment_reported_at: Option<DateTime<Utc>>,
@@ -138,7 +140,7 @@ impl OrderRepo {
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                        FROM orders
                       WHERE status = 'pending_payment'::order_status
                         AND payment_method = 'wire_transfer'
@@ -170,7 +172,7 @@ impl OrderRepo {
                               shipping_address, billing_address, payment_method, created_at, updated_at,
                              invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                              display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                        FROM orders
                        {where_clause}
                       ORDER BY created_at DESC LIMIT $1 OFFSET $2"
@@ -196,7 +198,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -226,7 +228,7 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied",
         )
         .bind(id)
         .bind(status)
@@ -259,7 +261,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -304,7 +306,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -332,7 +334,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -353,7 +355,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -370,7 +372,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -390,7 +392,7 @@ impl OrderRepo {
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
               FROM orders";
         let orders = match (status, from_date, to_date) {
             (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
@@ -414,7 +416,7 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -558,6 +560,67 @@ impl OrderRepo {
                     order_id = %order_id,
                     commission = %commission,
                     "Affiliate referral recorded atomically with order"
+                );
+            }
+        }
+
+        // ── Refund quota (store credit) ─────────────────────────────
+        // Atomic with order creation: lock the account, apply up to the
+        // remaining total, deduct the balance, record the ledger row, and
+        // reduce the order's total + FX-locked display_total. Guests and
+        // opted-out flows skip this block entirely.
+        if input.apply_credit
+            && let Some(user_id) = input.user_id
+        {
+            let balance: Decimal = sqlx::query_scalar(
+                "SELECT balance FROM store_credit_accounts WHERE user_id = $1 FOR UPDATE",
+            )
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(Decimal::ZERO);
+            let applied = input.total.min(balance);
+            if applied > Decimal::ZERO {
+                let new_total = input.total - applied;
+                let new_display = (new_total * input.fx_rate_locked).round_dp(2);
+                sqlx::query(
+                    r"UPDATE orders
+                         SET credit_applied = $2, total = $3, display_total = $4, updated_at = now()
+                       WHERE id = $1",
+                )
+                .bind(order_id)
+                .bind(applied)
+                .bind(new_total)
+                .bind(new_display)
+                .execute(&mut *tx)
+                .await?;
+                let new_balance: Decimal = sqlx::query_scalar(
+                    r"UPDATE store_credit_accounts
+                         SET balance = balance - $2, updated_at = now()
+                       WHERE user_id = $1
+                       RETURNING balance",
+                )
+                .bind(user_id)
+                .bind(applied)
+                .fetch_one(&mut *tx)
+                .await?;
+                sqlx::query(
+                    r"INSERT INTO store_credit_transactions
+                           (user_id, amount, balance_after, reason, order_id)
+                       VALUES ($1, -$2, $3, 'redemption', $4)",
+                )
+                .bind(user_id)
+                .bind(applied)
+                .bind(new_balance)
+                .bind(order_id)
+                .execute(&mut *tx)
+                .await?;
+                tracing::info!(
+                    order_id = %order_id,
+                    user_id = %user_id,
+                    credit_applied = %applied,
+                    new_total = %new_total,
+                    "Refund quota applied to order"
                 );
             }
         }
@@ -1089,7 +1152,7 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL

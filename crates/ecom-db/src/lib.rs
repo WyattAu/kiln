@@ -185,6 +185,24 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         // Registration issues role='customer'; databases whose migration
         // runner drifted before 1700000026 never gained the enum value.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+        "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
+            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\
+            updated_at timestamptz NOT NULL DEFAULT now()\
+        )",
+        "CREATE TABLE IF NOT EXISTS public.store_credit_transactions (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            amount decimal(10,2) NOT NULL,\
+            balance_after decimal(10,2) NOT NULL,\
+            reason text NOT NULL,\
+            order_id uuid REFERENCES public.orders(id),\
+            refund_id uuid REFERENCES public.refunds(id),\
+            note text,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_store_credit_tx_user ON public.store_credit_transactions (user_id, created_at DESC)",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS credit_applied decimal(10,2) NOT NULL DEFAULT 0",
         "CREATE TABLE IF NOT EXISTS public.auth_email_changes (\
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
             user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
