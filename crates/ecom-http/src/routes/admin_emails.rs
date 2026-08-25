@@ -68,6 +68,8 @@ pub async fn list_emails(
                 "error_message": r.error_message,
                 "sent_at": r.sent_at,
                 "metadata": r.metadata,
+                "delivery_status": r.delivery_status,
+                "bounce_reason": r.bounce_reason,
             })
         })
         .collect();
@@ -129,6 +131,8 @@ pub async fn get_email(
         "error_message": row.error_message,
         "sent_at": row.sent_at,
         "metadata": row.metadata,
+        "delivery_status": row.delivery_status,
+        "bounce_reason": row.bounce_reason,
         "html_body": html_body,
         "preview_source": preview_source,
     }))))
@@ -153,6 +157,8 @@ pub async fn list_order_emails(
                 "subject": r.subject,
                 "status": r.status,
                 "sent_at": r.sent_at,
+                "delivery_status": r.delivery_status,
+                "bounce_reason": r.bounce_reason,
             })
         })
         .collect();

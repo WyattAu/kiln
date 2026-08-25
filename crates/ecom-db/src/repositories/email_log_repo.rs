@@ -23,6 +23,11 @@ pub struct EmailLogRow {
     pub sent_at: DateTime<Utc>,
     pub metadata: Option<serde_json::Value>,
     pub html_body: Option<String>,
+    /// Provider delivery outcome from the Resend webhook: `delivered`,
+    /// `bounced`, `complained`, or `delayed`. `None` until an event arrives.
+    pub delivery_status: Option<String>,
+    /// Bounce diagnostic message accompanying `delivery_status = "bounced"`.
+    pub bounce_reason: Option<String>,
 }
 
 /// Input for inserting a new email log entry.
@@ -57,7 +62,8 @@ pub struct EmailLogFilters {
 /// Column list shared by INSERT RETURNING and SELECT so the row shape stays
 /// in sync.
 const EMAIL_LOG_COLUMNS: &str = r"id, message_id, template_name, recipient, subject,
-       order_id, status, attempts, error_message, sent_at, metadata, html_body";
+       order_id, status, attempts, error_message, sent_at, metadata, html_body,
+       delivery_status, bounce_reason";
 
 /// Repository for email-log database operations.
 #[derive(Clone)]
@@ -120,6 +126,29 @@ impl EmailLogRepo {
         });
         builder.build().execute(&self.pool).await?;
         Ok(())
+    }
+
+    /// Attach a provider delivery outcome to the row matching a provider id.
+    ///
+    /// `provider_id` is Resend's send-API `id` (stored in `message_id`).
+    /// Returns the number of rows updated; 0 means no matching row.
+    pub async fn update_delivery_status(
+        &self,
+        provider_id: &str,
+        delivery_status: &str,
+        bounce_reason: Option<&str>,
+    ) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE email_log
+              SET delivery_status = $2, bounce_reason = $3
+              WHERE message_id = $1",
+        )
+        .bind(provider_id)
+        .bind(delivery_status)
+        .bind(bounce_reason)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// List email log entries with optional filters and pagination.

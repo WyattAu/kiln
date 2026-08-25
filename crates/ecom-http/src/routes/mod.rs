@@ -54,6 +54,7 @@ mod products;
 mod promo_codes;
 mod purchase_orders;
 mod refunds;
+mod resend_webhook;
 mod reviews;
 mod seo;
 mod shipping;
@@ -331,6 +332,7 @@ fn api_v1() -> Router<AppState> {
         // .route("/gocardless/ibp-complete", get(gocardless::complete_ibp))
         .route("/gocardless/status/{order_id}", get(gocardless::get_status))
         .route("/gocardless/webhook", post(gocardless::webhook))
+        .route("/resend/webhook", post(resend_webhook::webhook))
         // Public Stock
         .route("/stock/{variant_id}", get(stock::check_stock))
         .route("/stock/bulk", post(stock::bulk_stock))

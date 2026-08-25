@@ -17,6 +17,7 @@ ecom-worker = { path = "../ecom-worker" }
 
 # Web framework
 axum = { workspace = true }
+svix = "2"
 axum-extra = { workspace = true }
 prometheus = { workspace = true }
 time = { workspace = true }

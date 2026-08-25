@@ -2615,6 +2615,16 @@ impl EmailLogPort for EmailLogAdapter {
     async fn set_html_body(&self, id: Uuid, html_body: &str) -> Result<(), sqlx::Error> {
         self.repo.set_html_body(id, html_body).await
     }
+    async fn update_delivery_status(
+        &self,
+        provider_id: &str,
+        delivery_status: &str,
+        bounce_reason: Option<&str>,
+    ) -> Result<u64, sqlx::Error> {
+        self.repo
+            .update_delivery_status(provider_id, delivery_status, bounce_reason)
+            .await
+    }
 }
 
 // ── SEO redirects ──────────────────────────────────────────────────

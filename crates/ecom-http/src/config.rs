@@ -228,6 +228,10 @@ pub struct Config {
     #[arg(long, env = "WALLID_WEBHOOK_SECRET", default_value = "")]
     pub wallid_webhook_secret: String,
 
+    /// Svix signing secret for Resend delivery webhooks (whsec_...).
+    #[arg(long, env = "RESEND_WEBHOOK_SECRET", default_value = "")]
+    pub resend_webhook_secret: String,
+
     /// Email marketing sync webhook URL (e.g., Resend Audiences import endpoint).
     #[arg(long, env = "EMAIL_MARKETING_WEBHOOK_URL", default_value = "")]
     pub email_marketing_webhook_url: String,
@@ -428,6 +432,7 @@ const SECRET_FIELDS: &[&str] = &[
     "gocardless_webhook_secret",
     "stripe_secret_key",
     "stripe_webhook_secret",
+    "resend_webhook_secret",
     "paypal_client_secret",
     "openai_api_key",
     "bacs_dd_api_key",

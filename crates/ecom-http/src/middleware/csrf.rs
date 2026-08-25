@@ -39,6 +39,9 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/gocardless/ibp/create",
     "/api/v1/gocardless/ibp-complete",
     "/api/v1/gocardless/webhook",
+    // Resend delivery events arrive from an external provider, signed via
+    // Svix — no browser session exists.
+    "/api/v1/resend/webhook",
     "/api/v1/wallid/create-payment",
     "/api/v1/wallid/webhook",
     "/api/v1/stripe/create-payment",
@@ -260,6 +263,9 @@ mod tests {
             "/api/v1/gocardless/ibp/create",
             "/api/v1/gocardless/ibp-complete",
             "/api/v1/gocardless/webhook",
+            // Resend delivery events arrive from an external provider, signed via
+            // Svix — no browser session exists.
+            "/api/v1/resend/webhook",
             "/api/v1/contact",
             "/api/v1/gdpr/",
         ];
