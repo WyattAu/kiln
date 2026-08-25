@@ -94,6 +94,34 @@ impl EmailLogRepo {
             .await
     }
 
+    /// Insert multiple email log entries in a single round trip.
+    ///
+    /// The whole batch is one statement: on failure nothing is written, so
+    /// the caller can retry the same entries atomically.
+    pub async fn insert_batch(&self, inputs: Vec<InsertEmailLog>) -> Result<(), sqlx::Error> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        let mut builder = sqlx::QueryBuilder::new(
+            r"INSERT INTO email_log
+                  (message_id, template_name, recipient, subject, order_id,
+                   status, error_message, metadata, html_body)",
+        );
+        builder.push_values(inputs, |mut row, input| {
+            row.push_bind(input.message_id)
+                .push_bind(input.template_name)
+                .push_bind(input.recipient)
+                .push_bind(input.subject)
+                .push_bind(input.order_id)
+                .push_bind(input.status)
+                .push_bind(input.error_message)
+                .push_bind(input.metadata)
+                .push_bind(input.html_body);
+        });
+        builder.build().execute(&self.pool).await?;
+        Ok(())
+    }
+
     /// List email log entries with optional filters and pagination.
     pub async fn list(
         &self,

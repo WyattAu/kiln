@@ -6,6 +6,7 @@ pub mod batch_expiry_worker;
 pub mod capi_worker;
 pub mod data_retention;
 pub mod dynamic_pricing;
+pub mod email_log_writer;
 pub mod email_marketing_worker;
 pub mod email_queue;
 pub mod feature_check;

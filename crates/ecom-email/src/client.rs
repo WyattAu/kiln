@@ -31,6 +31,8 @@ pub struct EmailLogEvent {
     pub error_message: Option<String>,
     /// Exact rendered HTML submitted to the provider.
     pub html_body: String,
+    /// BCC addresses submitted with the email, if any.
+    pub bcc: Option<Vec<String>>,
 }
 
 /// Type alias for the unbounded sender used by the logging channel.
@@ -349,6 +351,7 @@ impl EmailClient {
         tracing::info!(to = %to, subject = %subject, "Sending email via Resend");
 
         let html_body = body.html.clone();
+        let bcc = body.bcc.clone();
         let result = self.dispatch_inner(to, subject, body).await;
 
         // Emit log event regardless of outcome. Keep the rendered body so
@@ -369,6 +372,7 @@ impl EmailClient {
                 },
                 error_message: result.as_ref().err().map(std::string::ToString::to_string),
                 html_body,
+                bcc,
             };
             // Non-blocking send — if channel is full/closed, drop the event
             if tx.send(event).is_err() {
