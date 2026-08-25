@@ -276,9 +276,7 @@ pub fn validate_password_reset_token(
     )
     .map_err(|e| {
         if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::ExpiredSignature) {
-            CoreError::Validation(
-                "This reset link has expired. Please request a new one.".into(),
-            )
+            CoreError::Validation("This reset link has expired. Please request a new one.".into())
         } else {
             CoreError::Unauthorized
         }

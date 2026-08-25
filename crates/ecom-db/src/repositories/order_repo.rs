@@ -98,6 +98,15 @@ pub struct OrderFilters {
     pub exclude_test: Option<bool>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AbandonedCartFilters {
+    pub search: Option<String>,
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
+}
+
 #[derive(Clone)]
 pub struct OrderRepo {
     pool: PgPool,
@@ -707,7 +716,7 @@ impl OrderRepo {
         sqlx::query_as::<_, AbandonedCartCandidate>(
             r"SELECT o.id, o.order_number, o.email, o.first_name,
                      o.subtotal, o.shipping_cost, o.total, o.discount_amount,
-                     o.secure_token, o.locale,
+                     o.secure_token, o.created_at, o.locale,
                      o.display_currency, o.display_total, o.fx_rate_locked,
                      o.abandoned_cart_promo_code_id,
                      COALESCE(
@@ -772,6 +781,128 @@ impl OrderRepo {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub async fn list_abandoned_carts(
+        &self,
+        cutoff: DateTime<Utc>,
+        filters: &AbandonedCartFilters,
+    ) -> Result<(Vec<AbandonedCartCandidate>, i64), sqlx::Error> {
+        let page = i64::from(filters.page.unwrap_or(1).max(1));
+        let limit = i64::from(filters.per_page.unwrap_or(20).clamp(1, 100));
+        let offset = (page - 1) * limit;
+        let search = filters
+            .search
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let exclude_test = filters.exclude_test.unwrap_or(false);
+
+        let search_clause = search
+            .as_ref()
+            .map(|_| " AND (o.email ILIKE $2 OR o.order_number ILIKE $2) ".to_string())
+            .unwrap_or_default();
+        let test_clause = if exclude_test {
+            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local' ".to_string()
+        } else {
+            String::new()
+        };
+
+        let list_sql = format!(
+            r"SELECT o.id, o.order_number, o.email, o.first_name,
+                     o.subtotal, o.shipping_cost, o.total, o.discount_amount,
+                     o.secure_token, o.created_at, o.locale,
+                     o.display_currency, o.display_total, o.fx_rate_locked,
+                     o.abandoned_cart_promo_code_id,
+                     COALESCE(
+                       (SELECT json_agg(json_build_object(
+                          'product_name', oi.product_name,
+                          'variant_name', oi.variant_name,
+                          'price', oi.price,
+                          'quantity', oi.quantity,
+                          'line_total', oi.price * oi.quantity,
+                          'image_url', pv.image_url)
+                        ORDER BY oi.created_at)
+                        FROM order_items oi
+                        LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+                        WHERE oi.order_id = o.id),
+                       '[]'::jsonb
+                     ) AS items
+               FROM orders o
+               WHERE o.status = 'pending_payment'
+                 AND o.created_at < $1
+                 AND o.abandoned_reminder_sent_at IS NULL
+                 AND o.discount_amount = 0
+                 AND o.promo_code_id IS NULL
+                 AND o.wire_payment_reported_at IS NULL
+                 AND o.order_number NOT LIKE 'KP-SUB-%'
+                 AND o.payment_method != 'gocardless'
+                 AND o.id = (SELECT o2.id FROM orders o2 WHERE o2.email = o.email AND o2.status = 'pending_payment' ORDER BY o2.created_at DESC LIMIT 1)
+                 AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.email = o.email AND o3.status IN ('paid', 'processing', 'shipped', 'delivered') AND o3.created_at >= o.created_at)
+                 AND NOT EXISTS (SELECT 1 FROM orders o4 WHERE o4.email = o.email AND o4.abandoned_reminder_sent_at IS NOT NULL AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 AND NOT EXISTS (SELECT 1 FROM users u JOIN notification_preferences np ON np.user_id = u.id WHERE u.email = o.email AND np.marketing_promotional = false)
+                 {search_clause}
+                 {test_clause}
+               ORDER BY o.created_at DESC
+               LIMIT ${} OFFSET ${}",
+            if search.is_some() { 3 } else { 2 },
+            if search.is_some() { 4 } else { 3 }
+        );
+
+        let count_sql = format!(
+            r"SELECT COUNT(*) FROM orders o
+               WHERE o.status = 'pending_payment'
+                 AND o.created_at < $1
+                 AND o.abandoned_reminder_sent_at IS NULL
+                 AND o.discount_amount = 0
+                 AND o.promo_code_id IS NULL
+                 AND o.wire_payment_reported_at IS NULL
+                 AND o.order_number NOT LIKE 'KP-SUB-%'
+                 AND o.payment_method != 'gocardless'
+                 AND o.id = (SELECT o2.id FROM orders o2 WHERE o2.email = o.email AND o2.status = 'pending_payment' ORDER BY o2.created_at DESC LIMIT 1)
+                 AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.email = o.email AND o3.status IN ('paid', 'processing', 'shipped', 'delivered') AND o3.created_at >= o.created_at)
+                 AND NOT EXISTS (SELECT 1 FROM orders o4 WHERE o4.email = o.email AND o4.abandoned_reminder_sent_at IS NOT NULL AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 AND NOT EXISTS (SELECT 1 FROM users u JOIN notification_preferences np ON np.user_id = u.id WHERE u.email = o.email AND np.marketing_promotional = false)
+                 {search_clause}
+                 {test_clause}"
+        );
+
+        let rows = if let Some(pattern) = search.clone() {
+            let like = format!("%{pattern}%");
+            sqlx::query_as::<_, AbandonedCartCandidate>(&list_sql)
+                .bind(cutoff)
+                .bind(like.clone())
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(&self.pool)
+                .await?
+        } else {
+            sqlx::query_as::<_, AbandonedCartCandidate>(&list_sql)
+                .bind(cutoff)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(&self.pool)
+                .await?
+        };
+
+        let total: (i64,) = if let Some(pattern) = search {
+            let like = format!("%{pattern}%");
+            sqlx::query_as(&count_sql)
+                .bind(cutoff)
+                .bind(like)
+                .fetch_one(&self.pool)
+                .await?
+        } else {
+            sqlx::query_as(&count_sql)
+                .bind(cutoff)
+                .fetch_one(&self.pool)
+                .await?
+        };
+
+        Ok((rows, total.0))
     }
 
     /// Mark an order's abandoned cart reminder as sent.
@@ -1298,6 +1429,7 @@ pub struct AbandonedCartCandidate {
     /// is carried so the worker can re-check before minting.
     pub discount_amount: rust_decimal::Decimal,
     pub secure_token: Uuid,
+    pub created_at: DateTime<Utc>,
     /// Customer's email locale (used for the per-customer email render).
     pub locale: String,
     pub display_currency: String,

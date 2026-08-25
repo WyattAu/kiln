@@ -10,6 +10,7 @@ use axum::{
 };
 
 mod activity;
+mod admin_abandoned_carts;
 mod admin_api_keys;
 mod admin_batches;
 mod admin_blog_posts;
@@ -738,6 +739,10 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/workers/abandoned-cart/run",
             post(admin_workers::run_abandoned_cart_cycle),
+        )
+        .route(
+            "/admin/abandoned-carts",
+            get(admin_abandoned_carts::list_abandoned_carts),
         )
         // Dev Email Previews (flag-gated; renders every template with dummy data)
         .route(

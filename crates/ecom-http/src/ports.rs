@@ -299,6 +299,11 @@ pub trait OrderPort: Send + Sync {
         cutoff: DateTime<Utc>,
         limit: i64,
     ) -> Result<Vec<order_repo::AbandonedCartCandidate>, sqlx::Error>;
+    async fn list_abandoned_carts(
+        &self,
+        cutoff: DateTime<Utc>,
+        filters: &order_repo::AbandonedCartFilters,
+    ) -> Result<(Vec<order_repo::AbandonedCartCandidate>, i64), sqlx::Error>;
     async fn mark_abandoned_reminder_sent(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
     async fn get_abandoned_promo_id(&self, order_id: Uuid) -> Result<Option<Uuid>, sqlx::Error>;
     async fn attach_abandoned_promo(
