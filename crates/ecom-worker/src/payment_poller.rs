@@ -210,6 +210,9 @@ pub struct PaymentPoller {
     notifications: Option<Arc<NotificationService>>,
     invoice_sender: Option<Arc<crate::InvoiceSender>>,
     worker_lock: Option<WorkerLock>,
+    /// `(bot_token, chat_id)` — when set, confirmed crypto payments ping the
+    /// ops Telegram chat (parity with `payment_pipeline::confirm_payment`).
+    telegram_creds: Option<(String, String)>,
 }
 
 impl PaymentPoller {
@@ -226,6 +229,7 @@ impl PaymentPoller {
             notifications: None,
             invoice_sender: None,
             worker_lock: None,
+            telegram_creds: None,
         }
     }
 
@@ -246,6 +250,7 @@ impl PaymentPoller {
             notifications: Some(notifications),
             invoice_sender: None,
             worker_lock: None,
+            telegram_creds: None,
         }
     }
 
@@ -254,6 +259,14 @@ impl PaymentPoller {
     #[must_use]
     pub fn with_invoice_sender(mut self, invoice_sender: Arc<crate::InvoiceSender>) -> Self {
         self.invoice_sender = Some(invoice_sender);
+        self
+    }
+
+    /// Attach Telegram credentials so confirmed crypto payments ping the ops
+    /// chat, matching every other rail via `payment_pipeline::confirm_payment`.
+    #[must_use]
+    pub fn with_telegram(mut self, bot_token: String, chat_id: String) -> Self {
+        self.telegram_creds = Some((bot_token, chat_id));
         self
     }
 
@@ -555,6 +568,53 @@ impl PaymentPoller {
         }
     }
 
+    /// Ping the ops Telegram chat for a confirmed crypto payment.
+    ///
+    /// Best-effort: a Telegram failure must never fail the confirmation flow
+    /// (email/invoice already went out), so errors only warn.
+    async fn send_telegram_order_paid(
+        &self,
+        bot_token: &str,
+        chat_id: &str,
+        payment: &(Uuid, String, Decimal, i32),
+        order_number: &str,
+        email: &str,
+        total_gbp: &Decimal,
+    ) {
+        let (_pay_id, coin, amount, confirmations) = payment;
+        let message = format!(
+            "*🔔 Crypto Payment Confirmed!*\n\n\
+             *Order:* `{order_number}`\n\
+             *Customer:* {email}\n\
+             *Paid:* {amount} {coin} ({confirmations} confirmations)\n\
+             *Total:* £{total_gbp}"
+        );
+        let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+        match self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown",
+            }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                tracing::info!(order_number = %order_number, "Telegram crypto payment ping sent");
+            }
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                tracing::warn!(status = %status, body = %body, order_number = %order_number, "Telegram API rejected crypto payment ping");
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, order_number = %order_number, "Failed to send Telegram crypto payment ping");
+            }
+        }
+    }
+
     async fn mark_order_paid(&self, payment_id: Uuid) -> Result<()> {
         let payment_repo = PaymentRepo::new(self.pool.clone());
         let order_repo = OrderRepo::new(self.pool.clone());
@@ -625,6 +685,21 @@ impl PaymentPoller {
                 );
                 self.send_crypto_payment_received(notifications, payment, &order_tuple)
                     .await;
+
+                // Telegram owner ping — same once-only window as the email
+                // (guarded by mark_paid_by_payment_id_if_pending above).
+                // Tuple fields: .1 = order_number, .2 = email, .5 = GBP total.
+                if let Some((bot_token, chat_id)) = &self.telegram_creds {
+                    self.send_telegram_order_paid(
+                        bot_token,
+                        chat_id,
+                        payment,
+                        &order_tuple.1,
+                        &order_tuple.2,
+                        &order_tuple.5,
+                    )
+                    .await;
+                }
 
                 // Deliver the branded invoice if configured (idempotent).
                 if let Some(invoice_sender) = &self.invoice_sender {
