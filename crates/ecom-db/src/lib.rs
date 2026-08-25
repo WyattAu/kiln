@@ -152,9 +152,9 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
             user_agent text,\
             ip text\
         )",
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user\
+        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user \
             ON public.auth_sessions (user_id) WHERE revoked_at IS NULL",
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family\
+        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family \
             ON public.auth_sessions (family_id)",
         "CREATE TABLE IF NOT EXISTS public.auth_refresh_uses (\
             family_id uuid NOT NULL,\
@@ -173,7 +173,7 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
             last_used_at timestamptz,\
             created_at timestamptz NOT NULL DEFAULT now()\
         )",
-        "CREATE INDEX IF NOT EXISTS idx_auth_mfa_user\
+        "CREATE INDEX IF NOT EXISTS idx_auth_mfa_user \
             ON public.auth_mfa_factors (user_id) WHERE confirmed_at IS NOT NULL",
         "CREATE TABLE IF NOT EXISTS public.auth_login_attempts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
@@ -198,9 +198,9 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         // Repair the kind CHECK on tables created before webauthn_challenge
         // existed (single-flight: drop then re-add; failures only warn).
         "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",
-        "ALTER TABLE public.auth_mfa_factors ADD CONSTRAINT auth_mfa_factors_kind_check\
+        "ALTER TABLE public.auth_mfa_factors ADD CONSTRAINT auth_mfa_factors_kind_check \
          CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge'))",
-        "UPDATE public.api_keys SET is_active = false\
+        "UPDATE public.api_keys SET is_active = false \
          WHERE key_hash LIKE '%-%' AND LENGTH(key_hash) = 36",
     ];
     let mut failures = 0usize;
@@ -360,6 +360,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // display_image and display_price columns -- from 1700000043
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_image TEXT",
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS display_price DECIMAL(10, 2)",
+        // Product-level assays -- from 1790000006_product_level_assays; /full
+        // queries select p.assay_constituents, so a missing column 500s every
+        // product page. (The one-time batch backfill stays in the migration.)
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS assay_constituents JSONB NOT NULL DEFAULT '[]'::jsonb",
         // Historical product slugs preserve old URLs after an admin rename.
         "CREATE TABLE IF NOT EXISTS product_slug_history (
             slug TEXT PRIMARY KEY,
@@ -370,6 +374,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // Extended batch_status enum values
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'quarantined'",
         "ALTER TYPE batch_status ADD VALUE IF NOT EXISTS 'consumed'",
+        // under_review order status -- from 1790000008_add_order_under_review;
+        // the bank-rail reconciler and confirm-payment shortfall path write it,
+        // so a missing enum value fails every reconciler cycle.
+        "ALTER TYPE public.order_status ADD VALUE IF NOT EXISTS 'under_review' AFTER 'processing'",
         // capi_sent_at on orders -- Server-Side Conversions API dedup marker
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS capi_sent_at TIMESTAMPTZ",
         // reorder_reminders table -- tracks sent reorder reminder emails (one per cycle)
@@ -391,6 +399,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         )",
         // Exact rendered email HTML for admin previews (nullable for legacy rows).
         "ALTER TABLE email_log ADD COLUMN IF NOT EXISTS html_body TEXT",
+        // Provider delivery outcomes -- from 1790000007_email_log_delivery_status;
+        // written by the Resend webhook handler.
+        "ALTER TABLE email_log ADD COLUMN IF NOT EXISTS delivery_status TEXT",
+        "ALTER TABLE email_log ADD COLUMN IF NOT EXISTS bounce_reason TEXT",
         // cas_number column on products -- regulatory compliance
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS cas_number TEXT",
         // hs_code column on products -- customs/international shipping
@@ -524,6 +536,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             UNIQUE(country_code, region_code)
         )",
         "CREATE INDEX IF NOT EXISTS idx_tax_rates_country ON tax_rates(country_code) WHERE is_active = true",
+        // The seed's ON CONFLICT (country_code) needs a single-column unique
+        // index; tables created before this patch only carry the composite
+        // UNIQUE(country_code, region_code), which does not satisfy it.
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tax_rates_country_unique ON tax_rates(country_code)",
         "INSERT INTO tax_rates (country_code, rate, tax_type, display_name) VALUES
             ('GB', 0.20, 'vat', 'VAT'),
             ('DE', 0.19, 'vat', 'MwSt'),
