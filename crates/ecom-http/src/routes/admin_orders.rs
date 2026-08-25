@@ -119,8 +119,7 @@ pub async fn send_shipping_email(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    let (carrier, tracking_number, tracking_url) =
-        resolve_shipping_info(&body.carrier, &body.tracking_number)?;
+    let shipping = resolve_shipping_info(&body.carrier, &body.tracking_number)?;
 
     // Persist fulfillment data before sending the notification. The admin
     // action is intentionally idempotent: a resend does not create another
@@ -129,7 +128,12 @@ pub async fn send_shipping_email(
     if order.shipping_email_sent_at.is_none() {
         state
             .shipping_repo()
-            .create_shipment(id, &carrier, &tracking_number, &tracking_url)
+            .create_shipment(
+                id,
+                &shipping.carrier_enum,
+                &shipping.tracking_number,
+                &shipping.tracking_url,
+            )
             .await
             .map_err(|error| CoreError::Internal(error.into()))?;
         if order.status != "shipped" {
@@ -151,9 +155,9 @@ pub async fn send_shipping_email(
             &order.email,
             &order.first_name,
             &order.order_number,
-            &carrier,
-            &tracking_number,
-            Some(&tracking_url),
+            &shipping.carrier_display,
+            &shipping.tracking_number,
+            Some(&shipping.tracking_url),
             &order.locale,
             &order.secure_token.to_string(),
         )
@@ -547,13 +551,27 @@ pub struct ShippingEmailRequest {
     pub tracking_number: String,
 }
 
-/// Resolve carrier + tracking number into the display name and tracking URL
-/// for a shipped notification. Both are required — an empty or invalid value
-/// is rejected before any email is sent.
+/// Resolved carrier + tracking details for a shipped notification.
+pub struct ResolvedShipping {
+    /// Enum value used when persisting to the `shipments.carrier` column
+    /// (e.g. `royal_mail`) — must match the Postgres `carrier` enum.
+    pub carrier_enum: String,
+    /// Human-readable carrier name shown to the customer in the email
+    /// (e.g. `Royal Mail`).
+    pub carrier_display: String,
+    /// Normalized tracking number.
+    pub tracking_number: String,
+    /// Carrier tracking URL for the supplied tracking number.
+    pub tracking_url: String,
+}
+
+/// Resolve carrier + tracking number into the enum value, display name, and
+/// tracking URL for a shipped notification. Both are required — an empty or
+/// invalid value is rejected before any email is sent.
 fn resolve_shipping_info(
     carrier: &str,
     tracking_number: &str,
-) -> Result<(String, String, String), CoreError> {
+) -> Result<ResolvedShipping, CoreError> {
     let carrier = carrier.trim();
     let tracking = tracking_number.trim();
     if carrier.is_empty() || tracking.is_empty() {
@@ -571,7 +589,12 @@ fn resolve_shipping_info(
     }
     let tracking_url =
         format!("https://www.royalmail.com/track-your-item#/tracking-results/{tracking}");
-    Ok(("Royal Mail".to_string(), tracking.to_string(), tracking_url))
+    Ok(ResolvedShipping {
+        carrier_enum: "royal_mail".to_string(),
+        carrier_display: "Royal Mail".to_string(),
+        tracking_number: tracking.to_string(),
+        tracking_url,
+    })
 }
 
 /// `POST /api/v1/admin/orders/{id}/release-stock`
