@@ -261,6 +261,10 @@ pub fn generate_password_reset_token(user_id: &str, secret: &str) -> Result<Stri
 }
 
 /// Validate a password-reset JWT, enforcing the purpose claim.
+///
+/// Expired tokens map to [`CoreError::Validation`] (400) with an
+/// actionable message; every other failure stays [`CoreError::Unauthorized`]
+/// so malformed/forged tokens do not reveal why they failed.
 pub fn validate_password_reset_token(
     token: &str,
     secret: &str,
@@ -270,7 +274,15 @@ pub fn validate_password_reset_token(
         &DecodingKey::from_secret(secret.as_bytes()),
         &Validation::default(),
     )
-    .map_err(|_| CoreError::Unauthorized)?;
+    .map_err(|e| {
+        if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::ExpiredSignature) {
+            CoreError::Validation(
+                "This reset link has expired. Please request a new one.".into(),
+            )
+        } else {
+            CoreError::Unauthorized
+        }
+    })?;
     if data.claims.purpose != TOKEN_TYPE_PASSWORD_RESET {
         return Err(CoreError::Unauthorized);
     }
