@@ -46,10 +46,12 @@ impl StoreCreditRepo {
 
     /// Fetch (or lazily create) a customer's credit account.
     pub async fn account(&self, user_id: Uuid) -> Result<StoreCreditAccount, sqlx::Error> {
+        // Single upsert-returning statement (multi-statement strings fail
+        // on the simple protocol).
         sqlx::query_as::<_, StoreCreditAccount>(
             r"INSERT INTO store_credit_accounts (user_id) VALUES ($1)
-               ON CONFLICT (user_id) DO NOTHING;
-               SELECT user_id, balance, updated_at FROM store_credit_accounts WHERE user_id = $1",
+               ON CONFLICT (user_id) DO UPDATE SET updated_at = now()
+               RETURNING user_id, balance, updated_at",
         )
         .bind(user_id)
         .fetch_one(&self.pool)
