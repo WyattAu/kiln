@@ -128,13 +128,16 @@ impl StockService {
             }
             let take = (*batch_available).min(remaining_to_reserve);
 
-            // Decrement batch.
-            sqlx::query(
-                "UPDATE batches SET remaining_quantity = remaining_quantity - $1, updated_at = now() WHERE id = $2",
+            // Decrement batch and capture the resulting quantity for the
+            // inventory movement ledger.
+            let after: i32 = sqlx::query_scalar(
+                "UPDATE batches SET remaining_quantity = remaining_quantity - $1, updated_at = now()
+                  WHERE id = $2
+                  RETURNING remaining_quantity",
             )
             .bind(take)
             .bind(batch_id)
-            .execute(&self.pool)
+            .fetch_one(&self.pool)
             .await?;
 
             // Assign batch_id to the order item (PostgreSQL doesn't support UPDATE ... LIMIT).
@@ -150,6 +153,24 @@ impl StockService {
             .bind(batch_id)
             .bind(order_id)
             .bind(variant_id)
+            .execute(&self.pool)
+            .await?;
+
+            // Inventory movement ledger (analytics + audit). Idempotent by
+            // design: the reservation itself is a no-op when already reserved,
+            // so this insert runs exactly once per successful reservation.
+            sqlx::query(
+                r"INSERT INTO inventory_movements
+                       (product_variant_id, batch_id, movement_type, quantity_delta,
+                        quantity_before, quantity_after, source_type, source_id, reason)
+                   VALUES ($1, $2, 'order_reserve', $3, $4, $5, 'order', $6, 'checkout reservation')",
+            )
+            .bind(variant_id)
+            .bind(batch_id)
+            .bind(-take)
+            .bind(after + take)
+            .bind(after)
+            .bind(order_id.to_string())
             .execute(&self.pool)
             .await?;
 
@@ -200,13 +221,15 @@ impl StockService {
         }
 
         for (batch_id, variant_id, quantity) in &assignments {
-            // Return stock to batch.
-            sqlx::query(
-                "UPDATE batches SET remaining_quantity = remaining_quantity + $1, updated_at = now() WHERE id = $2",
+            // Return stock to batch and capture the resulting quantity.
+            let after: i32 = sqlx::query_scalar(
+                "UPDATE batches SET remaining_quantity = remaining_quantity + $1, updated_at = now()
+                  WHERE id = $2
+                  RETURNING remaining_quantity",
             )
             .bind(quantity)
             .bind(batch_id)
-            .execute(&self.pool)
+            .fetch_one(&self.pool)
             .await?;
 
             // Clear batch_id from order item.
@@ -215,6 +238,23 @@ impl StockService {
             )
             .bind(order_id)
             .bind(batch_id)
+            .execute(&self.pool)
+            .await?;
+
+            // Inventory movement ledger — release/restock is idempotent
+            // because the loop is a no-op when there are no assignments.
+            sqlx::query(
+                r"INSERT INTO inventory_movements
+                       (product_variant_id, batch_id, movement_type, quantity_delta,
+                        quantity_before, quantity_after, source_type, source_id, reason)
+                   VALUES ($1, $2, 'release', $3, $4, $5, 'order', $6, 'reservation released')",
+            )
+            .bind(variant_id)
+            .bind(batch_id)
+            .bind(*quantity)
+            .bind(after - quantity)
+            .bind(after)
+            .bind(order_id.to_string())
             .execute(&self.pool)
             .await?;
 

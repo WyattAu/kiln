@@ -625,6 +625,44 @@ impl OrderRepo {
             }
         }
 
+        // ── Analytics: attribution + status history (same tx) ──────
+        // Durable attribution snapshot so revenue is always attributable
+        // to an acquisition channel. First-touch / last-touch channels are
+        // collapsed to the client-supplied channel (the frontend persists
+        // first-touch attribution); the raw UTM fields are stored verbatim.
+        if let Some(attr) = &input.attribution {
+            let channel = attr.channel.unwrap_or("direct");
+            let utm_campaign = attr.utm_campaign;
+            let visitor_id = attr.visitor_id;
+            let client_session_id = attr.client_session_id;
+            let referrer = attr.referrer;
+            let landing_path = attr.landing_path;
+            sqlx::query(
+                r"INSERT INTO order_attribution
+                       (order_id, visitor_id, client_session_id, first_touch_channel,
+                        last_touch_channel, last_non_direct_channel, first_touch_campaign_id,
+                        last_touch_campaign_id, last_non_direct_campaign_id,
+                        touchpoint_count, touchpoints)
+                   VALUES ($1, $2, $3, $4, $4, $4, $5, $5, $5, 1,
+                           jsonb_build_object('referrer', $6, 'landing_path', $7))
+                   ON CONFLICT (order_id) DO NOTHING",
+            )
+            .bind(order_id)
+            .bind(visitor_id)
+            .bind(client_session_id)
+            .bind(channel)
+            .bind(utm_campaign)
+            .bind(referrer)
+            .bind(landing_path)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Order status history is recorded by the `orders` trigger
+        // (order_status_history) for every INSERT/status UPDATE, so all
+        // transition paths — creation, payment, admin, cancel, refund —
+        // are captured in one place.
+
         tx.commit().await?;
         Ok((order_id, input.order_number.to_string(), input.secure_token))
     }

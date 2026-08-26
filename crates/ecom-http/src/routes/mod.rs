@@ -939,4 +939,32 @@ fn api_v1() -> Router<AppState> {
             "/admin/analytics/revenue-forecast",
             get(analytics_enhanced::revenue_forecast),
         )
+        .route(
+            "/admin/analytics/acquisition",
+            get(analytics_enhanced::acquisition),
+        )
+        .route("/admin/analytics/devices", get(analytics_enhanced::devices))
+        .route(
+            "/admin/analytics/attribution",
+            get(analytics_enhanced::attribution),
+        )
+        .route(
+            "/admin/analytics/inventory",
+            get(analytics_enhanced::inventory),
+        )
+        .route(
+            "/admin/analytics/fulfillment",
+            get(analytics_enhanced::fulfillment),
+        )
+        .route(
+            "/admin/analytics/shipping",
+            get(analytics_enhanced::shipping),
+        )
+        .route("/admin/analytics/taxes", get(analytics_enhanced::taxes))
+        .route("/admin/analytics/refunds", get(analytics_enhanced::refunds))
+        .route("/admin/analytics/rfm", get(analytics_enhanced::rfm))
+        .route(
+            "/admin/analytics/predicted-ltv",
+            get(analytics_enhanced::predicted_ltv),
+        )
 }

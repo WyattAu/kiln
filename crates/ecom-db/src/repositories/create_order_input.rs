@@ -29,6 +29,25 @@ pub struct AppliedPromo {
     pub free_shipping: bool,
 }
 
+/// Durable order-attribution snapshot captured at checkout.
+///
+/// Written into `order_attribution` in the same transaction as the order
+/// so revenue can always be attributed to an acquisition channel without
+/// depending on volatile session data.
+#[derive(Debug, Clone, Default)]
+pub struct OrderAttribution<'a> {
+    pub visitor_id: Option<&'a str>,
+    pub client_session_id: Option<&'a str>,
+    pub channel: Option<&'a str>,
+    pub utm_source: Option<&'a str>,
+    pub utm_medium: Option<&'a str>,
+    pub utm_campaign: Option<&'a str>,
+    pub utm_content: Option<&'a str>,
+    pub utm_term: Option<&'a str>,
+    pub referrer: Option<&'a str>,
+    pub landing_path: Option<&'a str>,
+}
+
 /// All data needed to create an order with items, optional promo, and
 /// optional affiliate referral in a single transaction.
 #[derive(Debug, Clone)]
@@ -109,6 +128,11 @@ pub struct CreateOrderInput<'a> {
     /// When the code matches an active affiliate, a `affiliate_referrals`
     /// row is inserted in the same transaction as the order.
     pub referral_code: Option<&'a str>,
+
+    // ── Analytics attribution (optional) ────────────────────────────
+    /// First-party attribution snapshot (visitor, session, UTM, referrer).
+    /// Written into `order_attribution` in the same transaction.
+    pub attribution: Option<OrderAttribution<'a>>,
 }
 
 impl<'a> CreateOrderInput<'a> {
@@ -161,6 +185,7 @@ impl<'a> CreateOrderInput<'a> {
             items,
             applied_promo: None,
             referral_code: None,
+            attribution: None,
         }
     }
 }

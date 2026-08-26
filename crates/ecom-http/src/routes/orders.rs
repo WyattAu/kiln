@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use ecom_core::brand_config::ShippingConfig;
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::CreateOrderInput;
-use ecom_db::repositories::create_order_input::AppliedPromo;
+use ecom_db::repositories::create_order_input::{AppliedPromo, OrderAttribution};
 use ecom_db::repositories::order_repo::RecoveryRedeemOutcome;
 use ecom_db::repositories::product_repo::VariantForOrder;
 use ecom_db::repositories::promo_repo::{
@@ -373,6 +373,28 @@ async fn create_order_inner(
             free_shipping: p.free_shipping,
         }),
         referral_code: body.ref_code.as_deref(),
+        attribution: if body.visitor_id.is_some()
+            || body.client_session_id.is_some()
+            || body.attribution_channel.is_some()
+            || body.utm_source.is_some()
+            || body.referrer.is_some()
+            || body.landing_path.is_some()
+        {
+            Some(OrderAttribution {
+                visitor_id: body.visitor_id.as_deref(),
+                client_session_id: body.client_session_id.as_deref(),
+                channel: body.attribution_channel.as_deref(),
+                utm_source: body.utm_source.as_deref(),
+                utm_medium: body.utm_medium.as_deref(),
+                utm_campaign: body.utm_campaign.as_deref(),
+                utm_content: body.utm_content.as_deref(),
+                utm_term: body.utm_term.as_deref(),
+                referrer: body.referrer.as_deref(),
+                landing_path: body.landing_path.as_deref(),
+            })
+        } else {
+            None
+        },
     };
 
     let (order_id, _, _) = state
@@ -385,6 +407,45 @@ async fn create_order_inner(
         })?;
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
+
+    // ── Analytics: immutable tax snapshot (best-effort) ───────────
+    // Orders store VAT-inclusive totals, so the tax breakdown is derived
+    // server-side from the same rules the public `/tax/calculate` endpoint
+    // uses. A failure here must never fail checkout.
+    let country_code = extract_country(&body).to_uppercase();
+    if !country_code.is_empty() {
+        let tax_rate_row = state
+            .tax_repo()
+            .find_by_country(&country_code, None)
+            .await
+            .ok()
+            .flatten();
+        let calc = ecom_db::repositories::tax_repo::calculate_tax(
+            subtotal,
+            &country_code,
+            "GB",
+            tax_rate_row.as_ref(),
+        );
+        if !calc.tax_type.is_empty() || calc.tax_amount > Decimal::ZERO {
+            if let Err(e) = sqlx::query(
+                r"INSERT INTO order_tax_lines
+                       (order_id, tax_type, country_code, taxable_base, rate, tax_amount)
+                   VALUES ($1, $2, $3, $4, $5, $6)
+                   ON CONFLICT DO NOTHING",
+            )
+            .bind(order_id)
+            .bind(&calc.tax_type)
+            .bind(&calc.country_code)
+            .bind(calc.taxable_amount)
+            .bind(calc.tax_rate)
+            .bind(calc.tax_amount)
+            .execute(state.pool())
+            .await
+            {
+                tracing::debug!(error = %e, order_id = %order_id, "Failed to record tax snapshot");
+            }
+        }
+    }
 
     if let Some(session_id) = headers
         .get("x-session-id")
@@ -1205,6 +1266,29 @@ pub struct CreateOrderRequest {
     /// only signals intent; never trust a client-supplied amount.
     #[serde(default)]
     pub shipping_insurance: bool,
+    /// First-party analytics attribution captured at checkout (optional).
+    /// Stored verbatim into `order_attribution` for durable revenue
+    /// attribution. Never used for authorization.
+    #[serde(default)]
+    pub visitor_id: Option<String>,
+    #[serde(default)]
+    pub client_session_id: Option<String>,
+    #[serde(default)]
+    pub attribution_channel: Option<String>,
+    #[serde(default)]
+    pub utm_source: Option<String>,
+    #[serde(default)]
+    pub utm_medium: Option<String>,
+    #[serde(default)]
+    pub utm_campaign: Option<String>,
+    #[serde(default)]
+    pub utm_content: Option<String>,
+    #[serde(default)]
+    pub utm_term: Option<String>,
+    #[serde(default)]
+    pub referrer: Option<String>,
+    #[serde(default)]
+    pub landing_path: Option<String>,
 }
 
 /// Default locale when the client doesn't send one. Matches the
@@ -1477,6 +1561,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
 
         assert!(validate_order_request(&mk("AU")).is_err());
@@ -1510,6 +1604,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
 
         // Fena is the UK rail: allowed for GB, rejected elsewhere.
@@ -1543,6 +1647,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
         assert!(validate_order_request(&body).is_err());
     }
@@ -1568,6 +1682,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
 
         // Fena: GB only
@@ -1651,6 +1775,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
         assert_eq!(extract_country(&body), "GB");
     }
@@ -1675,6 +1809,16 @@ mod tests {
             locale: "en".into(),
             chosen_display_currency: None,
             shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
         };
         assert_eq!(extract_country(&body), "DE");
     }
