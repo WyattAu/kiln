@@ -40,7 +40,7 @@ pub async fn featured_reviews(
         .clamp(1, 12);
     let pool: &PgPool = state.pool();
     let rows = sqlx::query_as::<_, HomepageReview>(
-        r"SELECT u.first_name || ' ' || LEFT(u.last_name, 1) || '.' AS reviewer_name,
+        r"SELECT COALESCE(u.first_name || ' ' || LEFT(u.last_name, 1) || '.', 'Verified customer') AS reviewer_name,
                  r.rating, r.title, r.body, r.verified_purchase,
                  p.name AS product_name, p.slug AS product_slug, r.created_at
             FROM product_reviews r
@@ -83,7 +83,7 @@ pub async fn trust_stats(
         sqlx::query_as(
             r"SELECT COUNT(DISTINCT p.id),
                       COUNT(x.janoshik_test_id),
-                      AVG(x.purity_percent::numeric)
+                      AVG(NULLIF(x.purity_percent, '')::numeric)
                  FROM products p
                  CROSS JOIN LATERAL jsonb_to_recordset(
                      CASE WHEN jsonb_typeof(p.assay_constituents) = 'array'
