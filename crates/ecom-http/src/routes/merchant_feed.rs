@@ -32,7 +32,7 @@ pub async fn merchant_feed(State(state): State<AppState>) -> Result<Response, St
     let pool = state.pool();
     let rows = sqlx::query_as::<_, FeedRow>(
         r"SELECT p.name || ' ' || pv.name AS title,
-                  p.slug, p.description,
+                  p.slug, pv.name AS variant_name, p.description,
                   (pv.price * 100)::bigint AS price_cents,
                   COALESCE(
                     pv.image_url,
