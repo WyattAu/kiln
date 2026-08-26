@@ -177,7 +177,7 @@ pub async fn create_order(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::collapsible_if)]
 async fn create_order_inner(
     state: &AppState,
     headers: &HeaderMap,
@@ -385,6 +385,20 @@ async fn create_order_inner(
         })?;
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
+
+    if let Some(session_id) = headers
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| Uuid::parse_str(s).ok())
+    {
+        if let Err(e) = state
+            .checkout_session_repo()
+            .mark_converted(&body.email, session_id, order_id)
+            .await
+        {
+            tracing::debug!(error = %e, "Failed to mark checkout session converted");
+        }
+    }
 
     // Reserve stock (FIFO batch allocation).
     // If reservation fails (insufficient stock), the order is still created

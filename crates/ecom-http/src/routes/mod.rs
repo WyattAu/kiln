@@ -11,6 +11,7 @@ use axum::{
 
 mod activity;
 mod admin_abandoned_carts;
+mod admin_abandoned_checkouts;
 mod admin_api_keys;
 mod admin_batches;
 mod admin_blog_posts;
@@ -33,6 +34,7 @@ mod auth;
 mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
+mod checkout_sessions;
 mod contact;
 mod customers;
 mod email_previews;
@@ -264,6 +266,10 @@ fn api_v1() -> Router<AppState> {
         )
         .route("/orders/lookup", post(orders::lookup_order))
         .route("/orders/preview", post(fx::preview_order))
+        .route(
+            "/checkout-sessions",
+            post(checkout_sessions::upsert_checkout_session),
+        )
         .route("/orders/{token}", get(orders::get_order_by_token))
         .route("/orders/{token}/redeem-promo", post(orders::redeem_promo))
         // Customer Order History (requires auth)
@@ -755,6 +761,10 @@ fn api_v1() -> Router<AppState> {
         .route(
             "/admin/abandoned-carts",
             get(admin_abandoned_carts::list_abandoned_carts),
+        )
+        .route(
+            "/admin/abandoned-checkouts",
+            get(admin_abandoned_checkouts::list_abandoned_checkouts),
         )
         // Dev Email Previews (flag-gated; renders every template with dummy data)
         .route(

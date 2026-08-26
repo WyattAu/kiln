@@ -118,6 +118,14 @@ impl DataRetentionWorker {
             }
         };
 
+        let checkouts_purged = match self.purge_expired_checkout_sessions().await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(error = %e, "checkout session purge failed (non-fatal)");
+                0
+            }
+        };
+
         tracing::info!(
             orders_anonymized = anonymized,
             notifications_deleted = notifications_deleted,
@@ -125,6 +133,7 @@ impl DataRetentionWorker {
             co_purchases_refreshed,
             loyalty_expired,
             credit_restored,
+            checkouts_purged,
             "Data retention cycle complete"
         );
 
@@ -210,6 +219,13 @@ impl DataRetentionWorker {
     async fn expire_loyalty_points(&self) -> Result<u64, sqlx::Error> {
         ecom_db::repositories::loyalty_repo::LoyaltyRepo::new(self.pool.clone())
             .expire_old_points()
+            .await
+    }
+
+    async fn purge_expired_checkout_sessions(&self) -> Result<u64, sqlx::Error> {
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(90);
+        ecom_db::repositories::checkout_session_repo::CheckoutSessionRepo::new(self.pool.clone())
+            .purge_expired(cutoff)
             .await
     }
 

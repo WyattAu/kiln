@@ -14,10 +14,10 @@ use ecom_core::filter::ListBatchesFilter;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, activity_feed_repo, address_repo, alert_repo, api_key_repo, audit_repo,
-    batch_repo, blog_repo, claim_repo, customer_group_repo, customer_repo, email_log_repo,
-    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    batch_repo, blog_repo, checkout_session_repo, claim_repo, customer_group_repo, customer_repo,
+    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo,
+    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
     tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
@@ -1735,6 +1735,44 @@ pub trait ApiKeyPort: Send + Sync {
         status_code: i32,
         response_time_ms: Option<i32>,
     ) -> Result<(), sqlx::Error>;
+}
+
+// ── Checkout sessions (abandoned checkouts) ────────────────────────
+
+#[async_trait]
+pub trait CheckoutSessionPort: Send + Sync {
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert(
+        &self,
+        email: &str,
+        cart: &serde_json::Value,
+        locale: &str,
+        display_currency: &str,
+        session_id: Uuid,
+        visitor_id: Option<&str>,
+        ip_address: Option<&str>,
+        country: Option<&str>,
+        city: Option<&str>,
+        latitude: Option<f64>,
+        longitude: Option<f64>,
+        referrer: Option<&str>,
+        utm_source: Option<&str>,
+        utm_medium: Option<&str>,
+        utm_campaign: Option<&str>,
+        utm_term: Option<&str>,
+        utm_content: Option<&str>,
+    ) -> Result<checkout_session_repo::CheckoutSessionRow, sqlx::Error>;
+    async fn list_abandoned(
+        &self,
+        filters: &checkout_session_repo::CheckoutSessionFilters,
+    ) -> Result<(Vec<checkout_session_repo::CheckoutSessionRow>, i64), sqlx::Error>;
+    async fn mark_converted(
+        &self,
+        email: &str,
+        session_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<u64, sqlx::Error>;
+    async fn purge_expired(&self, older_than: DateTime<Utc>) -> Result<u64, sqlx::Error>;
 }
 
 // ── FX Rates ──────────────────────────────────────────────────────

@@ -6,12 +6,12 @@
 
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
-    CatalogPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort, FeatureFlagPort,
-    FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NotificationPrefsPort, OrderPort,
-    PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort, RefundPort, ReviewPort, SeoBacklinkPort,
-    SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort,
-    StripePort, SubscriptionPort, TaxPort, TierPricingPort, UserPort, WallidPort, WishlistPort,
-    WorkflowPort,
+    CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort,
+    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
+    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
+    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
+    ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
+    UserPort, WallidPort, WishlistPort, WorkflowPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -20,16 +20,17 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
     ActivityFeedRepo, AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo,
-    ClaimRepo, CreateOrderInput, CustomerGroupRepo, CustomerRepo, EmailLogRepo, FeatureFlagRepo,
-    FenaRepo, FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo, NotificationPrefsRepo, OrderRepo,
-    PayPalRepo, PaymentRepo, ProductRepo, PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo,
-    SeoBacklinkRepo, SeoGlossaryRepo, SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo,
-    StockAdjustmentRepo, StripeRepo, SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo,
-    WallidRepo, WishlistRepo, WorkflowRepo, activity_feed_repo, address_repo, alert_repo,
-    audit_repo, batch_repo, blog_repo, claim_repo, customer_group_repo, customer_repo,
-    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo,
-    loyalty_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    CheckoutSessionRepo, ClaimRepo, CreateOrderInput, CustomerGroupRepo, CustomerRepo,
+    EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo,
+    NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
+    PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
+    SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
+    SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, WorkflowRepo,
+    activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
+    checkout_session_repo, claim_repo, customer_group_repo, customer_repo, email_log_repo,
+    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
+    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
+    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
     tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
@@ -3130,6 +3131,82 @@ impl ActivityFeedPort for ActivityFeedAdapter {
 }
 
 // ── FX Rates ──────────────────────────────────────────────────────
+
+pub struct CheckoutSessionAdapter {
+    repo: CheckoutSessionRepo,
+}
+
+impl CheckoutSessionAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: CheckoutSessionRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl CheckoutSessionPort for CheckoutSessionAdapter {
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert(
+        &self,
+        email: &str,
+        cart: &serde_json::Value,
+        locale: &str,
+        display_currency: &str,
+        session_id: Uuid,
+        visitor_id: Option<&str>,
+        ip_address: Option<&str>,
+        country: Option<&str>,
+        city: Option<&str>,
+        latitude: Option<f64>,
+        longitude: Option<f64>,
+        referrer: Option<&str>,
+        utm_source: Option<&str>,
+        utm_medium: Option<&str>,
+        utm_campaign: Option<&str>,
+        utm_term: Option<&str>,
+        utm_content: Option<&str>,
+    ) -> Result<checkout_session_repo::CheckoutSessionRow, sqlx::Error> {
+        self.repo
+            .upsert(
+                email,
+                cart,
+                locale,
+                display_currency,
+                session_id,
+                visitor_id,
+                ip_address,
+                country,
+                city,
+                latitude,
+                longitude,
+                referrer,
+                utm_source,
+                utm_medium,
+                utm_campaign,
+                utm_term,
+                utm_content,
+            )
+            .await
+    }
+    async fn list_abandoned(
+        &self,
+        filters: &checkout_session_repo::CheckoutSessionFilters,
+    ) -> Result<(Vec<checkout_session_repo::CheckoutSessionRow>, i64), sqlx::Error> {
+        self.repo.list_abandoned(filters).await
+    }
+    async fn mark_converted(
+        &self,
+        email: &str,
+        session_id: Uuid,
+        order_id: Uuid,
+    ) -> Result<u64, sqlx::Error> {
+        self.repo.mark_converted(email, session_id, order_id).await
+    }
+    async fn purge_expired(&self, older_than: DateTime<Utc>) -> Result<u64, sqlx::Error> {
+        self.repo.purge_expired(older_than).await
+    }
+}
 
 pub struct FxRatesAdapter {
     repo: FxRatesRepo,
