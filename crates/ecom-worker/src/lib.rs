@@ -15,6 +15,8 @@ pub mod invoice_generator;
 pub mod invoice_sender;
 pub mod job_queue;
 pub mod notifications;
+pub mod ops_alerts;
+pub mod outbox_sweeper;
 pub mod payment_poller;
 pub mod promo_mint;
 pub mod regulatory_scanner;

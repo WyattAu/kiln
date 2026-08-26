@@ -33,6 +33,22 @@ pub struct UpsertCheckoutSessionResponse {
     pub id: Uuid,
 }
 
+/// Truncate an IP for privacy-preserving storage: IPv4 -> /24, IPv6 -> /48.
+fn truncate_ip(ip: &str) -> String {
+    use std::net::IpAddr;
+    match ip.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => {
+            let o = v4.octets();
+            format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+        }
+        Ok(IpAddr::V6(v6)) => {
+            let seg = v6.segments();
+            format!("{:x}:{:x}:{:x}::/48", seg[0], seg[1], seg[2])
+        }
+        Err(_) => "unknown".to_string(),
+    }
+}
+
 pub async fn upsert_checkout_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -52,11 +68,15 @@ pub async fn upsert_checkout_session(
         .and_then(|s| Uuid::parse_str(s).ok())
         .unwrap_or_else(Uuid::new_v4);
 
+    // Privacy: store a TRUNCATED IP (/24 IPv4, /48 IPv6) — sufficient for
+    // abuse pattern analysis, insufficient to identify a household. The raw
+    // IP was previously persisted verbatim alongside email + cart.
     let ip_address = headers
         .get("cf-connecting-ip")
         .or_else(|| headers.get("x-forwarded-for"))
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or(s).trim().to_string());
+        .map(|s| s.split(',').next().unwrap_or(s).trim().to_string())
+        .map(|ip| truncate_ip(&ip));
 
     let country = headers
         .get("cf-ipcountry")

@@ -73,6 +73,12 @@ pub struct ProductListItem {
     pub display_price: Option<Decimal>,
     pub compare_at_price: Option<Decimal>,
     pub masses: Option<String>,
+    /// Aggregate rating from approved reviews (NULL = no reviews).
+    #[sqlx(default)]
+    pub avg_rating: Option<rust_decimal::Decimal>,
+    /// Count of approved reviews.
+    #[sqlx(default)]
+    pub review_count: i64,
 }
 
 /// A product search result with a relevance score.
@@ -221,12 +227,19 @@ impl ProductRepo {
     ) -> Result<(Vec<ProductListItem>, i64), sqlx::Error> {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductListItem>(
-            r"SELECT id, name, slug, description, images, is_active, popularity_rank,
-                     created_at, updated_at,
-                     category, min_price,
-                     display_image, display_price, compare_at_price, masses
-               FROM products WHERE is_active = true
-               ORDER BY popularity_rank ASC NULLS LAST, name ASC
+            r"SELECT p.id, p.name, p.slug, p.description, p.images, p.is_active, p.popularity_rank,
+                     p.created_at, p.updated_at,
+                     p.category, p.min_price,
+                     p.display_image, p.display_price, p.compare_at_price, p.masses,
+                     agg.avg_rating, agg.review_count
+               FROM products p
+               LEFT JOIN (
+                 SELECT product_id, AVG(rating)::numeric AS avg_rating, COUNT(*) AS review_count
+                   FROM product_reviews WHERE is_approved = true
+                  GROUP BY product_id
+               ) agg ON agg.product_id = p.id
+               WHERE p.is_active = true
+               ORDER BY p.popularity_rank ASC NULLS LAST, p.name ASC
                LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -300,11 +313,17 @@ impl ProductRepo {
 
         let offset_idx = bind_idx + 1;
         let sql = format!(
-            r"SELECT id, name, slug, description, images, is_active,
-                      popularity_rank, created_at, updated_at,
-                      category, min_price,
-                      display_image, display_price, compare_at_price, masses
-               FROM products
+            r"SELECT p.id, p.name, p.slug, p.description, p.images, p.is_active,
+                      p.popularity_rank, p.created_at, p.updated_at,
+                      p.category, p.min_price,
+                      p.display_image, p.display_price, p.compare_at_price, p.masses,
+                      agg.avg_rating, agg.review_count
+               FROM products p
+               LEFT JOIN (
+                 SELECT product_id, AVG(rating)::numeric AS avg_rating, COUNT(*) AS review_count
+                   FROM product_reviews WHERE is_approved = true
+                  GROUP BY product_id
+               ) agg ON agg.product_id = p.id
                WHERE {where_clause}
                ORDER BY {order_clause}
                LIMIT ${bind_idx} OFFSET ${offset_idx}"

@@ -32,12 +32,45 @@ async fn data_export_inner(
     email: &str,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.gdpr_repo();
+    let user_ids = state.user_repo().find_ids_by_email(email).await?;
     let orders = repo.list_orders_by_email(email).await?;
     let addresses = repo.list_addresses_by_user_email(email).await?;
+    // Art. 15/20 completeness: the historic export (orders + addresses)
+    // omitted most categories of personal data the platform holds.
+    let first = user_ids.first();
+    let empty = serde_json::json!([]);
+    let (sessions, login_attempts, email_changes, credit, reviews, wishlist) =
+        if let Some(uid) = first {
+            (
+                repo.list_sessions_by_user(*uid).await?,
+                repo.list_login_attempts_by_user(*uid).await?,
+                repo.list_email_changes_by_user(*uid).await?,
+                repo.list_credit_by_user(*uid).await?,
+                repo.list_reviews_by_user(*uid).await?,
+                repo.list_wishlist_by_user(*uid).await?,
+            )
+        } else {
+            (
+                empty.clone(),
+                empty.clone(),
+                empty.clone(),
+                empty.clone(),
+                empty.clone(),
+                empty,
+            )
+        };
+    let email_log = repo.list_email_log_by_email(email).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "email": email,
         "orders": orders,
         "addresses": addresses,
+        "auth_sessions": sessions,
+        "login_attempts": login_attempts,
+        "email_changes": email_changes,
+        "store_credit_ledger": credit,
+        "reviews": reviews,
+        "wishlist": wishlist,
+        "email_log": email_log,
     }))))
 }
 
@@ -134,6 +167,13 @@ async fn request_erasure_inner(
         .anonymize_notifications_by_email(&anonymized_email, email)
         .await?;
 
+    // Anonymize the transactional email log (plaintext recipient + full
+    // invoice HTML were previously retained forever, outside erasure).
+    let n = gdpr_repo.anonymize_email_log_by_email(email).await?;
+    if n > 0 {
+        tracing::info!(count = n, "email_log entries anonymized on erasure");
+    }
+
     tracing::info!(email = %email, "GDPR erasure request processed");
 
     Ok((
@@ -150,11 +190,13 @@ async fn request_erasure_inner(
 /// Anonymizes all personal data associated with the given email.
 /// Returns 202 Accepted on success. Rate-limited to 1 request per hour per IP.
 pub async fn request_erasure(
-    _auth: RequireAdmin,
+    auth: RequireAdmin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<ErasureRequest>,
 ) -> Result<(StatusCode, Json<ApiResponse<serde_json::Value>>), CoreError> {
+    // Irreversible data destruction: re-authenticate (sudo mode).
+    crate::routes::auth::check_step_up(&state, &auth.0, &headers, ecom_auth::OP_GDPR_ERASURE)?;
     request_erasure_inner(&state, &body.email, &headers).await
 }
 

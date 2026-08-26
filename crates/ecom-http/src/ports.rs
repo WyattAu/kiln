@@ -391,6 +391,7 @@ pub trait PaymentPort: Send + Sync {
         offset: i64,
         exclude_test: bool,
     ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
+    async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error>;
     async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
     async fn stats(&self) -> Result<payment_repo::PaymentStats, sqlx::Error>;
     async fn find_pending_for_polling(
@@ -581,7 +582,6 @@ pub trait SubscriptionPort: Send + Sync {
         charge_date: chrono::NaiveDate,
     ) -> Result<(), sqlx::Error>;
 }
-
 // ── Batches ────────────────────────────────────────────────────────
 
 #[async_trait]
@@ -1022,6 +1022,20 @@ pub trait GdprPort: Send + Sync {
         email: &str,
     ) -> Result<(), sqlx::Error>;
     async fn delete_old_notification_queue_entries(&self) -> Result<u64, sqlx::Error>;
+    async fn list_sessions_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_login_attempts_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_email_changes_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_credit_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_reviews_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_wishlist_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error>;
+    async fn list_email_log_by_email(&self, email: &str) -> Result<serde_json::Value, sqlx::Error>;
+    async fn anonymize_email_log_by_email(&self, email: &str) -> Result<u64, sqlx::Error>;
 }
 
 // ── FENA ───────────────────────────────────────────────────────────

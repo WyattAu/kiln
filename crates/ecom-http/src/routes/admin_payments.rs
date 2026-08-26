@@ -26,14 +26,17 @@ pub async fn list_payments(
     let per_page = params.per_page.unwrap_or(20).clamp(1, 100);
     let limit = i64::from(per_page);
     let offset = i64::from(page.saturating_sub(1)) * i64::from(per_page);
+    let exclude = params.exclude_test.unwrap_or(false);
     let rows = state
         .payment_repo()
-        .list_combined(limit, offset, params.exclude_test.unwrap_or(false))
+        .list_combined(limit, offset, exclude)
         .await?;
+    let total = state.payment_repo().count_combined(exclude).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "payments": rows,
         "page": page,
         "per_page": per_page,
+        "total": total,
     }))))
 }
 

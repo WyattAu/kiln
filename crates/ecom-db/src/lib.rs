@@ -140,6 +140,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 /// `1790000003_ecom_auth_core.sql`.
 ///
 /// Returns the number of failed statements (0 = fully applied).
+#[allow(clippy::too_many_lines)]
 pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
     const STATEMENTS: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS public.auth_sessions (\
@@ -185,6 +186,21 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         // Registration issues role='customer'; databases whose migration
         // runner drifted before 1700000026 never gained the enum value.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+        "CREATE TABLE IF NOT EXISTS public.creator_profiles (\
+            user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            status TEXT NOT NULL DEFAULT 'pending',\
+            social_links JSONB NOT NULL DEFAULT '[]'::jsonb,\
+            audience_size TEXT, niche TEXT, display_name TEXT,\
+            reviewed_by UUID REFERENCES public.users(id),\
+            reviewed_at TIMESTAMPTZ, review_note TEXT,\
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\
+        )",
+        "DROP TABLE IF EXISTS public._creator_constraint_fix",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_age boolean NOT NULL DEFAULT false",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_research boolean NOT NULL DEFAULT false",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_terms boolean NOT NULL DEFAULT false",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_ads boolean NOT NULL DEFAULT false",
         "CREATE TABLE IF NOT EXISTS public.order_idempotency (\
             key TEXT PRIMARY KEY,\
             response_json JSONB NOT NULL DEFAULT 'null'::jsonb,\

@@ -277,6 +277,43 @@ async fn confirm_payment_impl(
         }
     }
 
+    // ── Creator commission (approved creators, referral-attributed) ──
+    // If this order used a promo code that belongs to an APPROVED creator's
+    // referral code, they earn commission_percent of the pre-discount
+    // subtotal as store credit (extra refund quota). Idempotent per order.
+    if let Some(promo) = &order.promo_code {
+        match ecom_db::repositories::creator_repo::CreatorRepo::new(state.pool().clone())
+            .find_creator_for_promo_code(promo, &state.config().referral_encryption_key)
+            .await
+        {
+            Ok(Some(creator_id)) => {
+                let base = order.subtotal;
+                let pct = rust_decimal::Decimal::from(state.config().creator_commission_percent);
+                match ecom_db::repositories::creator_repo::CreatorRepo::new(state.pool().clone())
+                    .issue_commission(creator_id, order.id, base, pct)
+                    .await
+                {
+                    Ok(earned) if earned > rust_decimal::Decimal::ZERO => {
+                        tracing::info!(
+                            order_id = %order.id,
+                            creator = %creator_id,
+                            earned = %earned,
+                            "Creator commission credited"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::error!(error = %e, order_id = %order.id, "Creator commission FAILED — manual correction required");
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, order_id = %order.id, "Creator attribution lookup failed");
+            }
+        }
+    }
+
     // Issue the customer's stable referral code only after payment is claimed
     // successfully. The encrypted token is safe to share; the server can
     // resolve its owner through the blind-indexed referral table.

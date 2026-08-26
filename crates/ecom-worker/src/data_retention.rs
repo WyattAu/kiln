@@ -118,6 +118,15 @@ impl DataRetentionWorker {
             }
         };
 
+        // GDPR minimisation: rendered email bodies (invoice PII) >12 months.
+        let email_bodies_purged = match self.purge_email_log_bodies().await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(error = %e, "email log body purge failed (non-fatal)");
+                0
+            }
+        };
+
         let checkouts_purged = match self.purge_expired_checkout_sessions().await {
             Ok(n) => n,
             Err(e) => {
@@ -133,6 +142,7 @@ impl DataRetentionWorker {
             co_purchases_refreshed,
             loyalty_expired,
             credit_restored,
+            email_bodies_purged,
             checkouts_purged,
             "Data retention cycle complete"
         );
@@ -155,6 +165,16 @@ impl DataRetentionWorker {
         }
 
         Ok(count)
+    }
+
+    /// Purge rendered email bodies older than 12 months (GDPR minimisation).
+    /// Recipient metadata stays (hashable/anonymizable); the HTML body —
+    /// which embeds full invoice PII — is the sensitive payload.
+    async fn purge_email_log_bodies(&self) -> Result<u64> {
+        GdprRepo::new(self.pool.clone())
+            .purge_email_log_bodies()
+            .await
+            .context("Failed to purge email log bodies")
     }
 
     /// Delete notification queue entries older than 30 days.

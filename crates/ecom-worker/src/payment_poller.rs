@@ -217,6 +217,8 @@ pub struct PaymentPoller {
     cycle_counter: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// `(encryption_key, discount_percent)` for referral-code minting.
     referral_creds: Option<(String, u8)>,
+    /// Creator commission percent on referred-order subtotal.
+    creator_commission_percent: u8,
 }
 
 impl PaymentPoller {
@@ -236,6 +238,7 @@ impl PaymentPoller {
             telegram_creds: None,
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             referral_creds: None,
+            creator_commission_percent: 10,
         }
     }
 
@@ -259,6 +262,7 @@ impl PaymentPoller {
             telegram_creds: None,
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             referral_creds: None,
+            creator_commission_percent: 10,
         }
     }
 
@@ -284,6 +288,13 @@ impl PaymentPoller {
     #[must_use]
     pub fn with_referral(mut self, encryption_key: String, discount_percent: u8) -> Self {
         self.referral_creds = Some((encryption_key, discount_percent));
+        self
+    }
+
+    /// Set the creator commission percent (parity with the HTTP pipeline).
+    #[must_use]
+    pub const fn with_creator_commission(mut self, percent: u8) -> Self {
+        self.creator_commission_percent = percent;
         self
     }
 
@@ -794,9 +805,9 @@ impl PaymentPoller {
     /// skipped them, silently denying crypto customers their benefits.
     /// Non-fatal by design.
     async fn award_crypto_loyalty_and_referral(&self, payment_id: Uuid) {
-        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email))) =
-            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String)>(
-                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email
+        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email, promo_code))) =
+            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String, Option<String>)>(
+                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email, o.promo_code
                    FROM orders o JOIN payments p ON p.order_id = o.id
                    WHERE p.id = $1",
             )
@@ -806,6 +817,8 @@ impl PaymentPoller {
         else {
             return;
         };
+        // Loyalty: 1pt per whole pound of the discounted base (parity with
+        // the bank-rail pipeline).
         if let Some(owner) = owner {
             let base = subtotal - discount_amount;
             let whole_pounds = rust_decimal::prelude::ToPrimitive::to_i64(&base.floor())
@@ -820,13 +833,44 @@ impl PaymentPoller {
                 tracing::warn!(error = %e, payment_id = %payment_id, "crypto loyalty award failed (non-fatal)");
             }
         }
+        // Referral mint (code also mints on-view in the account UI; the
+        // invite email is bank-rail-only — no email globals here).
         if let Some((key, pct)) = &self.referral_creds
             && let Err(e) =
                 ecom_db::referral::ensure_referral_code(&self.pool, &email, key, *pct, None).await
         {
-            // The code is mint-on-view in the account UI as well; the invite
-            // email is intentionally bank-rail-only (no email globals here).
             tracing::warn!(error = %e, payment_id = %payment_id, "crypto referral mint failed (non-fatal)");
+        }
+        // Creator commission: same referral-attribution hook as the
+        // bank-rail pipeline (approved creators only, idempotent per order).
+        if let (Some(promo), Some((key, _))) = (&promo_code, &self.referral_creds) {
+            let creators = ecom_db::repositories::creator_repo::CreatorRepo::new(self.pool.clone());
+            match creators.find_creator_for_promo_code(promo, key).await {
+                Ok(Some(creator_id)) => {
+                    let pct = rust_decimal::Decimal::from(self.creator_commission_percent);
+                    match creators
+                        .issue_commission(creator_id, order_id_here, subtotal, pct)
+                        .await
+                    {
+                        Ok(earned) if earned > rust_decimal::Decimal::ZERO => {
+                            tracing::info!(
+                                payment_id = %payment_id,
+                                creator = %creator_id,
+                                earned = %earned,
+                                "Creator commission credited (crypto)"
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            tracing::error!(error = %e, payment_id = %payment_id, "Creator commission FAILED — manual correction required");
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, payment_id = %payment_id, "Creator attribution lookup failed");
+                }
+            }
         }
     }
 
@@ -1688,6 +1732,18 @@ mod tests {
         let huge = dec("100000000000000000000000000");
         assert_eq!(
             PaymentPoller::amount_to_smallest_unit("eth", huge),
+            u128::MAX
+        );
+    }
+
+    #[test]
+    fn smallest_unit_fails_closed_on_unknown_and_overflow() {
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("erc20", dec("127")),
+            u128::MAX
+        );
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("spl", dec("999999999")),
             u128::MAX
         );
     }

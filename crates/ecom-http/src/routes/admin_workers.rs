@@ -23,9 +23,12 @@ use crate::state::AppState;
 /// `feature_overrides.abandoned_cart` gate. If the flag is off, it returns
 /// `sent: 0` without sending anything.
 pub async fn run_abandoned_cart_cycle(
-    _auth: RequireAdmin,
+    auth: RequireAdmin,
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    // Triggers outbound email bursts: re-authenticate (sudo mode).
+    crate::routes::auth::check_step_up(&state, &auth.0, &headers, ecom_auth::OP_WORKER_TRIGGER)?;
     let Some(globals) = state.email_globals().cloned() else {
         return Err(CoreError::BadRequest(
             "Email globals are not configured on this instance".into(),

@@ -67,6 +67,10 @@ pub struct Config {
     /// Percentage discount granted by customer referral codes.
     #[arg(long, env = "REFERRAL_DISCOUNT_PERCENT", default_value_t = 10)]
     pub referral_discount_percent: u8,
+    /// Creator commission on referred-order subtotal (%). Extra refund
+    /// quota credited to approved creators.
+    #[arg(long, env = "CREATOR_COMMISSION_PERCENT", default_value_t = 10)]
+    pub creator_commission_percent: u8,
 
     /// Tracing log filter.
     #[arg(long, env = "RUST_LOG", default_value = "info")]

@@ -36,6 +36,7 @@ mod batch_lookup;
 mod blog_posts;
 mod checkout_sessions;
 mod contact;
+mod creator;
 mod customers;
 mod email_previews;
 mod emails;
@@ -47,6 +48,7 @@ mod gocardless;
 mod health;
 mod loyalty;
 mod loyalty_redeem;
+mod merchant_feed;
 mod notifications;
 mod notify_wire;
 mod og_image;
@@ -68,6 +70,7 @@ mod subscriptions;
 mod tax;
 mod tenant_config;
 mod tier_pricing_calc;
+mod trust;
 mod wallid;
 mod wishlist;
 mod workflows;
@@ -235,6 +238,7 @@ fn api_v1() -> Router<AppState> {
         .route("/products", get(products::list_products))
         .route("/products/search", get(products::search_products))
         .route("/products/suggest", get(products::search_suggestions))
+        .route("/products/feed.xml", get(merchant_feed::merchant_feed))
         .route("/products/popular", get(products::popular_products))
         .route(
             "/products/{slug}/redirect",
@@ -384,6 +388,10 @@ fn api_v1() -> Router<AppState> {
         .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
         .route("/account/credit", get(store_credit::balance))
+        .route("/reviews/featured", get(trust::featured_reviews))
+        .route("/trust/stats", get(trust::trust_stats))
+        .route("/account/creator", get(creator::my_profile))
+        .route("/account/creator/apply", post(creator::apply))
         .route("/account/credit/history", get(store_credit::history))
         .route("/account/export", get(gdpr::self_export))
         .route("/account/erasure", post(gdpr::self_erasure))
@@ -445,6 +453,19 @@ fn api_v1() -> Router<AppState> {
             get(store_credit::admin_view),
         )
         .route("/admin/store-credit/grant", post(store_credit::admin_grant))
+        .route("/admin/creators", get(creator::admin_list))
+        .route(
+            "/admin/creators/{user_id}/approve",
+            post(creator::admin_approve),
+        )
+        .route(
+            "/admin/creators/{user_id}/reject",
+            post(creator::admin_reject),
+        )
+        .route(
+            "/admin/creators/{user_id}/bonus",
+            post(creator::admin_bonus),
+        )
         .route(
             "/admin/batches",
             get(admin_batches::list_batches).post(admin_batches::create_batch),

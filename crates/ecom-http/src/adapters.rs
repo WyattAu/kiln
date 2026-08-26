@@ -665,6 +665,9 @@ impl PaymentPort for PaymentAdapter {
     ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
         self.repo.list_combined(limit, offset, exclude_test).await
     }
+    async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error> {
+        self.repo.count_combined(exclude_test).await
+    }
     async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
         self.repo.list_pending_combined().await
     }
@@ -1847,6 +1850,36 @@ impl GdprPort for GdprAdapter {
     }
     async fn delete_old_notification_queue_entries(&self) -> Result<u64, sqlx::Error> {
         self.repo.delete_old_notification_queue_entries().await
+    }
+    async fn list_sessions_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_sessions_by_user(user_id).await
+    }
+    async fn list_login_attempts_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_login_attempts_by_user(user_id).await
+    }
+    async fn list_email_changes_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_email_changes_by_user(user_id).await
+    }
+    async fn list_credit_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_credit_by_user(user_id).await
+    }
+    async fn list_reviews_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_reviews_by_user(user_id).await
+    }
+    async fn list_wishlist_by_user(&self, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_wishlist_by_user(user_id).await
+    }
+    async fn list_email_log_by_email(&self, email: &str) -> Result<serde_json::Value, sqlx::Error> {
+        self.repo.list_email_log_by_email(email).await
+    }
+    async fn anonymize_email_log_by_email(&self, email: &str) -> Result<u64, sqlx::Error> {
+        self.repo.anonymize_email_log_by_email(email).await
     }
 }
 
