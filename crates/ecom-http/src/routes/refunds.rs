@@ -437,8 +437,11 @@ pub async fn mark_return_received(
 pub async fn process_refund_admin(
     auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<RefundWithSla>>, CoreError> {
+    // Money movement: re-authenticate (sudo mode).
+    crate::routes::auth::check_step_up(&state, &auth.0, &headers, ecom_auth::OP_ISSUE_REFUND)?;
     let admin_id = parse_admin_user_id(&auth.0)?;
     let repo = state.refund_repo();
 

@@ -96,9 +96,12 @@ pub async fn list_features(
 pub async fn update_feature(
     auth: RequireAdmin,
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(key): Path<String>,
     Json(body): Json<UpdateFeatureRequest>,
 ) -> Result<Json<ApiResponse<FeatureStatus>>, CoreError> {
+    // Store-wide behaviour toggle: re-authenticate (sudo mode).
+    crate::routes::auth::check_step_up(&state, &auth.0, &headers, ecom_auth::OP_FEATURE_TOGGLE)?;
     // Validate the feature key exists in the catalog.
     let entry = FEATURE_CATALOG
         .iter()

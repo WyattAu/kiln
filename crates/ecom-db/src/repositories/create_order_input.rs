@@ -51,6 +51,7 @@ pub struct OrderAttribution<'a> {
 /// All data needed to create an order with items, optional promo, and
 /// optional affiliate referral in a single transaction.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CreateOrderInput<'a> {
     // ── Customer & order header ─────────────────────────────────────
     /// Human-readable order number (e.g., "KP-20260706-1234").
@@ -75,6 +76,14 @@ pub struct CreateOrderInput<'a> {
     pub total: Decimal,
     /// Customer opted into the shipping-insurance guarantee at checkout.
     pub shipping_insurance: bool,
+    /// Consent evidence captured server-side (GDPR/PECR): 18+ age attestation.
+    pub consent_age: bool,
+    /// Consent evidence: research-use-only acknowledgement.
+    pub consent_research: bool,
+    /// Consent evidence: terms & conditions acceptance.
+    pub consent_terms: bool,
+    /// OPTIONAL marketing/ads consent (opt-in). Gates CAPI uploads.
+    pub consent_ads: bool,
     /// Insurance fee to snapshot (brand-config `insurance_cost`); zero when
     /// insurance is not selected. Server-derived, never client-supplied.
     pub insurance_fee: Decimal,
@@ -168,6 +177,11 @@ impl<'a> CreateOrderInput<'a> {
             shipping_cost,
             total,
             shipping_insurance: false,
+            // Legacy callers had no consent evidence recorded.
+            consent_age: false,
+            consent_research: false,
+            consent_terms: false,
+            consent_ads: false,
             insurance_fee: Decimal::ZERO,
             secure_token,
             shipping_address,

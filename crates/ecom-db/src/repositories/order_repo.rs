@@ -459,9 +459,11 @@ impl OrderRepo {
                                   shipping_address, billing_address, user_id, payment_method,
                                   promo_code_id, promo_code, discount_amount, free_shipping, referral_code,
                                   locale, display_currency, display_total, fx_rate_locked,
-                                  fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at)
+                                  fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
+                                  consent_age, consent_research, consent_terms, consent_ads)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
+                       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
+                       $29, $30, $31, $32)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -1147,7 +1149,11 @@ impl OrderRepo {
 
     // ── Worker methods (called by data_retention) ────────────────────
 
-    /// Anonymize PII on orders older than 2 years (preserves financial records).
+    /// Anonymize PII on orders older than 6 years (preserves financial records).
+    ///
+    /// 6 years aligns with UK HMRC record-keeping obligations (VAT Act 1994,
+    /// Sch. 11 para 6) — the lawful basis cited in the privacy policy. The
+    /// historic 2-year window destroyed records the law requires keeping.
     /// Returns the count affected.
     pub async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error> {
         // Zero-knowledge PII de-identification:
@@ -1166,7 +1172,7 @@ impl OrderRepo {
                 billing_address = NULL,
                 anonymized_at = now()
              WHERE anonymized_at IS NULL
-             AND created_at < now() - INTERVAL '2 years'
+             AND created_at < now() - INTERVAL '6 years'
              AND email NOT LIKE 'sha256:%'
              AND email NOT LIKE '%@anonymized.local'
              AND email NOT LIKE 'sha256:%'",
@@ -1194,6 +1200,9 @@ impl OrderRepo {
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL
+                 -- PECR/GDPR: conversion uploads only for orders with
+                 -- captured marketing consent. No consent, no upload.
+                 AND consent_ads = true
                  AND updated_at >= now() - ($1 || ' minutes')::interval
                ORDER BY updated_at ASC
                LIMIT 200",

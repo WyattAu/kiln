@@ -36,6 +36,7 @@ mod batch_lookup;
 mod blog_posts;
 mod checkout_sessions;
 mod contact;
+mod creator;
 mod customers;
 mod email_previews;
 mod emails;
@@ -384,6 +385,8 @@ fn api_v1() -> Router<AppState> {
         .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
         .route("/account/credit", get(store_credit::balance))
+        .route("/account/creator", get(creator::my_profile))
+        .route("/account/creator/apply", post(creator::apply))
         .route("/account/credit/history", get(store_credit::history))
         .route("/account/export", get(gdpr::self_export))
         .route("/account/erasure", post(gdpr::self_erasure))
@@ -445,6 +448,19 @@ fn api_v1() -> Router<AppState> {
             get(store_credit::admin_view),
         )
         .route("/admin/store-credit/grant", post(store_credit::admin_grant))
+        .route("/admin/creators", get(creator::admin_list))
+        .route(
+            "/admin/creators/{user_id}/approve",
+            post(creator::admin_approve),
+        )
+        .route(
+            "/admin/creators/{user_id}/reject",
+            post(creator::admin_reject),
+        )
+        .route(
+            "/admin/creators/{user_id}/bonus",
+            post(creator::admin_bonus),
+        )
         .route(
             "/admin/batches",
             get(admin_batches::list_batches).post(admin_batches::create_batch),

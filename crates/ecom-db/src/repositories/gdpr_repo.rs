@@ -176,4 +176,158 @@ impl GdprRepo {
         .await?;
         Ok(result.rows_affected())
     }
+
+    // ── Completeness additions (Art. 15/20): every table holding personal
+    // data must be exportable. Historic export was orders + addresses only.
+
+    /// Auth sessions (device list: user agents, IPs, timestamps).
+    pub async fn list_sessions_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT user_agent, ip_address, created_at, last_used_at, revoked_at
+                   FROM auth_sessions WHERE user_id = $1
+                 ORDER BY created_at DESC
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Login attempts / lockout history.
+    pub async fn list_login_attempts_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT failed_count, locked_until, updated_at
+                   FROM auth_login_attempts WHERE user_id = $1
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Email-change request history (old/new addresses, confirmations).
+    pub async fn list_email_changes_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT new_email, requested_at, confirmed_at, expires_at
+                   FROM auth_email_changes WHERE user_id = $1
+                 ORDER BY requested_at DESC
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Store-credit ledger.
+    pub async fn list_credit_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT amount, balance_after, reason, order_id, refund_id, note, created_at
+                   FROM store_credit_transactions WHERE user_id = $1
+                 ORDER BY created_at DESC
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Product reviews authored by the user.
+    pub async fn list_reviews_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT rating, title, body, verified_purchase, created_at
+                   FROM product_reviews WHERE user_id = $1
+                 ORDER BY created_at DESC
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Wishlist contents.
+    pub async fn list_wishlist_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT product_id, created_at
+                   FROM wishlists WHERE user_id = $1
+                 ORDER BY created_at DESC
+               ) t",
+        )
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Transactional email log (subjects + timestamps; bodies excluded to
+    /// keep the export bounded, delivery status included).
+    pub async fn list_email_log_by_email(
+        &self,
+        email: &str,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+                 SELECT subject, template_name, status, created_at
+                   FROM email_log WHERE recipient = $1
+                 ORDER BY created_at DESC LIMIT 500
+               ) t",
+        )
+        .bind(email)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    // ── B3: erasure completeness for email_log ──
+
+    /// Anonymize the transactional email log for an email on erasure.
+    /// Recipient is irreversibly hashed (matching the order-anonymization
+    /// scheme) so delivery history remains queryable without PII.
+    pub async fn anonymize_email_log_by_email(&self, email: &str) -> Result<u64, sqlx::Error> {
+        let res = sqlx::query(
+            r"UPDATE email_log
+                  SET recipient = 'sha256:' || encode(digest($1, 'sha256'), 'hex')
+                WHERE recipient = $1",
+        )
+        .bind(email)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    /// Purge email-log bodies older than 12 months (retention job).
+    /// Recipient metadata is kept (hashed by the anonymizer); the rendered
+    /// HTML (full invoice PII) is the sensitive payload and is dropped.
+    pub async fn purge_email_log_bodies(&self) -> Result<u64, sqlx::Error> {
+        let res = sqlx::query(
+            r"UPDATE email_log
+                  SET html_body = NULL
+                WHERE created_at < now() - INTERVAL '12 months'
+                  AND html_body IS NOT NULL",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
 }

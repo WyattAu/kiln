@@ -11,6 +11,7 @@ pub mod blog_repo;
 pub mod checkout_session_repo;
 pub mod claim_repo;
 pub mod create_order_input;
+pub mod creator_repo;
 pub mod customer_group_repo;
 pub mod customer_repo;
 pub mod email_log_repo;

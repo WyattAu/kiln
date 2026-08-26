@@ -107,6 +107,27 @@ pub fn decrypt_referral_code(code: &str, encryption_key: &str) -> Result<String>
     String::from_utf8(plaintext).context("referral email is not valid UTF-8")
 }
 
+/// Decrypt a raw `email_ciphertext` envelope (as stored in
+/// `customer_referral_codes`) back to the referrer email. Used for
+/// creator-attribution joins; must never be exposed over HTTP.
+pub fn decrypt_ciphertext(envelope: &[u8], encryption_key: &str) -> Result<String> {
+    let key = key_bytes(encryption_key)?;
+    let (nonce_bytes, ciphertext) = envelope
+        .split_at_checked(12)
+        .ok_or_else(|| anyhow!("invalid referral ciphertext envelope"))?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("invalid referral key"))?;
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(nonce_bytes),
+            Payload {
+                msg: ciphertext,
+                aad: AAD,
+            },
+        )
+        .map_err(|_| anyhow!("referral ciphertext authentication failed"))?;
+    String::from_utf8(plaintext).context("referral email is not valid UTF-8")
+}
+
 /// Create or retrieve the stable referral code for an email address and
 /// create its associated percentage promo code.
 ///

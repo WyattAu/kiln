@@ -431,6 +431,10 @@ async fn create_order_uncached(
         shipping_cost: shipping,
         total,
         shipping_insurance: body.shipping_insurance,
+        consent_age: body.consent_age,
+        consent_research: body.consent_research,
+        consent_terms: body.consent_terms,
+        consent_ads: body.consent_ads,
         insurance_fee,
         secure_token: token,
         shipping_address: body.shipping_address.as_ref(),
@@ -628,6 +632,14 @@ async fn create_order_uncached(
 const WALLID_COUNTRIES: [&str; 6] = ["BE", "FR", "IE", "NL", "PT", "ES"];
 
 fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
+    // Legal gates: server-side evidence that the customer attested 18+,
+    // research-use-only, and accepted the terms. Client-only checkboxes
+    // were unauditable; direct API calls bypassed them entirely.
+    if !body.consent_age || !body.consent_research || !body.consent_terms {
+        return Err(CoreError::BadRequest(
+            "Order requires 18+ age confirmation, research-use acknowledgement and terms acceptance".into(),
+        ));
+    }
     if body.items.is_empty() {
         return Err(CoreError::BadRequest(
             "Order must contain at least one item".into(),
@@ -1306,6 +1318,7 @@ pub struct PriceValidationError {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CreateOrderRequest {
     pub email: String,
     pub first_name: String,
@@ -1368,6 +1381,20 @@ pub struct CreateOrderRequest {
     pub referrer: Option<String>,
     #[serde(default)]
     pub landing_path: Option<String>,
+    /// Consent evidence (18+ age attestation). REQUIRED — order creation
+    /// rejects without it (legal gate for a research-materials store).
+    #[serde(default)]
+    pub consent_age: bool,
+    /// Consent evidence (research-use-only acknowledgement). REQUIRED.
+    #[serde(default)]
+    pub consent_research: bool,
+    /// Consent evidence (terms acceptance). REQUIRED.
+    #[serde(default)]
+    pub consent_terms: bool,
+    /// OPTIONAL marketing consent (opt-in). Gates CAPI conversion uploads
+    /// to Meta/TikTok/Google — no consent, no upload (UK GDPR/PECR).
+    #[serde(default)]
+    pub consent_ads: bool,
 }
 
 /// Default locale when the client doesn't send one. Matches the
@@ -1623,6 +1650,10 @@ mod tests {
     #[test]
     fn validate_order_request_rejects_prohibited_countries() {
         let mk = |country: &str| CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),
@@ -1666,6 +1697,10 @@ mod tests {
     #[test]
     fn validate_order_request_enforces_bank_rail_country() {
         let mk = |country: &str, method: &str| CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),
@@ -1712,6 +1747,10 @@ mod tests {
     #[test]
     fn validate_order_request_rejects_empty_items() {
         let body = CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),
@@ -1744,6 +1783,10 @@ mod tests {
     fn rail_guard_full_matrix() {
         // Comprehensive matrix: every (country, payment_method) combination
         let mk = |country: &str, method: &str| CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),
@@ -1837,6 +1880,10 @@ mod tests {
     #[test]
     fn extract_country_defaults_to_gb() {
         let body = CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),
@@ -1871,6 +1918,10 @@ mod tests {
     #[test]
     fn extract_country_reads_from_shipping_address() {
         let body = CreateOrderRequest {
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
             email: "a@b.com".into(),
             first_name: "A".into(),
             last_name: "B".into(),

@@ -20,6 +20,10 @@ use crate::job_queue::JobQueue;
 /// An email job to be sent asynchronously.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EmailJob {
+    /// Durable outbox row (`notification_queue.id`) — when Some, the
+    /// consumer marks the row sent/failed so the outbox sweeper can
+    /// recover jobs lost to process death.
+    pub outbox_id: Option<Uuid>,
     /// Recipient email address.
     pub to: String,
     /// Email subject line.
@@ -37,6 +41,7 @@ pub struct EmailJob {
 /// Background email consumer. Pulls jobs from a `flume` channel and sends them
 /// via the Resend API with retry logic.
 pub struct EmailQueue {
+    pool: Option<sqlx::PgPool>,
     rx: flume::Receiver<EmailJob>,
     tx: flume::Sender<EmailJob>,
     client: EmailClient,
@@ -49,6 +54,7 @@ pub struct EmailQueue {
 pub struct EmailSender {
     tx: flume::Sender<EmailJob>,
     redis_queue: Option<Arc<JobQueue>>,
+    pool: Option<sqlx::PgPool>,
 }
 
 const MAX_RETRIES: u32 = 3;
@@ -60,7 +66,21 @@ impl EmailQueue {
     #[must_use]
     pub fn new(client: EmailClient) -> Self {
         let (tx, rx) = flume::bounded(QUEUE_CAPACITY);
-        Self { rx, tx, client }
+        Self {
+            rx,
+            tx,
+            client,
+            pool: None,
+        }
+    }
+
+    /// Attach a DB pool so emails are also persisted to the durable outbox
+    /// (`notification_queue`): a crash between the paid-transition and the
+    /// flume enqueue used to lose the payment email forever.
+    #[must_use]
+    pub fn with_pool(mut self, pool: sqlx::PgPool) -> Self {
+        self.pool = Some(pool);
+        self
     }
 
     /// Return a cloneable sender handle for enqueueing jobs.
@@ -69,6 +89,7 @@ impl EmailQueue {
         EmailSender {
             tx: self.tx.clone(),
             redis_queue: None,
+            pool: self.pool.clone(),
         }
     }
 
@@ -78,6 +99,7 @@ impl EmailQueue {
         EmailSender {
             tx: self.tx.clone(),
             redis_queue: Some(redis_queue),
+            pool: self.pool.clone(),
         }
     }
 
@@ -103,6 +125,14 @@ impl EmailQueue {
                         to = %to,
                         "Email sent successfully"
                     );
+                    if let (Some(id), Some(pool)) = (job.outbox_id, self.pool.as_ref()) {
+                        let _ = sqlx::query(
+                            "UPDATE notification_queue SET status = 'sent', last_attempt_at = now() WHERE id = $1",
+                        )
+                        .bind(id)
+                        .execute(pool)
+                        .await;
+                    }
                 }
                 Err(e) if job.retries < MAX_RETRIES => {
                     let delay = RETRY_BASE_DELAY * 2u32.pow(job.retries);
@@ -117,7 +147,7 @@ impl EmailQueue {
                     let tx = self.tx.clone();
                     let retry_job = EmailJob {
                         retries: job.retries + 1,
-                        ..job
+                        ..job.clone()
                     };
                     tokio::spawn(async move {
                         tokio::time::sleep(delay).await;
@@ -131,6 +161,15 @@ impl EmailQueue {
                         retries = job.retries,
                         "Email permanently failed after max retries"
                     );
+                    if let (Some(id), Some(pool)) = (job.outbox_id, self.pool.as_ref()) {
+                        let _ = sqlx::query(
+                            "UPDATE notification_queue SET status = 'failed', attempts = $2, last_attempt_at = now() WHERE id = $1",
+                        )
+                        .bind(id)
+                        .bind(i32::try_from(job.retries).unwrap_or(i32::MAX) + 1)
+                        .execute(pool)
+                        .await;
+                    }
                 }
             }
         }
@@ -139,6 +178,18 @@ impl EmailQueue {
 }
 
 impl EmailSender {
+    /// The underlying channel sender (used by the outbox sweeper to
+    /// re-inject orphaned jobs into the normal consumer path).
+    #[must_use]
+    pub fn channel(&self) -> flume::Sender<EmailJob> {
+        self.tx.clone()
+    }
+
+    /// Pool accessor for the outbox sweeper.
+    #[must_use]
+    pub fn pool(&self) -> Option<sqlx::PgPool> {
+        self.pool.clone()
+    }
     /// Enqueue an email for async delivery.
     ///
     /// If a Redis queue is available, enqueues to Redis for durable processing.
@@ -190,8 +241,31 @@ impl EmailSender {
             );
         }
 
+        // Durable outbox FIRST: the row survives process death. The flume
+        // consumer marks it sent/failed; a sweeper re-sends rows still
+        // 'queued' after the in-process path should have handled them.
+        let outbox_id = if let Some(pool) = &self.pool {
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO notification_queue (type, recipient, subject, body, status, attempts)
+                 VALUES ('email', $1, $2, $3, 'queued', 0) RETURNING id",
+            )
+            .bind(to)
+            .bind(subject)
+            .bind(html)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, to = %to, "outbox insert failed");
+                e
+            })
+            .ok()
+        } else {
+            None
+        };
+
         self.tx
             .send_async(EmailJob {
+                outbox_id,
                 to: to.to_string(),
                 subject: subject.to_string(),
                 html: html.to_string(),
@@ -211,6 +285,7 @@ mod tests {
     #[test]
     fn email_job_serialization_roundtrip() {
         let job = EmailJob {
+            outbox_id: None,
             to: "test@example.com".to_string(),
             subject: "Order Confirmation".to_string(),
             html: "<h1>Hello</h1>".to_string(),
@@ -231,6 +306,7 @@ mod tests {
     #[test]
     fn email_job_clone() {
         let job = EmailJob {
+            outbox_id: None,
             to: "test@example.com".to_string(),
             subject: "Subject".to_string(),
             html: "<p>Body</p>".to_string(),
@@ -249,6 +325,7 @@ mod tests {
     #[test]
     fn email_job_debug_format() {
         let job = EmailJob {
+            outbox_id: None,
             to: "test@example.com".to_string(),
             subject: "Subject".to_string(),
             html: "<p>Body</p>".to_string(),
@@ -289,6 +366,7 @@ mod tests {
     #[test]
     fn email_job_json_field_names() {
         let job = EmailJob {
+            outbox_id: None,
             to: "a@b.com".to_string(),
             subject: "Test".to_string(),
             html: "<p>Hi</p>".to_string(),

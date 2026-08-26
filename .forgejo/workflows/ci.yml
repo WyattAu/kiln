@@ -3,6 +3,9 @@ name: Engine CI
 on:
   push:
     branches: [main, staging]
+    # Tags gate releases: kp_ecom pins engine tags for production deploys,
+    # so a tag must never point at untested code.
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -41,6 +44,44 @@ jobs:
           fi
       - name: Run nextest
         run: cargo nextest run --workspace --lib --locked
+
+  test-integration:
+    name: Integration tests (tests/ dirs, live Postgres)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres:16-alpine
+        env:
+          POSTGRES_USER: ecom
+          POSTGRES_PASSWORD: ecom
+          POSTGRES_DB: ecom_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SQLX_OFFLINE: "true"
+      DATABASE_URL: postgres://ecom:ecom@postgres:5432/ecom_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install cargo-nextest
+        run: |
+          if ! command -v cargo-nextest >/dev/null 2>&1; then
+            cargo install cargo-nextest --locked
+          fi
+      # Run every tests/ directory INCLUDING the #[ignore]d tests that
+      # need a live database (concurrency claims, session rotation/reuse).
+      # These are the codebase's only real race-condition tests; the `test`
+      # job's `--lib` flag never executed them.
+      - name: Run integration suites (incl. ignored DB tests)
+        run: cargo test --workspace --locked --no-fail-fast --tests -- --include-ignored
 
   coverage:
     name: Coverage (tarpaulin)

@@ -60,9 +60,13 @@ pub const OP_FEATURE_TOGGLE: &str = "features:toggle";
 pub const OP_WORKER_TRIGGER: &str = "workers:trigger";
 
 /// The staff pipeline: hardened.
+///
+/// `mfa_required: true` — admin/manager accounts MUST have a second factor.
+/// (Grace note: operators should enroll TOTP BEFORE deploying this change;
+/// the login gate will otherwise reject password-only staff logins.)
 pub const STAFF_POLICY: AuthPolicy = AuthPolicy {
     kind: PolicyKind::Staff,
-    mfa_required: false,
+    mfa_required: true,
     passkey_grace_days: Some(30),
     access_ttl_secs: crate::tokens::ACCESS_TOKEN_TTL_SECS,
     refresh_ttl_secs: crate::tokens::REFRESH_TOKEN_TTL_SECS,
@@ -140,7 +144,7 @@ mod tests {
     fn staff_policy_is_hardened() {
         let p = policy_for(UserRole::Admin);
         assert_eq!(p.kind, PolicyKind::Staff);
-        assert!(!p.mfa_required);
+        assert!(p.mfa_required, "staff MFA must be enforced");
         assert_eq!(p.passkey_grace_days, Some(30));
         assert!(requires_step_up(p, OP_ISSUE_REFUND));
         assert!(requires_step_up(p, OP_GDPR_ERASURE));
@@ -150,7 +154,7 @@ mod tests {
     fn customer_policy_is_frictionless() {
         let p = policy_for(UserRole::Customer);
         assert_eq!(p.kind, PolicyKind::Customer);
-        assert!(!p.mfa_required);
+        assert!(!p.mfa_required, "customers keep low-friction login");
         assert!(p.passkey_grace_days.is_none());
         assert!(!requires_step_up(p, OP_ISSUE_REFUND));
     }
@@ -162,12 +166,14 @@ mod tests {
 
     #[test]
     fn mfa_gate_states() {
-        // Staff without factors → no MFA required (mfa_required is false)
+        // Staff without factors → forced enrollment (mfa_required is true)
         assert_eq!(
             evaluate_mfa_gate(&STAFF_POLICY, false, false),
-            MfaGate::NotRequired
+            MfaGate::EnrollmentRequired {
+                passkey_deadline_days: Some(30)
+            }
         );
-        // Staff with TOTP → challenge (user chose to enroll)
+        // Staff with TOTP → challenge
         assert_eq!(
             evaluate_mfa_gate(&STAFF_POLICY, true, false),
             MfaGate::Challenge
