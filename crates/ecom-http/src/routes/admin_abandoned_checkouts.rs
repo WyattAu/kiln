@@ -14,6 +14,11 @@ pub async fn list_abandoned_checkouts(
     Json<PaginatedResponse<ecom_db::repositories::checkout_session_repo::CheckoutSessionRow>>,
     CoreError,
 > {
+    if let Some(ref s) = filters.status
+        && !matches!(s.as_str(), "abandoned" | "converted" | "all")
+    {
+        return Err(CoreError::Validation("Invalid status filter".into()));
+    }
     let repo = state.checkout_session_repo();
     let page = filters.page.unwrap_or(1).max(1);
     let per_page = filters.per_page.unwrap_or(20).clamp(1, 100);

@@ -34,6 +34,7 @@ pub struct CheckoutSessionFilters {
     pub search: Option<String>,
     pub country: Option<String>,
     pub utm_source: Option<String>,
+    pub status: Option<String>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
     #[serde(default)]
@@ -159,10 +160,19 @@ impl CheckoutSessionRepo {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let mut where_clauses = vec![
-            "converted_at IS NULL".to_string(),
-            "updated_at < now() - interval '1 hour'".to_string(),
-        ];
+        let status = filters.status.as_deref().unwrap_or("abandoned");
+        let mut where_clauses = Vec::new();
+        match status {
+            "converted" => where_clauses.push("converted_at IS NOT NULL".to_string()),
+            "all" => where_clauses.push(
+                "(converted_at IS NULL AND updated_at < now() - interval '1 hour' OR converted_at IS NOT NULL)"
+                    .to_string(),
+            ),
+            _ => {
+                where_clauses.push("converted_at IS NULL".to_string());
+                where_clauses.push("updated_at < now() - interval '1 hour'".to_string());
+            }
+        }
         if exclude_test {
             where_clauses.push(
                 "email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'".to_string(),
