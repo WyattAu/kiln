@@ -36,6 +36,7 @@ pub mod seo_glossary_repo;
 pub mod seo_internal_link_repo;
 pub mod seo_redirect_repo;
 pub mod shipping_repo;
+pub mod stock_repo;
 pub mod store_credit_repo;
 pub mod stripe_repo;
 pub mod subscription_repo;

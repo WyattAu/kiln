@@ -127,7 +127,7 @@ impl PaymentReconciler {
             .await?;
         let mut acted = 0usize;
         for p in &payments {
-            let outcome = self.check_fena(&p.fena_payment_id).await;
+            let outcome = self.check_fena(&p.fena_payment_id, p.amount).await;
             match outcome {
                 ProviderStatus::Paid => {
                     self.state
@@ -278,7 +278,11 @@ impl PaymentReconciler {
     }
 
     /// Live Fena status check (public API — same contract as `verify`).
-    async fn check_fena(&self, fena_payment_id: &str) -> ProviderStatus {
+    async fn check_fena(
+        &self,
+        fena_payment_id: &str,
+        expected_amount: rust_decimal::Decimal,
+    ) -> ProviderStatus {
         let config = self.state.config();
         let url = format!(
             "{}/public/payment-flow/payment/{}",
@@ -304,9 +308,12 @@ impl PaymentReconciler {
         let fully = data["isFullyPaid"].as_bool().unwrap_or(false);
         let status = data["status"].as_str().unwrap_or("unknown").to_string();
         let paid_amount = data["paidAmount"].as_str().unwrap_or("0.00");
+        let paid_decimal: rust_decimal::Decimal = paid_amount.parse().unwrap_or_default();
+        // A non-zero paidAmount must ALSO cover the expected amount — any
+        // partial payment must never confirm the order (parity with fena.rs).
         if fully
             || fena_status_is_paid(&status)
-            || (paid_amount != "0.00" && !paid_amount.is_empty())
+            || (paid_decimal > rust_decimal::Decimal::ZERO && paid_decimal >= expected_amount)
         {
             ProviderStatus::Paid
         } else if fena_status_is_terminal_failure(&status) {

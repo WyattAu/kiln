@@ -273,6 +273,11 @@ impl PaymentRepo {
     }
 
     /// Update a payment's confirmations, `tx_hash`, and status.
+    ///
+    /// Status-guarded: only `pending`/`confirming` rows may be updated by the
+    /// poller. A stale poller must never resurrect a terminal state
+    /// (`failed`, `expired`, `completed`, `abandoned`); expired rows are
+    /// revived exclusively by the post-expiry sweep's atomic claim.
     pub async fn update_confirmation_status(
         &self,
         payment_id: Uuid,
@@ -284,7 +289,7 @@ impl PaymentRepo {
             r"UPDATE payments SET
                confirmations = $2, tx_hash = COALESCE($3, tx_hash),
                status = $4::payment_status, updated_at = now()
-               WHERE id = $1",
+               WHERE id = $1 AND status IN ('pending', 'confirming')",
         )
         .bind(payment_id)
         .bind(confirmations)

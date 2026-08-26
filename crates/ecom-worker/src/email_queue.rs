@@ -15,7 +15,7 @@ use ecom_email::EmailClient;
 use tracing;
 use uuid::Uuid;
 
-use crate::job_queue::{JobQueue, job_types};
+use crate::job_queue::JobQueue;
 
 /// An email job to be sent asynchronously.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -178,34 +178,18 @@ impl EmailSender {
         order_id: Option<Uuid>,
         template_name: Option<&str>,
     ) -> Result<()> {
-        // Try Redis first if available
-        if let Some(ref queue) = self.redis_queue {
-            let payload = serde_json::json!({
-                "to": to,
-                "subject": subject,
-                "html": html,
-                "order_id": order_id.map(|id| id.to_string()),
-                "template_name": template_name,
-            });
-            match queue.enqueue_job(job_types::SEND_EMAIL, payload).await {
-                Ok(job_id) => {
-                    tracing::debug!(
-                        job_id = %job_id,
-                        to = %to,
-                        "Email enqueued via Redis"
-                    );
-                    return Ok(());
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        "Redis enqueue failed, falling back to flume"
-                    );
-                }
-            }
+        // SECURITY/RELIABILITY FIX: the Redis job-queue path is DISABLED for
+        // email. `dequeue_job` has no production consumer — emails enqueued
+        // to Redis were never sent (silent black hole whenever REDIS_URL was
+        // configured). The flume channel has a real consumer with retries.
+        // Redis remains in use for rate limits and worker locks only.
+        if self.redis_queue.is_some() {
+            tracing::debug!(
+                to = %to,
+                "Redis email path disabled (no consumer) — using flume channel"
+            );
         }
 
-        // Fallback to flume
         self.tx
             .send_async(EmailJob {
                 to: to.to_string(),

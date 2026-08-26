@@ -106,6 +106,22 @@ pub async fn submit_review(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
+    // IDOR guard: an authenticated user may only review THEIR OWN order.
+    // (Guests authenticate via the order token checked above.)
+    if let (Some(reviewer), Some(owner)) = (
+        user_uuid,
+        state
+            .order_repo()
+            .find_by_id(order_id)
+            .await?
+            .and_then(|o| o.user_id),
+    ) && reviewer != owner
+    {
+        return Err(CoreError::Forbidden(
+            "You can only review your own orders".into(),
+        ));
+    }
+
     let completed = order.1 == "delivered" || order.1 == "shipped" || order.1 == "paid";
     if !completed {
         return Err(CoreError::BadRequest(

@@ -71,8 +71,19 @@ pub async fn webhook(
 ) -> Result<StatusCode, CoreError> {
     let config = state.config();
 
-    // Verify webhook signature if secret is configured
-    if !config.bacs_dd_webhook_secret.is_empty() {
+    // Fail-closed signature verification. An empty secret must NEVER mean
+    // "accept unsigned webhooks" — an unsigned `cleared` event would mark
+    // real payments as cleared without any provider authentication.
+    if config.bacs_dd_webhook_secret.is_empty() {
+        tracing::error!(
+            "Bacs DD webhook rejected: BACS_DD_WEBHOOK_SECRET is not configured \
+             (fail-closed — set the secret or disable the bacs_dd provider)"
+        );
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "Webhook not configured",
+        )));
+    }
+    {
         let sig = headers
             .get("x-bacs-signature")
             .or_else(|| headers.get("x-signature"))

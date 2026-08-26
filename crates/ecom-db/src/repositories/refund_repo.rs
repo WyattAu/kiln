@@ -291,11 +291,20 @@ impl RefundRepo {
     }
 
     /// Set a refund's status to `processing`.
+    ///
+    /// Status-guarded: a `completed` (or `rejected`/`failed`) refund must
+    /// never be resurrected — the historic unguarded UPDATE allowed a
+    /// completed refund to be flipped back to `processing` and then
+    /// processed again, double-issuing store credit and double-restoring
+    /// stock.
     pub async fn mark_processing(&self, id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE refunds SET status = 'processing', updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE refunds SET status = 'processing', updated_at = now()
+             WHERE id = $1 AND status IN ('pending', 'approved')",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

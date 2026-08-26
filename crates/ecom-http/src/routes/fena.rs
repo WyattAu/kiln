@@ -121,10 +121,15 @@ pub async fn verify_payment(
     let fena_status = data["status"].as_str().unwrap_or("unknown");
 
     let paid_amount = data["paidAmount"].as_str().unwrap_or("0.00");
+    let paid_decimal: rust_decimal::Decimal = paid_amount.parse().unwrap_or_default();
+    // A non-zero paidAmount must ALSO cover the expected amount: treating any
+    // partial payment as fully paid confirmed £200 orders on £0.01 transfers.
+    // isFullyPaid / terminal paid statuses remain authoritative on their own.
+    let paid_covers_order = paid_decimal >= payment.amount;
 
     let is_paid = is_fully_paid
         || fena_status_is_paid(fena_status)
-        || (paid_amount != "0.00" && !paid_amount.is_empty());
+        || (paid_decimal > rust_decimal::Decimal::ZERO && paid_covers_order);
 
     if is_paid && db_status != "paid" {
         // Mark payment as paid in DB

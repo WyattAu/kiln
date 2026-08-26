@@ -24,7 +24,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/auth/verify-email",
     // Email-change confirmation arrives from an email link (token in body).
     "/api/v1/auth/email-change/confirm",
-    "/api/v1/orders",
+    // NOTE: "/api/v1/orders" (prefix) is deliberately NOT here any more.
+    // The prefix exemption + cookie-based attribution + automatic store
+    // credit on order create allowed a cross-site forced order on a
+    // logged-in victim. The guard below now tolerates cookieless (guest)
+    // requests, so guests are unaffected while cookie-auth'd sessions must
+    // present the double-submit header.
     "/api/v1/orders/validate",
     "/api/v1/orders/validate-prices",
     "/api/v1/orders/lookup",
@@ -109,6 +114,10 @@ pub async fn csrf_guard(req: Request, next: Next) -> Result<Response, CoreError>
         {
             Ok(next.run(req).await)
         }
+        // No CSRF cookie means no cookie-authenticated session — there are
+        // no ambient credentials a cross-site request could ride. Guest
+        // checkout (no login) legitimately lands here.
+        (None, _) => Ok(next.run(req).await),
         _ => Err(CoreError::Unauthorized),
     }
 }
@@ -150,10 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn exempt_paths_contains_orders() {
+    fn orders_create_is_csrf_protected() {
+        // Deliberately NOT exempt: cookie-authenticated order creation must
+        // present the double-submit token (cross-site forced-order fix).
         assert!(
-            CSRF_EXEMPT_PATHS.contains(&"/api/v1/orders"),
-            "missing /api/v1/orders"
+            !CSRF_EXEMPT_PATHS.contains(&"/api/v1/orders"),
+            "/api/v1/orders must NOT be CSRF-exempt"
         );
     }
 
@@ -251,7 +262,6 @@ mod tests {
             "/api/v1/auth/verify-email",
             // Email-change confirmation arrives from an email link (token in body).
             "/api/v1/auth/email-change/confirm",
-            "/api/v1/orders",
             "/api/v1/orders/validate",
             "/api/v1/orders/validate-prices",
             "/api/v1/orders/lookup",
@@ -280,12 +290,15 @@ mod tests {
     }
 
     #[test]
-    fn exempt_paths_starts_with_matching() {
+    fn orders_prefix_no_longer_blanket_exempt() {
+        // The prefix exemption enabled cross-site forced orders on
+        // cookie-authenticated victims; only exact token-gated subpaths
+        // remain exempt.
         let path = "/api/v1/orders/123/details";
         let is_exempt = CSRF_EXEMPT_PATHS.iter().any(|p| path.starts_with(p));
         assert!(
-            is_exempt,
-            "paths starting with /api/v1/orders should be exempt"
+            !is_exempt,
+            "paths starting with /api/v1/orders must NOT be blanket-exempt"
         );
     }
 

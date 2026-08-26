@@ -86,6 +86,27 @@ pub async fn create_payment(
         .parse()
         .map_err(|e: String| CoreError::BadRequest(e))?;
 
+    // SECURITY: reject coins we cannot price correctly or verify on-chain.
+    // - Generic Erc20/Bep20/Spl/Trc20: no per-contract price feed and no
+    //   per-token decimals — the historic `_ =>` fallback silently stored
+    //   the GBP total AS token units (incident 2026-08, ~20% underpayment).
+    // - Bnb/Trx/Trc20: no receiving derivation configured.
+    // - Sol/Spl: verification checker not operational in this deployment.
+    // - Lusdt: no poller dispatch arm.
+    match coin {
+        CryptoCoin::Eth
+        | CryptoCoin::Usdt
+        | CryptoCoin::Usdc
+        | CryptoCoin::Dai
+        | CryptoCoin::Btc
+        | CryptoCoin::Lbtc => {}
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "{other} payments are not currently supported. Supported: ETH, USDT, USDC, DAI, BTC, L-BTC."
+            )));
+        }
+    }
+
     // Derive a real HD wallet address. Fail hard if wallet is not configured
     // or derivation fails — never return a fake address to a customer.
     let wallet = state.wallet().ok_or_else(|| {
@@ -175,8 +196,16 @@ pub async fn create_payment(
                 Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
             )
         }
-        // Generic ERC-20/BEP-20/SPL/TRC-20 and any future variant: pass GBP total
-        _ => (total, Decimal::from(1)),
+        // NOTE: there is deliberately NO catch-all arm. The explicit match
+        // guard above rejects unsupported coins; if a new coin variant is
+        // added to CryptoCoin without a pricing arm, compilation fails here
+        // instead of silently mispricing. Rejected variants reach this arm
+        // only if the guard above is ever removed — keep the rejection.
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "{other} payments are not currently supported."
+            )));
+        }
     };
 
     // wallet_address is the merchant's master wallet identifier; payment_address

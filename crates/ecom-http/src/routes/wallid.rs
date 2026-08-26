@@ -317,11 +317,21 @@ pub async fn webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, CoreError> {
-    // Verify HMAC signature if webhook secret is configured
+    // Fail-closed signature verification. An empty secret must NEVER mean
+    // "accept unsigned webhooks": an unsigned SUCCESS event naming a known
+    // api_payment_id (returned to the payer at payment creation) would mark
+    // an order paid without payment.
     let config = state.config();
-    if !config.wallid_webhook_secret.is_empty()
-        && let Err(e) = verify_wallid_signature(&headers, &body, &config.wallid_webhook_secret)
-    {
+    if config.wallid_webhook_secret.is_empty() {
+        tracing::error!(
+            "Wallid webhook rejected: WALLID_WEBHOOK_SECRET is not configured \
+             (fail-closed — set the secret or disable the wallid provider)"
+        );
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "Webhook not configured",
+        )));
+    }
+    if let Err(e) = verify_wallid_signature(&headers, &body, &config.wallid_webhook_secret) {
         tracing::warn!(error = %e, "Wallid webhook signature verification failed");
         return Err(CoreError::BadRequest("Invalid signature".into()));
     }

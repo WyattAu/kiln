@@ -695,6 +695,7 @@ pub async fn set_rankings(
 }
 
 pub async fn delete_variant_image(
+    _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(variant_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {

@@ -145,6 +145,16 @@ impl AppState {
         .await;
         let stock_service = StockService::new(pool.clone());
         let token_secrets = ecom_auth::TokenSecrets::from_env();
+        // Fail boot on weak token secrets: a short HS256 secret silently
+        // yields forgeable session/reset/step-up tokens (historic behaviour
+        // booted fine on a 1-char JWT_SECRET).
+        if let Err(weak) = token_secrets.validate_strength() {
+            panic!(
+                "FATAL: token secret(s) shorter than 32 bytes: {}. \
+                 Generate with: openssl rand -base64 48",
+                weak.join(", ")
+            );
+        }
         Self {
             auth_sessions: Arc::new(ecom_db::repositories::auth_repo::AuthSessionRepo::new(
                 pool.clone(),

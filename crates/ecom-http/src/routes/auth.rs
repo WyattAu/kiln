@@ -865,13 +865,20 @@ pub async fn forgot_password(
             if let Err(e) = sender.send(&user.email, "Password Reset", &html).await {
                 tracing::warn!(error = %e, "Failed to enqueue password reset email");
             }
-        } else {
-            // Email not configured — return the token so it can be used in dev.
+        } else if std::env::var("AUTH_DEV_RESET_TOKENS").ok().as_deref() == Some("1") {
+            // Explicit opt-in dev mode only. The historic unconditional
+            // return meant a Resend outage in production handed out valid
+            // password-reset tokens for ANY email address — account takeover.
             return Ok(Json(ApiResponse::ok(serde_json::json!({
                 "message": "Email not configured — returning reset token (dev mode)",
                 "reset_token": token,
                 "reset_link": reset_link,
             }))));
+        } else {
+            tracing::error!(
+                "Password-reset email could not be sent: no email sender configured \
+                 (and AUTH_DEV_RESET_TOKENS is not enabled) — reset token NOT disclosed"
+            );
         }
     }
 
