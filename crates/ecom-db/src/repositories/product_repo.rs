@@ -220,6 +220,34 @@ impl ProductRepo {
     ///
     /// Same query plan as `list_active`, but reads only the columns that the
     /// homepage and catalog grids render (see [`ProductListItem`]).
+    /// Batch-attach approved-review aggregates to a product page (join-free).
+    pub async fn attach_ratings(&self, rows: &mut [ProductListItem]) -> Result<(), sqlx::Error> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+        let agg: Vec<(Uuid, Option<rust_decimal::Decimal>, i64)> = sqlx::query_as(
+            r"SELECT product_id, AVG(rating)::numeric AS avg_rating, COUNT(*) AS review_count
+                 FROM product_reviews
+                WHERE is_approved = true AND product_id = ANY($1)
+                GROUP BY product_id",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut map = std::collections::HashMap::new();
+        for (id, avg, count) in agg {
+            map.insert(id, (avg, count));
+        }
+        for row in rows.iter_mut() {
+            if let Some((avg, count)) = map.get(&row.id) {
+                row.avg_rating = *avg;
+                row.review_count = *count;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn list_active_summary(
         &self,
         page: i64,
@@ -227,25 +255,20 @@ impl ProductRepo {
     ) -> Result<(Vec<ProductListItem>, i64), sqlx::Error> {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductListItem>(
-            r"SELECT p.id, p.name, p.slug, p.description, p.images, p.is_active, p.popularity_rank,
-                     p.created_at, p.updated_at,
-                     p.category, p.min_price,
-                     p.display_image, p.display_price, p.compare_at_price, p.masses,
-                     agg.avg_rating, agg.review_count
-               FROM products p
-               LEFT JOIN (
-                 SELECT product_id, AVG(rating)::numeric AS avg_rating, COUNT(*) AS review_count
-                   FROM product_reviews WHERE is_approved = true
-                  GROUP BY product_id
-               ) agg ON agg.product_id = p.id
-               WHERE p.is_active = true
-               ORDER BY p.popularity_rank ASC NULLS LAST, p.name ASC
+            r"SELECT id, name, slug, description, images, is_active, popularity_rank,
+                     created_at, updated_at,
+                     category, min_price,
+                     display_image, display_price, compare_at_price, masses
+               FROM products WHERE is_active = true
+               ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
         )
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)
         .await?;
+        let mut rows = rows;
+        self.attach_ratings(&mut rows).await?;
 
         let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE is_active = true")
             .fetch_one(&self.pool)
@@ -313,17 +336,11 @@ impl ProductRepo {
 
         let offset_idx = bind_idx + 1;
         let sql = format!(
-            r"SELECT p.id, p.name, p.slug, p.description, p.images, p.is_active,
-                      p.popularity_rank, p.created_at, p.updated_at,
-                      p.category, p.min_price,
-                      p.display_image, p.display_price, p.compare_at_price, p.masses,
-                      agg.avg_rating, agg.review_count
-               FROM products p
-               LEFT JOIN (
-                 SELECT product_id, AVG(rating)::numeric AS avg_rating, COUNT(*) AS review_count
-                   FROM product_reviews WHERE is_approved = true
-                  GROUP BY product_id
-               ) agg ON agg.product_id = p.id
+            r"SELECT id, name, slug, description, images, is_active,
+                      popularity_rank, created_at, updated_at,
+                      category, min_price,
+                      display_image, display_price, compare_at_price, masses
+               FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
                LIMIT ${bind_idx} OFFSET ${offset_idx}"
@@ -345,7 +362,8 @@ impl ProductRepo {
         query_builder = query_builder.bind(per_page);
         query_builder = query_builder.bind(offset);
 
-        let rows = query_builder.fetch_all(&self.pool).await?;
+        let mut rows = query_builder.fetch_all(&self.pool).await?;
+        self.attach_ratings(&mut rows).await?;
 
         let count_sql = format!(r"SELECT COUNT(*) FROM products WHERE {where_clause}");
         let mut count_query = sqlx::query_as::<_, (i64,)>(&count_sql);
