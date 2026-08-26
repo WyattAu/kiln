@@ -391,6 +391,7 @@ pub trait PaymentPort: Send + Sync {
         offset: i64,
         exclude_test: bool,
     ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
+    async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error>;
     async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error>;
     async fn stats(&self) -> Result<payment_repo::PaymentStats, sqlx::Error>;
     async fn find_pending_for_polling(
@@ -581,7 +582,6 @@ pub trait SubscriptionPort: Send + Sync {
         charge_date: chrono::NaiveDate,
     ) -> Result<(), sqlx::Error>;
 }
-
 // ── Batches ────────────────────────────────────────────────────────
 
 #[async_trait]

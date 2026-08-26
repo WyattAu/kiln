@@ -194,6 +194,30 @@ impl PaymentRepo {
         .await
     }
 
+    /// Total combined payment count (same filter as `list_combined`) for
+    /// admin pagination.
+    pub async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error> {
+        let test_exclusion = if exclude_test {
+            r"LEFT JOIN orders o ON o.id = combined.order_id
+              WHERE o.email NOT ILIKE '%@kingstonpeptides.com'
+                AND o.email NOT ILIKE '%@test.com'
+                AND o.email NOT ILIKE '%@t.local'"
+        } else {
+            ""
+        };
+        let (total,): (i64,) = sqlx::query_as(&format!(
+            r"SELECT COUNT(*) FROM (
+                SELECT id, order_id FROM payments
+                UNION ALL
+                SELECT id, order_id FROM gocardless_payments
+            ) combined
+            {test_exclusion}"
+        ))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(total)
+    }
+
     /// List pending combined crypto + `GoCardless` payments.
     pub async fn list_pending_combined(&self) -> Result<Vec<PaymentRow>, sqlx::Error> {
         sqlx::query_as::<_, PaymentRow>(

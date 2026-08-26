@@ -665,6 +665,9 @@ impl PaymentPort for PaymentAdapter {
     ) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
         self.repo.list_combined(limit, offset, exclude_test).await
     }
+    async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error> {
+        self.repo.count_combined(exclude_test).await
+    }
     async fn list_pending_combined(&self) -> Result<Vec<payment_repo::PaymentRow>, sqlx::Error> {
         self.repo.list_pending_combined().await
     }
