@@ -283,6 +283,13 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             created_at TIMESTAMPTZ DEFAULT NOW(),
             updated_at TIMESTAMPTZ DEFAULT NOW()
         )",
+        // Self-healing for drifted databases whose migration chain aborted
+        // at 1700000021 (prod): the enhanced-review columns never landed and
+        // every review query 500s. Column parity with 1700000021.
+        "ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS verified_purchase BOOLEAN DEFAULT false",
+        "ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS helpful_count INTEGER DEFAULT 0",
+        "ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb",
+        "ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS response TEXT",
         "CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id)",
         "CREATE INDEX IF NOT EXISTS idx_reviews_approved ON product_reviews(is_approved) WHERE is_approved = true",
         // subscriptions tables -- from 1700000031
