@@ -409,6 +409,14 @@ pub trait PaymentPort: Send + Sync {
         &self,
         payment_id: Uuid,
     ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error>;
+    async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error>;
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<payment_repo::PaymentDetailRow>, sqlx::Error>;
     async fn expire_pending(&self) -> Result<u64, sqlx::Error>;
 }
 
@@ -819,6 +827,10 @@ pub trait ShippingPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Option<(String, String, String, String, String)>, sqlx::Error>;
+    async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<shipping_repo::ShipmentRow>, sqlx::Error>;
 }
 
 // ── Refunds ────────────────────────────────────────────────────────

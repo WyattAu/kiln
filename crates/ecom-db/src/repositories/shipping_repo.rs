@@ -63,6 +63,22 @@ impl ShippingRepo {
         Ok(())
     }
 
+    /// Most recent shipment for an order — admin order-detail view.
+    pub async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<ShipmentRow>, sqlx::Error> {
+        sqlx::query_as::<_, ShipmentRow>(
+            r"SELECT id, order_id, carrier::text, tracking_number, tracking_url, label_url,
+                      status::text, shipped_at, delivered_at, created_at, updated_at
+               FROM shipments WHERE order_id = $1
+               ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     /// Fetch order contact details `(order_number, email, first_name, locale, order_token)` for shipping notifications.
     pub async fn find_order_contact_info(
         &self,

@@ -122,3 +122,33 @@ pub async fn notify_new_order(
     let message = format_order_message(order_number, customer_email, items, total, payment_method);
     send_telegram_notification(bot_token, chat_id, &message).await
 }
+
+/// Send a crypto-specific paid notification to Telegram.
+///
+/// Message format MUST stay in sync with
+/// `ecom-worker::payment_poller::send_telegram_order_paid`, which serves the
+/// automatic-confirmation path — this function serves manual confirmations.
+///
+/// # Errors
+///
+/// Returns an error if the Telegram API call fails.
+#[allow(clippy::too_many_arguments)]
+pub async fn notify_crypto_paid(
+    bot_token: &str,
+    chat_id: &str,
+    order_number: &str,
+    customer_email: &str,
+    coin: &str,
+    amount: &str,
+    confirmations: i32,
+    total: &str,
+) -> Result<()> {
+    let message = format!(
+        "*🔔 Crypto Payment Confirmed!*\n\n\
+         *Order:* `{order_number}`\n\
+         *Customer:* {customer_email}\n\
+         *Paid:* {amount} {coin} ({confirmations} confirmations)\n\
+         *Total:* £{total}"
+    );
+    send_telegram_notification(bot_token, chat_id, &message).await
+}

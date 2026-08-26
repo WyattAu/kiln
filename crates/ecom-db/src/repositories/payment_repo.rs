@@ -20,6 +20,24 @@ pub struct PaymentBasic {
     pub network: String,
 }
 
+/// Payment row for the admin order-detail view — full on-chain context.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PaymentDetailRow {
+    pub coin: String,
+    pub network: String,
+    pub amount: Decimal,
+    pub status: String,
+    pub confirmations: i32,
+    pub required_confirmations: i32,
+    pub tx_hash: Option<String>,
+    pub payment_address: Option<String>,
+    pub exchange_rate: Option<Decimal>,
+    pub locked_price: Option<Decimal>,
+    pub confirmed_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// Combined payment row from the `payments` and `gocardless_payments` tables.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PaymentRow {
@@ -297,6 +315,40 @@ impl PaymentRepo {
         )
         .bind(payment_id)
         .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Most recent payment for an order — same tuple shape as
+    /// [`Self::find_payment_notification_info`]. Deterministic pick when an
+    /// order has several payment attempts (e.g. re-issued addresses).
+    pub async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, Decimal, i32)>(
+            r"SELECT p.id, p.coin::text, p.amount, p.confirmations
+               FROM payments p WHERE p.order_id = $1
+               ORDER BY p.created_at DESC LIMIT 1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// All payments for an order, newest first — admin order-detail view.
+    pub async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<PaymentDetailRow>, sqlx::Error> {
+        sqlx::query_as::<_, PaymentDetailRow>(
+            r"SELECT coin::text, network, amount, status::text, confirmations,
+                      required_confirmations, tx_hash, payment_address,
+                      exchange_rate, locked_price, confirmed_at, expires_at, created_at
+               FROM payments WHERE order_id = $1
+               ORDER BY created_at DESC",
+        )
+        .bind(order_id)
+        .fetch_all(&self.pool)
         .await
     }
 

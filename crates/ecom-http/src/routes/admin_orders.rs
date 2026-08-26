@@ -44,7 +44,14 @@ pub async fn get_order(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
     let items = repo.get_items(id).await?;
-    Ok(Json(ApiResponse::ok(OrderWithItems { order, items })))
+    let payments = state.payment_repo().list_by_order(id).await?;
+    let shipment = state.shipping_repo().find_latest_by_order(id).await?;
+    Ok(Json(ApiResponse::ok(OrderWithItems {
+        order,
+        items,
+        payments,
+        shipment,
+    })))
 }
 
 pub async fn update_order_status(
@@ -480,11 +487,15 @@ pub async fn cancel_order(
 
 /// POST /api/v1/admin/orders/{id}/confirm-payment
 ///
-/// Confirms a wire-transfer order once the funds have been verified in the
-/// bank account. Runs the unified `confirm_payment` pipeline (payment-
-/// received email, invoice, Telegram) with the FX-drift check in log-only
-/// mode — the admin has already eyeballed the received amount, so a hard
-/// reject would be wrong.
+/// Confirms an order once funds are verified, running the unified
+/// `confirm_payment` pipeline (payment-received email, invoice, Telegram)
+/// with the FX-drift check in log-only mode — the admin has already
+/// eyeballed the received amount, so a hard reject would be wrong.
+///
+/// Covers wire transfer by nature plus every manual-verify rail whose
+/// webhook/redirect confirmation may have been lost (Fena, Wallid) and
+/// crypto orders paid outside their address window (the poller normally
+/// covers on-time payments; this is the admin escape hatch).
 pub async fn confirm_wire_payment(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
@@ -506,6 +517,7 @@ pub async fn confirm_wire_payment(
         "wire_transfer" => "WireTransfer",
         "fena" => "Fena",
         "wallid" => "Wallid",
+        "crypto" => "Crypto",
         other => {
             return Err(CoreError::Conflict(format!(
                 "Manual payment confirmation is not available for payment method {other}"
@@ -529,6 +541,69 @@ pub async fn confirm_wire_payment(
     }))))
 }
 
+/// Re-sends the crypto-format Telegram ping for an already-paid order.
+///
+/// Operator retry for missed pings — deliberately side-effect-free apart
+/// from the Telegram message itself: no emails, no invoice, no status
+/// change. Repeatable; dedupe is by operator discipline, not state.
+pub async fn send_telegram_ping(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_id(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    if order.payment_method != "crypto" {
+        return Err(CoreError::Conflict(
+            "Telegram ping is only available for crypto orders".into(),
+        ));
+    }
+    if order.status != "paid" {
+        return Err(CoreError::Conflict(format!(
+            "Order status is {}, expected paid",
+            order.status
+        )));
+    }
+
+    let (_pay_id, coin, amount, confirmations) = state
+        .payment_repo()
+        .find_latest_by_order(id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("No payment record for this order".into()))?;
+
+    let brand = state.brand_config();
+    if brand.server.telegram_bot_token.is_empty() || brand.server.telegram_chat_id.is_empty() {
+        return Err(CoreError::Conflict(
+            "Telegram notifications are not configured".into(),
+        ));
+    }
+
+    crate::services::telegram::notify_crypto_paid(
+        &brand.server.telegram_bot_token,
+        &brand.server.telegram_chat_id,
+        &order.order_number,
+        &order.email,
+        &coin,
+        &amount.to_string(),
+        confirmations,
+        &order.total.to_string(),
+    )
+    .await
+    .map_err(|e| {
+        tracing::warn!(error = %e, order_id = %id, "send_telegram_ping: Telegram API rejected ping");
+        CoreError::Internal(anyhow::anyhow!("Telegram API error: {e}"))
+    })?;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "sent": true,
+        "order_id": id,
+    }))))
+}
+
 #[derive(Debug, Serialize)]
 pub struct CancelOrderResponse {
     pub order: OrderRow,
@@ -539,6 +614,8 @@ pub struct CancelOrderResponse {
 pub struct OrderWithItems {
     pub order: OrderRow,
     pub items: Vec<OrderItemRow>,
+    pub payments: Vec<ecom_db::repositories::payment_repo::PaymentDetailRow>,
+    pub shipment: Option<ecom_db::repositories::shipping_repo::ShipmentRow>,
 }
 
 #[derive(Debug, Deserialize)]

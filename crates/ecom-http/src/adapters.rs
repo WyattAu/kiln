@@ -696,6 +696,18 @@ impl PaymentPort for PaymentAdapter {
     ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error> {
         self.repo.find_payment_notification_info(payment_id).await
     }
+    async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, i32)>, sqlx::Error> {
+        self.repo.find_latest_by_order(order_id).await
+    }
+    async fn list_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Vec<payment_repo::PaymentDetailRow>, sqlx::Error> {
+        self.repo.list_by_order(order_id).await
+    }
     async fn expire_pending(&self) -> Result<u64, sqlx::Error> {
         self.repo.expire_pending().await
     }
@@ -1465,6 +1477,12 @@ impl ShippingPort for ShippingAdapter {
         order_id: Uuid,
     ) -> Result<Option<(String, String, String, String, String)>, sqlx::Error> {
         self.repo.find_order_contact_info(order_id).await
+    }
+    async fn find_latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<shipping_repo::ShipmentRow>, sqlx::Error> {
+        self.repo.find_latest_by_order(order_id).await
     }
 }
 

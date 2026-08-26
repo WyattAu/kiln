@@ -523,6 +523,10 @@ fn api_v1() -> Router<AppState> {
             "/admin/orders/{id}/release-stock",
             post(admin_orders::release_stock),
         )
+        .route(
+            "/admin/orders/{id}/telegram-ping",
+            post(admin_orders::send_telegram_ping),
+        )
         // Admin B2B Purchase Orders
         .route(
             "/admin/purchase-orders",

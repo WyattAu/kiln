@@ -348,22 +348,51 @@ async fn confirm_payment_impl(
     if !brand.server.telegram_bot_token.is_empty() && !brand.server.telegram_chat_id.is_empty() {
         let bot_token = &brand.server.telegram_bot_token;
         let chat_id = &brand.server.telegram_chat_id;
-        let items: Vec<(String, i32)> = order_items
-            .iter()
-            .map(|i| (i.product_name.clone(), i.quantity))
-            .collect();
-        if let Err(e) = crate::services::telegram::notify_new_order(
-            bot_token,
-            chat_id,
-            &order.order_number,
-            &order.email,
-            &items,
-            &format!("{:.2}", order.total),
-            provider,
-        )
-        .await
-        {
-            tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send Telegram notification");
+
+        if provider == "Crypto" {
+            // Crypto confirmations use the coin-specific format so ops sees
+            // amount + confirmation depth instead of an items list. Falls
+            // back to the generic message when no payment row survives.
+            let payment_info = state.payment_repo().find_latest_by_order(order_id).await?;
+            match payment_info {
+                Some((_pay_id, coin, amount, confirmations)) => {
+                    if let Err(e) = crate::services::telegram::notify_crypto_paid(
+                        bot_token,
+                        chat_id,
+                        &order.order_number,
+                        &order.email,
+                        &coin,
+                        &amount.to_string(),
+                        confirmations,
+                        &order.total.to_string(),
+                    )
+                    .await
+                    {
+                        tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send crypto Telegram notification");
+                    }
+                }
+                None => {
+                    tracing::warn!(order_id = %order_id, "confirm_payment: crypto ping skipped — no payment row for order");
+                }
+            }
+        } else {
+            let items: Vec<(String, i32)> = order_items
+                .iter()
+                .map(|i| (i.product_name.clone(), i.quantity))
+                .collect();
+            if let Err(e) = crate::services::telegram::notify_new_order(
+                bot_token,
+                chat_id,
+                &order.order_number,
+                &order.email,
+                &items,
+                &format!("{:.2}", order.total),
+                provider,
+            )
+            .await
+            {
+                tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send Telegram notification");
+            }
         }
     }
 
