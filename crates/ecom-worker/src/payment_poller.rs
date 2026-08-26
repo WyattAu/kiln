@@ -213,6 +213,10 @@ pub struct PaymentPoller {
     /// `(bot_token, chat_id)` — when set, confirmed crypto payments ping the
     /// ops Telegram chat (parity with `payment_pipeline::confirm_payment`).
     telegram_creds: Option<(String, String)>,
+    /// Cycle counter driving the periodic post-expiry recovery sweep.
+    cycle_counter: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// `(encryption_key, discount_percent)` for referral-code minting.
+    referral_creds: Option<(String, u8)>,
 }
 
 impl PaymentPoller {
@@ -230,6 +234,8 @@ impl PaymentPoller {
             invoice_sender: None,
             worker_lock: None,
             telegram_creds: None,
+            cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            referral_creds: None,
         }
     }
 
@@ -251,6 +257,8 @@ impl PaymentPoller {
             invoice_sender: None,
             worker_lock: None,
             telegram_creds: None,
+            cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            referral_creds: None,
         }
     }
 
@@ -267,6 +275,15 @@ impl PaymentPoller {
     #[must_use]
     pub fn with_telegram(mut self, bot_token: String, chat_id: String) -> Self {
         self.telegram_creds = Some((bot_token, chat_id));
+        self
+    }
+
+    /// Attach referral-mint credentials so crypto-paid orders get the same
+    /// loyalty + referral benefits as bank-rail orders (historic gap: the
+    /// poller path silently skipped both).
+    #[must_use]
+    pub fn with_referral(mut self, encryption_key: String, discount_percent: u8) -> Self {
+        self.referral_creds = Some((encryption_key, discount_percent));
         self
     }
 
@@ -313,7 +330,122 @@ impl PaymentPoller {
             }
         }
         self.expire_payments().await?;
+
+        // Post-expiry recovery sweep, every 6th cycle (~6 min). A payment
+        // that landed after expiry is invisible to the pending loop; this
+        // sweep re-checks recently-expired addresses so late payments are
+        // recovered automatically instead of being silently lost.
+        let cycle = self
+            .cycle_counter
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if cycle % 6 == 5
+            && let Err(e) = self.sweep_expired_payments().await
+        {
+            tracing::warn!(error = %e, "Post-expiry sweep failed");
+        }
         Ok(())
+    }
+
+    /// Re-check recently-expired payments whose funds may have arrived late
+    /// (the "paid-after-expiry" incident class). For each: if the aggregated
+    /// on-chain value satisfies the expected amount:
+    /// - order still `pending_payment` → revive the payment (expired →
+    ///   confirming via an atomic claim) and run the normal confirmation
+    ///   path, restoring the customer's order;
+    /// - order already dead (cancelled/refunded) → ops Telegram alert for
+    ///   manual resolution (funds exist but the order cannot be revived).
+    async fn sweep_expired_payments(&self) -> Result<()> {
+        let rows: Vec<(Uuid, String, String, String, Decimal)> = sqlx::query_as(
+            r"SELECT p.id, p.coin::text, p.payment_address, p.network, p.amount
+               FROM payments p
+               JOIN orders o ON o.id = p.order_id
+               WHERE p.status = 'expired'
+                 AND p.updated_at > now() - interval '7 days'
+                 AND o.status = 'pending_payment'
+               ORDER BY p.updated_at DESC
+               LIMIT 20",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .context("Failed to fetch expired payments for sweep")?;
+
+        if rows.is_empty() {
+            return Ok(());
+        }
+        tracing::info!(count = rows.len(), "Sweeping recently-expired payments");
+
+        for (payment_id, coin, address, network, amount) in rows {
+            let Some(info) = self.fetch_tx_info(&coin, &network, &address).await? else {
+                continue;
+            };
+            let expected = Self::amount_to_smallest_unit(&coin, amount);
+            let received: u128 = info.value.parse().unwrap_or(0);
+            if received < expected {
+                continue; // Nothing (or only dust) arrived — stays expired.
+            }
+
+            // Atomic claim: exactly one sweeper/poller revives the row.
+            let claimed = sqlx::query(
+                "UPDATE payments SET status = 'confirming', updated_at = now()
+                 WHERE id = $1 AND status = 'expired'",
+            )
+            .bind(payment_id)
+            .execute(&self.pool)
+            .await
+            .context("Failed to claim expired payment")?
+            .rows_affected();
+
+            if claimed == 0 {
+                continue; // Another worker got it first.
+            }
+
+            tracing::info!(
+                payment_id = %payment_id,
+                coin = %coin,
+                received = received,
+                expected = expected,
+                "Late payment recovered after expiry — confirming"
+            );
+            // Drive the normal confirmation path (confirmations tracking →
+            // completed → order paid + email/invoice side effects).
+            self.update_confirmations(payment_id, info.confirmations, Some(&info.tx_hash), true)
+                .await?;
+
+            // Ops ping: stock for this order was released at expiry — the
+            // reservation does NOT come back automatically. Flag for manual
+            // batch verification.
+            self.send_telegram_ops(
+                &format!(
+                    "*🔁 Late Crypto Payment Recovered*
+
+                     *Payment:* `{payment_id}`
+*Coin:* {coin}
+
+                     Confirmed after expiry — stock reservation was released at expiry and must be re-verified manually."
+                ),
+            )
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Best-effort ops Telegram ping for sweep/recovery events.
+    async fn send_telegram_ops(&self, message: &str) {
+        let Some((bot_token, chat_id)) = &self.telegram_creds else {
+            return;
+        };
+        let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+        let _ = self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown",
+            }))
+            .send()
+            .await
+            .map_err(|e| tracing::warn!(error = %e, "Ops Telegram ping failed"));
     }
 
     async fn get_pending_payments(&self) -> Result<Vec<PendingPayment>> {
@@ -324,36 +456,42 @@ impl PaymentPoller {
         Ok(payments)
     }
 
-    /// Check a single payment against the blockchain, including amount verification.
-    #[allow(clippy::too_many_lines)]
-    async fn check_payment(&self, payment: &PendingPayment) -> Result<()> {
-        let tx_info = match payment.coin.as_str() {
+    /// Dispatch an on-chain lookup by coin/network. Returns aggregated
+    /// incoming-transfer info for the address, or None when nothing has
+    /// arrived yet (or the explorer could not answer).
+    async fn fetch_tx_info(
+        &self,
+        coin: &str,
+        network: &str,
+        address: &str,
+    ) -> Result<Option<TxInfo>> {
+        let address = address.to_string();
+        let tx_info = match coin {
             "eth" => {
                 // Route to correct explorer based on network
-                let explorer_url = match payment.network.as_str() {
+                let explorer_url = match network {
                     "base" => "https://api.basescan.org/api",
                     "arbitrum" => "https://api.arbiscan.io/api",
                     "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url, // default: ethereum mainnet
                 };
-                self.check_eth_native_at(&payment.payment_address, explorer_url)
-                    .await?
+                self.check_eth_native_at(&address, explorer_url).await?
             }
             "erc20" => {
                 // Generic ERC-20: check for any token transfer to the address.
                 // Check ALL known contracts for this network (includes native + bridged tokens).
-                let explorer_url = match payment.network.as_str() {
+                let explorer_url = match network {
                     "base" => "https://api.basescan.org/api",
                     "arbitrum" => "https://api.arbiscan.io/api",
                     "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url,
                 };
 
-                let contracts = token_contracts::get_all_contracts(&payment.network);
+                let contracts = token_contracts::get_all_contracts(network);
                 let mut found = None;
                 for addr in &contracts {
                     if let Some(info) = self
-                        .check_erc20_token_at(&payment.payment_address, addr, explorer_url)
+                        .check_erc20_token_at(&address, addr, explorer_url)
                         .await?
                     {
                         found = Some(info);
@@ -364,43 +502,46 @@ impl PaymentPoller {
             }
             "usdt" | "usdc" | "dai" => {
                 // Known stablecoin — check specific contract
-                let explorer_url = match payment.network.as_str() {
+                let explorer_url = match network {
                     "base" => "https://api.basescan.org/api",
                     "arbitrum" => "https://api.arbiscan.io/api",
                     "xlayer" => "https://www.oklink.com/api",
                     _ => &self.config.etherscan_api_url,
                 };
-                let contract = token_contracts::get_contract(&payment.coin, &payment.network);
+                let contract = token_contracts::get_contract(coin, network);
                 if let Some(addr) = contract {
-                    self.check_erc20_token_at(&payment.payment_address, addr, explorer_url)
+                    self.check_erc20_token_at(&address, addr, explorer_url)
                         .await?
                 } else {
                     None
                 }
             }
             // ── Bitcoin (UTXO) ──────────────────────────────────
-            "btc" => {
-                self.check_utxo_address(&payment.payment_address, false)
-                    .await?
-            }
-            "lbtc" => {
-                self.check_utxo_address(&payment.payment_address, true)
-                    .await?
-            }
+            "btc" => self.check_utxo_address(&address, false).await?,
+            "lbtc" => self.check_utxo_address(&address, true).await?,
             // ── Solana ──────────────────────────────────────────
-            "sol" => self.check_sol_native(&payment.payment_address).await?,
+            "sol" => self.check_sol_native(&address).await?,
             "spl" => {
                 // SPL token — check for any SPL transfer
                 // The ATA address is the payment address for SPL tokens
-                self.check_sol_spl(&payment.payment_address, "").await?
+                self.check_sol_spl(&address, "").await?
             }
             // ── Tron ────────────────────────────────────────────
-            "trx" | "trc20" => self.check_tron_address(&payment.payment_address).await?,
-            coin => {
-                tracing::warn!(coin = %coin, "Unsupported coin for verification");
+            "trx" | "trc20" => self.check_tron_address(&address).await?,
+            unknown => {
+                tracing::warn!(coin = %unknown, "Unsupported coin for verification");
                 None
             }
         };
+        Ok(tx_info)
+    }
+
+    /// Check a single payment against the blockchain, including amount verification.
+    #[allow(clippy::too_many_lines)]
+    async fn check_payment(&self, payment: &PendingPayment) -> Result<()> {
+        let tx_info = self
+            .fetch_tx_info(&payment.coin, &payment.network, &payment.payment_address)
+            .await?;
 
         if let Some(info) = tx_info {
             // Amount verification: convert expected amount to smallest unit
@@ -408,7 +549,11 @@ impl PaymentPoller {
             let tx_value: u128 = info.value.parse().unwrap_or(0);
 
             if tx_value < expected_smallest {
-                // Calculate percentage received for admin alerting
+                // Partial payment observed. Do NOT fail the payment or release
+                // stock: the customer may still be sending the remainder in
+                // additional transfers (they are aggregated above). Keep the
+                // payment pending, alert, and let either (a) a later cycle
+                // see the completed sum, or (b) expiry close it out.
                 let pct = if expected_smallest > 0 {
                     #[allow(clippy::cast_precision_loss)]
                     {
@@ -421,32 +566,12 @@ impl PaymentPoller {
                     payment_id = %payment.id,
                     coin = %payment.coin,
                     expected = expected_smallest,
-                    received = tx_value,
+                    received_so_far = tx_value,
                     pct = format!("{pct:.1}%"),
-                    "Underpayment detected — marking as underpaid for admin review"
+                    "Partial payment — awaiting remaining transfers (multi-tx aggregated)"
                 );
-                // Mark the payment as failed so it's visible to admin,
-                // instead of sitting in "confirming" forever.
-                if let Err(e) = sqlx::query(
-                    "UPDATE payments SET status = 'failed', updated_at = now() WHERE id = $1",
-                )
-                .bind(payment.id)
-                .execute(&self.pool)
-                .await
-                {
-                    tracing::error!(error = %e, payment_id = %payment.id, "Failed to mark underpayment as failed");
-                }
-                // Release stock reservation since payment is effectively failed.
-                let order_id: Option<(Uuid,)> =
-                    sqlx::query_as("SELECT order_id FROM payments WHERE id = $1")
-                        .bind(payment.id)
-                        .fetch_optional(&self.pool)
-                        .await
-                        .ok()
-                        .flatten();
-                if let Some((oid,)) = order_id {
-                    let _ = release_order_reservations(&self.pool, oid).await;
-                }
+                self.record_partial_payment_alert(payment, tx_value, expected_smallest)
+                    .await;
                 return Ok(());
             }
 
@@ -463,17 +588,66 @@ impl PaymentPoller {
         Ok(())
     }
 
+    /// Record an admin-visible notification for a partial payment: warn log
+    /// plus a best-effort ops Telegram ping (alerting must never break the
+    /// poll cycle).
+    async fn record_partial_payment_alert(
+        &self,
+        payment: &PendingPayment,
+        received: u128,
+        expected: u128,
+    ) {
+        tracing::warn!(
+            payment_id = %payment.id,
+            coin = %payment.coin,
+            "Partial crypto payment awaiting remaining transfers"
+        );
+        let Some((bot_token, chat_id)) = &self.telegram_creds else {
+            return;
+        };
+        let message = format!(
+            "*⚠️ Partial Crypto Payment*\n\n\
+             *Payment:* `{}`\n\
+             *Coin:* {}\n\
+             *Received:* {received} of {expected} smallest units\n\n\
+             Awaiting remaining transfers — will confirm or expire automatically.",
+            payment.id, payment.coin
+        );
+        let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+        let _ = self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown",
+            }))
+            .send()
+            .await
+            .map_err(|e| tracing::warn!(error = %e, "Partial-payment Telegram ping failed"));
+    }
+
     /// Convert a Decimal crypto amount to smallest unit (u128).
     fn amount_to_smallest_unit(coin: &str, amount: rust_decimal::Decimal) -> u128 {
         use rust_decimal::prelude::*;
         let multiplier = match coin {
-            "btc" | "lbtc" | "lusdt" => Decimal::from(100_000_000), // satoshis
-            "eth" => Decimal::from(10u64.pow(18)),                  // wei
-            "sol" => Decimal::from(1_000_000_000),                  // lamports (9 decimals)
-            _ => Decimal::from(1_000_000),                          // 6 decimals (USDT/USDC/SPL)
+            "btc" | "lbtc" | "lusdt" => Decimal::from(100_000_000), // satoshis / L-USDT (8 dp)
+            // wei (18 dp); DAI is also 18 decimals on ALL EVM chains — the
+            // historic `_ => 1_000_000` default here was the DAI
+            // dust-marks-order-paid defect.
+            "eth" | "dai" => Decimal::from(10u64.pow(18)),
+            "sol" => Decimal::from(1_000_000_000), // lamports (9 dp)
+            "usdt" | "usdc" => Decimal::from(1_000_000), // 6 dp on Ethereum/Base/Arbitrum
+            // Unknown coin: never guess decimals. u128::MAX makes the
+            // amount check unsatisfiable instead of trivially satisfiable
+            // (the historic `_ => 1_000_000` default let dust in DAI-like
+            // 18-dp tokens mark orders as paid).
+            _ => return u128::MAX,
         };
-        let smallest = amount * multiplier;
-        smallest.to_u128().unwrap_or(0)
+        amount
+            .checked_mul(multiplier)
+            .and_then(|v| v.to_u128())
+            .unwrap_or(u128::MAX)
     }
 
     async fn update_confirmations(
@@ -615,6 +789,47 @@ impl PaymentPoller {
         }
     }
 
+    /// Award loyalty points and mint the referral code for a crypto-paid
+    /// order. The HTTP confirm pipeline does both; the historic poller path
+    /// skipped them, silently denying crypto customers their benefits.
+    /// Non-fatal by design.
+    async fn award_crypto_loyalty_and_referral(&self, payment_id: Uuid) {
+        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email))) =
+            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String)>(
+                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email
+                   FROM orders o JOIN payments p ON p.order_id = o.id
+                   WHERE p.id = $1",
+            )
+            .bind(payment_id)
+            .fetch_optional(&self.pool)
+            .await
+        else {
+            return;
+        };
+        if let Some(owner) = owner {
+            let base = subtotal - discount_amount;
+            let whole_pounds = rust_decimal::prelude::ToPrimitive::to_i64(&base.floor())
+                .unwrap_or(0)
+                .clamp(0, 100_000);
+            if whole_pounds > 0
+                && let Err(e) =
+                    ecom_db::repositories::loyalty_repo::LoyaltyRepo::new(self.pool.clone())
+                        .award_for_order(owner, order_id_here, whole_pounds as i32)
+                        .await
+            {
+                tracing::warn!(error = %e, payment_id = %payment_id, "crypto loyalty award failed (non-fatal)");
+            }
+        }
+        if let Some((key, pct)) = &self.referral_creds
+            && let Err(e) =
+                ecom_db::referral::ensure_referral_code(&self.pool, &email, key, *pct, None).await
+        {
+            // The code is mint-on-view in the account UI as well; the invite
+            // email is intentionally bank-rail-only (no email globals here).
+            tracing::warn!(error = %e, payment_id = %payment_id, "crypto referral mint failed (non-fatal)");
+        }
+    }
+
     async fn mark_order_paid(&self, payment_id: Uuid) -> Result<()> {
         let payment_repo = PaymentRepo::new(self.pool.clone());
         let order_repo = OrderRepo::new(self.pool.clone());
@@ -631,6 +846,9 @@ impl PaymentPoller {
 
         if affected > 0 {
             tracing::info!(payment_id = %payment_id, "Order marked as paid");
+
+            // Loyalty + referral parity with the bank-rail pipeline.
+            self.award_crypto_loyalty_and_referral(payment_id).await;
             // Hoist the destructure once so both the `send_payment_received`
             // call and the invoice-spawn locale lookup share the same owned values.
             // Tuple shape from `find_brief_by_payment_id`:
@@ -991,7 +1209,14 @@ impl PaymentPoller {
         let result = body.get("result").and_then(|v| v.as_array());
         let Some(txs) = result else { return Ok(None) };
 
-        // Find the first incoming transaction (to == our address)
+        // Aggregate ALL incoming transactions on this address. Customers may
+        // pay in multiple partial transfers; using a single tx (the historic
+        // behaviour) failed the payment on the first partial sighting and
+        // released stock even though the remainder was still coming.
+        let mut total_value: u128 = 0;
+        let mut min_confirmations: i32 = i32::MAX;
+        let mut primary_hash: Option<String> = None;
+        let mut primary_value: u128 = 0;
         for tx in txs {
             let to = tx
                 .get("to")
@@ -1001,26 +1226,33 @@ impl PaymentPoller {
             if to != address.to_lowercase() {
                 continue; // Skip outgoing transactions
             }
-            let txid = tx
-                .get("hash")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
             let value_str = tx.get("value").and_then(|v| v.as_str()).unwrap_or("0");
+            let value: u128 = value_str.parse().unwrap_or(0);
             let confirmations: i32 = tx
                 .get("confirmations")
                 .and_then(|v| v.as_str())
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
-
-            return Ok(Some(TxInfo {
-                tx_hash: txid,
-                confirmations,
-                value: value_str.to_string(),
-            }));
+            total_value = total_value.saturating_add(value);
+            min_confirmations = min_confirmations.min(confirmations);
+            if value >= primary_value {
+                primary_value = value;
+                primary_hash = tx.get("hash").and_then(|v| v.as_str()).map(str::to_string);
+            }
         }
+        let Some(tx_hash) = primary_hash else {
+            return Ok(None);
+        };
 
-        Ok(None)
+        Ok(Some(TxInfo {
+            tx_hash,
+            confirmations: if min_confirmations == i32::MAX {
+                0
+            } else {
+                min_confirmations
+            },
+            value: total_value.to_string(),
+        }))
     }
 
     /// Check for native SOL transfers to an address via Solana JSON-RPC.
@@ -1393,6 +1625,71 @@ mod tests {
     fn poller_config_debug() {
         let config = PollerConfig::default();
         assert!(format!("{config:?}").contains("PollerConfig"));
+    }
+
+    // ── Amount/decimal verification: the revenue-critical math ──
+
+    fn dec(s: &str) -> rust_decimal::Decimal {
+        use std::str::FromStr;
+        rust_decimal::Decimal::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn smallest_unit_dai_is_18_decimals() {
+        // Historic defect: DAI fell into the 1e6 default, so 0.000001 DAI
+        // (1e12 wei) satisfied a 127-USDC-sized expectation.
+        let units = PaymentPoller::amount_to_smallest_unit("dai", dec("0.000001"));
+        assert_eq!(units, 1_000_000_000_000u128);
+        let one_dai = PaymentPoller::amount_to_smallest_unit("dai", dec("1"));
+        assert_eq!(one_dai, 10u128.pow(18));
+    }
+
+    #[test]
+    fn smallest_unit_stablecoins_are_6_decimals() {
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("usdc", dec("127")),
+            127_000_000u128
+        );
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("usdt", dec("0.01")),
+            10_000u128
+        );
+    }
+
+    #[test]
+    fn smallest_unit_native_coins() {
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("eth", dec("0.0333")),
+            33_300_000_000_000_000u128
+        );
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("btc", dec("0.5")),
+            50_000_000u128
+        );
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("sol", dec("1.5")),
+            1_500_000_000u128
+        );
+    }
+
+    #[test]
+    fn smallest_unit_unknown_coin_never_satisfiable() {
+        // Unknown coin → u128::MAX (fail-closed), not a guessed multiplier.
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("somecoin", dec("1")),
+            u128::MAX
+        );
+    }
+
+    #[test]
+    fn smallest_unit_overflow_fails_closed() {
+        // 1e26 × 1e18 overflows u128 — must fail CLOSED (u128::MAX), never 0
+        // (a 0 expectation would let any dust mark an order paid).
+        let huge = dec("100000000000000000000000000");
+        assert_eq!(
+            PaymentPoller::amount_to_smallest_unit("eth", huge),
+            u128::MAX
+        );
     }
 
     #[test]

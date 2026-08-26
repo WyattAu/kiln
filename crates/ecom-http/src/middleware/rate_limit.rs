@@ -316,11 +316,17 @@ where
                 return inner.call(req).await;
             }
 
+            // Client IP: take the LAST hop of X-Forwarded-For. Proxies
+            // (Render's edge) APPEND the real connecting IP to the header,
+            // so the rightmost entry is provider-set and trustworthy. The
+            // historic first-value read let any client rotate a spoofed
+            // XFF header for a fresh rate-limit bucket per request,
+            // defeating the auth limiter entirely.
             let client_ip = req
                 .headers()
                 .get("x-forwarded-for")
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next())
+                .and_then(|v| v.split(',').next_back())
                 .and_then(|v| v.trim().parse::<IpAddr>().ok())
                 .map(|ip| ip.to_string())
                 .or_else(|| {

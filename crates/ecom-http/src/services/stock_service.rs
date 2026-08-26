@@ -69,16 +69,27 @@ impl StockService {
         order_id: Uuid,
         items: &[ReserveItem],
     ) -> Result<(), StockError> {
+        // ONE transaction for ALL variants. Historic behaviour ran every
+        // statement on the pool: the FOR UPDATE locks died immediately, a
+        // mid-loop failure left earlier variants reserved forever (stock
+        // leak — cancelled orders are excluded from the timeout worker),
+        // and concurrent checkouts raced. A single tx fixes all three:
+        // locks hold until commit, failure rolls everything back, and row
+        // locks serialise concurrent reservations per variant.
+        let mut tx = self.pool.begin().await?;
         for item in items {
-            self.reserve_single_variant(order_id, item.variant_id, item.quantity)
+            Self::reserve_single_variant_tx(&mut tx, order_id, item.variant_id, item.quantity)
                 .await?;
         }
+        tx.commit().await?;
         Ok(())
     }
 
     /// Reserve stock for a single variant across multiple batches (FIFO).
-    async fn reserve_single_variant(
-        &self,
+    /// Runs inside the caller's transaction: FOR UPDATE row locks are held
+    /// until the surrounding commit, serialising concurrent reservations.
+    async fn reserve_single_variant_tx(
+        tx: &mut sqlx::PgConnection,
         order_id: Uuid,
         variant_id: Uuid,
         needed: i32,
@@ -89,7 +100,7 @@ impl StockService {
         )
         .bind(order_id)
         .bind(variant_id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
         if already.0 > 0 {
@@ -108,7 +119,7 @@ impl StockService {
               FOR UPDATE",
         )
         .bind(variant_id)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
 
         let total_available: i32 = batches.iter().map(|(_, q)| q).sum();
@@ -137,7 +148,7 @@ impl StockService {
             )
             .bind(take)
             .bind(batch_id)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await?;
 
             // Assign batch_id to the order item (PostgreSQL doesn't support UPDATE ... LIMIT).
@@ -153,7 +164,7 @@ impl StockService {
             .bind(batch_id)
             .bind(order_id)
             .bind(variant_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
 
             // Inventory movement ledger (analytics + audit). Idempotent by
@@ -171,7 +182,7 @@ impl StockService {
             .bind(after + take)
             .bind(after)
             .bind(order_id.to_string())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
 
             remaining_to_reserve -= take;
@@ -187,7 +198,7 @@ impl StockService {
               WHERE id = $1",
         )
         .bind(variant_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         {
             tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate display stock after reservation");
@@ -204,83 +215,14 @@ impl StockService {
 
     /// Release a stock reservation (on payment failure or timeout).
     ///
-    /// **Idempotent:** If the order has no batch assignments, this is a no-op.
+    /// **Idempotent.** Delegates to the shared atomic claim-based release in
+    /// `ecom-db`: the historic read-then-write loop here could interleave
+    /// with the timeout worker's release and double-increment batch stock.
     pub async fn release_reservation(&self, order_id: Uuid) -> Result<(), StockError> {
-        // Find all batch assignments for this order.
-        let assignments: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-            r"SELECT batch_id, product_variant_id, quantity
-              FROM order_items
-              WHERE order_id = $1 AND batch_id IS NOT NULL",
-        )
-        .bind(order_id)
-        .fetch_all(&self.pool)
-        .await?;
-
-        if assignments.is_empty() {
-            return Ok(()); // Nothing to release.
-        }
-
-        for (batch_id, variant_id, quantity) in &assignments {
-            // Return stock to batch and capture the resulting quantity.
-            let after: i32 = sqlx::query_scalar(
-                "UPDATE batches SET remaining_quantity = remaining_quantity + $1, updated_at = now()
-                  WHERE id = $2
-                  RETURNING remaining_quantity",
-            )
-            .bind(quantity)
-            .bind(batch_id)
-            .fetch_one(&self.pool)
-            .await?;
-
-            // Clear batch_id from order item.
-            sqlx::query(
-                "UPDATE order_items SET batch_id = NULL WHERE order_id = $1 AND batch_id = $2",
-            )
-            .bind(order_id)
-            .bind(batch_id)
-            .execute(&self.pool)
-            .await?;
-
-            // Inventory movement ledger — release/restock is idempotent
-            // because the loop is a no-op when there are no assignments.
-            sqlx::query(
-                r"INSERT INTO inventory_movements
-                       (product_variant_id, batch_id, movement_type, quantity_delta,
-                        quantity_before, quantity_after, source_type, source_id, reason)
-                   VALUES ($1, $2, 'release', $3, $4, $5, 'order', $6, 'reservation released')",
-            )
-            .bind(variant_id)
-            .bind(batch_id)
-            .bind(*quantity)
-            .bind(after - quantity)
-            .bind(after)
-            .bind(order_id.to_string())
-            .execute(&self.pool)
-            .await?;
-
-            // Recalculate display stock.
-            if let Err(e) = sqlx::query(
-                r"UPDATE product_variants SET stock = (
-                    SELECT COALESCE(SUM(b.remaining_quantity), 0)
-                    FROM batches b
-                    WHERE b.product_variant_id = $1 AND b.status = 'active' AND b.deleted_at IS NULL
-                  ), updated_at = now()
-                  WHERE id = $1",
-            )
-            .bind(variant_id)
-            .execute(&self.pool)
+        ecom_db::repositories::stock_repo::release_order_reservations(&self.pool, order_id)
             .await
-            {
-                tracing::error!(error = %e, variant_id = %variant_id, "Failed to recalculate display stock after release");
-            }
-        }
-
-        tracing::info!(
-            order_id = %order_id,
-            assignments = assignments.len(),
-            "Stock reservation released"
-        );
-        Ok(())
+            .map(|_| ())
+            .map_err(StockError::from)
     }
 
     /// Restore stock on cancellation or refund.

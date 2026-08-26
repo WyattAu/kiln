@@ -181,32 +181,113 @@ pub async fn create_order(
 async fn create_order_inner(
     state: &AppState,
     headers: &HeaderMap,
-    mut body: CreateOrderRequest,
+    body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
-    // ── Phase 0: Idempotency key check ──────────────────────────
-    // If the client sends an `Idempotency-Key` header, check the in-memory
-    // cache before proceeding. This prevents duplicate orders when the frontend
-    // retries after a timeout (e.g. Render cold-start 502/503).
+    // ── Phase 0: durable idempotency (memory fast-path + DB claim) ──
+    // A frontend retry can straddle a process restart/deploy; the in-memory
+    // cache alone allowed DUPLICATE orders (double stock reservation,
+    // double store-credit deduction). The DB claim closes that window.
     if let Some(idempotency_key) = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(std::string::ToString::to_string)
     {
-        // Evict expired entries on every check (cheap, bounded by ~1 concurrent writer)
+        // Memory fast path (same-process sequential retries).
         IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
-
         if let Some(entry) = IDEMPOTENCY_CACHE.get(&idempotency_key) {
             let (cached_response, _) = entry.value();
             tracing::info!(
                 idempotency_key = %idempotency_key,
-                "create_order: idempotency hit — returning cached response"
+                "create_order: idempotency hit (memory) — returning cached response"
             );
             let order_created: OrderCreated =
                 serde_json::from_str(cached_response).map_err(|e| CoreError::Internal(e.into()))?;
             return Ok(Json(ApiResponse::ok(order_created)));
         }
-    }
 
+        // Durable claim: first writer wins; concurrent/restarted retries wait
+        // for the winner's response.
+        let claimed = sqlx::query(
+            "INSERT INTO order_idempotency (key) VALUES ($1) ON CONFLICT (key) DO NOTHING",
+        )
+        .bind(&idempotency_key)
+        .execute(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("idempotency claim failed: {e}")))?
+        .rows_affected();
+
+        if claimed == 0 {
+            // Another request owns this key: wait briefly for its response.
+            for _ in 0..20 {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                let (rj,): (Option<serde_json::Value>,) =
+                    sqlx::query_as("SELECT response_json FROM order_idempotency WHERE key = $1")
+                        .bind(&idempotency_key)
+                        .fetch_one(state.pool())
+                        .await
+                        .map_err(|e| {
+                            CoreError::Internal(anyhow::anyhow!("idempotency read failed: {e}"))
+                        })?;
+                if let Some(v) = rj
+                    && !v.is_null()
+                    && let Ok(order_created) = serde_json::from_value::<OrderCreated>(v.clone())
+                {
+                    tracing::info!(
+                        idempotency_key = %idempotency_key,
+                        "create_order: idempotency hit (db) — returning persisted response"
+                    );
+                    return Ok(Json(ApiResponse::ok(order_created)));
+                }
+            }
+            return Err(CoreError::Conflict(
+                "An order with this idempotency key is still being processed — retry in a few seconds".into(),
+            ));
+        }
+    }
+    let idempotency_claim = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(std::string::ToString::to_string);
+
+    let result = create_order_uncached(state, headers, body).await;
+
+    match &result {
+        Ok(Json(ApiResponse {
+            data: order_created,
+            ..
+        })) => {
+            if let Some(key) = &idempotency_claim
+                && let Ok(v) = serde_json::to_value(order_created)
+            {
+                let _ = sqlx::query(
+                    "UPDATE order_idempotency SET response_json = $2 WHERE key = $1",
+                )
+                .bind(key)
+                .bind(v)
+                .execute(state.pool())
+                .await
+                .map_err(|e| tracing::warn!(error = %e, "Failed to persist idempotency response"));
+            }
+        }
+        Err(_) => {
+            // Creation failed — release the claim so the customer can retry.
+            if let Some(key) = &idempotency_claim {
+                let _ = sqlx::query("DELETE FROM order_idempotency WHERE key = $1")
+                    .bind(key)
+                    .execute(state.pool())
+                    .await;
+            }
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_lines)]
+async fn create_order_uncached(
+    state: &AppState,
+    headers: &HeaderMap,
+    mut body: CreateOrderRequest,
+) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
     // ── Phase 1: Validate request ────────────────────────────────
     validate_order_request(&body)?;
 
@@ -426,8 +507,8 @@ async fn create_order_inner(
             "GB",
             tax_rate_row.as_ref(),
         );
-        if !calc.tax_type.is_empty() || calc.tax_amount > Decimal::ZERO {
-            if let Err(e) = sqlx::query(
+        if (!calc.tax_type.is_empty() || calc.tax_amount > Decimal::ZERO)
+            && let Err(e) = sqlx::query(
                 r"INSERT INTO order_tax_lines
                        (order_id, tax_type, country_code, taxable_base, rate, tax_amount)
                    VALUES ($1, $2, $3, $4, $5, $6)
@@ -441,9 +522,8 @@ async fn create_order_inner(
             .bind(calc.tax_amount)
             .execute(state.pool())
             .await
-            {
-                tracing::debug!(error = %e, order_id = %order_id, "Failed to record tax snapshot");
-            }
+        {
+            tracing::debug!(error = %e, order_id = %order_id, "Failed to record tax snapshot");
         }
     }
 
@@ -451,14 +531,12 @@ async fn create_order_inner(
         .get("x-session-id")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| Uuid::parse_str(s).ok())
-    {
-        if let Err(e) = state
+        && let Err(e) = state
             .checkout_session_repo()
             .mark_converted(&body.email, session_id, order_id)
             .await
-        {
-            tracing::debug!(error = %e, "Failed to mark checkout session converted");
-        }
+    {
+        tracing::debug!(error = %e, "Failed to mark checkout session converted");
     }
 
     // Reserve stock (FIFO batch allocation).
@@ -531,7 +609,8 @@ async fn create_order_inner(
         payment_method: body.payment_method.clone(),
     };
 
-    // Cache the response for idempotency replay (30-minute TTL).
+    // Memory cache for same-process fast-path replay (DB persistence is
+    // handled by the create_order_inner wrapper).
     if let Some(idempotency_key) = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())

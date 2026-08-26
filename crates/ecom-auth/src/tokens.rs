@@ -114,6 +114,30 @@ impl TokenSecrets {
             using_legacy_fallback: false,
         }
     }
+
+    /// Enforce minimum secret strength. HS256 with a short secret is
+    /// brute-forceable: a 1-character `JWT_SECRET` previously booted
+    /// successfully and silently produced forgeable session/reset/step-up
+    /// tokens. 32 bytes matches the HMAC-SHA256 security floor.
+    ///
+    /// # Errors
+    ///
+    /// Returns the offending secret names for any secret shorter than 32 bytes.
+    pub fn validate_strength(&self) -> Result<(), Vec<&'static str>> {
+        let mut weak = Vec::new();
+        let names: [(&'static str, &str); 4] = [
+            ("JWT_SESSION_SECRET", &self.session),
+            ("JWT_RESET_SECRET", &self.reset),
+            ("JWT_VERIFICATION_SECRET", &self.verification),
+            ("JWT_STEP_UP_SECRET", &self.step_up),
+        ];
+        for (name, value) in names {
+            if value.len() < 32 {
+                weak.push(name);
+            }
+        }
+        if weak.is_empty() { Ok(()) } else { Err(weak) }
+    }
 }
 
 /// Claims for session tokens (access and refresh).

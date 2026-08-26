@@ -20,6 +20,40 @@ pub async fn create_refund(
     State(state): State<AppState>,
     Json(body): Json<CreateRefundRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    // Validation parity with the customer request path. The historic
+    // unvalidated insert allowed arbitrary (negative / >paid) amounts and
+    // refunds on unpaid or already-refunded orders.
+    use rust_decimal::Decimal;
+    if body.amount <= Decimal::ZERO {
+        return Err(CoreError::BadRequest(
+            "Refund amount must be positive".into(),
+        ));
+    }
+    let order = state
+        .order_repo()
+        .find_by_id(body.order_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    if !matches!(
+        order.status.as_str(),
+        "paid" | "processing" | "shipped" | "delivered"
+    ) {
+        return Err(CoreError::Conflict(format!(
+            "Cannot refund an order with status {}",
+            order.status
+        )));
+    }
+    let already_refunded = state
+        .refund_repo()
+        .sum_refundable_by_order(body.order_id)
+        .await?;
+    let remaining = order.total - already_refunded;
+    if body.amount > remaining {
+        return Err(CoreError::Conflict(format!(
+            "Refund amount {} exceeds remaining refundable {}",
+            body.amount, remaining
+        )));
+    }
     let repo = state.refund_repo();
     let id = repo
         .create(body.order_id, body.payment_id, body.amount, &body.reason)
@@ -399,6 +433,7 @@ pub async fn mark_return_received(
 ///
 /// Marks a refund as completed. Enforces the `REFUND_REQUIRE_RETURN` policy
 /// (returned goods must be received first) and sends the confirmation email.
+#[allow(clippy::too_many_lines)]
 pub async fn process_refund_admin(
     auth: RequireAdminOrManager,
     State(state): State<AppState>,
@@ -463,6 +498,40 @@ pub async fn process_refund_admin(
     // Restore reserved stock for the refunded order.
     if let Err(e) = state.stock_service().restore_stock(refund.order_id).await {
         tracing::warn!(error = %e, order_id = %refund.order_id, "Failed to restore stock on refund processing");
+    }
+
+    // ── Credit restoration on FULL cash refund ──
+    // `order.total` is the post-credit (cash-paid) amount. When the cash
+    // portion has been fully refunded, the store-credit portion the customer
+    // spent on this order is returned to their balance — otherwise a full
+    // refund would silently forfeit their credit (customer-unfair gap).
+    if refund.refund_method.as_deref() != Some("store_credit") {
+        let order = state.order_repo().find_by_id(refund.order_id).await?;
+        if let Some(order) = order {
+            let refunded_so_far = repo.sum_refundable_by_order(refund.order_id).await?;
+            if order.credit_applied > Decimal::ZERO && refunded_so_far >= order.total {
+                match state
+                    .store_credit()
+                    .restore_order_credit(refund.order_id)
+                    .await
+                {
+                    Ok(restored) => {
+                        tracing::info!(
+                            order_id = %refund.order_id,
+                            credit = %restored,
+                            "Store credit restored after full cash refund"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            error = %e,
+                            order_id = %refund.order_id,
+                            "FAILED to restore store credit after full refund — manual correction required"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // For crypto refunds we simply log that funds have been sent; for

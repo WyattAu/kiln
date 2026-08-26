@@ -10,12 +10,21 @@ use crate::circuit_breaker::CircuitBreaker;
 use crate::state::AppState;
 
 /// Basic health check.
-pub async fn health() -> Json<Value> {
-    Json(json!({
+///
+/// Verifies DATABASE connectivity: a liveness probe that reports "ok" while
+/// the DB is down keeps keep-alive/Render checks green during a total
+/// outage. DB failure → 503 so the monitors and deploy gates see it.
+pub async fn health(State(pool): State<PgPool>) -> Result<Json<Value>, StatusCode> {
+    let db_ok = sqlx::query("SELECT 1").execute(&pool).await.is_ok();
+    if !db_ok {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(Json(json!({
         "status": "ok",
         "service": "ecom-server",
         "version": env!("CARGO_PKG_VERSION"),
-    }))
+        "database": "connected",
+    })))
 }
 
 /// Health check with database connectivity test and pool statistics.

@@ -517,6 +517,9 @@ pub async fn confirm_wire_payment(
         "wire_transfer" => "WireTransfer",
         "fena" => "Fena",
         "wallid" => "Wallid",
+        // Crypto manual confirmation: the admin escape hatch for payments
+        // the poller missed or that arrived after expiry (funds verified
+        // out-of-band on the explorer). Runs the full pipeline.
         "crypto" => "Crypto",
         other => {
             return Err(CoreError::Conflict(format!(

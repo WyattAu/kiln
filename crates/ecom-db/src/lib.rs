@@ -185,6 +185,11 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         // Registration issues role='customer'; databases whose migration
         // runner drifted before 1700000026 never gained the enum value.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+        "CREATE TABLE IF NOT EXISTS public.order_idempotency (\
+            key TEXT PRIMARY KEY,\
+            response_json JSONB NOT NULL DEFAULT 'null'::jsonb,\
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()\
+        )",
         "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
             balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\
