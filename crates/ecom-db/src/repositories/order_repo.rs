@@ -494,6 +494,10 @@ impl OrderRepo {
         .bind(input.fx_rate_locked_at)
         .bind(input.fx_rate_source)
         .bind(input.fx_rate_lock_expires_at)
+        .bind(input.consent_age)
+        .bind(input.consent_research)
+        .bind(input.consent_terms)
+        .bind(input.consent_ads)
         .fetch_one(&mut *tx)
         .await?;
 
