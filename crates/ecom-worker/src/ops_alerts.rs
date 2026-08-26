@@ -1,7 +1,7 @@
 //! Ops alerting worker: DB-observable danger conditions → ops Telegram.
 //!
 //! Detection-at-2am requires a signal that reaches a human. This worker
-//! evaluates, every 5 minutes:
+//! evaluates daily:
 //! - payments stuck in `pending`/`confirming` beyond twice the expiry window
 //!   (poller death / explorer starvation)
 //! - orders still `pending_payment` with an `expired` payment > 2h old
@@ -9,8 +9,8 @@
 //! - refunds sitting in `pending`/`approved` > 7 days (SLA breach)
 //! - outbox emails stuck `queued` > 30 min (email pipeline down)
 //!
-//! Alerts are deduplicated by a 30-minute suppression window so a persistent
-//! condition pings at most every 30 minutes rather than every cycle.
+//! Alerts are emitted once per daily cycle so a persistent condition does not
+//! repeatedly ping the ops channel throughout the day.
 
 use std::time::Duration;
 
@@ -48,13 +48,13 @@ impl OpsAlertWorker {
         self
     }
 
-    /// Run forever (5-minute cycles).
+    /// Run forever (daily cycles).
     pub async fn run(&self) -> anyhow::Result<()> {
         if self.telegram.is_none() {
             tracing::info!("Ops alert worker idle (Telegram not configured)");
             return Ok(());
         }
-        tracing::info!("Ops alert worker started (300s cycle)");
+        tracing::info!("Ops alert worker started (daily cycle)");
         loop {
             let locked = match &self.worker_lock {
                 Some(l) => l.try_acquire("ops_alerts", 240).await.unwrap_or(false),
@@ -68,7 +68,7 @@ impl OpsAlertWorker {
                     l.release("ops_alerts").await;
                 }
             }
-            tokio::time::sleep(Duration::from_mins(5)).await;
+            tokio::time::sleep(Duration::from_hours(24)).await;
         }
     }
 

@@ -13,6 +13,23 @@
 
 use ecom_core::enums::UserRole;
 
+/// Whether staff MFA enforcement is enabled.
+///
+/// Defaults to enabled. Set `STAFF_MFA_REQUIRED=false` only during a
+/// controlled migration or recovery window; MFA enrollment and verification
+/// remain available regardless of this setting.
+#[must_use]
+pub fn staff_mfa_required() -> bool {
+    std::env::var("STAFF_MFA_REQUIRED")
+        .map(|value| {
+            !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
+        .unwrap_or(true)
+}
+
 /// Which pipeline a user flows through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyKind {
@@ -79,6 +96,22 @@ pub const STAFF_POLICY: AuthPolicy = AuthPolicy {
     ],
 };
 
+/// Staff policy used during a controlled MFA enforcement pause.
+const STAFF_POLICY_NO_MFA: AuthPolicy = AuthPolicy {
+    kind: PolicyKind::Staff,
+    mfa_required: false,
+    passkey_grace_days: None,
+    access_ttl_secs: crate::tokens::ACCESS_TOKEN_TTL_SECS,
+    refresh_ttl_secs: crate::tokens::REFRESH_TOKEN_TTL_SECS,
+    step_up_operations: &[
+        OP_ISSUE_REFUND,
+        OP_GDPR_ERASURE,
+        OP_API_KEY_CREATE,
+        OP_FEATURE_TOGGLE,
+        OP_WORKER_TRIGGER,
+    ],
+};
+
 /// The customer pipeline: low friction, guest-checkout compatible.
 pub const CUSTOMER_POLICY: AuthPolicy = AuthPolicy {
     kind: PolicyKind::Customer,
@@ -93,6 +126,7 @@ pub const CUSTOMER_POLICY: AuthPolicy = AuthPolicy {
 #[must_use]
 pub fn policy_for(role: UserRole) -> &'static AuthPolicy {
     match PolicyKind::for_role(role) {
+        PolicyKind::Staff if !staff_mfa_required() => &STAFF_POLICY_NO_MFA,
         PolicyKind::Staff => &STAFF_POLICY,
         PolicyKind::Customer => &CUSTOMER_POLICY,
     }
@@ -142,12 +176,29 @@ mod tests {
 
     #[test]
     fn staff_policy_is_hardened() {
+        unsafe {
+            std::env::remove_var("STAFF_MFA_REQUIRED");
+        }
         let p = policy_for(UserRole::Admin);
         assert_eq!(p.kind, PolicyKind::Staff);
         assert!(p.mfa_required, "staff MFA must be enforced");
         assert_eq!(p.passkey_grace_days, Some(30));
         assert!(requires_step_up(p, OP_ISSUE_REFUND));
         assert!(requires_step_up(p, OP_GDPR_ERASURE));
+    }
+
+    #[test]
+    fn staff_mfa_can_be_disabled_for_recovery() {
+        unsafe {
+            std::env::set_var("STAFF_MFA_REQUIRED", "false");
+        }
+        let p = policy_for(UserRole::Admin);
+        assert_eq!(p.kind, PolicyKind::Staff);
+        assert!(!p.mfa_required);
+        assert!(requires_step_up(p, OP_ISSUE_REFUND));
+        unsafe {
+            std::env::remove_var("STAFF_MFA_REQUIRED");
+        }
     }
 
     #[test]
