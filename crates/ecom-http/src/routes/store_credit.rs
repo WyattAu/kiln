@@ -32,6 +32,7 @@ pub async fn balance(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Result<Json<ApiResponse<CreditBalanceResponse>>, CoreError> {
     let user_id: Uuid = auth
         .user_id
@@ -39,10 +40,26 @@ pub async fn balance(
         .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid user ID")))?;
     let account = state.store_credit().account(user_id).await?;
 
-    let display_currency = headers
-        .get("x-display-currency")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("GBP")
+    // Display currency from ?currency= (proxy-safe) or the
+    // x-display-currency header (direct API callers).
+    let query_currency = query.as_deref().and_then(|q| {
+        q.split('&').find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            if k == "currency" {
+                Some(percent_decode(v))
+            } else {
+                None
+            }
+        })
+    });
+    let display_currency = query_currency
+        .or_else(|| {
+            headers
+                .get("x-display-currency")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "GBP".to_string())
         .trim()
         .to_uppercase();
     let display_balance = if display_currency == "GBP" {
@@ -163,4 +180,34 @@ pub async fn admin_view(
         "currency": "GBP",
         "history": history,
     }))))
+}
+
+/// Minimal percent-decoding for a single query value.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() + 1 && i + 2 <= bytes.len() - 1 + 1 => {
+                let hex = &s[i + 1..i + 3];
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
