@@ -143,7 +143,7 @@ pub async fn list_order_emails(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     Path(order_id): Path<Uuid>,
-) -> Result<Json<ApiResponse<Vec<serde_json::Value>>>, CoreError> {
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let rows = state.email_log_repo().list_by_order(order_id).await?;
 
     let emails: Vec<serde_json::Value> = rows
@@ -156,6 +156,7 @@ pub async fn list_order_emails(
                 "recipient": r.recipient,
                 "subject": r.subject,
                 "status": r.status,
+                "created_at": r.sent_at,
                 "sent_at": r.sent_at,
                 "delivery_status": r.delivery_status,
                 "bounce_reason": r.bounce_reason,
@@ -163,5 +164,5 @@ pub async fn list_order_emails(
         })
         .collect();
 
-    Ok(Json(ApiResponse::ok(emails)))
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "emails": emails }))))
 }
