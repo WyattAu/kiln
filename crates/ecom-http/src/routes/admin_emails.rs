@@ -164,5 +164,7 @@ pub async fn list_order_emails(
         })
         .collect();
 
-    Ok(Json(ApiResponse::ok(serde_json::json!({ "emails": emails }))))
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "emails": emails }),
+    )))
 }

@@ -708,3 +708,63 @@ pub async fn release_stock(
         "order_id": id,
     }))))
 }
+
+// ── Terminal bulk actions ───────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct BulkStatusRequest {
+    pub order_ids: Vec<Uuid>,
+    pub status: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct BulkResult {
+    pub order_id: Uuid,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+/// `POST /api/v1/admin/orders/bulk-status`
+///
+/// Apply one status transition to many orders; per-row results so the
+/// blotter can show partial success.
+pub async fn bulk_update_status(
+    auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(body): Json<BulkStatusRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.order_ids.is_empty() || body.order_ids.len() > 100 {
+        return Err(CoreError::BadRequest("order_ids: 1-100 required".into()));
+    }
+    let mut results = Vec::with_capacity(body.order_ids.len());
+    for id in &body.order_ids {
+        let single = update_order_status(
+            auth.clone(),
+            State(state.clone()),
+            Path(*id),
+            Json(UpdateStatusRequest {
+                status: body.status.clone(),
+            }),
+        )
+        .await;
+        let r = match single {
+            Ok(_) => BulkResult {
+                order_id: *id,
+                ok: true,
+                error: None,
+            },
+            Err(e) => BulkResult {
+                order_id: *id,
+                ok: false,
+                error: Some(e.to_string().chars().take(180).collect()),
+            },
+        };
+        results.push(r);
+    }
+    let ok_count = results.iter().filter(|r| r.ok).count();
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "updated": ok_count,
+        "failed": results.len() - ok_count,
+        "results": results,
+    }))))
+}

@@ -23,7 +23,9 @@ mod admin_orders;
 mod admin_payments;
 mod admin_pricing;
 mod admin_products;
+mod admin_stream;
 mod admin_subscriptions;
+mod admin_views;
 mod admin_workers;
 mod affiliates;
 mod alerts;
@@ -512,6 +514,10 @@ fn api_v1() -> Router<AppState> {
             get(admin_batches::batches_by_product),
         )
         // Admin Orders
+        .route(
+            "/admin/orders/bulk-status",
+            post(admin_orders::bulk_update_status),
+        )
         .route("/admin/orders", get(admin_orders::list_orders))
         .route("/admin/orders/export", get(admin_orders::export_orders))
         .route(
@@ -693,6 +699,13 @@ fn api_v1() -> Router<AppState> {
         // Admin Audit
         .route("/admin/audit", get(audit::list_audit))
         // System diagnostics (admin only)
+        .route("/admin/stream", get(admin_stream::admin_stream))
+        .route("/admin/views/{surface}", get(admin_views::list_views))
+        .route("/admin/views", post(admin_views::create_view))
+        .route(
+            "/admin/views/{id}",
+            patch(admin_views::update_view).delete(admin_views::delete_view),
+        )
         .route("/admin/health/diagnostics", get(health::diagnostics))
         .route(
             "/admin/health/circuit-breakers",
