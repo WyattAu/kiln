@@ -421,6 +421,9 @@ pub struct OrderConfirmationData {
     /// row is hidden by the template.
     #[serde(default)]
     pub display_total_hint: String,
+    /// Customer-supplied order notes (e.g. "extra bubble wrap please").
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 /// Simplified order item for email display.

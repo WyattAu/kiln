@@ -1025,6 +1025,14 @@ async fn send_order_confirmation_email(
                 shipping_address_display.clone(),
                 &payment_method_key,
                 &display_total_hint,
+                body.notes.as_ref().and_then(|s| {
+                    let t = s.trim();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t[..t.len().min(500)].to_string())
+                    }
+                }),
             )
             .await
         {
@@ -1070,6 +1078,14 @@ async fn send_order_confirmation_email(
             payment_method_key: payment_method_key.clone(),
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
             display_total_hint,
+            notes: body.notes.as_ref().and_then(|s| {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t[..t.len().min(500)].to_string())
+                }
+            }),
         };
 
         // Render the template if email globals are configured; otherwise
