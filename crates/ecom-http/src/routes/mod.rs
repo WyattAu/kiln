@@ -700,8 +700,12 @@ fn api_v1() -> Router<AppState> {
         .route("/admin/audit", get(audit::list_audit))
         // System diagnostics (admin only)
         .route("/admin/stream", get(admin_stream::admin_stream))
-        .route("/admin/views/{surface}", get(admin_views::list_views))
-        .route("/admin/views", post(admin_views::create_view))
+        // List uses a query param (?surface=orders) — Axum cannot register
+        // two wildcards at the same path position ({surface} vs {id} = boot panic).
+        .route(
+            "/admin/views",
+            get(admin_views::list_views).post(admin_views::create_view),
+        )
         .route(
             "/admin/views/{id}",
             patch(admin_views::update_view).delete(admin_views::delete_view),
