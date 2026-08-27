@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/kp-auth",
     "crates/ecom-core",
     "crates/ecom-auth",
     "crates/ecom-db",
