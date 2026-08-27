@@ -838,7 +838,7 @@ impl OrderRepo {
                         FROM order_items oi
                         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
                         WHERE oi.order_id = o.id),
-                       '[]'::jsonb
+                       '[]'::json
                      ) AS items
                FROM orders o
                WHERE o.status = 'pending_payment'
@@ -934,7 +934,7 @@ impl OrderRepo {
                         FROM order_items oi
                         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
                         WHERE oi.order_id = o.id),
-                       '[]'::jsonb
+                       '[]'::json
                      ) AS items
                FROM orders o
                WHERE o.status = 'pending_payment'
