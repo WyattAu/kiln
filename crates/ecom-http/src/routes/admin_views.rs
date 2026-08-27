@@ -42,8 +42,9 @@ pub struct UpdateSavedView {
 pub async fn list_views(
     auth: RequireAdmin,
     State(state): State<AppState>,
-    Path(surface): Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<ApiResponse<Vec<SavedViewRow>>>, CoreError> {
+    let surface = params.get("surface").cloned().unwrap_or_default();
     let admin = Uuid::parse_str(&auth.0.user_id)
         .map_err(|_| CoreError::BadRequest("Invalid admin id".into()))?;
     let rows = sqlx::query_as::<_, SavedViewRow>(
