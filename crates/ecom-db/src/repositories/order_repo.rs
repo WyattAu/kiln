@@ -109,6 +109,46 @@ pub struct AbandonedCartFilters {
     pub exclude_test: Option<bool>,
 }
 
+/// Push the shared `WHERE` clauses for the admin order listing onto `b`.
+/// Parameterized `status`/`search` values are pushed via `push_bind` so
+/// `QueryBuilder` numbers the placeholders and binds them in one pass.
+#[allow(unused_assignments)]
+fn push_order_conditions<'a>(b: &mut sqlx::QueryBuilder<'a, sqlx::Postgres>, f: &'a OrderFilters) {
+    let mut first = true;
+    macro_rules! cond {
+        ($text:expr) => {{
+            b.push(if first { " WHERE " } else { " AND " });
+            b.push($text);
+            first = false;
+        }};
+    }
+
+    if f.wire_reported.unwrap_or(false) {
+        cond!(
+            "status = 'pending_payment'::order_status AND payment_method = 'wire_transfer' AND wire_payment_reported_at IS NOT NULL"
+        );
+    }
+    if let Some(status) = f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        b.push(if first { " WHERE " } else { " AND " });
+        b.push("status = ").push_bind(status).push("::order_status");
+        first = false;
+    }
+    if let Some(q) = f.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        b.push(if first { " WHERE " } else { " AND " });
+        b.push("(email ILIKE ")
+            .push_bind(format!("%{q}%"))
+            .push(" OR order_number ILIKE ")
+            .push_bind(format!("%{q}%"))
+            .push(")");
+        first = false;
+    }
+    if f.exclude_test.unwrap_or(false) {
+        cond!(
+            "email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'"
+        );
+    }
+}
+
 #[derive(Clone)]
 pub struct OrderRepo {
     pool: PgPool,
@@ -121,74 +161,33 @@ impl OrderRepo {
     }
 
     pub async fn list(&self, filters: &OrderFilters) -> Result<(Vec<OrderRow>, i64), sqlx::Error> {
-        let page = i64::from(filters.page.unwrap_or(1).max(1));
         let limit = i64::from(filters.per_page.unwrap_or(20).clamp(1, 100));
-        let offset = (page - 1) * limit;
+        let offset = (i64::from(filters.page.unwrap_or(1).max(1)) - 1) * limit;
 
-        let wire_reported = filters.wire_reported.unwrap_or(false);
-        let exclude_test = filters.exclude_test.unwrap_or(false);
-        let test_exclusion = if exclude_test {
-            "AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'"
-        } else {
-            ""
-        };
-        let (sql, count_sql) = if wire_reported {
-            (
-                format!(
-                    r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
-                              subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
-                              shipping_address, billing_address, payment_method, created_at, updated_at,
-                             invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
-                             display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
-                       FROM orders
-                      WHERE status = 'pending_payment'::order_status
-                        AND payment_method = 'wire_transfer'
-                        AND wire_payment_reported_at IS NOT NULL
-                        {test_exclusion}
-                      ORDER BY created_at DESC LIMIT $1 OFFSET $2"
-                ),
-                format!(
-                    "SELECT COUNT(*) FROM orders \
-                     WHERE status = 'pending_payment'::order_status \
-                       AND payment_method = 'wire_transfer' \
-                       AND wire_payment_reported_at IS NOT NULL \
-                       {test_exclusion}"
-                ),
-            )
-        } else {
-            let where_clause = if exclude_test {
-                "WHERE email NOT ILIKE '%@kingstonpeptides.com' \
-                 AND email NOT ILIKE '%@test.com' \
-                 AND email NOT ILIKE '%@t.local' "
-                    .to_string()
-            } else {
-                String::new()
-            };
-            (
-                format!(
-                    r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
-                              subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
-                              shipping_address, billing_address, payment_method, created_at, updated_at,
-                             invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
-                             display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                             fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
-                       FROM orders
-                       {where_clause}
-                      ORDER BY created_at DESC LIMIT $1 OFFSET $2"
-                ),
-                format!("SELECT COUNT(*) FROM orders {where_clause}"),
-            )
-        };
-
-        let rows = sqlx::query_as::<_, OrderRow>(&sql)
-            .bind(limit)
-            .bind(offset)
+        let mut data = sqlx::QueryBuilder::new(
+            r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
+                      shipping_address, billing_address, payment_method, created_at, updated_at,
+                     invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
+                     display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+               FROM orders",
+        );
+        push_order_conditions(&mut data, filters);
+        data.push(" ORDER BY created_at DESC LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
+        let rows = data
+            .build_query_as::<OrderRow>()
             .fetch_all(&self.pool)
             .await?;
 
-        let count: (i64,) = sqlx::query_as(&count_sql).fetch_one(&self.pool).await?;
-        Ok((rows, count.0))
+        let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM orders");
+        push_order_conditions(&mut count, filters);
+        let total: i64 = count.build_query_scalar().fetch_one(&self.pool).await?;
+
+        Ok((rows, total))
     }
 
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
