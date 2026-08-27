@@ -147,7 +147,9 @@ pub async fn login(
     let (has_totp, _has_passkey) = state.mfa().enrollment_state(user.id).await?;
 
     // Inline TOTP (when the client already collected a code).
-    if has_totp {
+    // When policy.mfa_required is false (STAFF_MFA_REQUIRED=false), skip
+    // the MFA challenge entirely even if TOTP is enrolled.
+    if has_totp && policy.mfa_required {
         let Some(code) = body.totp_code.as_deref() else {
             let pending = ecom_auth::generate_mfa_pending_token(
                 &user.id.to_string(),
@@ -177,7 +179,7 @@ pub async fn login(
             return Err(CoreError::Unauthorized);
         }
     } else {
-        // No TOTP configured — evaluate the policy gate.
+        // No TOTP configured, or MFA disabled by policy — evaluate the gate.
         match evaluate_mfa_gate(policy, has_totp, false) {
             MfaGate::EnrollmentRequired {
                 passkey_deadline_days,
