@@ -24,22 +24,23 @@ pub async fn cohort_analysis(
     let (from, to) = normalize_range(q.from_date, q.to_date, 365);
 
     let rows: Vec<(chrono::NaiveDate, i64, rust_decimal::Decimal)> = sqlx::query_as(
-        "SELECT cohort_month, COUNT(*)::bigint AS customers, COALESCE(SUM(cohort_revenue), 0) AS revenue
-         FROM (
-             SELECT o.email,
-                    DATE(MIN(o.created_at)) AS cohort_month,
-                    SUM(o.total) AS cohort_revenue
-             FROM orders o
-             WHERE o.status IN ($3)
-               AND o.created_at >= $1 AND o.created_at <= $2
-             GROUP BY o.email
-         ) cohorts
-         GROUP BY cohort_month
-         ORDER BY cohort_month",
+        &format!(
+            "SELECT cohort_month, COUNT(*)::bigint AS customers, COALESCE(SUM(cohort_revenue), 0) AS revenue
+             FROM (
+                 SELECT o.email,
+                        DATE(MIN(o.created_at)) AS cohort_month,
+                        SUM(o.total) AS cohort_revenue
+                 FROM orders o
+                 WHERE o.status IN ({PAID_STATUSES})
+                   AND o.created_at >= $1 AND o.created_at <= $2
+                 GROUP BY o.email
+             ) cohorts
+             GROUP BY cohort_month
+             ORDER BY cohort_month"
+        ),
     )
     .bind(from)
     .bind(to)
-    .bind(PAID_STATUSES)
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
@@ -71,20 +72,19 @@ pub async fn revenue_by_channel(
     let pool = state.pool();
     let (from, to) = normalize_range(q.from_date, q.to_date, 30);
 
-    let rows: Vec<(String, rust_decimal::Decimal, i64)> = sqlx::query_as(
+    let rows: Vec<(String, rust_decimal::Decimal, i64)> = sqlx::query_as(&format!(
         "SELECT COALESCE(NULLIF(oa.last_non_direct_channel, ''), 'Direct') AS channel,
-                COALESCE(SUM(o.total), 0) AS revenue,
-                COUNT(*)::bigint AS orders
-         FROM orders o
-         LEFT JOIN order_attribution oa ON oa.order_id = o.id
-         WHERE o.status IN ($3)
-           AND o.created_at >= $1 AND o.created_at <= $2
-         GROUP BY 1
-         ORDER BY revenue DESC",
-    )
+                    COALESCE(SUM(o.total), 0) AS revenue,
+                    COUNT(*)::bigint AS orders
+             FROM orders o
+             LEFT JOIN order_attribution oa ON oa.order_id = o.id
+             WHERE o.status IN ({PAID_STATUSES})
+               AND o.created_at >= $1 AND o.created_at <= $2
+             GROUP BY 1
+             ORDER BY revenue DESC"
+    ))
     .bind(from)
     .bind(to)
-    .bind(PAID_STATUSES)
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
@@ -113,39 +113,38 @@ pub async fn ltv_distribution(
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let pool = state.pool();
 
-    let rows: Vec<(String, i64, rust_decimal::Decimal)> = sqlx::query_as(
+    let rows: Vec<(String, i64, rust_decimal::Decimal)> = sqlx::query_as(&format!(
         "WITH customer_ltv AS (
-             SELECT o.email,
-                    SUM(o.total) AS gross,
-                    COALESCE((
-                        SELECT SUM(r.amount)
-                        FROM refunds r
-                        JOIN orders ro ON ro.id = r.order_id
-                        WHERE ro.email = o.email AND r.status = 'completed'
-                    ), 0) AS refunded
-             FROM orders o
-             WHERE o.status IN ($1)
-             GROUP BY o.email
-         ),
-         bucketed AS (
-             SELECT email, gross - refunded AS net_ltv FROM customer_ltv
-         )
-         SELECT
-             CASE
-                 WHEN net_ltv <= 0 THEN 'No net value'
-                 WHEN net_ltv < 50 THEN 'Under 50'
-                 WHEN net_ltv < 100 THEN '50-100'
-                 WHEN net_ltv < 250 THEN '100-250'
-                 WHEN net_ltv < 500 THEN '250-500'
-                 ELSE '500+'
-             END AS bucket,
-             COUNT(*)::bigint AS customers,
-             COALESCE(SUM(net_ltv), 0) AS revenue
-         FROM bucketed
-         GROUP BY bucket
-         ORDER BY MIN(net_ltv)",
-    )
-    .bind(PAID_STATUSES)
+                 SELECT o.email,
+                        SUM(o.total) AS gross,
+                        COALESCE((
+                            SELECT SUM(r.amount)
+                            FROM refunds r
+                            JOIN orders ro ON ro.id = r.order_id
+                            WHERE ro.email = o.email AND r.status = 'completed'
+                        ), 0) AS refunded
+                 FROM orders o
+                 WHERE o.status IN ({PAID_STATUSES})
+                 GROUP BY o.email
+             ),
+             bucketed AS (
+                 SELECT email, gross - refunded AS net_ltv FROM customer_ltv
+             )
+             SELECT
+                 CASE
+                     WHEN net_ltv <= 0 THEN 'No net value'
+                     WHEN net_ltv < 50 THEN 'Under 50'
+                     WHEN net_ltv < 100 THEN '50-100'
+                     WHEN net_ltv < 250 THEN '100-250'
+                     WHEN net_ltv < 500 THEN '250-500'
+                     ELSE '500+'
+                 END AS bucket,
+                 COUNT(*)::bigint AS customers,
+                 COALESCE(SUM(net_ltv), 0) AS revenue
+             FROM bucketed
+             GROUP BY bucket
+             ORDER BY MIN(net_ltv)"
+    ))
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
@@ -175,25 +174,24 @@ pub async fn revenue_forecast(
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let pool = state.pool();
 
-    let avg_daily: Option<rust_decimal::Decimal> = sqlx::query_scalar(
+    let avg_daily: Option<rust_decimal::Decimal> = sqlx::query_scalar(&format!(
         "WITH days AS (
-             SELECT generate_series(
-                 (now() - INTERVAL '30 days')::date,
-                 now()::date,
-                 INTERVAL '1 day'
-             )::date AS day
-         ),
-         daily AS (
-             SELECT DATE(created_at) AS day, SUM(total) AS daily_revenue
-             FROM orders
-             WHERE status IN ($1)
-               AND created_at >= now() - INTERVAL '30 days'
-             GROUP BY DATE(created_at)
-         )
-         SELECT AVG(COALESCE(d.daily_revenue, 0))
-         FROM days LEFT JOIN daily d ON d.day = days.day",
-    )
-    .bind(PAID_STATUSES)
+                 SELECT generate_series(
+                     (now() - INTERVAL '30 days')::date,
+                     now()::date,
+                     INTERVAL '1 day'
+                 )::date AS day
+             ),
+             daily AS (
+                 SELECT DATE(created_at) AS day, SUM(total) AS daily_revenue
+                 FROM orders
+                 WHERE status IN ({PAID_STATUSES})
+                   AND created_at >= now() - INTERVAL '30 days'
+                 GROUP BY DATE(created_at)
+             )
+             SELECT AVG(COALESCE(d.daily_revenue, 0))
+             FROM days LEFT JOIN daily d ON d.day = days.day"
+    ))
     .fetch_optional(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
@@ -225,15 +223,14 @@ pub async fn anomaly_detection(
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let pool = state.pool();
 
-    let daily: Vec<(chrono::NaiveDate, i64)> = sqlx::query_as(
+    let daily: Vec<(chrono::NaiveDate, i64)> = sqlx::query_as(&format!(
         "SELECT DATE(created_at) AS day, COUNT(*)::bigint AS orders
-         FROM orders
-         WHERE status IN ($1)
-           AND created_at >= now() - INTERVAL '30 days'
-         GROUP BY DATE(created_at)
-         ORDER BY day",
-    )
-    .bind(PAID_STATUSES)
+             FROM orders
+             WHERE status IN ({PAID_STATUSES})
+               AND created_at >= now() - INTERVAL '30 days'
+             GROUP BY DATE(created_at)
+             ORDER BY day"
+    ))
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
@@ -399,32 +396,30 @@ pub async fn attribution(
     let pool = state.pool();
     let (from, to) = normalize_range(q.from_date, q.to_date, 30);
 
-    let mix: Vec<(String, i64, rust_decimal::Decimal)> = sqlx::query_as(
+    let mix: Vec<(String, i64, rust_decimal::Decimal)> = sqlx::query_as(&format!(
         "SELECT COALESCE(NULLIF(last_non_direct_channel, ''), 'Direct') AS channel,
-                COUNT(*)::bigint AS orders,
-                COALESCE(SUM(o.total), 0) AS revenue
-         FROM order_attribution oa
-         JOIN orders o ON o.id = oa.order_id
-         WHERE o.status IN ($3) AND o.created_at >= $1 AND o.created_at <= $2
-         GROUP BY 1 ORDER BY revenue DESC",
-    )
+                    COUNT(*)::bigint AS orders,
+                    COALESCE(SUM(o.total), 0) AS revenue
+             FROM order_attribution oa
+             JOIN orders o ON o.id = oa.order_id
+             WHERE o.status IN ({PAID_STATUSES}) AND o.created_at >= $1 AND o.created_at <= $2
+             GROUP BY 1 ORDER BY revenue DESC"
+    ))
     .bind(from)
     .bind(to)
-    .bind(PAID_STATUSES)
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
 
-    let touchpoint_dist: Vec<(i64, i64)> = sqlx::query_as(
+    let touchpoint_dist: Vec<(i64, i64)> = sqlx::query_as(&format!(
         "SELECT touchpoint_count AS touches, COUNT(*)::bigint AS orders
-         FROM order_attribution oa
-         JOIN orders o ON o.id = oa.order_id
-         WHERE o.status IN ($3) AND o.created_at >= $1 AND o.created_at <= $2
-         GROUP BY 1 ORDER BY 1",
-    )
+             FROM order_attribution oa
+             JOIN orders o ON o.id = oa.order_id
+             WHERE o.status IN ({PAID_STATUSES}) AND o.created_at >= $1 AND o.created_at <= $2
+             GROUP BY 1 ORDER BY 1"
+    ))
     .bind(from)
     .bind(to)
-    .bind(PAID_STATUSES)
     .fetch_all(pool)
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
