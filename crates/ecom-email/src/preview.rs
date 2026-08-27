@@ -198,7 +198,7 @@ fn build_order_confirmation(globals: &EmailGlobals) -> Result<EmailPreview> {
         payment_method_key: "method_bank_transfer".into(),
         currency: "GBP".into(),
         display_total_hint: SAMPLE_DISPLAY_HINT.into(),
-        notes: Some("extra bubble wrap please".into()),
+        notes: None,
     };
     preview(
         templates::template_names::ORDER_CONFIRMATION,
