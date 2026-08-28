@@ -219,7 +219,7 @@ impl Layout {
             r.text_white(layer, &data.seller_name, 18.0, MARGIN + 6.0, header_text_y);
         }
         let title = "INVOICE";
-        let title_w = Renderer::text_width(title, 22.0);
+        let title_w = Renderer::text_width(title, 22.0, true);
         r.text_white(
             layer,
             title,
@@ -500,7 +500,7 @@ impl Layout {
         let total_label = if is_paid { "TOTAL PAID" } else { "TOTAL DUE" };
         r.text_white(layer, total_label, 10.0, totals_l, ly.y + 3.0);
         let total_str = r.money(data.total);
-        let total_text_w = Renderer::text_width(&total_str, 11.0);
+        let total_text_w = Renderer::text_width(&total_str, 11.0, true);
         // Match the 4mm left padding (label) by reserving 4mm on the right so
         // the total amount text never touches the navy box's right border.
         r.text_white(
@@ -589,14 +589,22 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Estimate the printed width (in mm) of `text` at the given font size.
-    /// Built-in Helvetica metrics aren't exposed by printpdf, so we use the
-    /// industry-average advance of ~0.50em for proportional sans-serif.
-    #[allow(clippy::cast_precision_loss)]
-    fn text_width(text: &str, font_size_pt: f32) -> f32 {
-        let chars = text.chars().count().max(1);
-        // 0.50 em * (pt → mm factor 0.3528)
-        chars as f32 * 0.50 * font_size_pt * 0.3528
+    /// Exact printed width (in mm) of `text` at the given font size.
+    ///
+    /// Uses the real Adobe AFM advance widths for the built-in Helvetica
+    /// faces (printpdf selects `WinAnsiEncoding` for them). The previous
+    /// "0.50 em per character" estimate systematically mis-aligned every
+    /// right-anchored string: capital-heavy strings ("INVOICE", "TOTAL DUE")
+    /// are much wider than estimated and crept into the header bar's right
+    /// edge, while digit-heavy strings drifted the other way.
+    ///
+    /// Width is measured on the *sanitized* text, matching what is drawn.
+    #[must_use]
+    fn text_width(text: &str, font_size_pt: f32, bold: bool) -> f32 {
+        let sanitized = sanitize(text);
+        let units: f32 = sanitized.chars().map(|c| char_width_units(c, bold)).sum();
+        // AFM units are 1/1000 em; pt → mm factor is 0.3528.
+        units / 1000.0 * font_size_pt * 0.3528
     }
 
     /// Word-wrap `text` to roughly `max_chars` columns.
@@ -665,8 +673,13 @@ impl<'a> Renderer<'a> {
     }
 
     /// Format a `Decimal` as a money string with the configured currency symbol.
+    ///
+    /// Always renders two decimal places — `Decimal::from(0)` must print
+    /// `£0.00`, not `£0` — `rust_decimal`'s `Display` keeps the value's
+    /// stored scale, so a zero shipping cost stored with scale 0 printed
+    /// as `0`.
     fn money(&self, amount: Decimal) -> String {
-        format!("{}{:.2}", self.currency_symbol(), amount.round_dp(2))
+        format!("{}{}", self.currency_symbol(), format_two_dp(amount))
     }
 
     fn currency_symbol(&self) -> &'static str {
@@ -791,7 +804,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn text_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
-        let w = Self::text_width(s, size);
+        let w = Self::text_width(s, size, false);
         self.text(layer, s, size, right_x - w, y);
     }
 
@@ -801,7 +814,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn bold_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
-        let w = Self::text_width(s, size);
+        let w = Self::text_width(s, size, true);
         self.bold(layer, s, size, right_x - w, y);
     }
 
@@ -811,7 +824,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn muted_right(&self, layer: &PdfLayerReference, s: &str, size: f32, right_x: f32, y: f32) {
-        let w = Self::text_width(s, size);
+        let w = Self::text_width(s, size, false);
         self.muted(layer, s, size, right_x - w, y);
     }
 
@@ -819,6 +832,87 @@ impl<'a> Renderer<'a> {
         layer.set_fill_color(Color::Rgb(Rgb::new(1.0, 1.0, 1.0, None)));
         layer.use_text(sanitize(s), size, Mm(x), Mm(y), self.bold);
     }
+}
+
+/// Adobe AFM advance widths (units per 1000 em) for ASCII 32..=126, indexed
+/// by `code - 32`. Values from the standard Helvetica/Helvetica-Bold AFM files
+/// shipped with the PDF base-14 fonts — exactly what printpdf's built-in
+/// fonts resolve to.
+const HELVETICA_WIDTHS: [f32; 95] = [
+    // space ! " # $ % & ' ( )
+    278.0, 278.0, 355.0, 556.0, 556.0, 889.0, 667.0, 191.0, 333.0, 333.0, // * + , - . /
+    389.0, 584.0, 278.0, 333.0, 278.0, 278.0, // 0-9
+    556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0,
+    // : ; < = > ? @
+    278.0, 278.0, 584.0, 584.0, 584.0, 556.0, 1015.0, // A-J
+    667.0, 667.0, 722.0, 722.0, 667.0, 611.0, 778.0, 722.0, 278.0, 500.0, // K-T
+    667.0, 556.0, 833.0, 722.0, 778.0, 667.0, 778.0, 722.0, 667.0, 611.0, // U-Z
+    722.0, 667.0, 944.0, 667.0, 667.0, 611.0, // [ \ ] ^ _ `
+    278.0, 278.0, 278.0, 469.0, 556.0, 333.0, // a-j
+    556.0, 556.0, 500.0, 556.0, 556.0, 278.0, 556.0, 556.0, 222.0, 222.0, // k-t
+    500.0, 222.0, 833.0, 556.0, 556.0, 556.0, 556.0, 333.0, 500.0, 278.0, // u-z
+    556.0, 500.0, 722.0, 500.0, 500.0, 500.0, // { | } ~
+    334.0, 260.0, 334.0, 584.0,
+];
+
+/// Same table for Helvetica-Bold.
+const HELVETICA_BOLD_WIDTHS: [f32; 95] = [
+    // space ! " # $ % & ' ( )
+    278.0, 333.0, 474.0, 556.0, 556.0, 889.0, 722.0, 238.0, 333.0, 333.0, // * + , - . /
+    389.0, 584.0, 278.0, 333.0, 278.0, 278.0, // 0-9
+    556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0, 556.0,
+    // : ; < = > ? @
+    333.0, 333.0, 584.0, 584.0, 584.0, 611.0, 975.0, // A-J
+    722.0, 722.0, 722.0, 722.0, 667.0, 611.0, 778.0, 722.0, 278.0, 556.0, // K-T
+    722.0, 611.0, 833.0, 722.0, 778.0, 667.0, 778.0, 722.0, 667.0, 611.0, // U-Z
+    722.0, 667.0, 944.0, 667.0, 667.0, 611.0, // [ \ ] ^ _ `
+    333.0, 278.0, 333.0, 584.0, 556.0, 333.0, // a-j
+    556.0, 611.0, 556.0, 611.0, 556.0, 333.0, 611.0, 611.0, 278.0, 278.0, // k-t
+    556.0, 278.0, 889.0, 611.0, 611.0, 611.0, 611.0, 389.0, 556.0, 333.0, // u-z
+    611.0, 556.0, 778.0, 556.0, 556.0, 500.0, // { | } ~
+    389.0, 280.0, 389.0, 584.0,
+];
+
+/// Advance width in AFM units (1/1000 em) for one character.
+///
+/// ASCII 32..=126 uses the exact AFM table; everything else (accented Latin-1
+/// letters, `£`, `€`, typographic punctuation after sanitisation) falls back
+/// to the digit width 556 — the true AFM value for both currency symbols and
+/// a sane neutral default for accented letters.
+#[must_use]
+fn char_width_units(c: char, bold: bool) -> f32 {
+    let code = u32::from(c);
+    if (32..=126).contains(&code) {
+        let idx = usize::try_from(code - 32).unwrap_or(0);
+        if bold {
+            HELVETICA_BOLD_WIDTHS[idx]
+        } else {
+            HELVETICA_WIDTHS[idx]
+        }
+    } else {
+        556.0
+    }
+}
+
+/// Format a `Decimal` with exactly two decimal places regardless of its
+/// stored scale.
+///
+/// `Decimal::from(0)` → `"0.00"`, `Decimal::new(5, 1)` → `"0.50"`.
+/// `rust_decimal`'s `Display` keeps the value's own scale, so the naive
+/// `format!("{:.2}", d)` could print unscaled values without decimals.
+#[must_use]
+pub fn format_two_dp(amount: Decimal) -> String {
+    use rust_decimal::prelude::ToPrimitive;
+
+    let rounded = amount.round_dp(2);
+    let negative = rounded.is_sign_negative();
+    let cents = (rounded.abs() * Decimal::from(100))
+        .trunc()
+        .to_u64()
+        .unwrap_or_else(|| u64::try_from(rounded.abs().trunc()).unwrap_or(0));
+    let whole = cents / 100;
+    let frac = cents % 100;
+    format!("{}{}.{frac:02}", if negative { "-" } else { "" }, whole)
 }
 
 /// Composite a transparent (RGBA) logo onto the navy header background,
@@ -874,6 +968,10 @@ fn sanitize(s: &str) -> String {
             out.push(c);
         } else {
             match c {
+                // The euro sign is not Latin-1 but WinAnsiEncoding (what
+                // printpdf selects for built-in fonts) encodes it at 0x80 —
+                // dropping it used to render EUR amounts as "?12.00".
+                '€' => out.push('€'),
                 '—' | '–' => out.push('-'),
                 '‘' | '’' => out.push('\''),
                 '“' | '”' => out.push('"'),
@@ -979,6 +1077,7 @@ mod tests {
     #[test]
     fn generates_pdf_with_embedded_logo() {
         use printpdf::image_crate::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+        use printpdf::lopdf::Object;
         let mut img = RgbaImage::new(40, 10);
         for (x, y, px) in img.enumerate_pixels_mut() {
             *px = if x < 30 && y < 8 {
@@ -996,6 +1095,60 @@ mod tests {
         let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
         assert!(!bytes.is_empty(), "PDF bytes must not be empty");
         assert_eq!(&bytes[..5], b"%PDF-");
+        // The logo must actually be embedded as an image XObject — a silent
+        // failure here used to leave the branded header blank in production.
+        // Parse the object structure rather than byte-scanning: printpdf may
+        // compress object dictionaries into object streams.
+        let doc = printpdf::lopdf::Document::load_mem(&bytes).expect("parse generated PDF");
+        let image_count = doc
+            .objects
+            .values()
+            .filter(|obj| {
+                matches!(obj, Object::Stream(stream)
+                    if matches!(stream.dict.get(b"Subtype").ok(), Some(Object::Name(name)) if name.as_slice() == b"Image"))
+            })
+            .count();
+        assert!(
+            image_count > 0,
+            "embedded logo image XObject missing from PDF"
+        );
+    }
+
+    #[test]
+    fn text_width_uses_real_afm_metrics() {
+        // "INVOICE" in Helvetica-Bold 22pt: AFM advance is 4114/1000 em
+        // ≈ 31.93 mm — the old 0.5 em/char estimate said 27.15 mm, which
+        // pushed the title into the header bar's right edge.
+        let invoice = Renderer::text_width("INVOICE", 22.0, true);
+        assert!((invoice - 31.93).abs() < 0.1, "INVOICE width {invoice}");
+
+        // Digit-heavy date: Helvetica (regular) 11pt — AFM advance 5671/1000
+        // em ≈ 22.01 mm (the old estimate said 21.35 mm).
+        let date = Renderer::text_width("28 Aug 2026", 11.0, false);
+        assert!((date - 22.01).abs() < 0.1, "date width {date}");
+
+        // Money string in bold: "£159.98" ≈ 14.03 mm.
+        let money = Renderer::text_width("£159.98", 11.0, true);
+        assert!((money - 14.03).abs() < 0.1, "money width {money}");
+
+        // Bold must be wider than regular for the same mixed-case string.
+        assert!(
+            Renderer::text_width("Paid", 11.0, true) > Renderer::text_width("Paid", 11.0, false)
+        );
+    }
+
+    #[test]
+    fn format_two_dp_always_renders_cents() {
+        assert_eq!(format_two_dp(Decimal::ZERO), "0.00");
+        assert_eq!(format_two_dp(Decimal::from(5)), "5.00");
+        assert_eq!(format_two_dp(Decimal::new(5, 1)), "0.50");
+        assert_eq!(format_two_dp(Decimal::new(15998, 2)), "159.98");
+        assert_eq!(format_two_dp(Decimal::new(-1234, 2)), "-12.34");
+    }
+
+    #[test]
+    fn sanitize_keeps_euro_sign() {
+        assert_eq!(sanitize("€12.00"), "€12.00");
     }
 
     #[test]
@@ -1103,7 +1256,7 @@ mod tests {
 
     #[test]
     fn text_width_is_positive() {
-        assert!(Renderer::text_width("hello", 12.0) > 0.0);
-        assert!(Renderer::text_width("x", 10.0) > 0.0);
+        assert!(Renderer::text_width("hello", 12.0, false) > 0.0);
+        assert!(Renderer::text_width("x", 10.0, true) > 0.0);
     }
 }

@@ -343,6 +343,9 @@ fn render_invoice_html(
 }
 
 /// Format a `Decimal` as `£49.99` / `€12.00` / `$9.50`.
+///
+/// Always renders two decimal places (`Decimal::from(0)` → `£0.00`, not
+/// `£0`) via [`crate::invoice_generator::format_two_dp`].
 fn format_money(currency: &str, amount: Decimal) -> String {
     let symbol = match currency.to_uppercase().as_str() {
         "GBP" => "£",
@@ -350,7 +353,10 @@ fn format_money(currency: &str, amount: Decimal) -> String {
         "USD" => "$",
         _ => "",
     };
-    format!("{symbol}{:.2}", amount.round_dp(2))
+    format!(
+        "{symbol}{}",
+        crate::invoice_generator::format_two_dp(amount)
+    )
 }
 
 /// `0.20` → `"20%"`; `0` → `"0"`.
@@ -457,6 +463,11 @@ mod tests {
         assert_eq!(format_money("GBP", Decimal::new(4999, 2)), "£49.99");
         assert_eq!(format_money("USD", Decimal::new(100, 0)), "$100.00");
         assert_eq!(format_money("XXX", Decimal::new(5, 0)), "5.00");
+    }
+
+    #[test]
+    fn format_money_zero_has_decimals() {
+        assert_eq!(format_money("GBP", Decimal::ZERO), "£0.00");
     }
 
     #[test]
