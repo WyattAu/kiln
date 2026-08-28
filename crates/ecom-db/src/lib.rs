@@ -46,6 +46,13 @@ pub async fn create_pool_with_config(
         .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
         .idle_timeout(Duration::from_secs(config.idle_timeout_secs))
         .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
+        // Disable the per-connection prepared-statement cache: production runs
+        // behind PgBouncer in transaction pooling mode, where a reused server
+        // connection can retain a stale prepared statement under a recycled
+        // name and execute unrelated SQL (observed: "syntax error at or near
+        // '>='" while testing a connection on release). Capacity 0 makes sqlx
+        // skip caching, which is the documented PgBouncer-compatible setting.
+        .statement_cache_capacity(0)
         .connect(database_url)
         .await
 }
