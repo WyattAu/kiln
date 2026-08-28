@@ -311,7 +311,8 @@ async fn create_order_uncached(
     // exhausted by another customer mid-checkout cannot be applied.
     // Failure here is a 400 (BadRequest) — distinct from internal errors.
     let country = extract_country(&body);
-    let applied_promo = validate_and_apply_promo(state, &body, subtotal, country).await?;
+    let applied_promo =
+        validate_and_apply_promo(state, &body, subtotal, country, &order_items_data).await?;
 
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
     let shipping_config = &state.brand_config().shipping;
@@ -781,6 +782,7 @@ async fn validate_and_apply_promo(
     body: &CreateOrderRequest,
     subtotal: Decimal,
     country: &str,
+    order_items_data: &[(VariantForOrder, i32)],
 ) -> Result<Option<PromoApplication>, CoreError> {
     let Some(code) = body
         .promo_code
@@ -816,7 +818,7 @@ async fn validate_and_apply_promo(
     // so the discount is computed from the DB price and the presence check
     // is authoritative.
     let (target_sku_price, gift_names) = if code_row.discount_type == "free_gift" {
-        resolve_free_gift_target_for_order(state, &code_row, body).await?
+        resolve_free_gift_target_for_order(&code_row, order_items_data)?
     } else {
         (None, None)
     };
@@ -869,10 +871,9 @@ struct PromoApplication {
 /// Returns `Some(price)` when the target item is present in the cart,
 /// otherwise `None`. Also returns human-readable names, the variant ID, and
 /// the unit price for error messages / CTAs.
-async fn resolve_free_gift_target_for_order(
-    state: &AppState,
+fn resolve_free_gift_target_for_order(
     code: &PromoCodeRow,
-    body: &CreateOrderRequest,
+    order_items_data: &[(VariantForOrder, i32)],
 ) -> Result<
     (
         Option<Decimal>,
@@ -884,13 +885,7 @@ async fn resolve_free_gift_target_for_order(
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
 
-    let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
-    let variants = state
-        .product_repo()
-        .fetch_variants_active_by_ids(&variant_ids)
-        .await?;
-
-    for v in &variants {
+    for (v, _) in order_items_data {
         if v.sku == target_sku {
             return Ok((
                 Some(v.price),
@@ -903,11 +898,6 @@ async fn resolve_free_gift_target_for_order(
                 )),
             ));
         }
-    }
-
-    // Fallback: look up target variant for error message names.
-    if let Some(v) = state.product_repo().find_variant_by_sku(target_sku).await? {
-        return Ok((None, Some((v.product_name, v.name, v.sku, v.id, v.price))));
     }
 
     Ok((None, None))
