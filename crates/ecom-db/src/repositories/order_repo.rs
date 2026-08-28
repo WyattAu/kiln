@@ -829,9 +829,12 @@ impl OrderRepo {
                        (SELECT json_agg(                          json_build_object(
                           'product_name', oi.product_name,
                           'variant_name', oi.variant_name,
-                          'price', oi.price,
+                          -- NUMERIC must be cast to text: json_build_object would
+                          -- otherwise emit a JSON float, which serde cannot decode
+                          -- into rust_decimal (Decimal expects a string/integer).
+                          'price', oi.price::text,
                           'quantity', oi.quantity,
-                          'line_total', oi.price * oi.quantity,
+                          'line_total', (oi.price * oi.quantity)::text,
                           'image_url', pv.image_url)
                         ORDER BY oi.created_at)
                         FROM order_items oi
@@ -925,9 +928,12 @@ impl OrderRepo {
                        (SELECT json_agg(json_build_object(
                           'product_name', oi.product_name,
                           'variant_name', oi.variant_name,
-                          'price', oi.price,
+                          -- NUMERIC must be cast to text: json_build_object would
+                          -- otherwise emit a JSON float, which serde cannot decode
+                          -- into rust_decimal (Decimal expects a string/integer).
+                          'price', oi.price::text,
                           'quantity', oi.quantity,
-                          'line_total', oi.price * oi.quantity,
+                          'line_total', (oi.price * oi.quantity)::text,
                           'image_url', pv.image_url)
                         ORDER BY oi.created_at)
                         FROM order_items oi
