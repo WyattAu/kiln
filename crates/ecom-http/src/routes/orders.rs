@@ -866,6 +866,12 @@ struct PromoApplication {
     free_shipping: bool,
 }
 
+/// Resolved free-gift target: unit price plus (name, category, sku, variant id, unit price).
+type FreeGiftTarget = (
+    Option<Decimal>,
+    Option<(String, String, String, Uuid, Decimal)>,
+);
+
 /// Resolve the target SKU for a `free_gift` promo from the order line items.
 ///
 /// Returns `Some(price)` when the target item is present in the cart,
@@ -874,13 +880,7 @@ struct PromoApplication {
 fn resolve_free_gift_target_for_order(
     code: &PromoCodeRow,
     order_items_data: &[(VariantForOrder, i32)],
-) -> Result<
-    (
-        Option<Decimal>,
-        Option<(String, String, String, Uuid, Decimal)>,
-    ),
-    CoreError,
-> {
+) -> Result<FreeGiftTarget, CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;

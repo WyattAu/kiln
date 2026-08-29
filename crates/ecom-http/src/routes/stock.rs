@@ -1,6 +1,8 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
+
+use crate::middleware::auth::RequireAdminOrManager;
 use ecom_db::repositories::batch_repo::ExpiringBatchAlert;
 use ecom_db::repositories::product_repo::LowStockItem;
 use serde::{Deserialize, Serialize};
@@ -51,9 +53,10 @@ pub struct BulkStockRequest {
     pub variant_ids: Vec<Uuid>,
 }
 
-/// GET /api/v1/stock/alerts - low stock and expiring batches
+/// GET /api/v1/stock/alerts - low stock and expiring batches (admin only)
 pub async fn stock_alerts(
     State(state): State<AppState>,
+    _auth: RequireAdminOrManager,
 ) -> Result<Json<ApiResponse<StockAlerts>>, CoreError> {
     let low_stock = state.product_repo().list_low_stock(10).await?;
     let expiring_batches = state.batch_repo().list_expiring_alerts(30).await?;

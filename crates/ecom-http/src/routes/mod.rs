@@ -37,6 +37,7 @@ mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
 mod checkout_sessions;
+mod consent;
 mod contact;
 mod creator;
 mod customers;
@@ -386,6 +387,16 @@ fn api_v1() -> Router<AppState> {
         )
         // Contact
         .route("/contact", post(contact::send_contact))
+        // Consent analytics (public write; aggregated, no PII). Dedicated
+        // limiter instance — consent must never share counters with auth.
+        .route(
+            "/analytics/consent",
+            post(consent::record_consent).layer(
+                crate::middleware::rate_limit::RateLimitLayer::new(
+                    crate::middleware::rate_limit::RateLimiter::default_limiter(),
+                ),
+            ),
+        )
         // Email preferences (public)
         .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
@@ -613,6 +624,7 @@ fn api_v1() -> Router<AppState> {
             post(admin_subscriptions::trigger_billing),
         )
         // Admin Analytics
+        .route("/admin/analytics/consent", get(consent::consent_stats))
         .route("/admin/analytics/revenue", get(analytics::revenue))
         .route("/admin/analytics/summary", get(analytics::summary))
         .route(

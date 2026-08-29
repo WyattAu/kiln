@@ -5,7 +5,8 @@
 pub mod referral;
 pub mod repositories;
 
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use std::str::FromStr;
 use std::time::Duration;
 
 /// Configuration for the database connection pool.
@@ -40,20 +41,22 @@ pub async fn create_pool_with_config(
     database_url: &str,
     config: &PoolConfig,
 ) -> Result<PgPool, sqlx::Error> {
+    // Disable the per-connection prepared-statement cache: production runs
+    // behind PgBouncer in transaction pooling mode, where a reused server
+    // connection can retain a stale prepared statement under a recycled
+    // name and execute unrelated SQL (observed: "syntax error at or near
+    // '>='" while testing a connection on release). Capacity 0 makes sqlx
+    // skip caching, which is the documented PgBouncer-compatible setting.
+    // Note: in sqlx 0.8 this lives on PgConnectOptions, not PgPoolOptions.
+    let connect_options = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
+
     PgPoolOptions::new()
         .max_connections(config.max_connections)
         .min_connections(config.min_connections)
         .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
         .idle_timeout(Duration::from_secs(config.idle_timeout_secs))
         .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
-        // Disable the per-connection prepared-statement cache: production runs
-        // behind PgBouncer in transaction pooling mode, where a reused server
-        // connection can retain a stale prepared statement under a recycled
-        // name and execute unrelated SQL (observed: "syntax error at or near
-        // '>='" while testing a connection on release). Capacity 0 makes sqlx
-        // skip caching, which is the documented PgBouncer-compatible setting.
-        .statement_cache_capacity(0)
-        .connect(database_url)
+        .connect_with(connect_options)
         .await
 }
 
