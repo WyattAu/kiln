@@ -601,6 +601,18 @@ async fn create_order_uncached(
     )
     .await;
 
+    // Identity stitching: link visitor to the customer email (checkout)
+    if let Some(vid) = body.visitor_id.as_deref() {
+        let _ = ecom_db::repositories::identity_links::link_visitor_to_email(
+            state.pool(),
+            vid,
+            &body.email,
+            "checkout",
+            0.99,
+        )
+        .await;
+    }
+
     let order_created = OrderCreated {
         order_id: order_id.to_string(),
         order_number,

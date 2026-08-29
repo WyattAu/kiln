@@ -42,6 +42,7 @@ mod contact;
 mod creator;
 mod customers;
 mod email_previews;
+mod email_tracking;
 mod emails;
 mod export;
 pub mod fena;
@@ -402,6 +403,9 @@ fn api_v1() -> Router<AppState> {
         // Account GDPR (auth required)
         .route("/account/credit", get(store_credit::balance))
         .route("/reviews/featured", get(trust::featured_reviews))
+        .route("/consent/receipt", post(consent::record_consent))
+        .route("/email/click/{token}", get(email_tracking::track_click))
+        .route("/email/open/{token}", get(email_tracking::track_open))
         .route("/trust/stats", get(trust::trust_stats))
         .route("/account/creator", get(creator::my_profile))
         .route("/account/creator/apply", post(creator::apply))

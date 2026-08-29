@@ -219,6 +219,18 @@ pub async fn login(
     )
     .await?;
 
+    // Identity stitching: link the visitor cookie to this account
+    if let Some(vid) = visitor_id_from_headers(&headers) {
+        let _ = ecom_db::repositories::identity_links::link_visitor_to_customer(
+            state.pool(),
+            &vid,
+            user.id,
+            "login",
+            0.95,
+        )
+        .await;
+    }
+
     let body = AuthResponse {
         user: user_response(&user),
         access_token: Some(access),
@@ -1815,4 +1827,15 @@ pub async fn totp_disable(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "message": "Two-factor authentication disabled"
     }))))
+}
+
+/// Extract the `kp_visitor_id` cookie from request headers for identity stitching.
+fn visitor_id_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
+    let cookie = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())?;
+    cookie
+        .split(';')
+        .find_map(|c| c.trim().strip_prefix("kp_visitor_id="))
+        .map(str::to_string)
 }

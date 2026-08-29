@@ -210,6 +210,7 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_research boolean NOT NULL DEFAULT false",
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_terms boolean NOT NULL DEFAULT false",
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_ads boolean NOT NULL DEFAULT false",
+        "CREATE TABLE IF NOT EXISTS public.consent_receipts (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,            email TEXT,            consent_type TEXT NOT NULL,            granted BOOLEAN NOT NULL,            policy_version TEXT NOT NULL DEFAULT 'v1',            source TEXT NOT NULL DEFAULT 'cookie_banner',            ip_truncated TEXT,            user_agent TEXT,            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
         "CREATE TABLE IF NOT EXISTS public.admin_saved_views (\
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\
             admin_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
