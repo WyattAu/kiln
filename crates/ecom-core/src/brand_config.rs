@@ -1785,7 +1785,9 @@ fn default_email_accent() -> String {
 /// Server-only configuration containing secrets and internal endpoints.
 ///
 /// This struct is explicitly excluded from [`BrandConfig::public`].
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// The `Debug` implementation redacts every credential so a stray
+/// `tracing::debug!("{brand_config:?}")` cannot leak secrets into logs.
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct ServerSecrets {
     /// JWT signing secret.
     #[serde(default)]
@@ -1838,6 +1840,26 @@ pub struct ServerSecrets {
     /// Telegram chat ID (from @userinfobot).
     #[serde(default)]
     pub telegram_chat_id: String,
+}
+
+impl std::fmt::Debug for ServerSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerSecrets")
+            .field("jwt_secret", &"<redacted>")
+            .field("database_url", &"<redacted>")
+            .field("redis_url", &"<redacted>")
+            .field("resend_api_key", &"<redacted>")
+            .field("wallet_mnemonic", &"<redacted>")
+            .field("gocardless_token", &"<redacted>")
+            .field("gocardless_webhook_secret", &"<redacted>")
+            .field("fena_webhook_secret", &"<redacted>")
+            .field("sentry_dsn", &"<redacted>")
+            .field("gocardless_creditor_id", &"<redacted>")
+            .field("admin_email", &self.admin_email)
+            .field("telegram_bot_token", &"<redacted>")
+            .field("telegram_chat_id", &"<redacted>")
+            .finish()
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════

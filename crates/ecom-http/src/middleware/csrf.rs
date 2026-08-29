@@ -59,6 +59,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/bacs_dd/webhook",
     "/api/v1/contact",
     "/api/v1/gdpr/",
+    // Public analytics beacons (track / consent) carry no
+    // ambient-credential actions a cross-site request could ride —
+    // forcing fake analytics events or a consent toggle onto a
+    // logged-in victim is a non-issue, and beacon clients send
+    // cookies same-origin without a CSRF token by design.
+    "/api/v1/analytics/",
 ];
 
 /// CSRF double-submit cookie guard middleware.
@@ -280,6 +286,7 @@ mod tests {
             "/api/v1/resend/webhook",
             "/api/v1/contact",
             "/api/v1/gdpr/",
+            "/api/v1/analytics/",
         ];
         for path in &expected {
             assert!(

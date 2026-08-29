@@ -97,6 +97,7 @@ pub async fn record_consent(
 
 /// Truncate an IP for privacy-preserving storage.
 /// GET /api/v1/admin/analytics/consent — consent analytics for the admin panel.
+#[allow(dead_code)] // Binary has its own consent_analytics endpoint
 pub async fn consent_stats(
     _auth: crate::middleware::auth::RequireAdmin,
     State(state): State<AppState>,

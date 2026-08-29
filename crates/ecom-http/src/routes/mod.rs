@@ -91,12 +91,18 @@ pub fn routes() -> Router<AppState> {
 
 /// Root handler — returns service info so visiting the API URL directly
 /// doesn't produce a 404/405 error in browsers.
-async fn root_handler() -> impl IntoResponse {
+///
+/// Brand-agnostic: name and domain come from the brand config so every
+/// brand repo sharing this engine reports its own identity.
+async fn root_handler(
+    axum::extract::State(state): axum::extract::State<crate::state::AppState>,
+) -> impl IntoResponse {
+    let identity = state.brand_config().brand.clone();
     axum::response::Json(serde_json::json!({
-        "service": "kp-api",
+        "service": identity.name,
         "status": "running",
         "docs": "/api/v1/health",
-        "website": "https://kingstonpeptides.com"
+        "website": format!("https://{}", identity.domain),
     }))
 }
 
@@ -388,16 +394,8 @@ fn api_v1() -> Router<AppState> {
         )
         // Contact
         .route("/contact", post(contact::send_contact))
-        // Consent analytics (public write; aggregated, no PII). Dedicated
-        // limiter instance — consent must never share counters with auth.
-        .route(
-            "/analytics/consent",
-            post(consent::record_consent).layer(
-                crate::middleware::rate_limit::RateLimitLayer::new(
-                    crate::middleware::rate_limit::RateLimiter::default_limiter(),
-                ),
-            ),
-        )
+        // NOTE: POST /analytics/consent is registered in the BINARY
+        // (binary/src/main.rs) — do NOT duplicate here (route conflict = boot panic).
         // Email preferences (public)
         .route("/emails/unsubscribe", get(emails::unsubscribe))
         // Account GDPR (auth required)
@@ -628,7 +626,7 @@ fn api_v1() -> Router<AppState> {
             post(admin_subscriptions::trigger_billing),
         )
         // Admin Analytics
-        .route("/admin/analytics/consent", get(consent::consent_stats))
+        // NOTE: GET /admin/analytics/consent is registered in the BINARY
         .route("/admin/analytics/revenue", get(analytics::revenue))
         .route("/admin/analytics/summary", get(analytics::summary))
         .route(

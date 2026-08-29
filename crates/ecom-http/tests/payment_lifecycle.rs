@@ -54,11 +54,11 @@ mod order_lifecycle {
         let subtotal = Money::from_pence(10000);
         let shipping = Money::from_pence(499);
         let total = subtotal + shipping;
-        assert_eq!(total.to_pence(), 10499);
+        assert_eq!(total.to_pence().expect("valid pence"), 10499);
 
         // Promo discount
         let discount = subtotal.percentage_of(Decimal::from(10));
-        assert_eq!(discount.to_pence(), 1000);
+        assert_eq!(discount.to_pence().expect("valid pence"), 1000);
     }
 
     #[test]
@@ -70,7 +70,7 @@ mod order_lifecycle {
             Money::from_pence(999),
         ];
         let subtotal = items.iter().copied().fold(Money::ZERO, |acc, m| acc + m);
-        assert_eq!(subtotal.to_pence(), 4999);
+        assert_eq!(subtotal.to_pence().expect("valid pence"), 4999);
 
         // Below free shipping threshold (£50)
         let threshold = Money::from_pence(5000);
@@ -79,12 +79,15 @@ mod order_lifecycle {
         // Add shipping
         let shipping = Money::from_pence(499);
         let total = subtotal + shipping;
-        assert_eq!(total.to_pence(), 5498);
+        assert_eq!(total.to_pence().expect("valid pence"), 5498);
 
         // Apply 10% promo
         let discount = subtotal.percentage_of(Decimal::from(10));
         // 4999 * 10% = 499.9 → Decimal truncates to 499
-        assert!(discount.to_pence() == 499 || discount.to_pence() == 500);
+        assert!(
+            discount.to_pence().expect("valid pence") == 499
+                || discount.to_pence().expect("valid pence") == 500
+        );
 
         // Final after discount
         let final_subtotal = subtotal - discount;
@@ -98,16 +101,16 @@ mod order_lifecycle {
         let net = Money::from_pence(10000); // £100.00
         let vat_rate = Decimal::from(20);
         let vat = net.percentage_of(vat_rate);
-        assert_eq!(vat.to_pence(), 2000); // £20.00
+        assert_eq!(vat.to_pence().expect("valid pence"), 2000); // £20.00
 
         // Gross = net + VAT
         let gross = net + vat;
-        assert_eq!(gross.to_pence(), 12000); // £120.00
+        assert_eq!(gross.to_pence().expect("valid pence"), 12000); // £120.00
 
         // EU OSS: different rate
         let de_rate = Decimal::from(19);
         let de_vat = net.percentage_of(de_rate);
-        assert_eq!(de_vat.to_pence(), 1900); // £19.00
+        assert_eq!(de_vat.to_pence().expect("valid pence"), 1900); // £19.00
     }
 
     #[test]
@@ -182,12 +185,12 @@ mod order_lifecycle {
         let order_total = Money::from_pence(10000);
         let commission_percent = Decimal::from(10);
         let commission = order_total.percentage_of(commission_percent);
-        assert_eq!(commission.to_pence(), 1000); // £10.00
+        assert_eq!(commission.to_pence().expect("valid pence"), 1000); // £10.00
 
         // 15% commission on £50 order
         let commission_percent_15 = Decimal::from(15);
         let commission_15 = Money::from_pence(5000).percentage_of(commission_percent_15);
-        assert_eq!(commission_15.to_pence(), 750); // £7.50
+        assert_eq!(commission_15.to_pence().expect("valid pence"), 750); // £7.50
     }
 
     #[test]
@@ -197,7 +200,7 @@ mod order_lifecycle {
         let qty_5 = 5;
 
         let price_5 = base * qty_5;
-        assert_eq!(price_5.to_pence(), 12500); // £125.00
+        assert_eq!(price_5.to_pence().expect("valid pence"), 12500); // £125.00
 
         // Buy 10+: 10% off
         let qty_10 = 10;

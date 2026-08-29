@@ -143,7 +143,7 @@ mod money_tests {
         let item3 = Money::from_pence(999); // £9.99
 
         let subtotal = item1 + item2 + item3;
-        assert_eq!(subtotal.to_pence(), 4999); // £49.99
+        assert_eq!(subtotal.to_pence().expect("valid pence"), 4999); // £49.99
     }
 
     #[test]
@@ -163,17 +163,17 @@ mod money_tests {
         } else {
             Money::from_pence(499)
         };
-        assert_eq!(shipping2.to_pence(), 499);
+        assert_eq!(shipping2.to_pence().expect("valid pence"), 499);
     }
 
     #[test]
     fn promo_discount_10_percent() {
         let subtotal = Money::from_pence(10000); // £100.00
         let discount = subtotal.percentage_of(Decimal::from(10));
-        assert_eq!(discount.to_pence(), 1000); // £10.00
+        assert_eq!(discount.to_pence().expect("valid pence"), 1000); // £10.00
 
         let final_total = subtotal - discount;
-        assert_eq!(final_total.to_pence(), 9000); // £90.00
+        assert_eq!(final_total.to_pence().expect("valid pence"), 9000); // £90.00
     }
 
     #[test]
@@ -181,7 +181,7 @@ mod money_tests {
         let subtotal = Money::from_pence(500); // £5.00
         let discount = subtotal.percentage_of(Decimal::from(200)); // 200%
         // percentage_of just computes; caller must cap
-        assert_eq!(discount.to_pence(), 1000); // £10.00 (exceeds subtotal)
+        assert_eq!(discount.to_pence().expect("valid pence"), 1000); // £10.00 (exceeds subtotal)
         // The cap must happen at the validation layer:
         let capped_discount = if discount > subtotal {
             subtotal
@@ -194,7 +194,7 @@ mod money_tests {
     #[test]
     fn stripe_amount_in_pence() {
         let total = Money::from_pence(4999); // £49.99
-        let stripe_amount = total.to_pence();
+        let stripe_amount = total.to_pence().expect("valid pence");
         assert_eq!(stripe_amount, 4999);
     }
 
@@ -367,7 +367,7 @@ mod fx_rate_lock_tests {
         let display_total = apply_fx(total, rate);
 
         assert_eq!(display_total, total, "GBP display_total should equal total");
-        assert_eq!(display_total.to_pence(), 4999);
+        assert_eq!(display_total.to_pence().expect("valid pence"), 4999);
     }
 
     #[test]
@@ -386,7 +386,7 @@ mod fx_rate_lock_tests {
         let display_total = apply_fx(total, rate);
 
         // £50.00 * 1.27 = $63.50 = 6350p
-        assert_eq!(display_total.to_pence(), 6350);
+        assert_eq!(display_total.to_pence().expect("valid pence"), 6350);
     }
 
     #[test]
@@ -423,7 +423,7 @@ mod fx_rate_lock_tests {
         assert_eq!(display_total.as_decimal(), expected);
 
         // Verify we can convert back to pence without loss for payment processing.
-        let pence = display_total.to_pence();
+        let pence = display_total.to_pence().expect("valid pence");
         assert_eq!(pence, 124); // truncated to pence for Stripe
     }
 
@@ -461,7 +461,7 @@ mod insurance_fee_tests {
     #[test]
     fn insurance_fee_is_fixed_2_50() {
         let fee = Money::from_pence(INSURANCE_FEE);
-        assert_eq!(fee.to_pence(), 250);
+        assert_eq!(fee.to_pence().expect("valid pence"), 250);
         assert_eq!(fee, Money::from_pence(250));
     }
 
@@ -473,7 +473,7 @@ mod insurance_fee_tests {
 
         let total = compute_total(subtotal, shipping, discount, true);
         // £47.50 + £3.00 + £2.50 = £53.00
-        assert_eq!(total.to_pence(), 5300);
+        assert_eq!(total.to_pence().expect("valid pence"), 5300);
     }
 
     #[test]
@@ -484,7 +484,7 @@ mod insurance_fee_tests {
 
         let total = compute_total(subtotal, shipping, discount, false);
         // £47.50 + £3.00 = £50.50
-        assert_eq!(total.to_pence(), 5050);
+        assert_eq!(total.to_pence().expect("valid pence"), 5050);
     }
 
     #[test]
@@ -494,11 +494,11 @@ mod insurance_fee_tests {
 
         // Small order: £5.00
         let small = compute_total(Money::from_pence(500), shipping, discount, true);
-        assert_eq!(small.to_pence(), 500 + 300 + 250); // £7.50
+        assert_eq!(small.to_pence().expect("valid pence"), 500 + 300 + 250); // £7.50
 
         // Large order: £500.00
         let large = compute_total(Money::from_pence(50000), shipping, discount, true);
-        assert_eq!(large.to_pence(), 50000 + 300 + 250); // £505.50
+        assert_eq!(large.to_pence().expect("valid pence"), 50000 + 300 + 250); // £505.50
 
         // The insurance fee is £2.50 in both cases.
         let diff = large - small;
@@ -527,7 +527,7 @@ mod insurance_fee_tests {
 
         let total = compute_total(subtotal, shipping, discount, true);
         // £100.00 + £4.99 - £10.00 + £2.50 = £97.49
-        assert_eq!(total.to_pence(), 9749);
+        assert_eq!(total.to_pence().expect("valid pence"), 9749);
     }
 
     #[test]
@@ -538,7 +538,7 @@ mod insurance_fee_tests {
 
         let total = compute_total(subtotal, shipping, discount, true);
         // £50.00 + £0.00 + £2.50 = £52.50
-        assert_eq!(total.to_pence(), 5250);
+        assert_eq!(total.to_pence().expect("valid pence"), 5250);
     }
 
     #[test]
@@ -551,9 +551,9 @@ mod insurance_fee_tests {
         let total_without = compute_total(subtotal, shipping, discount, false);
 
         // £0 + £0 - £0 + £2.50 = £2.50
-        assert_eq!(total_with.to_pence(), 250);
+        assert_eq!(total_with.to_pence().expect("valid pence"), 250);
         // £0
-        assert_eq!(total_without.to_pence(), 0);
+        assert_eq!(total_without.to_pence().expect("valid pence"), 0);
         assert!(total_without.is_zero());
     }
 }

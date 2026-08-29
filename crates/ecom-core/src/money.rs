@@ -4,10 +4,14 @@
 //! mixing of monetary values with non-monetary decimals (tax rates,
 //! discount percentages, currency conversion factors).
 //!
-//! All arithmetic is explicit — there are no implicit `Add` or `Mul`
-//! implementations that could silently combine incompatible values.
-//! Use [`Money::checked_add`], [`Money::checked_sub`], etc. for safe
-//! operations with error handling.
+//! Safe arithmetic is available via [`Money::checked_add`],
+//! [`Money::checked_sub`], and [`Money::checked_mul`], which return
+//! `None` on overflow. The standard `Add`/`Sub`/`Mul` operators are
+//! also implemented for ergonomics; they panic on `Decimal` overflow,
+//! which requires magnitudes beyond ~7.9e28 — unreachable for
+//! `decimal(10,2)` column values but possible for programmatic inputs.
+//! Prefer the checked variants wherever inputs are not provably
+//! bounded.
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -38,10 +42,16 @@ impl Money {
     }
 
     /// Convert to pence (integer minor units).
+    ///
+    /// Returns `None` if the scaled value does not fit in `i64` —
+    /// impossible for `decimal(10,2)` column values but defended
+    /// against for programmatic inputs. The previous implementation
+    /// silently returned `0` on conversion failure, turning an
+    /// unrepresentable amount into a free one.
     #[must_use]
-    pub fn to_pence(self) -> i64 {
+    pub fn to_pence(self) -> Option<i64> {
         use rust_decimal::prelude::ToPrimitive;
-        (self.0 * Decimal::from(100)).to_i64().unwrap_or(0)
+        (self.0 * Decimal::from(100)).to_i64()
     }
 
     /// Safe addition. Returns `None` on overflow.
@@ -158,35 +168,35 @@ mod tests {
     #[test]
     fn to_pence_roundtrips() {
         let m = Money::from_pence(499);
-        assert_eq!(m.to_pence(), 499);
+        assert_eq!(m.to_pence().expect("valid pence"), 499);
     }
 
     #[test]
     fn add_is_correct() {
         let a = Money::from_pence(100);
         let b = Money::from_pence(200);
-        assert_eq!((a + b).to_pence(), 300);
+        assert_eq!((a + b).to_pence().expect("valid pence"), 300);
     }
 
     #[test]
     fn sub_is_correct() {
         let a = Money::from_pence(500);
         let b = Money::from_pence(200);
-        assert_eq!((a - b).to_pence(), 300);
+        assert_eq!((a - b).to_pence().expect("valid pence"), 300);
     }
 
     #[test]
     fn mul_by_quantity() {
         let price = Money::from_pence(250);
         let total = price * 3;
-        assert_eq!(total.to_pence(), 750);
+        assert_eq!(total.to_pence().expect("valid pence"), 750);
     }
 
     #[test]
     fn percentage_of() {
         let subtotal = Money::from_pence(10000); // £100.00
         let discount = subtotal.percentage_of(Decimal::from(10)); // 10%
-        assert_eq!(discount.to_pence(), 1000); // £10.00
+        assert_eq!(discount.to_pence().expect("valid pence"), 1000); // £10.00
     }
 
     #[test]
@@ -200,7 +210,7 @@ mod tests {
         let mut running = Money::ZERO;
         running += Money::from_pence(100);
         running += Money::from_pence(50);
-        assert_eq!(running.to_pence(), 150);
+        assert_eq!(running.to_pence().expect("valid pence"), 150);
     }
 
     #[test]

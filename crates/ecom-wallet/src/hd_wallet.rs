@@ -67,7 +67,11 @@ pub struct DerivedAddress {
 }
 
 /// Wallet information for backup/export.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// The `mnemonic` field is the plaintext BIP39 phrase — the most
+/// sensitive value this crate handles. The `Debug` implementation
+/// redacts it so a stray `tracing::debug!("{:?}")` cannot leak it.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct WalletInfo {
     /// The BIP39 mnemonic phrase (only shown once).
     pub mnemonic: String,
@@ -75,6 +79,16 @@ pub struct WalletInfo {
     pub master_xpub: String,
     /// The fingerprint of the master key.
     pub fingerprint: String,
+}
+
+impl std::fmt::Debug for WalletInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WalletInfo")
+            .field("mnemonic", &"<redacted>")
+            .field("master_xpub", &self.master_xpub)
+            .field("fingerprint", &self.fingerprint)
+            .finish()
+    }
 }
 
 impl HdWallet {
@@ -86,7 +100,7 @@ impl HdWallet {
     pub fn from_mnemonic(mnemonic: &str) -> Result<Self> {
         let mnemonic =
             Mnemonic::parse_normalized(mnemonic).context("Invalid BIP39 mnemonic phrase")?;
-        let seed = mnemonic.to_seed("");
+        let mut seed = mnemonic.to_seed("");
         let secp = Secp256k1::new();
         let master_key =
             Xpriv::new_master(Network::Bitcoin, &seed).context("Failed to derive master key")?;
@@ -94,6 +108,8 @@ impl HdWallet {
         // Retain the raw seed for SLIP-0010 (Ed25519) derivation.
         let mut seed_bytes = [0u8; 64];
         seed_bytes.copy_from_slice(&seed);
+        // Wipe the local copy; the retained `seed_bytes` is zeroized on Drop.
+        seed.zeroize();
 
         Ok(Self {
             master_key,
@@ -104,15 +120,20 @@ impl HdWallet {
 
     /// Generate a new random HD wallet with a 24-word mnemonic.
     ///
+    /// Returns the phrase in a [`Zeroizing`] wrapper so it is wiped from
+    /// memory when dropped.
+    ///
     /// # Errors
     ///
     /// Returns an error if random generation fails (extremely unlikely).
-    pub fn generate() -> Result<(Self, String)> {
+    pub fn generate() -> Result<(Self, zeroize::Zeroizing<String>)> {
         use rand::RngCore;
         let mut entropy = [0u8; 32]; // 256 bits for 24-word mnemonic
         rand::rng().fill_bytes(&mut entropy);
         let mnemonic = Mnemonic::from_entropy(&entropy).context("Failed to generate mnemonic")?;
-        let phrase = mnemonic.to_string();
+        let phrase = zeroize::Zeroizing::new(mnemonic.to_string());
+        // Wipe entropy: the phrase (and the wallet's seed) derive from it.
+        entropy.zeroize();
         let wallet = Self::from_mnemonic(&phrase)?;
         Ok((wallet, phrase))
     }

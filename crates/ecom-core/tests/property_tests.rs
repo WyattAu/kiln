@@ -25,7 +25,7 @@ proptest! {
     #[test]
     fn money_to_pence_roundtrips(pence in 0i64..1_000_000_000) {
         let m = Money::from_pence(pence);
-        prop_assert_eq!(m.to_pence(), pence);
+        prop_assert_eq!(m.to_pence().expect("valid pence"), pence);
     }
 
     #[test]

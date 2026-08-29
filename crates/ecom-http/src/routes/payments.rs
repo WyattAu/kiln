@@ -1,5 +1,4 @@
 use std::convert::Infallible;
-use std::str::FromStr;
 use std::time::Duration;
 
 use async_stream::stream;
@@ -10,6 +9,7 @@ use ecom_core::enums::CryptoCoin;
 use ecom_core::{ApiResponse, CoreError};
 use futures::stream::Stream;
 use rust_decimal::Decimal;
+use rust_decimal::RoundingStrategy;
 use serde::{Deserialize, Serialize};
 use tokio::time::interval;
 use uuid::Uuid;
@@ -19,6 +19,33 @@ use crate::state::AppState;
 
 /// Payment expiry window in minutes.
 const PAYMENT_EXPIRY_MINUTES: i64 = 60;
+
+/// Convert an upstream `f64` rate into a strictly positive `Decimal`.
+///
+/// Fails closed: the historical fallback treated an unparseable rate as
+/// `1` (1:1 with GBP), which would massively undercharge crypto payments.
+fn rate_to_decimal(rate: Result<f64, anyhow::Error>, label: &str) -> Result<Decimal, CoreError> {
+    let raw = rate
+        .map_err(|error| {
+            tracing::error!(%error, pair = label, "exchange rate fetch failed");
+            error
+        })
+        .map_err(CoreError::Internal)?;
+    Decimal::from_f64_retain(raw)
+        .filter(|d| *d > Decimal::ZERO)
+        .ok_or_else(|| {
+            let error = anyhow::anyhow!(
+                "exchange rate unusable (non-finite or non-positive) for {label}: {raw}"
+            );
+            tracing::error!(pair = label, rate = raw, "{}", error);
+            CoreError::Internal(error)
+        })
+}
+
+/// Divide a GBP total by a coin rate, quantized to `dp` decimal places.
+fn convert(total: Decimal, rate: Decimal, dp: u32) -> Decimal {
+    (total / rate).round_dp_with_strategy(dp, RoundingStrategy::MidpointAwayFromZero)
+}
 
 #[allow(clippy::too_many_lines)]
 pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
@@ -142,59 +169,45 @@ pub async fn create_payment(
 
     // Fetch current exchange rate and convert GBP total to crypto amount.
     // Dispatch rate fetching by coin family for correct conversion.
+    // All math stays in `Decimal` end-to-end: the historical `f64`
+    // round-trip violated the workspace money rule and its
+    // `unwrap_or(0.0)` fallback silently divided by zero-priced totals.
     let (crypto_amount, exchange_rate) = match coin {
         // EVM native tokens
         CryptoCoin::Eth => {
-            let rate = exchange_rates::fetch_eth_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
+            let rate = rate_to_decimal(exchange_rates::fetch_eth_gbp_rate().await, "ETH")?;
+            let amount = convert(total, rate, 8);
+            (amount, rate)
         }
         CryptoCoin::Bnb => {
-            let rate = exchange_rates::fetch_bnb_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
+            let rate = rate_to_decimal(exchange_rates::fetch_bnb_gbp_rate().await, "BNB")?;
+            let amount = convert(total, rate, 8);
+            (amount, rate)
         }
         // Stablecoins: 1:1 with USD
         CryptoCoin::Usdt | CryptoCoin::Usdc | CryptoCoin::Dai | CryptoCoin::Lusdt => {
-            let gbp_usd = gbp_to_usd().await;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) * gbp_usd;
-            (
-                Decimal::from_str(&format!("{amount:.2}")).unwrap_or(total),
-                Decimal::from(1),
-            )
+            let gbp_usd = rate_to_decimal(Ok(gbp_to_usd().await), "GBP/USD")?;
+            let amount =
+                (total * gbp_usd).round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+            (amount, Decimal::from(1))
         }
         // Bitcoin family
         CryptoCoin::Btc | CryptoCoin::Lbtc => {
-            let rate = exchange_rates::fetch_btc_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
+            let rate = rate_to_decimal(exchange_rates::fetch_btc_gbp_rate().await, "BTC")?;
+            let amount = convert(total, rate, 8);
+            (amount, rate)
         }
         // Solana family
         CryptoCoin::Sol | CryptoCoin::Spl => {
-            let rate = exchange_rates::fetch_sol_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
+            let rate = rate_to_decimal(exchange_rates::fetch_sol_gbp_rate().await, "SOL")?;
+            let amount = convert(total, rate, 8);
+            (amount, rate)
         }
         // Tron family
         CryptoCoin::Trx | CryptoCoin::Trc20 => {
-            let rate = exchange_rates::fetch_trx_gbp_rate().await?;
-            let amount = total.to_string().parse::<f64>().unwrap_or(0.0) / rate;
-            (
-                Decimal::from_str(&format!("{amount:.8}")).unwrap_or(total),
-                Decimal::from_str(&rate.to_string()).unwrap_or_else(|_| Decimal::from(1)),
-            )
+            let rate = rate_to_decimal(exchange_rates::fetch_trx_gbp_rate().await, "TRX")?;
+            let amount = convert(total, rate, 8);
+            (amount, rate)
         }
         // NOTE: there is deliberately NO catch-all arm. The explicit match
         // guard above rejects unsupported coins; if a new coin variant is

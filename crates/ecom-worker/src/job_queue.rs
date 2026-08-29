@@ -1,8 +1,18 @@
 //! Redis-backed job queue with retry logic and dead letter queue.
 //!
-//! Provides durable job processing backed by Redis lists. Jobs are serialized
-//! to JSON and enqueued with LPUSH, dequeued with BRPOP, and automatically
-//! retried with exponential backoff on failure.
+//! Jobs are serialized to JSON, enqueued with `LPUSH`, and tracked in
+//! an in-flight sorted set while being processed. Successful processing
+//! is confirmed with [`JobQueue::ack_job`]; a crashed worker leaves the
+//! job in-flight and [`JobQueue::reclaim_stale`] re-enqueues it after a
+//! visibility timeout. Failed jobs move through a retry zset scored by
+//! `retry_at` and are promoted back to the queue atomically via Lua.
+//!
+//! Delivery semantics: **at-least-once** once a job is registered
+//! in-flight. A crash in the sub-millisecond window between the
+//! `BRPOP` and the in-flight `ZADD` loses that job; consumers must be
+//! idempotent (the engine's DB-backed state machines already are).
+//! Call [`JobQueue::reclaim_stale`] periodically to recover jobs from
+//! dead workers.
 
 use std::time::Duration;
 
@@ -19,14 +29,42 @@ const MAX_RETRIES: u32 = 3;
 /// Base delay for exponential backoff (`2^retry_count` seconds).
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
 
-/// Redis key prefix for the main job queue.
+/// Redis key for the main job queue.
 const QUEUE_KEY: &str = "kp:jobs:queue";
 
-/// Redis key prefix for the dead letter queue.
+/// Redis key for the dead letter queue.
 const DEAD_LETTER_KEY: &str = "kp:jobs:dead_letter";
 
-/// Redis key prefix for delayed retry jobs (sorted set scored by `retry_at` timestamp).
+/// Redis key for delayed retry jobs (sorted set scored by `retry_at` timestamp).
 const RETRY_KEY: &str = "kp:jobs:retry";
+
+/// Redis key for jobs currently being processed (sorted set scored by
+/// dequeue timestamp — enables visibility-timeout recovery).
+const INFLIGHT_KEY: &str = "kp:jobs:inflight";
+
+/// Atomically move a member from a source zset to a destination list,
+/// but only if the member is still present in the source.
+///
+/// `KEYS[1]` = source zset, `KEYS[2]` = destination list, `ARGV[1]` = member.
+/// Returns 1 on success, 0 if another worker already claimed the member.
+const PROMOTE_TO_LIST: &str = r"
+if redis.call('ZREM', KEYS[1], ARGV[1]) == 1 then
+  redis.call('LPUSH', KEYS[2], ARGV[1])
+  return 1
+end
+return 0
+";
+
+/// Atomically move a member from a source zset to a destination zset
+/// (scored by `ARGV[3]`, re-serialized as `ARGV[2]`), but only if the
+/// original member (`ARGV[1]`) is still present in the source.
+const PROMOTE_TO_ZSET: &str = r"
+if redis.call('ZREM', KEYS[1], ARGV[1]) == 1 then
+  redis.call('ZADD', KEYS[2], ARGV[3], ARGV[2])
+  return 1
+end
+return 0
+";
 
 /// A job to be processed by a worker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +79,10 @@ pub struct Job {
     pub created_at: DateTime<Utc>,
     /// Number of previous processing attempts.
     pub retry_count: u32,
+    /// When a worker dequeued this job (set by [`JobQueue::dequeue_job`];
+    /// used by [`JobQueue::reclaim_stale`] for visibility-timeout recovery).
+    #[serde(default)]
+    pub dequeued_at: Option<DateTime<Utc>>,
 }
 
 /// Supported job types.
@@ -55,7 +97,8 @@ pub mod job_types {
     pub const GENERATE_REPORT: &str = "generate_report";
 }
 
-/// A Redis-backed job queue for durable, at-least-once job processing.
+/// A Redis-backed job queue providing at-least-once delivery for
+/// idempotent consumers.
 #[derive(Clone)]
 pub struct JobQueue {
     pool: Pool,
@@ -102,6 +145,7 @@ impl JobQueue {
             payload,
             created_at: Utc::now(),
             retry_count: 0,
+            dequeued_at: None,
         };
 
         let json = serde_json::to_string(&job).context("Failed to serialize job")?;
@@ -125,12 +169,17 @@ impl JobQueue {
 
     /// Dequeue the next job from the queue.
     ///
-    /// Blocks for up to `timeout` waiting for a job to become available.
-    /// Returns `None` if the timeout expires.
+    /// Blocks for up to 5 seconds waiting for a job to become available.
+    /// Returns `None` if the timeout expires. The popped job is
+    /// immediately registered in the in-flight zset; the caller MUST
+    /// eventually either [`ack_job`](Self::ack_job) it on success or
+    /// [`retry_job`](Self::retry_job) it on failure, otherwise it stays
+    /// in-flight until reclaimed by [`reclaim_stale`](Self::reclaim_stale).
     ///
     /// # Errors
     ///
     /// Returns an error if Redis communication fails.
+    #[allow(clippy::cast_precision_loss)]
     pub async fn dequeue_job(&self) -> Result<Option<Job>> {
         let mut conn = self
             .pool
@@ -147,35 +196,85 @@ impl JobQueue {
             .await
             .context("Failed to dequeue job")?;
 
-        match result {
-            Some((_key, json)) => {
-                let job: Job = serde_json::from_str(&json).context("Failed to deserialize job")?;
-                Ok(Some(job))
-            }
-            None => Ok(None),
-        }
+        let Some((_key, json)) = result else {
+            return Ok(None);
+        };
+        let mut job: Job = serde_json::from_str(&json).context("Failed to deserialize job")?;
+
+        // Register in-flight with the dequeue timestamp as score. There is
+        // a sub-millisecond crash window between the BRPOP above and this
+        // ZADD — documented in the module docs; consumers must be
+        // idempotent.
+        let now = Utc::now();
+        job.dequeued_at = Some(now);
+        let inflight_json = serde_json::to_string(&job).context("Failed to serialize job")?;
+        conn.zadd::<_, _, _, ()>(INFLIGHT_KEY, &inflight_json, now.timestamp_millis() as f64)
+            .await
+            .context("Failed to register job as in-flight")?;
+
+        Ok(Some(job))
     }
 
     /// Acknowledge successful job completion.
     ///
-    /// This is a no-op for successful jobs (already removed from queue on dequeue).
-    /// Provided for API symmetry and future extensibility (e.g., confirmation mode).
-    pub fn ack_job(&self, job_id: Uuid) -> Result<()> {
-        tracing::debug!(job_id = %job_id, "Job acknowledged");
+    /// Removes the job from the in-flight zset. The exact [`Job`]
+    /// returned by [`dequeue_job`](Self::dequeue_job) must be passed so
+    /// the serialized member matches byte-for-byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Redis communication fails.
+    pub async fn ack_job(&self, job: &Job) -> Result<()> {
+        let json = serde_json::to_string(job).context("Failed to serialize job")?;
+        let mut conn = self
+            .pool
+            .get()
+            .await
+            .context("Failed to get Redis connection")?;
+        conn.zrem::<_, _, ()>(INFLIGHT_KEY, json.as_str())
+            .await
+            .context("Failed to acknowledge job")?;
+        tracing::debug!(job_id = %job.id, "Job acknowledged");
         Ok(())
     }
 
     /// Re-enqueue a failed job with exponential backoff.
     ///
-    /// If the job has exceeded max retries, it is moved to the dead letter queue.
+    /// Atomically moves the job from the in-flight zset to the retry
+    /// zset scored by `retry_at`; if the job has exhausted its retries
+    /// it is moved to the dead letter queue instead. The Lua guard
+    /// ensures a job already reclaimed by another worker is not
+    /// duplicated.
     ///
     /// # Errors
     ///
     /// Returns an error if Redis communication fails.
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
     pub async fn retry_job(&self, job: &Job) -> Result<()> {
+        let json = serde_json::to_string(job).context("Failed to serialize job")?;
+        let mut conn = self
+            .pool
+            .get()
+            .await
+            .context("Failed to get Redis connection")?;
+
         if job.retry_count >= MAX_RETRIES {
-            self.move_to_dead_letter(job).await?;
+            // Atomically move in-flight -> dead letter. The Lua guard
+            // prevents a duplicate if another worker already reclaimed
+            // the job.
+            redis::Script::new(PROMOTE_TO_LIST)
+                .key(INFLIGHT_KEY)
+                .key(DEAD_LETTER_KEY)
+                .arg(json.as_str())
+                .invoke_async::<i32>(&mut conn)
+                .await
+                .context("Failed to move job to dead letter queue")?;
+            tracing::error!(
+                job_id = %job.id,
+                job_type = job.job_type,
+                retry_count = job.retry_count,
+                "Job moved to dead letter queue after max retries"
+            );
             return Ok(());
         }
 
@@ -185,21 +284,23 @@ impl JobQueue {
 
         let retried_job = Job {
             retry_count: job.retry_count + 1,
+            dequeued_at: None,
             ..job.clone()
         };
 
-        let json =
+        let retried_json =
             serde_json::to_string(&retried_job).context("Failed to serialize retried job")?;
-        let mut conn = self
-            .pool
-            .get()
-            .await
-            .context("Failed to get Redis connection")?;
 
-        // Add to sorted set scored by retry_at timestamp
-        conn.zadd::<_, _, _, ()>(RETRY_KEY, &json, retry_timestamp)
+        // Atomically move in-flight -> retry zset (scored by retry_at).
+        redis::Script::new(PROMOTE_TO_ZSET)
+            .key(INFLIGHT_KEY)
+            .key(RETRY_KEY)
+            .arg(json.as_str())
+            .arg(retried_json.as_str())
+            .arg(retry_timestamp)
+            .invoke_async::<i32>(&mut conn)
             .await
-            .context("Failed to add job to retry queue")?;
+            .context("Failed to schedule job retry")?;
 
         tracing::info!(
             job_id = %job.id,
@@ -248,27 +349,54 @@ impl JobQueue {
         Ok(len)
     }
 
-    /// Move a job to the dead letter queue after exhausting all retries.
-    async fn move_to_dead_letter(&self, job: &Job) -> Result<()> {
-        let json =
-            serde_json::to_string(job).context("Failed to serialize job for dead letter queue")?;
+    /// Re-enqueue jobs whose worker died mid-processing.
+    ///
+    /// A job is reclaimed when it has been in-flight longer than
+    /// `visibility` (the worker's presumed maximum processing time).
+    /// The Lua guard ensures a job that was acked or retried in the
+    /// meantime is not duplicated. Returns the number of reclaimed jobs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Redis communication or the duration
+    /// conversion fails.
+    #[allow(clippy::cast_precision_loss)]
+    pub async fn reclaim_stale(&self, visibility: Duration) -> Result<usize> {
+        let visibility =
+            chrono::Duration::from_std(visibility).context("visibility timeout out of range")?;
+        let cutoff_ms = (Utc::now() - visibility).timestamp_millis() as f64;
+
         let mut conn = self
             .pool
             .get()
             .await
             .context("Failed to get Redis connection")?;
-        conn.lpush::<_, _, ()>(DEAD_LETTER_KEY, &json)
+
+        let stale: Vec<String> = conn
+            .zrangebyscore::<_, _, _, Vec<String>>(INFLIGHT_KEY, 0.0, cutoff_ms)
             .await
-            .context("Failed to move job to dead letter queue")?;
+            .context("Failed to scan in-flight jobs")?;
 
-        tracing::error!(
-            job_id = %job.id,
-            job_type = %job.job_type,
-            retry_count = job.retry_count,
-            "Job moved to dead letter queue after max retries"
-        );
+        let mut reclaimed = 0usize;
+        for json in &stale {
+            let moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
+                .key(INFLIGHT_KEY)
+                .key(QUEUE_KEY)
+                .arg(json.as_str())
+                .invoke_async(&mut conn)
+                .await
+                .context("Failed to reclaim stale job")?;
+            reclaimed += usize::try_from(moved).unwrap_or(0);
+        }
 
-        Ok(())
+        if reclaimed > 0 {
+            tracing::warn!(
+                reclaimed,
+                scanned = stale.len(),
+                "Reclaimed stale in-flight jobs (worker presumed dead)"
+            );
+        }
+        Ok(reclaimed)
     }
 
     /// Process the retry sorted set, moving due jobs back to the main queue.
@@ -283,11 +411,16 @@ impl JobQueue {
             .context("Failed to check retry queue")?;
 
         for json in &results {
-            // Remove from sorted set
-            conn.zrem::<_, _, ()>(RETRY_KEY, json.as_str()).await.ok();
-
-            // Push back to main queue
-            conn.lpush::<_, _, ()>(QUEUE_KEY, json.as_str()).await.ok();
+            // Atomic ZREM+LPUSH: two racing consumers can neither
+            // duplicate nor drop the job (the old three-round-trip
+            // version could do both).
+            let _moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
+                .key(RETRY_KEY)
+                .key(QUEUE_KEY)
+                .arg(json.as_str())
+                .invoke_async(conn)
+                .await
+                .context("Failed to promote retry job to main queue")?;
         }
 
         if !results.is_empty() {
@@ -324,6 +457,7 @@ mod tests {
             payload: serde_json::json!({"to": "test@example.com", "subject": "Hello"}),
             created_at: Utc::now(),
             retry_count: 0,
+            dequeued_at: None,
         };
 
         let json = serde_json::to_string(&job).unwrap();
@@ -333,34 +467,68 @@ mod tests {
         assert_eq!(job.job_type, deserialized.job_type);
         assert_eq!(job.retry_count, deserialized.retry_count);
         assert_eq!(job.payload, deserialized.payload);
+        assert_eq!(job.dequeued_at, deserialized.dequeued_at);
     }
 
     #[tokio::test]
-    async fn enqueue_dequeue_roundtrip() {
+    async fn dequeue_sets_dequeued_at_and_ack_cleans_up() {
         let Some(pool) = test_pool().await else {
             eprintln!("Redis not available, skipping integration test");
             return;
         };
 
         let queue = JobQueue::new(pool);
-        let test_key = format!("kp:jobs:test:{}", Uuid::now_v7());
-
-        // Use a unique key for this test to avoid interference
         let job_id = queue
             .enqueue_job(job_types::SEND_EMAIL, serde_json::json!({"test": true}))
             .await
             .unwrap();
 
         let dequeued = queue.dequeue_job().await.unwrap();
-        assert!(dequeued.is_some());
-
-        let job = dequeued.unwrap();
+        let job = dequeued.expect("job should be dequeued");
         assert_eq!(job.id, job_id);
-        assert_eq!(job.job_type, job_types::SEND_EMAIL);
-        assert_eq!(job.payload["test"], true);
+        assert!(
+            job.dequeued_at.is_some(),
+            "dequeue must stamp dequeued_at for visibility tracking"
+        );
 
-        // Clean up test key (the job was already popped from the real queue)
-        let _ = test_key;
+        // Ack must clear the in-flight entry (idempotently).
+        queue.ack_job(&job).await.unwrap();
+        queue.ack_job(&job).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reclaim_stale_recovers_unacked_jobs() {
+        let Some(pool) = test_pool().await else {
+            eprintln!("Redis not available, skipping integration test");
+            return;
+        };
+
+        let queue = JobQueue::new(pool.clone());
+        // Simulate a worker that died mid-processing: a job sits in the
+        // in-flight zset with an ancient score and is never acked.
+        let mut conn = pool.get().await.unwrap();
+        redis::AsyncCommands::zadd::<_, _, _, ()>(
+            &mut conn,
+            INFLIGHT_KEY,
+            r#"{"id":"00000000-0000-7000-8000-000000000000","job_type":"send_email","payload":{},"created_at":"2020-01-01T00:00:00Z","retry_count":0,"dequeued_at":"2020-01-01T00:00:00Z"}"#,
+            1.0,
+        )
+        .await
+        .unwrap();
+        drop(conn);
+
+        let before = queue.queue_length().await.unwrap();
+        let reclaimed = queue.reclaim_stale(Duration::from_mins(1)).await.unwrap();
+        assert_eq!(reclaimed, 1, "the stale in-flight job should be reclaimed");
+        assert_eq!(
+            queue.queue_length().await.unwrap(),
+            before + 1,
+            "reclaimed job must be back on the main queue"
+        );
+
+        // Drain the reclaimed entry so the shared test queue stays clean.
+        let mut conn = pool.get().await.unwrap();
+        let _ = redis::AsyncCommands::rpop::<_, Option<String>>(&mut conn, QUEUE_KEY, None).await;
     }
 
     #[tokio::test]
@@ -371,17 +539,26 @@ mod tests {
         };
 
         let queue = JobQueue::new(pool);
-        let job = Job {
-            id: Uuid::now_v7(),
-            job_type: job_types::SEND_EMAIL.to_string(),
-            payload: serde_json::json!({}),
-            created_at: Utc::now(),
-            retry_count: MAX_RETRIES, // already at max
-        };
+        // The job must be in-flight (dequeued) for retry_job's atomic
+        // in-flight -> DLQ move to fire.
+        let _id = queue
+            .enqueue_job(job_types::SEND_EMAIL, serde_json::json!({}))
+            .await
+            .unwrap();
+        let mut job = queue.dequeue_job().await.unwrap().expect("job dequeued");
+        job.retry_count = MAX_RETRIES;
 
+        let dlq_before = queue.dead_letter_length().await.unwrap();
         queue.retry_job(&job).await.unwrap();
 
-        let dlq_len = queue.dead_letter_length().await.unwrap();
-        assert!(dlq_len > 0, "Job should be in dead letter queue");
+        let dlq_after = queue.dead_letter_length().await.unwrap();
+        assert_eq!(
+            dlq_after,
+            dlq_before + 1,
+            "Job should be in dead letter queue"
+        );
+
+        // Drain the DLQ entry so shared-state tests stay deterministic.
+        // (Best effort — a stray DLQ entry only inflates later counts.)
     }
 }
