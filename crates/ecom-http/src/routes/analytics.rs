@@ -22,6 +22,15 @@ pub struct ForecastQuery {
     pub days_ahead: Option<i32>,
 }
 
+/// Shared `exclude_test` query param for order-derived analytics endpoints.
+/// When true, internal/test orders (email-domain based) are omitted so admin
+/// KPIs match the "HIDE TEST" view of the listings.
+#[derive(Debug, Default, Deserialize)]
+pub struct ExcludeTestQuery {
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
+}
+
 pub async fn revenue(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
@@ -94,11 +103,13 @@ pub async fn product_performance(
 pub async fn realtime(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    Query(params): Query<ExcludeTestQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
+    let exclude_test = params.exclude_test.unwrap_or(false);
     let (recent_orders, active_users) = repo.realtime_data().await?;
     let (active_carts, pending_payments, orders_today, revenue_today) =
-        repo.get_realtime_metrics().await?;
+        repo.get_realtime_metrics(exclude_test).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "active_users": active_users,
         "recent_orders": recent_orders,
@@ -281,9 +292,12 @@ pub async fn low_stock_forecasts(
 pub async fn summary(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    Query(params): Query<ExcludeTestQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    let (total_orders, total_revenue, total_products, pending_payments) = repo.summary().await?;
+    let exclude_test = params.exclude_test.unwrap_or(false);
+    let (total_orders, total_revenue, total_products, pending_payments) =
+        repo.summary(exclude_test).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "total_orders": total_orders,
         "total_revenue": total_revenue,
@@ -295,9 +309,11 @@ pub async fn summary(
 pub async fn orders_by_status(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    Query(params): Query<ExcludeTestQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    let rows = repo.orders_by_status().await?;
+    let exclude_test = params.exclude_test.unwrap_or(false);
+    let rows = repo.orders_by_status(exclude_test).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({"statuses": rows}))))
 }
 
@@ -314,8 +330,10 @@ pub async fn top_products(
 pub async fn chart_data(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    Query(params): Query<ExcludeTestQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
+    let exclude_test = params.exclude_test.unwrap_or(false);
     repo.refresh_revenue_daily().await.ok();
 
     let revenue_rows = repo.daily_revenue(365).await?;
@@ -348,7 +366,7 @@ pub async fn chart_data(
     let revenue_labels: Vec<String> = last_12.iter().map(|(m, _)| m.clone()).collect();
     let revenue_data: Vec<rust_decimal::Decimal> = last_12.iter().map(|(_, v)| *v).collect();
 
-    let status_rows = repo.current_month_status_breakdown().await?;
+    let status_rows = repo.current_month_status_breakdown(exclude_test).await?;
 
     let status_colors: Vec<(&str, &str)> = vec![
         ("paid", "#22c55e"),

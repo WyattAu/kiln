@@ -234,46 +234,41 @@ impl PaymentRepo {
     }
 
     /// Aggregate payment statistics across crypto and `GoCardless` payments.
+    ///
+    /// Two queries (one per table) with `COUNT(*) FILTER` instead of seven
+    /// sequential full-table scans — each stat bucket is computed in a single
+    /// pass over the table.
     pub async fn stats(&self) -> Result<PaymentStats, sqlx::Error> {
-        let crypto_total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM payments")
+        let (crypto_total, crypto_pending, crypto_confirmed, expired): (i64, i64, i64, i64) =
+            sqlx::query_as(
+                "SELECT \
+                    COUNT(*), \
+                    COUNT(*) FILTER (WHERE status IN ('pending', 'confirming')), \
+                    COUNT(*) FILTER (WHERE status = 'completed'), \
+                    COUNT(*) FILTER (WHERE status = 'expired') \
+                 FROM payments",
+            )
             .fetch_one(&self.pool)
             .await?;
-        let crypto_pending: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM payments WHERE status IN ('pending', 'confirming')",
+
+        let (gc_total, gc_pending, gc_confirmed): (i64, i64, i64) = sqlx::query_as(
+            "SELECT \
+                COUNT(*), \
+                COUNT(*) FILTER (WHERE status IN ('pending_submission', 'submitted')), \
+                COUNT(*) FILTER (WHERE status = 'confirmed') \
+             FROM gocardless_payments",
         )
         .fetch_one(&self.pool)
         .await?;
-        let crypto_confirmed: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM payments WHERE status = 'completed'")
-                .fetch_one(&self.pool)
-                .await?;
-
-        let gc_total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM gocardless_payments")
-            .fetch_one(&self.pool)
-            .await?;
-        let gc_pending: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM gocardless_payments WHERE status IN ('pending_submission', 'submitted')",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        let gc_confirmed: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM gocardless_payments WHERE status = 'confirmed'")
-                .fetch_one(&self.pool)
-                .await?;
-
-        let expired: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM payments WHERE status = 'expired'")
-                .fetch_one(&self.pool)
-                .await?;
 
         Ok(PaymentStats {
-            crypto_total: crypto_total.0,
-            crypto_pending: crypto_pending.0,
-            crypto_confirmed: crypto_confirmed.0,
-            gc_total: gc_total.0,
-            gc_pending: gc_pending.0,
-            gc_confirmed: gc_confirmed.0,
-            expired: expired.0,
+            crypto_total,
+            crypto_pending,
+            crypto_confirmed,
+            gc_total,
+            gc_pending,
+            gc_confirmed,
+            expired,
         })
     }
 

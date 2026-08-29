@@ -784,9 +784,16 @@ pub trait AnalyticsPort: Send + Sync {
     async fn top_products(
         &self,
     ) -> Result<Vec<(String, Option<String>, i64, Decimal)>, sqlx::Error>;
-    async fn orders_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error>;
-    async fn current_month_status_breakdown(&self) -> Result<Vec<(String, i64)>, sqlx::Error>;
-    async fn get_realtime_metrics(&self) -> Result<(i64, i64, i64, Decimal), sqlx::Error>;
+    async fn orders_by_status(&self, exclude_test: bool)
+    -> Result<Vec<(String, i64)>, sqlx::Error>;
+    async fn current_month_status_breakdown(
+        &self,
+        exclude_test: bool,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error>;
+    async fn get_realtime_metrics(
+        &self,
+        exclude_test: bool,
+    ) -> Result<(i64, i64, i64, Decimal), sqlx::Error>;
     async fn get_revenue_chart_data(
         &self,
         period: &str,
@@ -808,7 +815,7 @@ pub trait AnalyticsPort: Send + Sync {
     async fn get_low_stock_forecasts(
         &self,
     ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error>;
-    async fn summary(&self) -> Result<(i64, Decimal, i64, i64), sqlx::Error>;
+    async fn summary(&self, exclude_test: bool) -> Result<(i64, Decimal, i64, i64), sqlx::Error>;
 }
 
 // ── Shipping ───────────────────────────────────────────────────────

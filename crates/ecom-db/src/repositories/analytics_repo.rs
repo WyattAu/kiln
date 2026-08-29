@@ -7,6 +7,12 @@ pub struct AnalyticsRepo {
     pool: PgPool,
 }
 
+/// SQL fragment excluding internal/test orders by email domain. Appended to a
+/// `WHERE` clause of a query over `orders` (the column is unambiguous while
+/// `orders` is the only table exposing `email`). Mirrors the exclusion used by
+/// `OrderRepo`/`PaymentRepo` so admin KPIs stay consistent with admin listings.
+const TEST_EXCLUDE_FRAGMENT: &str = " AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'";
+
 impl AnalyticsRepo {
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
@@ -202,45 +208,81 @@ impl AnalyticsRepo {
         .await
     }
 
-    /// Orders grouped by status.
-    pub async fn orders_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
-        sqlx::query_as::<_, (String, i64)>(
-            "SELECT status::text, COUNT(*) FROM orders GROUP BY status ORDER BY count DESC",
-        )
-        .fetch_all(&self.pool)
-        .await
+    /// Orders grouped by status. `exclude_test` omits internal/test orders.
+    pub async fn orders_by_status(
+        &self,
+        exclude_test: bool,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        let test = if exclude_test {
+            TEST_EXCLUDE_FRAGMENT
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT status::text, COUNT(*) FROM orders WHERE 1=1{test} GROUP BY status ORDER BY count DESC"
+        );
+        sqlx::query_as::<_, (String, i64)>(&sql)
+            .fetch_all(&self.pool)
+            .await
     }
 
-    /// Current month order status breakdown (for chart data).
-    pub async fn current_month_status_breakdown(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
-        sqlx::query_as::<_, (String, i64)>(
+    /// Current month order status breakdown (for chart data). `exclude_test`
+    /// omits internal/test orders.
+    pub async fn current_month_status_breakdown(
+        &self,
+        exclude_test: bool,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        let test = if exclude_test {
+            TEST_EXCLUDE_FRAGMENT
+        } else {
+            ""
+        };
+        let sql = format!(
             "SELECT status::text, COUNT(*) FROM orders \
-             WHERE date_trunc('month', created_at) = date_trunc('month', NOW()) \
-             GROUP BY status ORDER BY count DESC",
-        )
-        .fetch_all(&self.pool)
-        .await
+             WHERE date_trunc('month', created_at) = date_trunc('month', NOW()){test} \
+             GROUP BY status ORDER BY count DESC"
+        );
+        sqlx::query_as::<_, (String, i64)>(&sql)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// Get real-time dashboard metrics: active carts, pending payments, orders today.
-    pub async fn get_realtime_metrics(&self) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
+    ///
+    /// `exclude_test` omits internal/test orders (email-domain based) from
+    /// every metric — active carts use `pending_payment` (the `order_status`
+    /// enum has no `'pending'` value; the old literal errored and the metric
+    /// was silently swallowed to 0).
+    pub async fn get_realtime_metrics(
+        &self,
+        exclude_test: bool,
+    ) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
+        let test = if exclude_test {
+            TEST_EXCLUDE_FRAGMENT
+        } else {
+            ""
+        };
+        let payment_test = if exclude_test {
+            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local'"
+        } else {
+            ""
+        };
+        let active_carts_sql = format!(
+            "SELECT COUNT(*) FROM orders WHERE status = 'pending_payment' AND created_at > NOW() - INTERVAL '1 hour'{test}"
+        );
+        let pending_payments_sql = format!(
+            "SELECT COUNT(*) FROM payments p LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'pending'{payment_test}"
+        );
+        let orders_today_sql =
+            format!("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = CURRENT_DATE{test}");
+        let revenue_today_sql = format!(
+            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE DATE(created_at) = CURRENT_DATE AND status NOT IN ('cancelled', 'refunded'){test}"
+        );
         let (active_carts, pending_payments, orders_today, revenue_today) = tokio::join!(
-            sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM orders WHERE status = 'pending' AND created_at > NOW() - INTERVAL '1 hour'",
-            )
-            .fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM payments WHERE status = 'pending'",
-            )
-            .fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM orders WHERE DATE(created_at) = CURRENT_DATE",
-            )
-            .fetch_one(&self.pool),
-            sqlx::query_as::<_, (Decimal,)>(
-                "SELECT COALESCE(SUM(total), 0) FROM orders WHERE DATE(created_at) = CURRENT_DATE AND status NOT IN ('cancelled', 'refunded')",
-            )
-            .fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>(&active_carts_sql).fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>(&pending_payments_sql).fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>(&orders_today_sql).fetch_one(&self.pool),
+            sqlx::query_as::<_, (Decimal,)>(&revenue_today_sql).fetch_one(&self.pool),
         );
 
         Ok((
@@ -457,22 +499,36 @@ impl AnalyticsRepo {
     }
 
     /// Summary aggregates: total orders, revenue, active products, pending payments.
-    pub async fn summary(&self) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
+    ///
+    /// `exclude_test` omits internal/test orders (email-domain based) so
+    /// dashboard KPIs match what the admin listings show after "HIDE TEST".
+    pub async fn summary(
+        &self,
+        exclude_test: bool,
+    ) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
+        let test = if exclude_test {
+            TEST_EXCLUDE_FRAGMENT
+        } else {
+            ""
+        };
+        let payment_test = if exclude_test {
+            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local'"
+        } else {
+            ""
+        };
+        let total_orders_sql = format!("SELECT COUNT(*) FROM orders WHERE 1=1{test}");
+        let total_revenue_sql = format!(
+            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status NOT IN ('cancelled', 'refunded'){test}"
+        );
+        let pending_payments_sql = format!(
+            "SELECT COUNT(*) FROM payments p LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'pending'{payment_test}"
+        );
         let (total_orders, total_revenue, total_products, pending_payments) = tokio::join!(
-            sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM orders")
+            sqlx::query_as::<_, (i64,)>(&total_orders_sql).fetch_one(&self.pool),
+            sqlx::query_as::<_, (Decimal,)>(&total_revenue_sql).fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM products WHERE is_active = true",)
                 .fetch_one(&self.pool),
-            sqlx::query_as::<_, (Decimal,)>(
-                "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status NOT IN ('cancelled', 'refunded')",
-            )
-            .fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM products WHERE is_active = true",
-            )
-            .fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM payments WHERE status = 'pending'",
-            )
-            .fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>(&pending_payments_sql).fetch_one(&self.pool),
         );
 
         Ok((

@@ -298,6 +298,17 @@ pub async fn list_refunds(
     let page = params.page.unwrap_or(1).max(1);
     let limit = params.per_page.unwrap_or(20).clamp(1, 100);
 
+    // Reject an unknown status literal up front — `list_with_filters` binds
+    // it as the `refund_status` enum, so an invalid value would otherwise
+    // surface as a Postgres cast error (500) instead of a clean 400.
+    if let Some(st) = params.status.as_deref()
+        && !REFUND_LIST_STATUSES.contains(&st)
+    {
+        return Err(CoreError::BadRequest(format!(
+            "Unknown refund status: {st}"
+        )));
+    }
+
     let repo = state.refund_repo();
     let (rows, total) = repo
         .list_with_filters(params.status.as_deref(), i64::from(page), i64::from(limit))
@@ -589,6 +600,16 @@ pub struct RefundListParams {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
 }
+
+/// Valid refund status values for the `status` query filter.
+const REFUND_LIST_STATUSES: [&str; 6] = [
+    "pending",
+    "approved",
+    "processing",
+    "completed",
+    "rejected",
+    "failed",
+];
 
 #[derive(Debug, Serialize)]
 pub struct RefundListResponse {

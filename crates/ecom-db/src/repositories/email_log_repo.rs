@@ -22,6 +22,10 @@ pub struct EmailLogRow {
     pub error_message: Option<String>,
     pub sent_at: DateTime<Utc>,
     pub metadata: Option<serde_json::Value>,
+    /// Rendered HTML body. Omitted from list queries (it can be many KB and
+    /// is only needed on the detail view), so `#[sqlx(default)]` tolerates its
+    /// absence in `FromRow` decoding.
+    #[sqlx(default)]
     pub html_body: Option<String>,
     /// Provider delivery outcome from the Resend webhook: `delivered`,
     /// `bounced`, `complained`, or `delayed`. `None` until an event arrives.
@@ -63,6 +67,13 @@ pub struct EmailLogFilters {
 /// in sync.
 const EMAIL_LOG_COLUMNS: &str = r"id, message_id, template_name, recipient, subject,
        order_id, status, attempts, error_message, sent_at, metadata, html_body,
+       delivery_status, bounce_reason";
+
+/// Column list for list views — everything except `html_body`, which can be
+/// many KB of rendered markup per row and is only needed on the detail view.
+/// Omitting it keeps admin list queries fast (no bloated rows on the wire).
+const EMAIL_LOG_LIST_COLUMNS: &str = r"id, message_id, template_name, recipient, subject,
+       order_id, status, attempts, error_message, sent_at, metadata,
        delivery_status, bounce_reason";
 
 /// Repository for email-log database operations.
@@ -193,7 +204,7 @@ impl EmailLogRepo {
         };
 
         let query = format!(
-            r"SELECT {EMAIL_LOG_COLUMNS}
+            r"SELECT {EMAIL_LOG_LIST_COLUMNS}
                FROM email_log
                {where_clause}
                ORDER BY sent_at DESC
@@ -243,7 +254,7 @@ impl EmailLogRepo {
     /// List all emails for a specific order.
     pub async fn list_by_order(&self, order_id: Uuid) -> Result<Vec<EmailLogRow>, sqlx::Error> {
         let query = format!(
-            r"SELECT {EMAIL_LOG_COLUMNS}
+            r"SELECT {EMAIL_LOG_LIST_COLUMNS}
                FROM email_log
                WHERE order_id = $1
                ORDER BY sent_at DESC"

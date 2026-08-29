@@ -240,9 +240,13 @@ impl RefundRepo {
     ) -> Result<(Vec<RefundRow>, i64), sqlx::Error> {
         let offset = (page - 1).max(0) * limit;
 
+        // Bind the filter as the enum type (`$1::refund_status`) instead of
+        // casting the column (`status::text`) so Postgres can use the
+        // `idx_refunds_status` index. An invalid literal fails fast with a
+        // cast error rather than silently returning zero rows.
         let rows = if let Some(st) = status {
             sqlx::query_as::<_, RefundRow>(&format!(
-                "SELECT {} FROM refunds WHERE status::text = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
+                "SELECT {} FROM refunds WHERE status = $1::refund_status ORDER BY created_at DESC LIMIT $2 OFFSET $3",
                 Self::COLUMNS
             ))
             .bind(st)
@@ -262,7 +266,7 @@ impl RefundRepo {
         };
 
         let total: (i64,) = if let Some(st) = status {
-            sqlx::query_as("SELECT COUNT(*) FROM refunds WHERE status::text = $1")
+            sqlx::query_as("SELECT COUNT(*) FROM refunds WHERE status = $1::refund_status")
                 .bind(st)
                 .fetch_one(&self.pool)
                 .await?

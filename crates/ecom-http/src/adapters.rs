@@ -1397,14 +1397,23 @@ impl AnalyticsPort for AnalyticsAdapter {
     ) -> Result<Vec<(String, Option<String>, i64, Decimal)>, sqlx::Error> {
         self.repo.top_products().await
     }
-    async fn orders_by_status(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
-        self.repo.orders_by_status().await
+    async fn orders_by_status(
+        &self,
+        exclude_test: bool,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        self.repo.orders_by_status(exclude_test).await
     }
-    async fn current_month_status_breakdown(&self) -> Result<Vec<(String, i64)>, sqlx::Error> {
-        self.repo.current_month_status_breakdown().await
+    async fn current_month_status_breakdown(
+        &self,
+        exclude_test: bool,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        self.repo.current_month_status_breakdown(exclude_test).await
     }
-    async fn get_realtime_metrics(&self) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
-        self.repo.get_realtime_metrics().await
+    async fn get_realtime_metrics(
+        &self,
+        exclude_test: bool,
+    ) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
+        self.repo.get_realtime_metrics(exclude_test).await
     }
     async fn get_revenue_chart_data(
         &self,
@@ -1441,8 +1450,8 @@ impl AnalyticsPort for AnalyticsAdapter {
     ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error> {
         self.repo.get_low_stock_forecasts().await
     }
-    async fn summary(&self) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
-        self.repo.summary().await
+    async fn summary(&self, exclude_test: bool) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
+        self.repo.summary(exclude_test).await
     }
 }
 
