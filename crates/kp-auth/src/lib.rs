@@ -60,6 +60,9 @@ pub mod api_keys;
 #[cfg(feature = "policy")]
 pub mod policy;
 
+#[cfg(feature = "postgres")]
+pub mod adapters;
+
 // ── Re-exports: the public API surface ─────────────────────────────
 
 pub use password::{PasswordError, hash_password, verify_password};
@@ -82,7 +85,10 @@ pub use totp::{
 };
 
 #[cfg(feature = "webauthn")]
-pub use webauthn::{WebauthnError, WebauthnService};
+pub use webauthn::{
+    WebauthnError, build_webauthn, finish_authentication, finish_registration,
+    start_authentication, start_registration,
+};
 
 #[cfg(feature = "api-keys")]
 pub use api_keys::{ApiKeyError, Scope, generate_api_key, hash_api_key};

@@ -2,6 +2,7 @@
 
 pub mod abandoned_cart_worker;
 pub mod affiliate_worker;
+pub mod alert_evaluator;
 pub mod batch_expiry_worker;
 pub mod capi_worker;
 pub mod data_retention;

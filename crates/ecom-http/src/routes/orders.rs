@@ -777,6 +777,11 @@ fn extract_country(body: &CreateOrderRequest) -> &str {
 /// - `Ok(None)` when no code was supplied.
 /// - `Ok(Some(PromoApplication))` when the code is valid.
 /// - `Err(BadRequest)` when the code is invalid or exhausted — caller sees 400.
+type FreeGiftResolution = (
+    Option<Decimal>,
+    Option<(String, String, String, Uuid, Decimal)>,
+);
+
 async fn validate_and_apply_promo(
     state: &AppState,
     body: &CreateOrderRequest,
@@ -866,12 +871,6 @@ struct PromoApplication {
     free_shipping: bool,
 }
 
-/// Resolved free-gift target: unit price plus (name, category, sku, variant id, unit price).
-type FreeGiftTarget = (
-    Option<Decimal>,
-    Option<(String, String, String, Uuid, Decimal)>,
-);
-
 /// Resolve the target SKU for a `free_gift` promo from the order line items.
 ///
 /// Returns `Some(price)` when the target item is present in the cart,
@@ -880,7 +879,7 @@ type FreeGiftTarget = (
 fn resolve_free_gift_target_for_order(
     code: &PromoCodeRow,
     order_items_data: &[(VariantForOrder, i32)],
-) -> Result<FreeGiftTarget, CoreError> {
+) -> Result<FreeGiftResolution, CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;

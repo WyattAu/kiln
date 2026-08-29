@@ -35,6 +35,7 @@ aes-gcm = { version = "0.10", optional = true }
 rand = { version = "0.9", optional = true }
 base64 = "0.22"
 hex = "0.4"
+url = "2"
 
 # WebAuthn (feature-gated)
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"], optional = true }

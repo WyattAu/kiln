@@ -14,6 +14,9 @@ pub enum WebauthnError {
     /// Configuration error.
     #[error("config error: {0}")]
     Config(String),
+    /// Invalid input or encoding.
+    #[error("bad request: {0}")]
+    BadRequest(String),
 }
 
 use uuid::Uuid;
