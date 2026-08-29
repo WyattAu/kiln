@@ -56,6 +56,10 @@ pub struct AppState {
     /// worker-spawning code and admin manual-trigger routes so every cycle
     /// (scheduled or manual) runs under the same single-instance lock.
     worker_lock: Option<ecom_worker::worker_lock::WorkerLock>,
+    /// Realtime event hub (feature `realtime`): WebSocket/SSE fan-out of
+    /// domain events. `None` when the brand binary has not installed one.
+    #[cfg(feature = "realtime")]
+    realtime_hub: Option<std::sync::Arc<ecom_realtime::Hub>>,
     cache: CacheLayer,
     // Port trait objects
     catalog: Arc<dyn CatalogPort>,
@@ -231,6 +235,8 @@ impl AppState {
             invoice_brand: None,
             email_globals: None,
             worker_lock: None,
+            #[cfg(feature = "realtime")]
+            realtime_hub: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
@@ -306,6 +312,20 @@ impl AppState {
 
     /// Set the distributed worker lock (built once at startup from the Redis
     /// pool; `None` when Redis is unavailable).
+    #[must_use]
+    /// Install the realtime hub (feature `realtime`).
+    #[cfg(feature = "realtime")]
+    pub fn with_realtime_hub(mut self, hub: std::sync::Arc<ecom_realtime::Hub>) -> Self {
+        self.realtime_hub = Some(hub);
+        self
+    }
+
+    /// The installed realtime hub, if any (feature `realtime`).
+    #[cfg(feature = "realtime")]
+    pub const fn realtime_hub(&self) -> Option<&std::sync::Arc<ecom_realtime::Hub>> {
+        self.realtime_hub.as_ref()
+    }
+
     #[must_use]
     pub fn with_worker_lock(mut self, lock: ecom_worker::worker_lock::WorkerLock) -> Self {
         self.worker_lock = Some(lock);

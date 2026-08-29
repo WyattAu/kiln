@@ -62,6 +62,7 @@ mod paypal;
 mod products;
 mod promo_codes;
 mod purchase_orders;
+mod realtime;
 mod refunds;
 mod resend_webhook;
 mod reviews;
@@ -96,7 +97,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             // `admin_zone_guard`): applies to every route registered in
             // `api_v1`, belt-and-suspenders with the per-handler
             // `RequireAdmin` extractors.
-            api_v1(state.clone()),
+            api_v1(state),
         )
         // Idempotency-Key intake for order/payment creation (see
         // `middleware::idempotency`). Pass-through for every other
@@ -413,6 +414,9 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // `crate::openapi`). Consumed by the independently deployed
         // mobile/web frontends for client generation.
         .route("/openapi.json", get(crate::openapi::openapi_json))
+        // WebSocket realtime fan-out (feature-gated; a plain 404 handler
+        // when the feature is off — see `routes/realtime.rs`).
+        .route("/realtime/ws", get(realtime_ws_route()))
         .route("/payments/rates", get(payments::get_rates))
         .route("/fx/rates", get(fx::get_fx_rates))
         .route("/payments/{id}", get(payments::get_payment))
@@ -1115,6 +1119,23 @@ fn api_v1(state: AppState) -> Router<AppState> {
             state,
             admin_zone_guard,
         ))
+}
+
+/// Method router for `/realtime/ws`: the WebSocket upgrade when the
+/// `realtime` feature is on, a 404 otherwise.
+#[allow(clippy::unused_async)]
+fn realtime_ws_route() -> axum::routing::MethodRouter<crate::state::AppState> {
+    #[cfg(feature = "realtime")]
+    {
+        get(realtime::realtime_ws)
+    }
+    #[cfg(not(feature = "realtime"))]
+    {
+        async fn realtime_disabled() -> impl IntoResponse {
+            ecom_core::CoreError::NotFound("realtime feature is not enabled in this build".into())
+        }
+        get(realtime_disabled)
+    }
 }
 
 #[cfg(test)]

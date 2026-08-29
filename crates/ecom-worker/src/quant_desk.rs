@@ -3,7 +3,7 @@
 //! Nightly worker that computes per-customer:
 //! - `churn_risk` (0.0–1.0): probability the customer has lapsed
 //! - `next_purchase_days`: expected days until next order (periodicity)
-//! - `segment`: champions / loyal / at_risk / lost / new
+//! - `segment`: champions / loyal / `at_risk` / lost / new
 //!
 //! Uses order history only (no PII beyond the customer UUID).
 
@@ -30,7 +30,8 @@ pub struct QuantDeskWorker {
 
 impl QuantDeskWorker {
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
+    /// Create the worker with a shared pool handle.
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
@@ -41,7 +42,7 @@ impl QuantDeskWorker {
             if let Err(e) = self.run_cycle().await {
                 tracing::warn!(error = %e, "Quant desk cycle failed");
             }
-            tokio::time::sleep(Duration::from_mins(24 * 60)).await;
+            tokio::time::sleep(Duration::from_hours(24)).await;
         }
     }
 
@@ -120,7 +121,7 @@ impl QuantDeskWorker {
 ///
 /// Heuristic model:
 /// - If the customer has never ordered → 1.0
-/// - If days_since_last > 3× their average gap → high risk
+/// - If `days_since_last` > 3× their average gap → high risk
 /// - First-time customers get a "new customer" grace period
 fn compute_churn_risk(f: &CustomerFeatures) -> f64 {
     if f.order_count == 0 {
@@ -132,6 +133,7 @@ fn compute_churn_risk(f: &CustomerFeatures) -> f64 {
     } else {
         60.0
     };
+    #[allow(clippy::cast_precision_loss)] // day-granularity scoring, not money
     let ratio = f.days_since_last as f64 / expected_gap;
 
     // Base risk grows with the ratio of time-since-last to expected-gap
@@ -164,7 +166,9 @@ fn predict_next_purchase_days(f: &CustomerFeatures) -> Option<i64> {
     if expected <= 0.0 {
         return None;
     }
+    #[allow(clippy::cast_precision_loss)] // day-granularity estimate
     let remaining = expected - f.days_since_last as f64;
+    #[allow(clippy::cast_possible_truncation)] // floor to whole days
     Some(remaining.max(0.0) as i64)
 }
 

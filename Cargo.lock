@@ -2622,6 +2622,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecom-fulfilment"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "tracing",
+]
+
+[[package]]
 name = "ecom-http"
 version = "0.1.0"
 dependencies = [
@@ -2643,6 +2652,7 @@ dependencies = [
  "ecom-core",
  "ecom-db",
  "ecom-email",
+ "ecom-realtime",
  "ecom-wallet",
  "ecom-worker",
  "flume",
@@ -2692,15 +2702,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecom-notify"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tracing",
+]
+
+[[package]]
 name = "ecom-realtime"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "dashmap",
+ "deadpool-redis",
+ "redis",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2745,6 +2767,7 @@ dependencies = [
  "ecom-core",
  "ecom-db",
  "ecom-email",
+ "ecom-realtime",
  "flume",
  "hex",
  "printpdf",

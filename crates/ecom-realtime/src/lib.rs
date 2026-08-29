@@ -26,6 +26,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(feature = "redis")]
+pub mod redis_stream;
+
 use serde_json::Value;
 use tokio::sync::{RwLock, broadcast};
 
@@ -133,6 +136,21 @@ impl Hub {
         let event = Event {
             topic: topic.to_string(),
             kind: kind.to_string(),
+            payload: payload.clone(),
+            ts: chrono::Utc::now().timestamp_millis(),
+        };
+        let delivered = self.publish_local(topic, kind, payload).await;
+        self.inner.bridge.read().await.fan_out(event);
+        delivered
+    }
+
+    /// Publish to local subscribers WITHOUT invoking the bridge — used
+    /// by stream consumers replaying remote events (prevents
+    /// publish→bridge→consume→publish loops).
+    pub async fn publish_local(&self, topic: &str, kind: &str, payload: Value) -> usize {
+        let event = Event {
+            topic: topic.to_string(),
+            kind: kind.to_string(),
             payload,
             ts: chrono::Utc::now().timestamp_millis(),
         };
@@ -158,8 +176,6 @@ impl Hub {
         if receivers == 0 {
             self.inner.topics.write().await.remove(topic);
         }
-
-        self.inner.bridge.read().await.fan_out(event);
         delivered
     }
 

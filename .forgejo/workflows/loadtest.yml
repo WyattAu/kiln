@@ -1,0 +1,42 @@
+name: Load Test (dinner rush)
+
+# Manual/staging-only: k6 100x-baseline burst against a STAGING URL.
+# Never point at production — the profile creates real orders.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Staging base URL (no trailing slash)'
+        required: true
+      peak_rps:
+        description: 'Peak arrival rate (default 200)'
+        required: false
+        default: '200'
+
+jobs:
+  k6:
+    runs-on: kp-ecomm
+    timeout-minutes: 20
+    container:
+      image: docker.io/library/grafana/k6:0.57.0
+      options: --entrypoint ""
+    steps:
+      - name: Fetch profile
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          GIT_TERMINAL_PROMPT=0 git clone --ipv4 --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://oauth2:${GITHUB_TOKEN}@forgejo.wyattau.com/Kiln/ecom-engine.git" .
+      - name: Warm-up + health gate
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/api/v1/health" || echo 000)
+          echo "health: $code"
+          [ "$code" = "200" ] || { echo "target unhealthy — refusing to run"; exit 1; }
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+      - name: Run dinner-rush profile
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          PEAK_RPS: ${{ github.event.inputs.peak_rps }}
+          K6_RUN_ID: ${{ github.run_id }}
+        run: k6 run scripts/load/dinner-rush.js

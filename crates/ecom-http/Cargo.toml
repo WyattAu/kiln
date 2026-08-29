@@ -13,6 +13,7 @@ url = { workspace = true }
 ecom-db = { path = "../ecom-db" }
 ecom-wallet = { path = "../ecom-wallet" }
 ecom-email = { path = "../ecom-email" }
+ecom-realtime = { path = "../ecom-realtime", optional = true }
 ecom-worker = { path = "../ecom-worker" }
 
 # Web framework
@@ -86,6 +87,8 @@ default = []
 redis-cache = ["fred"]
 redis-queue = ["deadpool-redis", "redis"]
 redis-rate-limit = ["deadpool-redis", "redis"]
+# WebSocket realtime fan-out (hub + /api/v1/realtime/ws).
+realtime = ["dep:ecom-realtime", "axum/ws"]
 
 [lints]
 workspace = true

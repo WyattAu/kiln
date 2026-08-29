@@ -4,6 +4,12 @@
 //! `CoreError` (converted to a JSON error body) on failure. The envelope
 //! shape is `{ success: bool, data: T }` for success and
 //! `{ success: false, error: { code, message } }` for errors.
+// Module-level: the utoipa ToSchema derive (feature `utoipa`, active
+// under workspace feature-unification via ecom-http) generates if-lets
+// that trip `option_if_let_else` with spans this module cannot
+// attribute to real code — struct/field-level allows don't reach the
+// derive-helper expansion.
+#![allow(clippy::option_if_let_else)]
 
 use serde::Serialize;
 

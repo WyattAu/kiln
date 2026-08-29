@@ -7,6 +7,8 @@ members = [
     "crates/ecom-http",
     "crates/ecom-wallet",
     "crates/ecom-email",
+    "crates/ecom-fulfilment",
+    "crates/ecom-notify",
     "crates/ecom-realtime",
     "crates/ecom-worker",
 ]

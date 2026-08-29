@@ -17,6 +17,17 @@ pub struct PoolConfig {
     pub acquire_timeout_secs: u64,
     pub idle_timeout_secs: u64,
     pub max_lifetime_secs: u64,
+    /// Per-query `statement_timeout` applied on every pooled connection
+    /// (milliseconds). A pathological query holds its connection AND its
+    /// pool slot for at most this long — without it, one bad query can
+    /// starve the pool and take the whole API down while the 15s acquire
+    /// timeout expires fleet-wide. `0` disables the guard.
+    pub statement_timeout_ms: u64,
+    /// `idle_in_transaction_session_timeout` (milliseconds): a session
+    /// sitting in an open transaction without activity is killed after
+    /// this long — protects against leaked `BEGIN`s from crashed workers
+    /// holding locks indefinitely. `0` disables the guard.
+    pub idle_in_transaction_timeout_ms: u64,
 }
 
 impl Default for PoolConfig {
@@ -27,6 +38,8 @@ impl Default for PoolConfig {
             acquire_timeout_secs: 15,
             idle_timeout_secs: 600,
             max_lifetime_secs: 1800,
+            statement_timeout_ms: 15_000,
+            idle_in_transaction_timeout_ms: 30_000,
         }
     }
 }
@@ -50,12 +63,37 @@ pub async fn create_pool_with_config(
     // Note: in sqlx 0.8 this lives on PgConnectOptions, not PgPoolOptions.
     let connect_options = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
 
+    let statement_timeout_ms = config.statement_timeout_ms;
+    let idle_in_tx_ms = config.idle_in_transaction_timeout_ms;
+
     PgPoolOptions::new()
         .max_connections(config.max_connections)
         .min_connections(config.min_connections)
         .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
         .idle_timeout(Duration::from_secs(config.idle_timeout_secs))
         .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
+        .after_connect(move |conn, _meta| {
+            Box::pin(async move {
+                let conn = conn;
+                // Session-level guards (see PoolConfig docs). No-ops when 0.
+                // NOTE: behind a transaction-mode pooler these are advisory
+                // (the server connection outlives the session), which is
+                // still strictly better than no guard on direct pools.
+                if statement_timeout_ms > 0 {
+                    sqlx::query(&format!("SET statement_timeout = {statement_timeout_ms}"))
+                        .execute(&mut *conn)
+                        .await?;
+                }
+                if idle_in_tx_ms > 0 {
+                    sqlx::query(&format!(
+                        "SET idle_in_transaction_session_timeout = {idle_in_tx_ms}"
+                    ))
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok(())
+            })
+        })
         .connect_with(connect_options)
         .await
 }
@@ -702,6 +740,8 @@ mod tests {
             acquire_timeout_secs: 30,
             idle_timeout_secs: 1200,
             max_lifetime_secs: 3600,
+            statement_timeout_ms: 30_000,
+            idle_in_transaction_timeout_ms: 60_000,
         };
         assert_eq!(config.max_connections, 50);
         assert_eq!(config.min_connections, 5);

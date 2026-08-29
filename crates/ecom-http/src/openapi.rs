@@ -1,4 +1,4 @@
-//! API contract: OpenAPI 3 generation (code-first via utoipa).
+//! API contract: `OpenAPI` 3 generation (code-first via utoipa).
 //!
 //! The mobile app, web app, and static pages deploy independently and
 //! consume this API as an external product — the generated contract is
@@ -14,7 +14,7 @@ use axum::Json;
 use serde_json::Value;
 use utoipa::OpenApi;
 
-/// The generated OpenAPI document.
+/// The generated `OpenAPI` document.
 #[derive(OpenApi)]
 #[openapi(
     info(
@@ -34,7 +34,7 @@ use utoipa::OpenApi;
 )]
 pub struct ApiDoc;
 
-/// Serve the OpenAPI 3 document as JSON.
+/// Serve the `OpenAPI` 3 document as JSON.
 ///
 /// # Panics
 ///

@@ -41,7 +41,7 @@ pub const IDEMPOTENCY_KEY_HEADER: HeaderName = HeaderName::from_static("idempote
 pub const IDEMPOTENCY_REPLAYED_HEADER: HeaderName = HeaderName::from_static("idempotency-replayed");
 
 /// How long a completed key's response stays replayable.
-const TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const TTL: Duration = Duration::from_hours(24);
 /// Largest request body fingerprinted (matches the app's 5MB body limit
 /// with headroom; JSON intake is orders of magnitude smaller).
 const MAX_REQUEST_BODY: usize = 5 * 1024 * 1024;
@@ -108,7 +108,7 @@ impl Drop for ReservationGuard {
     }
 }
 
-/// Process-global idempotency store (DashMap backend).
+/// Process-global idempotency store (`DashMap` backend).
 #[derive(Debug)]
 pub struct IdempotencyStore {
     entries: DashMap<String, Entry>,
@@ -124,8 +124,8 @@ impl IdempotencyStore {
 
     /// Atomically reserve `key` for the request with `fingerprint`.
     fn reserve(&'static self, key: &str, fingerprint: String) -> Reservation {
-        let now = Instant::now();
         use dashmap::mapref::entry::Entry::{Occupied, Vacant};
+        let now = Instant::now();
 
         match self.entries.entry(key.to_string()) {
             Vacant(v) => {
@@ -136,7 +136,7 @@ impl IdempotencyStore {
                     expires_at: now + TTL,
                 });
                 Reservation::Acquired(ReservationGuard {
-                    key: key.clone().into(),
+                    key: key.into(),
                     store: self,
                 })
             }
@@ -179,8 +179,8 @@ impl IdempotencyStore {
     }
 
     /// Store the executed response against a reserved key.
-    fn complete(&'static self, guard: ReservationGuard, cached: Option<CachedResponse>) {
-        if let Some(mut e) = self.entries.get_mut(guard.key.as_ref()) {
+    fn complete(&'static self, key: &str, cached: Option<CachedResponse>) {
+        if let Some(mut e) = self.entries.get_mut(key) {
             e.completed = true;
             e.cached = cached;
         }
@@ -194,6 +194,9 @@ impl IdempotencyStore {
     }
 }
 
+/// Hex alphabet for fingerprint rendering.
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
 /// Fingerprint a request: method + path + body hash.
 fn fingerprint(method: &axum::http::Method, path: &str, body: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -203,7 +206,6 @@ fn fingerprint(method: &axum::http::Method, path: &str, body: &[u8]) -> String {
     hasher.update(b"\0");
     hasher.update(body);
     let digest = hasher.finalize();
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for byte in digest {
         out.push(HEX[(byte >> 4) as usize] as char);
@@ -249,7 +251,7 @@ pub async fn idempotency_guard(req: Request, next: Next) -> Response {
     }
 
     // Buffer the request body for fingerprinting, then rebuild.
-    let (mut parts, body) = req.into_parts();
+    let (parts, body) = req.into_parts();
     let body_bytes = match axum::body::to_bytes(body, MAX_REQUEST_BODY).await {
         Ok(b) => b,
         Err(e) => {
@@ -302,44 +304,45 @@ pub async fn idempotency_guard(req: Request, next: Next) -> Response {
                 return response;
             }
 
-            // Buffer the response for replay caching.
-            let (rparts, rbody) = response.into_parts();
-            let status = rparts.status;
-            let content_type = rparts
-                .headers
-                .get(axum::http::header::CONTENT_TYPE)
-                .cloned();
-            match axum::body::to_bytes(rbody, MAX_CACHED_RESPONSE).await {
-                Ok(bytes) => {
-                    let cached = CachedResponse {
-                        status,
-                        content_type,
-                        body: bytes,
-                    };
-                    store().complete(guard, Some(cached.clone()));
-                    let mut resp = Response::new(Body::from(cached.body));
-                    *resp.status_mut() = cached.status;
-                    if let Some(ct) = cached.content_type {
-                        resp.headers_mut()
-                            .insert(axum::http::header::CONTENT_TYPE, ct);
-                    }
-                    resp
-                }
-                Err(_) => {
-                    // Too large to cache — still mark complete so replays
-                    // get the generic marker instead of re-execution.
-                    store().complete(guard, None);
-                    let mut resp = Response::new(Body::empty());
-                    *resp.status_mut() = status;
-                    resp.headers_mut().insert(
-                        axum::http::header::CONTENT_TYPE,
-                        HeaderValue::from_static("application/json"),
-                    );
-                    resp
-                }
-            }
+            complete_and_rebuild(guard, response).await
         }
     }
+}
+
+/// Buffer an executed response, store it for replay, and rebuild the
+/// response from the buffered body (the original was consumed by
+/// buffering). Oversized bodies are marked complete without a cached
+/// copy so replays get the generic marker instead of re-execution.
+async fn complete_and_rebuild(guard: ReservationGuard, response: Response) -> Response {
+    let (rparts, rbody) = response.into_parts();
+    let status = rparts.status;
+    let content_type = rparts
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .cloned();
+    let Ok(bytes) = axum::body::to_bytes(rbody, MAX_CACHED_RESPONSE).await else {
+        store().complete(&guard.key, None);
+        let mut resp = Response::new(Body::empty());
+        *resp.status_mut() = status;
+        resp.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        return resp;
+    };
+    let cached = CachedResponse {
+        status,
+        content_type,
+        body: bytes,
+    };
+    store().complete(&guard.key, Some(cached.clone()));
+    let mut resp = Response::new(Body::from(cached.body));
+    *resp.status_mut() = cached.status;
+    if let Some(ct) = cached.content_type {
+        resp.headers_mut()
+            .insert(axum::http::header::CONTENT_TYPE, ct);
+    }
+    resp
 }
 
 #[cfg(test)]
