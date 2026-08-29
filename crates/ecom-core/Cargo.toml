@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+utoipa = { workspace = true, optional = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -22,3 +23,7 @@ proptest = "1"
 
 [lints]
 workspace = true
+
+[features]
+# Derive utoipa::ToSchema on shared DTOs for code-first OpenAPI generation.
+utoipa = ["dep:utoipa"]

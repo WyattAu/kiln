@@ -48,6 +48,15 @@ fn convert(total: Decimal, rate: Decimal, dp: u32) -> Decimal {
 }
 
 #[allow(clippy::too_many_lines)]
+#[utoipa::path(
+    get,
+    path = "/api/v1/payments/coins",
+    tag = "payments",
+    responses(
+        (status = 200, description = "Supported crypto coins with networks and confirmation requirements",
+         body = ecom_core::ApiResponse<Vec<CoinInfo>>)
+    )
+)]
 pub async fn list_coins() -> Json<ApiResponse<Vec<CoinInfo>>> {
     Json(ApiResponse::ok(vec![
         CoinInfo {
@@ -354,7 +363,7 @@ fn default_network() -> String {
     "mainnet".to_string()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CoinInfo {
     pub id: String,
     pub label: String,

@@ -14,6 +14,15 @@ use crate::state::AppState;
 /// Verifies DATABASE connectivity: a liveness probe that reports "ok" while
 /// the DB is down keeps keep-alive/Render checks green during a total
 /// outage. DB failure → 503 so the monitors and deploy gates see it.
+#[utoipa::path(
+    get,
+    path = "/api/v1/health",
+    tag = "health",
+    responses(
+        (status = 200, description = "Service healthy and DB reachable", body = serde_json::Value),
+        (status = 503, description = "Database unreachable")
+    )
+)]
 pub async fn health(State(pool): State<PgPool>) -> Result<Json<Value>, StatusCode> {
     let db_ok = sqlx::query("SELECT 1").execute(&pool).await.is_ok();
     if !db_ok {

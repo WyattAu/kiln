@@ -1,0 +1,18 @@
+[package]
+name = "ecom-realtime"
+description = "Topic-based realtime event hub with cross-replica bridge seam for WS/SSE fan-out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+dashmap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros", "rt"] }
+tracing = { workspace = true }

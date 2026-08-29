@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 /// Standard API success response wrapper.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Serialize)]
 pub struct ApiResponse<T> {
     /// `true` for every success response. Always `true` for `ApiResponse`.

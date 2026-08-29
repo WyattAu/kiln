@@ -95,14 +95,23 @@ impl QuantDeskWorker {
 
         Ok(rows
             .into_iter()
-            .map(|(user_id, order_count, total_spend, days_since_first, days_since_last, avg_gap_days)| CustomerFeatures {
-                user_id,
-                order_count,
-                total_spend,
-                days_since_first,
-                days_since_last,
-                avg_gap_days,
-            })
+            .map(
+                |(
+                    user_id,
+                    order_count,
+                    total_spend,
+                    days_since_first,
+                    days_since_last,
+                    avg_gap_days,
+                )| CustomerFeatures {
+                    user_id,
+                    order_count,
+                    total_spend,
+                    days_since_first,
+                    days_since_last,
+                    avg_gap_days,
+                },
+            )
             .collect())
     }
 }
@@ -118,7 +127,11 @@ fn compute_churn_risk(f: &CustomerFeatures) -> f64 {
         return 1.0;
     }
 
-    let expected_gap = if f.avg_gap_days > 0.0 { f.avg_gap_days } else { 60.0 };
+    let expected_gap = if f.avg_gap_days > 0.0 {
+        f.avg_gap_days
+    } else {
+        60.0
+    };
     let ratio = f.days_since_last as f64 / expected_gap;
 
     // Base risk grows with the ratio of time-since-last to expected-gap

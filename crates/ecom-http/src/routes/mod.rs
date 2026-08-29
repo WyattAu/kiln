@@ -49,7 +49,7 @@ pub mod fena;
 mod fx;
 mod gdpr;
 mod gocardless;
-mod health;
+pub(crate) mod health;
 mod loyalty;
 mod loyalty_redeem;
 mod merchant_feed;
@@ -57,7 +57,7 @@ mod notifications;
 mod notify_wire;
 mod og_image;
 mod orders;
-mod payments;
+pub(crate) mod payments;
 mod paypal;
 mod products;
 mod promo_codes;
@@ -96,8 +96,20 @@ pub fn routes(state: AppState) -> Router<AppState> {
             // `admin_zone_guard`): applies to every route registered in
             // `api_v1`, belt-and-suspenders with the per-handler
             // `RequireAdmin` extractors.
-            api_v1(state),
+            api_v1(state.clone()),
         )
+        // Idempotency-Key intake for order/payment creation (see
+        // `middleware::idempotency`). Pass-through for every other
+        // request; zero wiring required by brand binaries.
+        .layer(axum::middleware::from_fn(
+            crate::middleware::idempotency::idempotency_guard,
+        ))
+        // Admission control (see `middleware::admission`): shed excess
+        // concurrency at the edge with 429 + Retry-After. Outermost —
+        // shed before any buffering/fingerprinting work happens.
+        .layer(axum::middleware::from_fn(
+            crate::middleware::admission::admission_guard,
+        ))
 }
 
 /// Path predicate for the admin zone guard.
@@ -397,6 +409,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Public Payments
         .route("/payments", post(payments::create_payment))
         .route("/payments/coins", get(payments::list_coins))
+        // Machine-readable API contract, generated code-first (see
+        // `crate::openapi`). Consumed by the independently deployed
+        // mobile/web frontends for client generation.
+        .route("/openapi.json", get(crate::openapi::openapi_json))
         .route("/payments/rates", get(payments::get_rates))
         .route("/fx/rates", get(fx::get_fx_rates))
         .route("/payments/{id}", get(payments::get_payment))

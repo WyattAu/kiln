@@ -20,6 +20,7 @@ pub mod ops_alerts;
 pub mod outbox_sweeper;
 pub mod payment_poller;
 pub mod promo_mint;
+pub mod quant_desk;
 pub mod regulatory_scanner;
 pub mod reorder_reminder;
 pub mod reservation_timeout_worker;
