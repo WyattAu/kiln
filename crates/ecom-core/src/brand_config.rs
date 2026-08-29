@@ -559,6 +559,37 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub product_videos: bool,
 
+    // ── Food & operations vertical (takeaway / delivery / vending /
+    //    lockers) — default-off for every existing brand; gates the
+    //    ops-* crates and their routes, migrations, and workers. ─────
+    /// Master gate for the food-ops vertical (real-time ordering,
+    /// dispatch, devices). Off for all commerce-only brands.
+    #[serde(default)]
+    pub food_ops: bool,
+
+    /// Takeaway menu features: daypart menus, prep-time quotes,
+    /// item 86'ing.
+    #[serde(default)]
+    pub food_takeaway: bool,
+
+    /// Last-mile delivery: dispatch board, rider tracking, zones/ETA.
+    #[serde(default)]
+    pub food_delivery: bool,
+
+    /// Vending machine fleet: device telemetry, per-slot stock,
+    /// remote vend commands.
+    #[serde(default)]
+    pub food_vending: bool,
+
+    /// Food lockers: slot booking, access codes, dwell tracking.
+    #[serde(default)]
+    pub food_lockers: bool,
+
+    /// Multi-vendor marketplace mode (third-party sellers onboard onto
+    /// this deployment with commission splits).
+    #[serde(default)]
+    pub vendor_marketplace: bool,
+
     // ── Deprecated (retained for backward compat) ────────────────
     /// FENA bank transfer payments (deprecated — replaced by `GoCardless` IBP).
     #[serde(default)]
@@ -619,6 +650,13 @@ impl Default for FeatureFlags {
             sds_download: true,
             pubchem_links: true,
             product_videos: true,
+            // Food-ops vertical: off for every commerce-only brand.
+            food_ops: false,
+            food_takeaway: false,
+            food_delivery: false,
+            food_vending: false,
+            food_lockers: false,
+            vendor_marketplace: false,
             // Deprecated
             fena: false,
         }

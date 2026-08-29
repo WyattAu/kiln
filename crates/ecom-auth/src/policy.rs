@@ -20,14 +20,12 @@ use ecom_core::enums::UserRole;
 /// remain available regardless of this setting.
 #[must_use]
 pub fn staff_mfa_required() -> bool {
-    std::env::var("STAFF_MFA_REQUIRED")
-        .map(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off"
-            )
-        })
-        .unwrap_or(true)
+    std::env::var("STAFF_MFA_REQUIRED").map_or(true, |value| {
+        !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
+    })
 }
 
 /// Which pipeline a user flows through.
@@ -42,7 +40,7 @@ pub enum PolicyKind {
 impl PolicyKind {
     /// Classify a role into its pipeline.
     #[must_use]
-    pub fn for_role(role: UserRole) -> Self {
+    pub const fn for_role(role: UserRole) -> Self {
         match role {
             UserRole::Admin | UserRole::Manager => Self::Staff,
             // UserRole is non_exhaustive; unknown future roles get the
@@ -55,6 +53,7 @@ impl PolicyKind {
 /// Static policy decisions for a pipeline.
 #[derive(Debug, Clone)]
 pub struct AuthPolicy {
+    /// Which pipeline this policy applies to (staff vs customer).
     pub kind: PolicyKind,
     /// MFA must be completed before any session token is issued.
     pub mfa_required: bool,
@@ -70,10 +69,15 @@ pub struct AuthPolicy {
 }
 
 /// Operations that may require step-up elevation.
+/// Issue refunds (financially sensitive).
 pub const OP_ISSUE_REFUND: &str = "refunds:issue";
+/// Erase a data subject (irreversible).
 pub const OP_GDPR_ERASURE: &str = "gdpr:erasure";
+/// Create an API key (credential issuance).
 pub const OP_API_KEY_CREATE: &str = "api-keys:create";
+/// Toggle engine-wide feature flags.
 pub const OP_FEATURE_TOGGLE: &str = "features:toggle";
+/// Manually trigger a background worker cycle.
 pub const OP_WORKER_TRIGGER: &str = "workers:trigger";
 
 /// The staff pipeline: hardened.
@@ -148,12 +152,15 @@ pub enum MfaGate {
     Challenge,
     /// Staff policy demands MFA but no factor is enrolled — enrollment is
     /// mandatory before login can complete.
-    EnrollmentRequired { passkey_deadline_days: Option<i64> },
+    EnrollmentRequired {
+        /// Days until the passkey grace window closes.
+        passkey_deadline_days: Option<i64>,
+    },
 }
 
 /// Evaluate the MFA gate from enrollment state + policy.
 #[must_use]
-pub fn evaluate_mfa_gate(policy: &AuthPolicy, has_totp: bool, has_passkey: bool) -> MfaGate {
+pub const fn evaluate_mfa_gate(policy: &AuthPolicy, has_totp: bool, has_passkey: bool) -> MfaGate {
     if has_totp || has_passkey {
         return MfaGate::Challenge;
     }
@@ -170,7 +177,11 @@ pub const MAX_FAILED_ATTEMPTS: i32 = 5;
 /// Lockout duration in seconds.
 pub const LOCKOUT_SECS: i64 = 900;
 
+// Test-only env mutation: `set_var`/`remove_var` are `unsafe` since
+// edition 2024 (racy global state). The runner (nextest) isolates each
+// test in its own process, so the mutation is single-threaded here.
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
 

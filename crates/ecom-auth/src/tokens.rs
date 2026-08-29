@@ -36,11 +36,17 @@ pub const MFA_PENDING_TTL_SECS: i64 = 300;
 
 /// Token purpose discriminator.
 pub const TOKEN_TYPE_ACCESS: &str = "access";
+/// Token type discriminator for refresh tokens.
 pub const TOKEN_TYPE_REFRESH: &str = "refresh";
+/// Token type discriminator for password reset tokens.
 pub const TOKEN_TYPE_PASSWORD_RESET: &str = "password_reset";
+/// Token type discriminator for email verification tokens.
 pub const TOKEN_TYPE_EMAIL_VERIFICATION: &str = "email_verification";
+/// Token type discriminator for step up tokens.
 pub const TOKEN_TYPE_STEP_UP: &str = "step_up";
+/// Token type discriminator for mfa pending tokens.
 pub const TOKEN_TYPE_MFA_PENDING: &str = "mfa_pending";
+/// Token type discriminator for email change tokens.
 pub const TOKEN_TYPE_EMAIL_CHANGE: &str = "email_change";
 
 /// Email-change confirmation token time-to-live in seconds (24 hours).
@@ -147,19 +153,26 @@ impl TokenSecrets {
 /// id (for reuse detection). All default for legacy-token compatibility.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// The account’s email address.
     pub email: String,
+    /// The account role at issue time.
     pub role: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
     /// Token purpose discriminator. Absent on legacy tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Token type discriminator — blocks deserialization as a typ-less legacy access token.
     pub typ: Option<String>,
     /// Unique token id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jti: Option<String>,
     /// Server-side session id (revocation handle).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Session id — enables per-session revocation checks.
     pub sid: Option<String>,
     /// Refresh-token family id (reuse detection).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,7 +181,7 @@ pub struct Claims {
 
 impl Claims {
     /// Whether this is a legacy token (minted before typed tokens existed).
-    pub fn is_legacy(&self) -> bool {
+    pub const fn is_legacy(&self) -> bool {
         self.typ.is_none()
     }
 }
@@ -261,9 +274,13 @@ pub fn validate_refresh_token(token: &str, secret: &str) -> Result<Claims, CoreE
 /// JWT claims for a password-reset token.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PasswordResetClaims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
     pub purpose: String,
 }
 
@@ -314,9 +331,13 @@ pub fn validate_password_reset_token(
 /// JWT claims for an email-verification token.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EmailVerificationClaims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
     pub purpose: String,
 }
 
@@ -357,9 +378,13 @@ pub fn validate_email_verification_token(
 /// JWT claims for a step-up elevation token ("sudo mode").
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct StepUpClaims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
     pub purpose: String,
 }
 
@@ -397,14 +422,20 @@ pub fn validate_step_up_token(token: &str, secret: &str) -> Result<StepUpClaims,
 /// JWT claims for an email-change confirmation token.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EmailChangeClaims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// The new address awaiting confirmation.
     pub new_email: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
     pub purpose: String,
     /// Mirrors the purpose so this token can never deserialize into
     /// [`Claims`] as a typ-less "legacy" access token.
     #[serde(default)]
+    /// Token type discriminator — blocks deserialization as a typ-less legacy access token.
     pub typ: Option<String>,
 }
 
@@ -451,15 +482,22 @@ pub fn validate_email_change_token(
 /// JWT claims for a pre-MFA pending login.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MfaPendingClaims {
+    /// Subject — the authenticated user’s id.
     pub sub: String,
+    /// The account’s email address.
     pub email: String,
+    /// The account role at issue time.
     pub role: String,
+    /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued-at (Unix seconds).
     pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
     pub purpose: String,
     /// Mirrors the purpose so this token can never deserialize into
     /// [`Claims`] as a typ-less "legacy" access token.
     #[serde(default)]
+    /// Token type discriminator — blocks deserialization as a typ-less legacy access token.
     pub typ: Option<String>,
 }
 

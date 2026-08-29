@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# Workspace lint regime (unsafe_code deny, clippy all=deny, pedantic warn).
+# The deleted kp-auth twin never had this — that hole is closed with the merge.
+[lints]
+workspace = true
+
 [dependencies]
 ecom-core = { path = "../ecom-core" }
 

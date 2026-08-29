@@ -33,6 +33,8 @@ fn key_bytes() -> Result<Option<[u8; 32]>, CoreError> {
     })
 }
 
+use rand::RngCore;
+
 /// Encrypt a secret payload for storage (no-op without `MFA_SECRET`).
 pub fn seal(plaintext: &str) -> Result<String, CoreError> {
     let Some(key) = key_bytes()? else {
@@ -40,7 +42,6 @@ pub fn seal(plaintext: &str) -> Result<String, CoreError> {
     };
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| CoreError::Internal(e.into()))?;
     let mut nonce_bytes = [0u8; 12];
-    use rand::RngCore;
     rand::rng().fill_bytes(&mut nonce_bytes);
     let ciphertext = cipher
         .encrypt(
@@ -85,7 +86,11 @@ pub fn open(stored: &str) -> Result<String, CoreError> {
     String::from_utf8(plaintext).map_err(|_| CoreError::BadRequest("invalid mfa payload".into()))
 }
 
+// Test-only env mutation: `set_var`/`remove_var` are `unsafe` since
+// edition 2024 (racy global state). The runner (nextest) isolates each
+// test in its own process, so the mutation is single-threaded here.
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;

@@ -1,4 +1,4 @@
-//! IdentityProvider port — the seam where an external IdP (e.g. Zitadel)
+//! `IdentityProvider` port — the seam where an external `IdP` (e.g. Zitadel)
 //! could replace the in-house implementation without touching routes.
 
 use ecom_core::CoreError;
@@ -8,14 +8,21 @@ use crate::tokens::Claims;
 /// A live session as seen by the store.
 #[derive(Debug, Clone)]
 pub struct SessionRecord {
+    /// Session id.
     pub id: String,
+    /// Owning user id.
     pub user_id: String,
     /// Refresh-token family id.
     pub family_id: String,
+    /// Creation timestamp.
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Expiry timestamp.
     pub expires_at: chrono::DateTime<chrono::Utc>,
+    /// Revocation timestamp, if revoked.
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Client user-agent, if captured at login.
     pub user_agent: Option<String>,
+    /// Client IP, if captured at login.
     pub ip: Option<String>,
 }
 
@@ -23,7 +30,10 @@ pub struct SessionRecord {
 #[derive(Debug)]
 pub enum RefreshOutcome {
     /// Rotation succeeded — new tokens may be minted for this session.
-    Rotated { session: SessionRecord },
+    Rotated {
+        /// The refreshed session record.
+        session: SessionRecord,
+    },
     /// The presented refresh token belongs to a family that was already
     /// rotated (possible theft). The family is revoked; login is required.
     ReuseDetected,
@@ -86,8 +96,11 @@ pub trait SessionStore: Send + Sync {
 /// Identity data the auth router needs beyond sessions.
 #[derive(Debug, Clone)]
 pub struct UserIdentity {
+    /// User id.
     pub id: String,
+    /// Email address.
     pub email: String,
+    /// Role string (maps to [`ecom_core::enums::UserRole`]).
     pub role: String,
 }
 

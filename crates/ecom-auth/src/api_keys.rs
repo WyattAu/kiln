@@ -68,6 +68,7 @@ pub fn parse_api_key_header(value: &str) -> Result<String, CoreError> {
 pub struct Scope(pub String);
 
 impl Scope {
+    /// Wrap a raw scope string (e.g. `products:read`).
     #[must_use]
     pub fn new(s: &str) -> Self {
         Self(s.to_string())

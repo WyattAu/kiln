@@ -5,7 +5,7 @@ use rand::Rng;
 use totp_rs::{Algorithm, Secret, TOTP};
 /// Envelope for a TOTP secret meant for storage encryption upstream
 /// (secrets at rest MUST be encrypted by the caller, e.g. AES-GCM with the
-/// MFA_SECRET key; this module only generates and verifies).
+/// `MFA_SECRET` key; this module only generates and verifies).
 #[derive(Debug, Clone)]
 pub struct TotpEnrollment {
     /// Base32-encoded secret (store encrypted).

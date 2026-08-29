@@ -1,6 +1,6 @@
-//! WebAuthn passkey ceremonies (server side).
+//! `WebAuthn` passkey ceremonies (server side).
 //!
-//! Two-phase enrollment and authentication following the WebAuthn L3
+//! Two-phase enrollment and authentication following the `WebAuthn` L3
 //! flow: options → client ceremony → verification. Challenges are
 //! single-use and expire after 5 minutes; the caller persists them via
 //! the MFA store (kind `webauthn_challenge`) and deletes them on use.
@@ -32,14 +32,18 @@ pub fn build_webauthn(rp_id: &str, origin: &str) -> Result<Webauthn, CoreError> 
 pub enum WebauthnChallenge {
     /// Pending registration (enrollment): options + registration state.
     Registration {
+        /// The credential being enrolled (hex or base64 on the wire).
         #[serde(with = "serde_hex_or_b64")]
         credential_id: CredentialID,
+        /// Server-side registration state blob.
         state: String,
     },
     /// Pending authentication: options + auth state.
     Authentication {
+        /// The credential being asserted (hex or base64 on the wire).
         #[serde(with = "serde_hex_or_b64")]
         credential_id: CredentialID,
+        /// Server-side authentication state blob.
         state: String,
     },
 }
@@ -59,11 +63,16 @@ mod serde_hex_or_b64 {
     }
 }
 
+/// URL-safe base64 (no padding) — the `WebAuthn` wire encoding.
 pub fn base64_encode(data: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
 }
 
+/// Decode URL-safe base64 (no padding).
+///
+/// # Errors
+/// Returns [`CoreError::BadRequest`] on malformed input.
 pub fn base64_decode(s: &str) -> Result<Vec<u8>, CoreError> {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -190,7 +199,7 @@ mod tests {
                 assert_eq!(credential_id.as_ref(), &[1, 2, 3][..]);
                 assert_eq!(state, "{\"x\":1}");
             }
-            _ => panic!("wrong variant"),
+            WebauthnChallenge::Authentication { .. } => panic!("wrong variant"),
         }
     }
 
