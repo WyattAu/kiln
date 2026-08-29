@@ -3,7 +3,7 @@
 use crate::state::AppState;
 use axum::{
     Router,
-    extract::Path as AxumPath,
+    extract::{FromRequestParts, Path as AxumPath},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
@@ -80,13 +80,87 @@ mod wishlist;
 mod workflows;
 
 /// Build the top-level router with all routes.
-pub fn routes() -> Router<AppState> {
+///
+/// Takes the state to bake the admin-zone structural guard in (see
+/// [`admin_zone_guard`]); callers still apply their own
+/// `.with_state(...)` as before.
+pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/", get(root_handler))
         .route("/health", get(health::health))
         .route("/uploads/{*path}", get(serve_upload))
         .route("/og/{slug}", get(og_image::og_image))
-        .nest("/api/v1", api_v1())
+        .nest(
+            "/api/v1",
+            // Structural fail-safe for the admin surface (see
+            // `admin_zone_guard`): applies to every route registered in
+            // `api_v1`, belt-and-suspenders with the per-handler
+            // `RequireAdmin` extractors.
+            api_v1(state),
+        )
+}
+
+/// Path predicate for the admin zone guard.
+///
+/// The guard runs inside the `/api/v1` nest, so the prefix is already
+/// stripped — admin paths arrive as `/admin/...`.
+#[must_use]
+pub fn is_admin_zone(path: &str) -> bool {
+    path == "/admin" || path.starts_with("/admin/")
+}
+
+/// Structural fail-safe for the admin surface.
+///
+/// Every admin handler already enforces authorization via extractors
+/// (`RequireAdmin` / `RequireAdminOrManager`). This layer is the belt to
+/// those suspenders: it rejects any admin-path request that carries
+/// neither an admin/manager user credential nor a valid API key, so a
+/// future handler that forgets its extractor cannot expose an
+/// unauthenticated admin endpoint — admin authz fails closed instead of
+/// relying on per-handler convention across ~100 registrations.
+///
+/// It deliberately checks the WEAKER credential (`admin_or_manager`);
+/// stricter per-route requirements remain the extractors' job.
+async fn admin_zone_guard(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, ecom_core::CoreError> {
+    use crate::middleware::auth::{ApiKeyAuth, AuthUser};
+
+    if !is_admin_zone(req.uri().path()) {
+        return Ok(next.run(req).await);
+    }
+
+    let (mut parts, body) = req.into_parts();
+    match AuthUser::from_request_parts(&mut parts, &state).await {
+        Ok(auth) if auth.role.is_admin_or_manager() => {}
+        Ok(auth) => {
+            tracing::warn!(
+                user_id = %auth.user_id,
+                role = ?auth.role,
+                "admin-zone request from non-admin user rejected by structural guard"
+            );
+            return Err(ecom_core::CoreError::Forbidden(
+                "Admin access required".into(),
+            ));
+        }
+        Err(user_err) => {
+            // Bearer API keys are not user JWTs — give them their own
+            // chance before rejecting (per-route scope checks still apply
+            // in the handler).
+            if ApiKeyAuth::from_request_parts(&mut parts, &state)
+                .await
+                .is_err()
+            {
+                tracing::warn!(path = %parts.uri.path(), "unauthenticated admin-zone request rejected by structural guard");
+                return Err(user_err);
+            }
+        }
+    }
+
+    let req = axum::extract::Request::from_parts(parts, body);
+    Ok(next.run(req).await)
 }
 
 /// Root handler — returns service info so visiting the API URL directly
@@ -172,7 +246,7 @@ async fn metrics_handler(_auth: crate::middleware::auth::RequireAdmin) -> impl I
 }
 
 #[allow(clippy::too_many_lines)]
-fn api_v1() -> Router<AppState> {
+fn api_v1(state: AppState) -> Router<AppState> {
     Router::new()
         // Metrics (Prometheus exposition format) — admin only
         .route("/metrics", get(metrics_handler))
@@ -1019,4 +1093,36 @@ fn api_v1() -> Router<AppState> {
             "/admin/analytics/predicted-ltv",
             get(analytics_enhanced::predicted_ltv),
         )
+        // Admin-zone structural guard (fail-safe authorization for every
+        // /admin/* route in this router; see `admin_zone_guard`).
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            admin_zone_guard,
+        ))
+}
+
+#[cfg(test)]
+mod route_guard_tests {
+    use super::is_admin_zone;
+
+    #[test]
+    fn admin_zone_paths_are_detected() {
+        assert!(is_admin_zone("/admin"));
+        assert!(is_admin_zone("/admin/products"));
+        assert!(is_admin_zone("/admin/orders/123"));
+    }
+
+    #[test]
+    fn non_admin_paths_pass_through() {
+        assert!(!is_admin_zone("/products"));
+        assert!(!is_admin_zone("/api/v1/products"));
+        assert!(!is_admin_zone("/health"));
+    }
+
+    #[test]
+    fn admin_prefixed_but_unrelated_paths_are_not_admin_zone() {
+        // "/administrators" shares the prefix string but is not under
+        // the admin route namespace ("/admin" or "/admin/...").
+        assert!(!is_admin_zone("/administrators"));
+    }
 }

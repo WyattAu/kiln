@@ -20,13 +20,18 @@ const KNOWN_SEED_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$OdW7glXNXMwXto3/SJ
 /// - without: fail loudly on startup — running with a known public
 ///   credential is never acceptable.
 ///
+/// `admin_email` comes from the brand config (this is a shared engine —
+/// the historical hardcoded brand address is the KP default, not a
+/// constant).
+///
 /// Returns the number of bootstrap resets applied.
-pub async fn ensure_admin_bootstrap(pool: &PgPool) -> Result<u64, sqlx::Error> {
+pub async fn ensure_admin_bootstrap(pool: &PgPool, admin_email: &str) -> Result<u64, sqlx::Error> {
     let row: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM users WHERE email = 'admin@kingstonpeptides.com' \
+        "SELECT id FROM users WHERE email = $2 \
          AND role = 'admin' AND password_hash = $1",
     )
     .bind(KNOWN_SEED_HASH)
+    .bind(admin_email)
     .fetch_optional(pool)
     .await?;
     let Some((user_id,)) = row else { return Ok(0) };
