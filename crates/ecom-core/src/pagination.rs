@@ -7,6 +7,11 @@
 //! All arithmetic uses saturating integer math: `page` is clamped to
 //! a minimum of 1 and `per_page` is clamped to a sane maximum, so a
 //! client cannot request page 0 or page 2^31.
+// The utoipa derives (feature `utoipa`, active under workspace
+// feature-unification via ecom-http) generate if-lets that trip
+// `option_if_let_else` with spans this module cannot attribute to real
+// code — item-level allows don't reach the derive-helper expansion.
+#![allow(clippy::option_if_let_else)]
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +19,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Deserialize)]
 #[allow(missing_docs)]
 #[derive(Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::IntoParams))]
 pub struct PaginationParams {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -42,6 +48,7 @@ impl PaginationParams {
 /// A page of results with metadata.
 #[derive(Debug, Clone, Serialize)]
 #[allow(missing_docs)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct PaginatedResponse<T> {
     pub data: Vec<T>,
     pub page: u32,

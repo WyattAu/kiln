@@ -39,7 +39,7 @@ tower-http = { version = "0.6", features = [
 hyper = { version = "1.6", features = ["full"] }
 http = "1.3"
 bytes = "1"
-utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
+utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono", "decimal"] }
 http-body-util = "0.1"
 # Pin time to 0.3.49 permanently — cookie 0.18.1 (via axum-extra) breaks
 # with time 0.3.50+. Remove this pin when cookie/axum-extra is updated.
@@ -133,7 +133,7 @@ rustls-pemfile = "2.2"
 insta = { version = "1.42", features = ["json", "redactions"] }
 proptest = "1.6"
 wiremock = "0.6"
-fake = { version = "4.3", features = ["derive", "uuid", "chrono", "rust_decimal"] }
+fake = { version = "4.3", features = ["derive", "uuid", "chrono", "decimal"] }
 
 # WASM
 wasm-bindgen = "0.2"

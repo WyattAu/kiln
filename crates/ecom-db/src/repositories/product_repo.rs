@@ -56,6 +56,7 @@ pub struct ProductRow {
 /// becomes an index-only read (rows slightly more expensive than a
 /// heap fetch because of the leading `is_active` filter, but no
 /// sort step).
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ProductListItem {
     pub id: Uuid,

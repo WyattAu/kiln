@@ -5,6 +5,7 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
+utoipa = { workspace = true, optional = true }
 ecom-core = { path = "../ecom-core" }
 ecom-auth = { path = "../ecom-auth" }
 sqlx = { workspace = true }
@@ -25,3 +26,7 @@ sha2.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Derive utoipa schemas on row types for code-first OpenAPI.
+utoipa = ["dep:utoipa"]

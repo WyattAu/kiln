@@ -26,10 +26,12 @@ use utoipa::OpenApi;
     paths(
         crate::routes::health::health,
         crate::routes::payments::list_coins,
+        crate::routes::products::list_products,
     ),
     tags(
         (name = "health", description = "Liveness and readiness probes"),
         (name = "payments", description = "Payment creation and status"),
+        (name = "products", description = "Product catalog browsing"),
     )
 )]
 pub struct ApiDoc;

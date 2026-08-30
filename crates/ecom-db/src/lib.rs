@@ -417,6 +417,20 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
+        // domain_events table (transactional outbox) -- from 1790000019.
+        // Order/payment claims write events atomically with the state
+        // change; the event publisher relays them to the realtime hub.
+        "CREATE TABLE IF NOT EXISTS domain_events (
+            id UUID PRIMARY KEY,
+            topic TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            payload JSONB NOT NULL DEFAULT 'null'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            published_at TIMESTAMPTZ
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_domain_events_unpublished
+            ON public.domain_events (created_at)
+            WHERE published_at IS NULL",
         // gocardless_mandate_id on subscriptions -- from 1700000037
         "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS gocardless_mandate_id text",
         // Relax cadence_days constraint -- from 1700000039

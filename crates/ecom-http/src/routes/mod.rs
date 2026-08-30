@@ -59,7 +59,7 @@ mod og_image;
 mod orders;
 pub(crate) mod payments;
 mod paypal;
-mod products;
+pub(crate) mod products;
 mod promo_codes;
 mod purchase_orders;
 mod realtime;

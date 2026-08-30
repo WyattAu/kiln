@@ -240,14 +240,31 @@ impl OrderRepo {
     /// Returns `true` only for the caller that changed the order state. This
     /// prevents duplicate webhook deliveries from sending duplicate payment
     /// emails, invoices, or notifications.
-    pub async fn mark_paid_if_unpaid(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+    ///
+    /// The claim and its `order.paid` domain event commit atomically via a
+    /// CTE (the transactional-outbox pattern): the event lands iff the
+    /// claim wins, and the realtime publisher relays it afterwards.
+    pub async fn mark_paid_if_unpaid(&self, id: Uuid, provider: &str) -> Result<bool, sqlx::Error> {
+        let event_id = Uuid::now_v7();
         let result = sqlx::query(
-            r"UPDATE orders
-                 SET status = 'paid'::order_status, updated_at = now()
-               WHERE id = $1
-                 AND status IN ('pending_payment', 'under_review')",
+            r"WITH claimed AS (
+                   UPDATE orders
+                      SET status = 'paid'::order_status, updated_at = now()
+                    WHERE id = $1
+                      AND status IN ('pending_payment', 'under_review')
+                 RETURNING id
+               )
+               INSERT INTO domain_events (id, topic, kind, payload)
+               SELECT $2,
+                      'order:' || $1::text,
+                      'order.paid',
+                      jsonb_build_object('order_id', $1::text, 'provider', $3)
+                 FROM claimed
+                 RETURNING id",
         )
         .bind(id)
+        .bind(event_id)
+        .bind(provider)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() == 1)
@@ -668,6 +685,22 @@ impl OrderRepo {
         // transition paths — creation, payment, admin, cancel, refund —
         // are captured in one place.
 
+        // `order.created` domain event — same transaction as the order
+        // itself (transactional outbox; the publisher relays it to the
+        // realtime hub after commit).
+        super::event_outbox_repo::EventOutboxRepo::insert_within_tx(
+            &mut tx,
+            Uuid::now_v7(),
+            &format!("order:{order_id}"),
+            "order.created",
+            &serde_json::json!({
+                "order_id": order_id.to_string(),
+                "order_number": input.order_number,
+                "total": input.total.to_string(),
+            }),
+        )
+        .await?;
+
         tx.commit().await?;
         Ok((order_id, input.order_number.to_string(), input.secure_token))
     }
@@ -721,16 +754,39 @@ impl OrderRepo {
 
     /// Mark an order paid via its crypto payment id, only if currently `pending_payment`.
     /// Returns rows affected.
+    ///
+    /// Claim and `order.paid` event commit atomically (CTE outbox, see
+    /// [`Self::mark_paid_if_unpaid`]).
     pub async fn mark_paid_by_payment_id_if_pending(
         &self,
         payment_id: Uuid,
     ) -> Result<u64, sqlx::Error> {
+        let event_id = Uuid::now_v7();
         let result = sqlx::query(
-            r"UPDATE orders SET status = 'paid'::order_status, updated_at = now()
-               WHERE id = (SELECT order_id FROM payments WHERE id = $1)
-               AND status = 'pending_payment'::order_status",
+            r"WITH target AS (
+                   SELECT o.id, p.id IS NOT NULL AS via_payment
+                     FROM orders o
+                     JOIN payments p ON p.order_id = o.id
+                    WHERE p.id = $1
+                      AND o.status = 'pending_payment'::order_status
+                   FOR UPDATE OF o SKIP LOCKED
+               ),
+               claimed AS (
+                   UPDATE orders
+                      SET status = 'paid'::order_status, updated_at = now()
+                     WHERE id IN (SELECT id FROM target)
+                 RETURNING id
+               )
+               INSERT INTO domain_events (id, topic, kind, payload)
+               SELECT $2,
+                      'order:' || id::text,
+                      'order.paid',
+                      jsonb_build_object('order_id', id::text, 'provider', 'crypto')
+                 FROM claimed
+                 RETURNING id",
         )
         .bind(payment_id)
+        .bind(event_id)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected())

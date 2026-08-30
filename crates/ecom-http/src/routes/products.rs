@@ -53,6 +53,19 @@ fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
 /// headers are emitted via `listing_response_headers`; a Cloudflare Cache
 /// Rule for this path is the edge-cache of record (see
 /// `docs/architecture/FRONTEND_AUDIT.md` for the deploy instructions).
+#[utoipa::path(
+    get,
+    path = "/api/v1/products",
+    tag = "products",
+    params(
+        ("page" = Option<u32>, Query, description = "1-based page number (default 1)"),
+        ("per_page" = Option<u32>, Query, description = "Items per page, 1..=100 (default 20)"),
+    ),
+    responses(
+        (status = 200, description = "Active products with pagination metadata",
+         body = ecom_core::PaginatedResponse<ecom_db::repositories::product_repo::ProductListItem>)
+    )
+)]
 pub async fn list_products(
     State(state): State<AppState>,
     Query(params): Query<PaginationParams>,

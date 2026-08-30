@@ -9,9 +9,9 @@ use tower::{Layer, Service};
 // Redis-backed implementation
 #[cfg(feature = "redis-rate-limit")]
 mod redis_impl {
-    use super::*;
+    use super::{DashMapRateLimiter, RateLimitResponse};
     use deadpool_redis::Pool;
-    use redis::AsyncCommands;
+    use std::time::Duration;
 
     /// Redis-backed sliding-window rate limiter.
     ///
@@ -47,62 +47,65 @@ mod redis_impl {
             self.fallback.check_rate_limit(key)
         }
 
-        /// Check rate limit using Redis sorted sets.
+        /// Check rate limit using an atomic Redis Lua script.
         ///
-        /// Algorithm:
-        /// 1. ZADD key now_ms now_ms — add current timestamp as score and member
-        /// 2. ZREMRANGEBYSCORE key 0 (now_ms - window_ms) — prune expired entries
-        /// 3. ZCARD key — count remaining entries
-        /// 4. EXPIRE key window_seconds — set TTL for automatic cleanup
-        /// 5. If count >= max_requests — reject and calculate retry_after
+        /// Single round trip (the previous five-command sequence could
+        /// overshoot the limit under concurrent requests, and its
+        /// member-collision at millisecond granularity silently merged
+        /// same-ms bursts into one hit). Rejected requests do NOT add
+        /// entries, so denial never extends the window.
+        ///
+        /// Returns `(count, oldest_score_ms)` for the retry-after
+        /// computation.
         pub(crate) async fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
+            const SLIDING_WINDOW: &str = r"
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
+local count = redis.call('ZCARD', KEYS[1])
+if count >= tonumber(ARGV[2]) then
+    local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+    return {count, tonumber(oldest[2]) or tonumber(ARGV[3])}
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[3] .. ':' .. ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+return {count + 1, 0}
+";
+            static UNIQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
             let Ok(mut conn) = self.pool.get().await else {
                 return self.degraded(key);
             };
 
+            // Millisecond Unix time fits i64 until year 292 million.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as i64;
 
+            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
             let window_ms = self.window_duration.as_millis() as i64;
-            let expire_seconds = self.window_duration.as_secs() as i64;
-
-            // 1. Add current timestamp
-            let _: () = match conn.zadd(key, now_ms, now_ms).await {
-                Ok(v) => v,
-                Err(_) => return self.degraded(key),
-            };
-
-            // 2. Prune expired entries
+            let expire_seconds =
+                i64::try_from(self.window_duration.as_secs().max(1)).unwrap_or(i64::MAX);
             let cutoff = now_ms - window_ms;
-            let _: () = match conn.zrembyscore(key, 0, cutoff).await {
-                Ok(v) => v,
-                Err(_) => return self.degraded(key),
+            let uniq = UNIQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let max = i64::try_from(self.max_requests).unwrap_or(i64::MAX);
+
+            let outcome: Result<(i64, i64), _> = redis::Script::new(SLIDING_WINDOW)
+                .key(key)
+                .arg(cutoff)
+                .arg(max)
+                .arg(now_ms)
+                .arg(uniq)
+                .arg(expire_seconds)
+                .invoke_async(&mut conn)
+                .await;
+            let Ok((count, oldest_ms)) = outcome else {
+                return self.degraded(key);
             };
 
-            // 3. Count remaining entries
-            let count: usize = match conn.zcard(key).await {
-                Ok(v) => v,
-                Err(_) => return self.degraded(key),
-            };
-
-            // 4. Set TTL for automatic cleanup
-            let _: () = match conn.expire(key, expire_seconds).await {
-                Ok(v) => v,
-                Err(_) => return self.degraded(key),
-            };
-
-            // 5. Check limit
-            if count >= self.max_requests {
-                // Get oldest entry to calculate retry_after
-                let oldest: Option<i64> = match conn.zrange(key, 0, 0).await {
-                    Ok(v) => v,
-                    Err(_) => return self.degraded(key),
-                };
-                let oldest_ms = oldest.unwrap_or(now_ms);
+            if count >= max {
                 let retry_after_ms = (oldest_ms + window_ms) - now_ms;
-                let retry_after = (retry_after_ms / 1000).max(1) as u64;
+                let retry_after = u64::try_from((retry_after_ms / 1000).max(1)).unwrap_or(1);
                 return Err(RateLimitResponse { retry_after });
             }
 
@@ -176,25 +179,28 @@ impl RateLimiter {
         window_duration: Duration,
         redis_pool: Option<deadpool_redis::Pool>,
     ) -> Self {
-        if let Some(pool) = redis_pool {
-            tracing::info!(
-                max_requests,
-                window_secs = window_duration.as_secs(),
-                "Rate limiter: using Redis backend"
-            );
-            Self::Redis(redis_impl::RedisRateLimiter::new(
-                pool,
-                max_requests,
-                window_duration,
-            ))
-        } else {
-            tracing::warn!(
-                max_requests,
-                window_secs = window_duration.as_secs(),
-                "Rate limiter: Redis unavailable — falling back to per-instance DashMap"
-            );
-            Self::DashMap(DashMapRateLimiter::new(max_requests, window_duration))
-        }
+        redis_pool.map_or_else(
+            || {
+                tracing::warn!(
+                    max_requests,
+                    window_secs = window_duration.as_secs(),
+                    "Rate limiter: Redis unavailable — falling back to per-instance DashMap"
+                );
+                Self::DashMap(DashMapRateLimiter::new(max_requests, window_duration))
+            },
+            |pool| {
+                tracing::info!(
+                    max_requests,
+                    window_secs = window_duration.as_secs(),
+                    "Rate limiter: using Redis backend"
+                );
+                Self::Redis(redis_impl::RedisRateLimiter::new(
+                    pool,
+                    max_requests,
+                    window_duration,
+                ))
+            },
+        )
     }
 
     /// General API endpoints: 100 requests / 60 s.
