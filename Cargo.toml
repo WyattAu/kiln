@@ -10,6 +10,9 @@ members = [
     "crates/ecom-fulfilment",
     "crates/ecom-notify",
     "crates/ecom-realtime",
+    "crates/ops-devices",
+    "crates/ops-dispatch",
+    "crates/ops-vendor",
     "crates/ecom-worker",
 ]
 

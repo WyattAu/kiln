@@ -7,13 +7,24 @@ Shared Rust e-commerce engine. Workspace of 6 crates consumed by brand repos via
 | Crate | What it owns | Depends on |
 |-------|-------------|------------|
 | `ecom-core` | Domain types, errors, money, IDs, pagination, BrandConfig | — |
+| `ecom-auth` | Typed tokens, sessions, MFA, API keys, policy pipelines | ecom-core |
 | `ecom-db` | Postgres repos, migrations, schema patches | ecom-core |
-| `ecom-http` | Axum routes, middleware, ports, adapters, state, config | all others |
+| `ecom-http` | Axum routes, middleware, ports, adapters, state, config, OpenAPI contract | all others |
 | `ecom-wallet` | HD wallet (BIP32/39, BTC/ETH/SOL/Tron), WASM target | — |
 | `ecom-email` | Resend client, Tera templates | ecom-core |
-| `ecom-worker` | Background workers, job queue, invoice gen, email queue | ecom-core, ecom-db, ecom-email |
+| `ecom-worker` | Background workers, job queue, invoice gen, email queue, event publisher | ecom-core, ecom-db, ecom-email, ecom-realtime |
+| `ecom-realtime` | Topic hub, WS fan-out, Redis Streams bridge/consumer | — |
+| `ecom-notify` | Push-notification port (FCM/APNs seam), log adapter | — |
+| `ecom-fulfilment` | Fulfilment strategy port (shipment/dispatch/machine/locker/collection) | — |
+| `ops-dispatch` | Food-ops: riders, zones, CAS assignments, PostGIS-gated schema | — |
+| `ops-devices` | Food-ops: device identity, command queue w/ reclaim, telemetry | — |
+| `ops-vendor` | Food-ops: marketplace vendors, exact-decimal commission splits | ecom-core |
 
 `ecom-http` is the top-level integration crate — it imports everything else.
+
+The `ops-*` crates are food-ops verticals: their `apply_*_schema` fns are
+invoked ONLY by binaries whose BrandConfig enables the `food_*` gates —
+commerce brands carry neither the tables nor the PostGIS dependency.
 
 ## Build & Verify
 
@@ -64,7 +75,7 @@ When adding a new entity: create repo → port trait → adapter → add to `App
 
 ## Database
 
-- **SQLx** with Postgres. Migrations in `ecom-db/migrations/` (74 files, timestamp-prefixed).
+- **SQLx** with Postgres. Migrations in `ecom-db/migrations/` (timestamp-prefixed; count grows — check `ls | wc -l`).
 - `sqlx::migrate!("./migrations")` runs on startup via `ecom_db::run_migrations()`.
 - **Schema patches** (`ecom_db::apply_schema_patches()`) run after migrations — emergency `IF NOT EXISTS` DDL for columns that migration checksum mismatches may have blocked.
 - Materialized views exist (`mv_sales_velocity`, `mv_product_co_purchases`) — refresh with `REFRESH MATERIALIZED VIEW CONCURRENTLY`.
@@ -116,7 +127,7 @@ If adding new env vars, prefer the `Config` struct for consistency.
 
 ## Workers
 
-`ecom-worker` exports 17 worker modules. **Workers are NOT started by this workspace** — brand repos `tokio::spawn(worker.run())` in their main binary. Each worker has a `Config` struct with `interval_secs` and a `run()` method using `tokio::time::interval`.
+`ecom-worker` exports the background worker modules (count grows — check `src/*.rs`). **Workers are NOT started by this workspace** — brand repos `tokio::spawn(worker.run())` in their main binary. Each worker has a `Config` struct with `interval_secs` and a `run()` method using `tokio::time::interval`.
 
 Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_cart_worker` (1h), `invoice_generator`, `email_queue`, `job_queue` (Redis-backed with retry + dead letter).
 

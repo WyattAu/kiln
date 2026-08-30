@@ -5095,6 +5095,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops-devices"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "constant_time_eq",
+ "hex",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ops-dispatch"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ops-vendor"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ecom-core",
+ "rust_decimal",
+ "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "os_info"
 version = "3.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
