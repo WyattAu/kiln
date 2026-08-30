@@ -218,7 +218,7 @@ impl StoreCreditRepo {
         let dead: Vec<Uuid> = sqlx::query_scalar(
             r"SELECT id FROM orders
                WHERE credit_applied > 0
-                 AND status IN ('cancelled', 'expired')
+                 AND status = 'cancelled'
                  AND updated_at < now() - make_interval(hours => $1)
                LIMIT 100",
         )

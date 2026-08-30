@@ -420,6 +420,78 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+// Fresh-DB healing: the migration chain aborts on known historical
+        // ordering bugs (e.g. 1700000021 ALTERs product_reviews before
+        // 1700000028 creates it), which skips every LATER migration on a
+        // clean database. These patches recreate the post-abort schema
+        // so fresh deployments converge like drifted ones (from
+        // 1785612002 / 1700000060 / 1700000047 / 1790000009).
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS insurance_enabled BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS insurance_fee DECIMAL(10,2) NOT NULL DEFAULT 0.00",
+        "CREATE TABLE IF NOT EXISTS shipping_claims (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            order_id UUID NOT NULL REFERENCES orders(id),
+            business_days_delayed INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE TABLE IF NOT EXISTS email_log (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            message_id TEXT,
+            template_name TEXT NOT NULL,
+            recipient TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'sent',
+            attempts INTEGER NOT NULL DEFAULT 1,
+            error_message TEXT,
+            sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            metadata JSONB
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_email_log_sent_at ON email_log (sent_at DESC)",
+        "CREATE TABLE IF NOT EXISTS loyalty_accounts (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+            points_balance INTEGER NOT NULL DEFAULT 0,
+            lifetime_points INTEGER NOT NULL DEFAULT 0,
+            tier TEXT NOT NULL DEFAULT 'bronze',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE TABLE IF NOT EXISTS loyalty_transactions (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            account_id UUID NOT NULL REFERENCES loyalty_accounts(id) ON DELETE CASCADE,
+            order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+            points INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            balance_after INTEGER NOT NULL,
+            expires_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE TABLE IF NOT EXISTS checkout_sessions (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT NOT NULL,
+            cart JSONB NOT NULL DEFAULT '[]'::jsonb,
+            locale TEXT NOT NULL,
+            display_currency TEXT NOT NULL,
+            session_id UUID NOT NULL,
+            visitor_id TEXT,
+            ip_address INET,
+            country TEXT,
+            city TEXT,
+            latitude DOUBLE PRECISION,
+            longitude DOUBLE PRECISION,
+            referrer TEXT,
+            utm_source TEXT,
+            utm_medium TEXT,
+            utm_campaign TEXT,
+            utm_term TEXT,
+            utm_content TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            converted_at TIMESTAMPTZ,
+            converted_order_id UUID
+        )",
         // menu_item_ops table (food-ops dayparts/86'ing/prep) -- from 1790000020.
         "CREATE TABLE IF NOT EXISTS menu_item_ops (
             variant_id     UUID PRIMARY KEY REFERENCES product_variants(id) ON DELETE CASCADE,
