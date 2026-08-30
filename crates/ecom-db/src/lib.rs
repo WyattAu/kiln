@@ -420,7 +420,44 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
-// Fresh-DB healing: the migration chain aborts on known historical
+// Fresh-DB healing (continued): post-1700000022 chain columns/tables
+        // (payment_method from 1700000045; promo/referral from 1790000016
+        // and 1700000051).
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'crypto'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code_id UUID REFERENCES promo_codes(id) ON DELETE SET NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS free_shipping BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS referral_code TEXT",
+        "CREATE TABLE IF NOT EXISTS promo_code_usages (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            promo_code_id UUID NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+            order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            user_email TEXT NOT NULL,
+            discount_applied DECIMAL(10,2) NOT NULL DEFAULT 0,
+            used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (order_id)
+        )",
+        "CREATE TABLE IF NOT EXISTS affiliates (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+            code TEXT NOT NULL UNIQUE,
+            commission_rate DECIMAL(5,4) NOT NULL DEFAULT 0.1000,
+            is_active BOOLEAN NOT NULL DEFAULT true,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE TABLE IF NOT EXISTS affiliate_referrals (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            affiliate_id UUID NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,
+            order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            order_total DECIMAL(10,2) NOT NULL,
+            commission_amount DECIMAL(10,2) NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            approved_at TIMESTAMPTZ,
+            paid_at TIMESTAMPTZ,
+            UNIQUE (order_id)
+        )",
+        // Fresh-DB healing: the migration chain aborts on known historical
         // ordering bugs (e.g. 1700000021 ALTERs product_reviews before
         // 1700000028 creates it), which skips every LATER migration on a
         // clean database. These patches recreate the post-abort schema
