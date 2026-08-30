@@ -420,6 +420,20 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+        // menu_item_ops table (food-ops dayparts/86'ing/prep) -- from 1790000020.
+        "CREATE TABLE IF NOT EXISTS menu_item_ops (
+            variant_id     UUID PRIMARY KEY REFERENCES product_variants(id) ON DELETE CASCADE,
+            prep_minutes   INTEGER NOT NULL DEFAULT 15,
+            sold_out       BOOLEAN NOT NULL DEFAULT false,
+            sold_out_at    TIMESTAMPTZ,
+            sold_out_until TIMESTAMPTZ,
+            daypart_start  TIME,
+            daypart_end    TIME,
+            days           INTEGER[] NOT NULL DEFAULT '{}',
+            updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_menu_item_ops_sold_out
+            ON public.menu_item_ops (sold_out) WHERE sold_out",
         "CREATE TABLE IF NOT EXISTS domain_events (
             id UUID PRIMARY KEY,
             topic TEXT NOT NULL,

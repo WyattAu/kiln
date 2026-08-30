@@ -15,7 +15,7 @@ use crate::middleware::auth::{AuthUser, MaybeUser, extract_cookie};
 use crate::state::AppState;
 use sha2::Digest;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
@@ -23,7 +23,7 @@ pub struct LoginRequest {
     pub totp_code: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct AuthResponse {
     pub user: UserResponse,
     /// Bearer token for Authorization header auth (cross-origin SPA).
@@ -37,7 +37,7 @@ pub struct AuthResponse {
     pub mfa_required: Option<MfaRequiredInfo>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MfaRequiredInfo {
     pub pending_token: String,
     /// Staff without any enrolled factor must enroll first.
@@ -46,7 +46,7 @@ pub struct MfaRequiredInfo {
     pub passkey_deadline_days: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct UserResponse {
     pub id: String,
     pub email: String,
@@ -108,6 +108,17 @@ async fn issue_session(
 }
 
 #[allow(clippy::too_many_lines)]
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = 200, description = "Session issued (tokens in body + HttpOnly cookies)",
+         body = ecom_core::ApiResponse<AuthResponse>),
+        (status = 401, description = "Invalid credentials or locked account"),
+    )
+)]
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -308,7 +319,7 @@ fn build_auth_headers(
 fn normalize_email(s: &str) -> String {
     s.trim().to_lowercase()
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct RegisterRequest {
     pub email: String,
     pub password: String,
@@ -316,6 +327,17 @@ pub struct RegisterRequest {
     pub last_name: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/register",
+    tag = "auth",
+    request_body = RegisterRequest,
+    responses(
+        (status = 200, description = "Account created; verification email queued",
+         body = ecom_core::ApiResponse<UserResponse>),
+        (status = 409, description = "Email already registered"),
+    )
+)]
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -401,11 +423,22 @@ pub async fn register(
     Ok((auth_headers, Json(ApiResponse::ok(resp))))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct RefreshRequest {
     pub refresh_token: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/refresh",
+    tag = "auth",
+    request_body = Option<RefreshRequest>,
+    responses(
+        (status = 200, description = "Rotated session (cookie-first; body fallback)",
+         body = ecom_core::ApiResponse<AuthResponse>),
+        (status = 401, description = "Refresh token invalid/reused — family revoked"),
+    )
+)]
 pub async fn refresh(
     State(state): State<AppState>,
     headers: HeaderMap,

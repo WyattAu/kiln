@@ -32,7 +32,7 @@ mod alerts;
 mod analytics;
 mod analytics_enhanced;
 mod audit;
-mod auth;
+pub(crate) mod auth;
 mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
@@ -52,11 +52,12 @@ mod gocardless;
 pub(crate) mod health;
 mod loyalty;
 mod loyalty_redeem;
+pub(crate) mod menu;
 mod merchant_feed;
 mod notifications;
 mod notify_wire;
 mod og_image;
-mod orders;
+pub(crate) mod orders;
 pub(crate) mod payments;
 mod paypal;
 pub(crate) mod products;
@@ -415,6 +416,18 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // `crate::openapi`). Consumed by the independently deployed
         // mobile/web frontends for client generation.
         .route("/openapi.json", get(crate::openapi::openapi_json))
+        // Food-ops menu surface (dayparts, prep quotes, 86'ing) —
+        // runtime-gated on features.food_ops per handler.
+        .route("/menu/availability", get(menu::availability))
+        .route("/menu/prep-quote", post(menu::prep_quote))
+        .route(
+            "/admin/menu/{variant_id}/sold-out",
+            post(menu::mark_sold_out).delete(menu::revive),
+        )
+        .route(
+            "/admin/menu/{variant_id}/ops",
+            axum::routing::put(menu::set_ops),
+        )
         // WebSocket realtime fan-out (feature-gated; a plain 404 handler
         // when the feature is off — see `routes/realtime.rs`).
         .route("/realtime/ws", get(realtime_ws_route()))

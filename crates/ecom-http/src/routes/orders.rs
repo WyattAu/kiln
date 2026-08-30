@@ -163,6 +163,18 @@ pub async fn validate_prices(
 /// OPTIMIZATION: Replaced N+1 pattern (querying each variant individually in a loop)
 /// with a single batch query using `WHERE pv.id = ANY($1)`.
 #[allow(clippy::too_many_lines)]
+#[utoipa::path(
+    post,
+    path = "/api/v1/orders",
+    tag = "orders",
+    request_body = CreateOrderRequest,
+    responses(
+        (status = 200, description = "Order created (pending_payment); includes the secure              order token used for status polling and the payment flow",
+             body = ecom_core::ApiResponse<OrderCreated>),
+        (status = 400, description = "Validation failed (empty items, gated fulfilment method…)"),
+        (status = 409, description = "Idempotency-Key conflict or stock shortfall"),
+    )
+)]
 pub async fn create_order(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1335,7 +1347,7 @@ pub struct ValidateCartRequest {
     pub items: Vec<CartItem>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CartItem {
     pub variant_id: Uuid,
     pub quantity: i32,
@@ -1366,7 +1378,7 @@ pub struct PriceValidationError {
     pub message: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CreateOrderRequest {
     pub email: String,
@@ -1488,7 +1500,7 @@ pub struct ValidatedItem {
     pub in_stock: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct OrderCreated {
     pub order_id: String,
     pub order_number: String,

@@ -24,6 +24,7 @@ pub mod fx_rates_repo;
 pub mod gdpr_repo;
 pub mod identity_links;
 pub mod loyalty_repo;
+pub mod menu_item_ops_repo;
 pub mod notification_prefs_repo;
 pub mod order_repo;
 pub mod payment_repo;

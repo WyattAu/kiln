@@ -27,11 +27,20 @@ use utoipa::OpenApi;
         crate::routes::health::health,
         crate::routes::payments::list_coins,
         crate::routes::products::list_products,
+        crate::routes::auth::login,
+        crate::routes::auth::register,
+        crate::routes::auth::refresh,
+        crate::routes::orders::create_order,
+        crate::routes::menu::availability,
+        crate::routes::menu::prep_quote,
     ),
     tags(
         (name = "health", description = "Liveness and readiness probes"),
         (name = "payments", description = "Payment creation and status"),
         (name = "products", description = "Product catalog browsing"),
+        (name = "menu", description = "Food-ops menu availability, prep quotes, 86'ing"),
+        (name = "auth", description = "Customer/staff authentication"),
+        (name = "orders", description = "Order creation and status"),
     )
 )]
 pub struct ApiDoc;
