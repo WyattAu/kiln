@@ -477,6 +477,10 @@ pub struct FeatureFlags {
     /// `Wallid` open banking payments.
     #[serde(default)]
     pub wallid_payments: bool,
+    /// Revolut payment-link rail for countries not served by Fena (UK) or
+    /// Wallid (EUR6). Gated: GB and the Wallid EUR6 cannot use Revolut.
+    #[serde(default)]
+    pub revolut_payments: bool,
 
     /// Apple Pay / Google Pay via Stripe Payment Request.
     #[serde(default)]
@@ -628,6 +632,7 @@ impl Default for FeatureFlags {
             // Payment expansion (all OFF)
             paypal_payments: false,
             wallid_payments: false,
+            revolut_payments: false,
             apple_google_pay: false,
             // Growth & operations (all OFF)
             bulk_pricing: false,
@@ -1878,6 +1883,12 @@ pub struct ServerSecrets {
     /// Telegram chat ID (from @userinfobot).
     #[serde(default)]
     pub telegram_chat_id: String,
+
+    /// Revolut merchant payment link (e.g. `<https://revolut.me/...>`).
+    /// Set via brand.toml `[server] revolut_payment_link = "..."`.
+    /// When empty, Revolut payment creation returns 500 (fail-closed).
+    #[serde(default)]
+    pub revolut_payment_link: String,
 }
 
 impl std::fmt::Debug for ServerSecrets {
@@ -1896,6 +1907,7 @@ impl std::fmt::Debug for ServerSecrets {
             .field("admin_email", &self.admin_email)
             .field("telegram_bot_token", &"<redacted>")
             .field("telegram_chat_id", &"<redacted>")
+            .field("revolut_payment_link", &"<redacted>")
             .finish()
     }
 }

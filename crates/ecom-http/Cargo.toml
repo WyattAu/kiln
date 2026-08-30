@@ -13,6 +13,7 @@ url = { workspace = true }
 ecom-db = { path = "../ecom-db", features = ["utoipa"] }
 ecom-wallet = { path = "../ecom-wallet" }
 ecom-email = { path = "../ecom-email" }
+ecom-fulfilment = { path = "../ecom-fulfilment" }
 ecom-realtime = { path = "../ecom-realtime", optional = true }
 ecom-worker = { path = "../ecom-worker" }
 

@@ -2627,7 +2627,9 @@ name = "ecom-fulfilment"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "chrono",
+ "tokio",
  "tracing",
 ]
 
@@ -2653,6 +2655,7 @@ dependencies = [
  "ecom-core",
  "ecom-db",
  "ecom-email",
+ "ecom-fulfilment",
  "ecom-realtime",
  "ecom-wallet",
  "ecom-worker",
@@ -2763,11 +2766,13 @@ name = "ecom-worker"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "chrono",
  "deadpool-redis",
  "ecom-core",
  "ecom-db",
  "ecom-email",
+ "ecom-fulfilment",
  "ecom-realtime",
  "flume",
  "hex",

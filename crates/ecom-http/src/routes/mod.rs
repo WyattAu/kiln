@@ -66,6 +66,7 @@ mod realtime;
 mod refunds;
 mod resend_webhook;
 mod reviews;
+mod revolut;
 mod seo;
 mod shipping;
 mod stock;
@@ -432,6 +433,8 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Wire transfer — customer "Transfer Complete" button. Raises a
         // flag + Telegram ping; never marks an order paid.
         .route("/wire/notify", post(notify_wire::notify_wire_payment))
+        .route("/revolut/payment/create", post(revolut::create_payment))
+        .route("/revolut/payment/notify", post(revolut::notify_payment))
         // Bacs Direct Debit (provider-agnostic DD bureau integration)
         .route("/bacs-dd/status/{order_id}", get(bacs_dd::payment_status))
         .route("/bacs-dd/webhook", post(bacs_dd::webhook))

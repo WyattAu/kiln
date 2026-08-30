@@ -65,6 +65,7 @@ serde_json = "1.0"
 validator = { version = "0.20", features = ["derive"] }
 
 # Error handling
+async-trait = "0.1"
 anyhow = "1.0"
 
 # IDs

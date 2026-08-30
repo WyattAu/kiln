@@ -29,6 +29,10 @@ pub enum OrderStatus {
     Refunded,
     /// Flagged by fraud detection; awaiting admin review.
     UnderReview,
+    /// Prepared and awaiting customer pickup (collection fulfilment).
+    ReadyForCollection,
+    /// Picked up by the customer (collection fulfilment terminal).
+    Collected,
 }
 
 /// Error returned when an illegal status transition is attempted.
@@ -50,19 +54,32 @@ impl OrderStatus {
     /// by the order lifecycle rules.
     #[must_use = "the returned status must be used to update the order"]
     pub const fn transition_to(self, to: Self) -> Result<Self, TransitionError> {
+        #[allow(clippy::unnested_or_patterns)] // transition table reads better flat
         let allowed = matches!(
             (self, to),
             (
                 Self::PendingPayment,
                 Self::Paid | Self::Cancelled | Self::UnderReview
-            ) | (Self::UnderReview, Self::Paid | Self::Cancelled)
+            ) | (Self::UnderReview, Self::Paid | Self::Cancelled) // clippy::unnested_or_patterns: keep readable
                 | (
                     Self::Paid,
-                    Self::Processing | Self::Shipped | Self::Refunded | Self::Cancelled
+                    Self::Processing
+                        | Self::Shipped
+                        | Self::Refunded
+                        | Self::Cancelled
+                        | Self::ReadyForCollection
                 )
-                | (Self::Processing, Self::Shipped | Self::Cancelled)
+                | (
+                    Self::Processing,
+                    Self::Shipped | Self::Cancelled | Self::ReadyForCollection
+                )
                 | (Self::Shipped, Self::Delivered | Self::Refunded)
                 | (Self::Delivered, Self::Refunded)
+                | (
+                    Self::ReadyForCollection,
+                    Self::Collected | Self::Cancelled | Self::Refunded
+                )
+                | (Self::Collected, Self::Refunded)
         );
         if allowed {
             Ok(to)
@@ -80,7 +97,10 @@ impl OrderStatus {
     /// Can this order be refunded?
     #[must_use]
     pub const fn can_refund(self) -> bool {
-        matches!(self, Self::Paid | Self::Shipped | Self::Delivered)
+        matches!(
+            self,
+            Self::Paid | Self::Shipped | Self::Delivered | Self::Collected
+        )
     }
 
     /// Can this order be cancelled?
@@ -88,7 +108,11 @@ impl OrderStatus {
     pub const fn can_cancel(self) -> bool {
         matches!(
             self,
-            Self::PendingPayment | Self::Paid | Self::Processing | Self::UnderReview
+            Self::PendingPayment
+                | Self::Paid
+                | Self::Processing
+                | Self::UnderReview
+                | Self::ReadyForCollection
         )
     }
 
@@ -110,6 +134,8 @@ impl OrderStatus {
             Self::Cancelled => "cancelled",
             Self::Refunded => "refunded",
             Self::UnderReview => "under_review",
+            Self::ReadyForCollection => "ready_for_collection",
+            Self::Collected => "collected",
         }
     }
 }
@@ -132,6 +158,8 @@ impl std::str::FromStr for OrderStatus {
             "cancelled" => Ok(Self::Cancelled),
             "refunded" => Ok(Self::Refunded),
             "under_review" => Ok(Self::UnderReview),
+            "ready_for_collection" => Ok(Self::ReadyForCollection),
+            "collected" => Ok(Self::Collected),
             other => Err(format!("unknown order status: {other}")),
         }
     }
@@ -146,6 +174,32 @@ mod tests {
         assert!(
             OrderStatus::PendingPayment
                 .transition_to(OrderStatus::Paid)
+                .is_ok()
+        );
+        // Collection fulfilment ladder (ecom-fulfilment carve-out).
+        assert!(
+            OrderStatus::Paid
+                .transition_to(OrderStatus::ReadyForCollection)
+                .is_ok()
+        );
+        assert!(
+            OrderStatus::Processing
+                .transition_to(OrderStatus::ReadyForCollection)
+                .is_ok()
+        );
+        assert!(
+            OrderStatus::ReadyForCollection
+                .transition_to(OrderStatus::Collected)
+                .is_ok()
+        );
+        assert!(
+            OrderStatus::ReadyForCollection
+                .transition_to(OrderStatus::Cancelled)
+                .is_ok()
+        );
+        assert!(
+            OrderStatus::Collected
+                .transition_to(OrderStatus::Refunded)
                 .is_ok()
         );
         assert!(
@@ -208,6 +262,30 @@ mod tests {
         assert!(OrderStatus::Shipped.can_refund());
         assert!(OrderStatus::Delivered.can_refund());
         assert!(!OrderStatus::Cancelled.can_refund());
+    }
+
+    #[test]
+    fn collection_invalid_transitions() {
+        // Cannot collect without readiness; collected is terminal-ish.
+        assert!(
+            OrderStatus::Paid
+                .transition_to(OrderStatus::Collected)
+                .is_err()
+        );
+        assert!(
+            OrderStatus::Collected
+                .transition_to(OrderStatus::Shipped)
+                .is_err()
+        );
+        assert!(
+            OrderStatus::Shipped
+                .transition_to(OrderStatus::ReadyForCollection)
+                .is_err()
+        );
+        // Collected orders are refundable (parity with delivered).
+        assert!(OrderStatus::Collected.can_refund());
+        // Ready orders are cancellable.
+        assert!(OrderStatus::ReadyForCollection.can_cancel());
     }
 
     #[test]

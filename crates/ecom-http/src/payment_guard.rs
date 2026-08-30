@@ -27,6 +27,7 @@ pub fn require_provider(state: &AppState, provider: &str) -> Result<(), CoreErro
         "paypal" => flags.paypal_payments,
         "wallid" => flags.wallid_payments,
         "bacs_dd" => false, // No dedicated flag yet
+        "revolut" => flags.revolut_payments,
         _ => {
             tracing::warn!(provider = %provider, "Unknown payment provider in guard check");
             false

@@ -437,7 +437,50 @@ async fn confirm_payment_impl(
     let total_f64: f64 = order.total.try_into().unwrap_or(0.0);
     crate::metrics_registry::record_order_created(provider, total_f64);
 
+    // ── Fulfilment strategy hook (ecom-fulfilment port) ────────────
+    // Warn-only, post-side-effects: a fulfilment failure must NEVER
+    // fail the payment confirmation. Commerce brands have no strategy
+    // registered (map empty → no-op — today's admin-manual flow);
+    // collection orders CAS-transition to `ready_for_collection` here.
+    if let Err(e) = submit_fulfilment_strategy(state, order_id).await {
+        tracing::warn!(
+            error = %e,
+            order_id = %order_id,
+            "confirm_payment: fulfilment strategy submit failed (non-fatal)"
+        );
+    }
+
     Ok(true)
+}
+
+/// Resolve the order's fulfilment method and invoke the registered
+/// strategy's `submit` (see `ecom-fulfilment`). No strategy registered
+/// for the method → `Ok(())` no-op (commerce parity).
+async fn submit_fulfilment_strategy(
+    state: &crate::state::AppState,
+    order_id: uuid::Uuid,
+) -> Result<(), anyhow::Error> {
+    let method = ecom_worker::fulfilment_adapters::order_fulfilment_method(state.pool(), order_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("read fulfilment method: {e}"))?;
+    let Some(strategy) = state.fulfilment_strategy(&method) else {
+        return Ok(());
+    };
+    let request = ecom_fulfilment::FulfilmentRequest {
+        order_id: order_id.to_string(),
+        method: method.clone(),
+        destination: String::new(),
+        slot: None,
+        items: Vec::new(),
+    };
+    let outcome = strategy.submit(&request).await?;
+    tracing::info!(
+        order_id = %order_id,
+        method = ?strategy.method(),
+        status = ?outcome.status,
+        "fulfilment strategy submitted"
+    );
+    Ok(())
 }
 
 /// Ensure every order line holds a batch reservation; re-reserve released

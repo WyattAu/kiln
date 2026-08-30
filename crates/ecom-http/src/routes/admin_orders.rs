@@ -62,35 +62,25 @@ pub async fn update_order_status(
 ) -> Result<Json<ApiResponse<OrderRow>>, CoreError> {
     let repo = state.order_repo();
 
-    // Validate state transition.
+    // Validate state transition through the CANONICAL state machine
+    // (`OrderStatus::transition_to`). This route previously carried an
+    // inline transition table that (a) diverged from the enum's rules
+    // and (b) wildcard-allowed every transition out of any status it
+    // didn't know — including `under_review` and, later, collection
+    // statuses. One machine, one truth.
     let current = repo
         .find_by_id(id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    let valid_transitions = match current.status.as_str() {
-        "pending_payment" => &["paid", "cancelled"][..],
-        "paid" => &["processing", "shipped", "cancelled", "refunded"][..],
-        "processing" => &["shipped", "cancelled"][..],
-        "shipped" => &["delivered"][..],
-        "delivered" => &["refunded"][..],
-        "cancelled" | "refunded" => &[][..],
-        _ => &[
-            "paid",
-            "processing",
-            "shipped",
-            "delivered",
-            "cancelled",
-            "refunded",
-        ][..],
-    };
+    let from: ecom_core::OrderStatus = current
+        .status
+        .parse()
+        .map_err(|e: String| CoreError::BadRequest(e))?;
+    let to: ecom_core::OrderStatus = body.status.parse().map_err(CoreError::BadRequest)?;
 
-    if !valid_transitions.contains(&body.status.as_str()) {
-        return Err(CoreError::BadRequest(format!(
-            "Invalid status transition: {} -> {}",
-            current.status, body.status
-        )));
-    }
+    from.transition_to(to)
+        .map_err(|e| CoreError::BadRequest(e.to_string()))?;
 
     // If cancelling, restore stock.
     if body.status == "cancelled"
@@ -144,11 +134,19 @@ pub async fn send_shipping_email(
             .await
             .map_err(|error| CoreError::Internal(error.into()))?;
         if order.status != "shipped" {
-            state
+            let claimed = state
                 .shipping_repo()
                 .mark_order_shipped(id)
                 .await
                 .map_err(|error| CoreError::Internal(error.into()))?;
+            if !claimed {
+                // CAS lost: the order moved underneath us (cancelled/
+                // refunded/already shipped by a concurrent action) —
+                // refuse to send the shipping email for it.
+                return Err(CoreError::Conflict(format!(
+                    "order {id} is no longer in a shippable state"
+                )));
+            }
         }
     }
 

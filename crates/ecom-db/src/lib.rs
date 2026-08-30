@@ -497,6 +497,36 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // the bank-rail reconciler and confirm-payment shortfall path write it,
         // so a missing enum value fails every reconciler cycle.
         "ALTER TYPE public.order_status ADD VALUE IF NOT EXISTS 'under_review' AFTER 'processing'",
+        // Collection fulfilment statuses (ecom-fulfilment strategy port):
+        // paid → ready_for_collection → collected for takeaway/collection
+        // orders. ALTER TYPE ADD VALUE cannot run inside a transaction,
+        // hence the patch runner (same precedent as under_review).
+        "ALTER TYPE public.order_status ADD VALUE IF NOT EXISTS 'ready_for_collection' AFTER 'shipped'",
+        "ALTER TYPE public.order_status ADD VALUE IF NOT EXISTS 'collected' AFTER 'delivered'",
+        // Fulfilment method discriminator on orders. NULL = legacy
+        // shipment (every existing row); new orders persist the strategy
+        // that owns their lifecycle.
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilment_method text",
+        // Affiliate auto-approve previously keyed on 'delivered' only;
+        // 'collected' is the same "customer has the goods" terminal
+        // state for collection orders. Recreate the trigger function
+        // with the extended terminal set (idempotent CREATE OR REPLACE,
+        // body mirrors migration 1790000016).
+        "CREATE OR REPLACE FUNCTION public.sync_referral_on_order_status()
+         RETURNS TRIGGER AS $$
+         BEGIN
+             IF (NEW.status IN ('delivered', 'collected') AND OLD.status IS DISTINCT FROM NEW.status) THEN
+                 UPDATE public.affiliate_referrals
+                    SET status = 'approved', approved_at = NOW()
+                  WHERE order_id = NEW.id AND status = 'pending';
+             ELSIF (NEW.status IN ('cancelled', 'refunded')) THEN
+                 UPDATE public.affiliate_referrals
+                    SET status = 'rejected'
+                  WHERE order_id = NEW.id AND status IN ('pending', 'approved');
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
         // capi_sent_at on orders -- Server-Side Conversions API dedup marker
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS capi_sent_at TIMESTAMPTZ",
         // reorder_reminders table -- tracks sent reorder reminder emails (one per cycle)

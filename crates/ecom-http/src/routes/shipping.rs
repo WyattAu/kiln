@@ -195,8 +195,14 @@ pub async fn create_shipment(
         )
         .await?;
 
-    // Update order status to shipped
-    shipping_repo.mark_order_shipped(body.order_id).await?;
+    // Update order status to shipped (CAS: only from paid/processing —
+    // a concurrently cancelled/refunded order refuses the transition).
+    if !shipping_repo.mark_order_shipped(body.order_id).await? {
+        return Err(CoreError::Conflict(format!(
+            "order {} is no longer in a shippable state",
+            body.order_id
+        )));
+    }
 
     // Enqueue shipping notification email
     if let Some(sender) = state.email_sender() {

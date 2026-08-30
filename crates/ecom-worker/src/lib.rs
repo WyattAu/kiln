@@ -12,6 +12,7 @@ pub mod email_marketing_worker;
 pub mod email_queue;
 pub mod event_publisher;
 pub mod feature_check;
+pub mod fulfilment_adapters;
 pub mod fx_rate_refresh;
 pub mod invoice_generator;
 pub mod invoice_sender;

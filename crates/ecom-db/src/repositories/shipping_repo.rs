@@ -55,12 +55,21 @@ impl ShippingRepo {
     }
 
     /// Mark an order's status as `shipped`.
-    pub async fn mark_order_shipped(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE orders SET status = 'shipped', updated_at = now() WHERE id = $1")
-            .bind(order_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    ///
+    /// CAS-guarded: only transitions from `paid`/`processing`. Returns
+    /// `false` when another path already moved the order — the caller
+    /// decides whether that is an error (previously this was a raw
+    /// UPDATE that silently overwrote ANY status, including
+    /// `cancelled` and `refunded`).
+    pub async fn mark_order_shipped(&self, order_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE orders SET status = 'shipped', updated_at = now() \
+             WHERE id = $1 AND status IN ('paid', 'processing')",
+        )
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
     }
 
     /// Most recent shipment for an order — admin order-detail view.

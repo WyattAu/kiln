@@ -152,6 +152,22 @@ fn default_solana_rpc_url() -> String {
     DEFAULT_SOLANA_RPC_URL.to_string()
 }
 
+/// Brief order info as returned by `find_brief_by_payment_id`
+/// (order_id, order_number, email, first_name, shipping_cost, total,
+/// locale, secure_token, created_at, shipping_address).
+type OrderBrief = (
+    Uuid,
+    String,
+    String,
+    String,
+    Decimal,
+    Decimal,
+    String,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    Option<serde_json::Value>,
+);
+
 impl Default for PollerConfig {
     fn default() -> Self {
         Self {
@@ -181,25 +197,6 @@ pub struct TxInfo {
     /// Amount received (in smallest unit: satoshis for BTC, wei for ETH, token units for ERC-20).
     pub value: String,
 }
-
-/// Order summary tuple used when sending the crypto payment-received email.
-///
-/// Fields mirror the columns selected by
-/// `OrderRepo::find_brief_by_payment_id`:
-/// `(id, order_number, email, first_name, shipping_cost, total, locale,
-/// secure_token, created_at, shipping_address)`.
-type OrderBrief = (
-    Uuid,
-    String,
-    String,
-    String,
-    Decimal,
-    Decimal,
-    String,
-    String,
-    chrono::DateTime<chrono::Utc>,
-    Option<serde_json::Value>,
-);
 
 /// The payment polling worker.
 #[derive(Clone)]
@@ -874,6 +871,10 @@ impl PaymentPoller {
         }
     }
 
+    // A single cohesive paid-side-effect sequence (claim → loyalty →
+    // email → invoice); splitting mid-block would hide the ordering
+    // contract, so the length is accepted here.
+    #[allow(clippy::too_many_lines)]
     async fn mark_order_paid(&self, payment_id: Uuid) -> Result<()> {
         let payment_repo = PaymentRepo::new(self.pool.clone());
         let order_repo = OrderRepo::new(self.pool.clone());
@@ -987,8 +988,43 @@ impl PaymentPoller {
                     });
                 }
             }
+
+            // Fulfilment strategy hook — parity with the bank-rail
+            // pipeline (`confirm_payment_impl`): warn-only, after the
+            // universal side effects. Commerce orders no-op; collection
+            // orders CAS to `ready_for_collection`.
+            self.submit_fulfilment_after_paid(payment_id, order_info.as_ref())
+                .await;
         }
         Ok(())
+    }
+
+    /// Post-paid fulfilment hook (collection CAS transition; commerce
+    /// orders are a documented no-op — fulfilment stays admin-manual).
+    async fn submit_fulfilment_after_paid(
+        &self,
+        _payment_id: Uuid,
+        order_info: Option<&OrderBrief>,
+    ) {
+        let Some((order_id_val, ..)) = order_info else {
+            return;
+        };
+        let order_id = *order_id_val;
+        let is_collection = matches!(
+            crate::fulfilment_adapters::order_fulfilment_method(&self.pool, order_id).await,
+            Ok(ecom_fulfilment::FulfilmentMethod::Collection)
+        );
+        if !is_collection {
+            return;
+        }
+        let strategy = crate::fulfilment_adapters::CollectionStrategy::new(self.pool.clone());
+        if let Err(e) = strategy.mark_ready_for_collection(order_id).await {
+            tracing::warn!(
+                error = %e,
+                %order_id,
+                "payment poller: collection submit failed (non-fatal)"
+            );
+        }
     }
 
     async fn expire_payments(&self) -> Result<usize> {

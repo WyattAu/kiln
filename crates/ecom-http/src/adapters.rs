@@ -1486,7 +1486,7 @@ impl ShippingPort for ShippingAdapter {
             .create_shipment(order_id, carrier, tracking_number, tracking_url)
             .await
     }
-    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<(), sqlx::Error> {
+    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<bool, sqlx::Error> {
         self.repo.mark_order_shipped(order_id).await
     }
     async fn find_order_contact_info(

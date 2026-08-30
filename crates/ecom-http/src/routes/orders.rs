@@ -314,14 +314,35 @@ async fn create_order_uncached(
     let applied_promo =
         validate_and_apply_promo(state, &body, subtotal, country, &order_items_data).await?;
 
+    // ── Phase 3b: Resolve fulfilment method (strategy seam) ────────
+    // Absent → `shipment`, the byte-for-byte historical path for every
+    // existing client. Non-shipment methods require the brand's food-ops
+    // gate; a gated-out method is a 400, not a silent downgrade.
+    let requested_method = body.fulfilment_method.as_deref().unwrap_or("shipment");
+    let fulfilment_method = match requested_method {
+        "shipment" => "shipment",
+        "collection" if state.brand_config().features.food_ops => "collection",
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "fulfilment method '{other}' is not available on this store"
+            )));
+        }
+    };
+
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
+    // Collection orders carry no shipping — the strategy owns fulfilment
+    // economics; the flat zone fee is the shipment strategy's concern.
     let shipping_config = &state.brand_config().shipping;
-    let shipping = calculate_shipping(
-        country,
-        subtotal,
-        applied_promo.as_ref().map(|p| p.free_shipping),
-        shipping_config,
-    );
+    let shipping = if fulfilment_method == "collection" {
+        Decimal::ZERO
+    } else {
+        calculate_shipping(
+            country,
+            subtotal,
+            applied_promo.as_ref().map(|p| p.free_shipping),
+            shipping_config,
+        )
+    };
     let discount_amount = applied_promo
         .as_ref()
         .map_or(Decimal::ZERO, |p| p.discount_amount);
@@ -442,6 +463,7 @@ async fn create_order_uncached(
         billing_address: body.billing_address.as_ref(),
         user_id,
         payment_method: &body.payment_method,
+        fulfilment_method,
         locale: &body.locale,
         display_currency: &display_currency,
         display_total,
@@ -688,6 +710,16 @@ fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
                     "Pay by Bank (Europe) is only available for delivery to Belgium, France, \
                      Ireland, the Netherlands, Portugal, or Spain. UK deliveries must use \
                      Pay by Bank (UK)."
+                        .into(),
+                ));
+            }
+            // Revolut: the global fallback rail for countries not served by
+            // Fena (UK-only) or Wallid (EUR6). UK and EUR6 customers have
+            // dedicated bank rails — don't let them bypass to Revolut.
+            "revolut" if country == "GB" || WALLID_COUNTRIES.contains(&country.as_str()) => {
+                return Err(CoreError::BadRequest(
+                    "Revolut is not available for delivery to the UK or Euro-area countries \
+                     served by Pay by Bank. Please choose Pay by Bank."
                         .into(),
                 ));
             }
@@ -1349,6 +1381,12 @@ pub struct CreateOrderRequest {
     /// Defaults to `crypto` if omitted for backward compatibility.
     #[serde(default = "default_payment_method")]
     pub payment_method: String,
+    /// Fulfilment method for this order (see `ecom-fulfilment`).
+    /// Absent (legacy clients) resolves to `shipment` — the exact
+    /// historical path. `collection` is accepted only when the brand's
+    /// `food_ops` gate is on.
+    #[serde(default)]
+    pub fulfilment_method: Option<String>,
     /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
     /// Validated against the DB; on success the discount is applied and a
     /// usage row recorded in the same transaction as the order.
@@ -1667,6 +1705,7 @@ mod tests {
     #[test]
     fn validate_order_request_rejects_prohibited_countries() {
         let mk = |country: &str| CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1714,6 +1753,7 @@ mod tests {
     #[test]
     fn validate_order_request_enforces_bank_rail_country() {
         let mk = |country: &str, method: &str| CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1764,6 +1804,7 @@ mod tests {
     #[test]
     fn validate_order_request_rejects_empty_items() {
         let body = CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1800,6 +1841,7 @@ mod tests {
     fn rail_guard_full_matrix() {
         // Comprehensive matrix: every (country, payment_method) combination
         let mk = |country: &str, method: &str| CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1897,6 +1939,7 @@ mod tests {
     #[test]
     fn extract_country_defaults_to_gb() {
         let body = CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1935,6 +1978,7 @@ mod tests {
     #[test]
     fn extract_country_reads_from_shipping_address() {
         let body = CreateOrderRequest {
+            fulfilment_method: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,

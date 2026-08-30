@@ -104,6 +104,9 @@ pub struct CreateOrderInput<'a> {
     pub apply_credit: bool,
     /// Payment method selected at checkout.
     pub payment_method: &'a str,
+    /// Fulfilment method owning this order's lifecycle (`shipment` for
+    /// every legacy order; `collection` for takeaway/collection).
+    pub fulfilment_method: &'a str,
     /// Locale for transactional email rendering (e.g. `"en"`, `"de"`).
     /// Set by the frontend from the URL locale segment. Workers read this
     /// column to pick the right translation catalog.
@@ -166,6 +169,8 @@ impl<'a> CreateOrderInput<'a> {
         payment_method: &'a str,
         items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
     ) -> Self {
+        // Legacy/minimal constructor: fulfilment defaults to shipment.
+        let fulfilment_method = "shipment";
         Self {
             order_number,
             email,
@@ -189,6 +194,7 @@ impl<'a> CreateOrderInput<'a> {
             user_id,
             apply_credit: false,
             payment_method,
+            fulfilment_method,
             locale: "en",
             display_currency: "GBP",
             display_total: total,

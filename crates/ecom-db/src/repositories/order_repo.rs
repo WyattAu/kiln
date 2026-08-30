@@ -476,10 +476,11 @@ impl OrderRepo {
                                   promo_code_id, promo_code, discount_amount, free_shipping, referral_code,
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
-                                  consent_age, consent_research, consent_terms, consent_ads)
+                                  consent_age, consent_research, consent_terms, consent_ads,
+                                  fulfilment_method)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32)
+                       $29, $30, $31, $32, $33)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -498,6 +499,7 @@ impl OrderRepo {
         .bind(input.billing_address)
         .bind(input.user_id)
         .bind(input.payment_method)
+        .bind(input.fulfilment_method)
         .bind(promo_code_id)
         .bind(promo_code)
         .bind(discount_amount)

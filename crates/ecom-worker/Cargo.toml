@@ -18,6 +18,8 @@ uuid.workspace = true
 chrono.workspace = true
 sqlx = { workspace = true }
 flume.workspace = true
+async-trait = { workspace = true }
+ecom-fulfilment = { path = "../ecom-fulfilment" }
 ecom-realtime = { path = "../ecom-realtime" }
 deadpool-redis = { workspace = true }
 redis = { workspace = true }

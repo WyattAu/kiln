@@ -111,6 +111,10 @@ pub struct FulfilmentOutcome {
 }
 
 /// Fulfilment strategy port — one implementation per method.
+///
+/// Async so adapters can hit repos/notifications (consistent with the
+/// engine's port conventions in `ecom-http`).
+#[async_trait::async_trait]
 pub trait FulfilmentStrategy: Send + Sync {
     /// The method this strategy implements.
     fn method(&self) -> FulfilmentMethod;
@@ -122,21 +126,21 @@ pub trait FulfilmentStrategy: Send + Sync {
     /// Adapter-defined; transient failures should return `Err` so the
     /// caller retries, terminal rejection should be an `Outcome` with
     /// `Failed`.
-    fn submit(&self, request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome>;
+    async fn submit(&self, request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome>;
 
     /// Query current status by tracking reference.
     ///
     /// # Errors
     ///
     /// Adapter-defined.
-    fn status(&self, reference: &str) -> anyhow::Result<FulfilmentStatus>;
+    async fn status(&self, reference: &str) -> anyhow::Result<FulfilmentStatus>;
 
     /// Attempt cancellation before completion.
     ///
     /// # Errors
     ///
     /// Adapter-defined; `false` = too far progressed to cancel.
-    fn cancel(&self, reference: &str) -> anyhow::Result<bool>;
+    async fn cancel(&self, reference: &str) -> anyhow::Result<bool>;
 }
 
 #[cfg(test)]
@@ -147,29 +151,30 @@ mod tests {
     /// contract coherent — the shipment adapter mirrors this shape.
     struct StubShipment;
 
+    #[async_trait::async_trait]
     impl FulfilmentStrategy for StubShipment {
         fn method(&self) -> FulfilmentMethod {
             FulfilmentMethod::Shipment
         }
 
-        fn submit(&self, _request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome> {
+        async fn submit(&self, _request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome> {
             Ok(FulfilmentOutcome {
                 reference: "TRK-1".into(),
                 status: FulfilmentStatus::Pending,
             })
         }
 
-        fn status(&self, _reference: &str) -> anyhow::Result<FulfilmentStatus> {
+        async fn status(&self, _reference: &str) -> anyhow::Result<FulfilmentStatus> {
             Ok(FulfilmentStatus::Completed)
         }
 
-        fn cancel(&self, _reference: &str) -> anyhow::Result<bool> {
+        async fn cancel(&self, _reference: &str) -> anyhow::Result<bool> {
             Ok(true)
         }
     }
 
-    #[test]
-    fn port_contract_round_trip() {
+    #[tokio::test]
+    async fn port_contract_round_trip() {
         let strategy = StubShipment;
         assert_eq!(strategy.method(), FulfilmentMethod::Shipment);
         let outcome = strategy
@@ -185,12 +190,13 @@ mod tests {
                     slot_index: None,
                 }],
             })
+            .await
             .expect("stub submits");
         assert_eq!(outcome.status, FulfilmentStatus::Pending);
         assert_eq!(
-            strategy.status(&outcome.reference).unwrap(),
+            strategy.status(&outcome.reference).await.unwrap(),
             FulfilmentStatus::Completed
         );
-        assert!(strategy.cancel(&outcome.reference).unwrap());
+        assert!(strategy.cancel(&outcome.reference).await.unwrap());
     }
 }

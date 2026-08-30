@@ -833,7 +833,7 @@ pub trait ShippingPort: Send + Sync {
         tracking_number: &str,
         tracking_url: &str,
     ) -> Result<shipping_repo::ShipmentRow, sqlx::Error>;
-    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn mark_order_shipped(&self, order_id: Uuid) -> Result<bool, sqlx::Error>;
     async fn find_order_contact_info(
         &self,
         order_id: Uuid,

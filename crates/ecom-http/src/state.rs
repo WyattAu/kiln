@@ -60,6 +60,16 @@ pub struct AppState {
     /// domain events. `None` when the brand binary has not installed one.
     #[cfg(feature = "realtime")]
     realtime_hub: Option<std::sync::Arc<ecom_realtime::Hub>>,
+    /// Fulfilment strategies by method (see `ecom-fulfilment`). Empty by
+    /// default: commerce brands keep today's admin-manual shipment flow
+    /// untouched; food brands register strategies via
+    /// [`Self::with_fulfilment_strategy`].
+    fulfilment_strategies: std::sync::Arc<
+        std::collections::HashMap<
+            ecom_fulfilment::FulfilmentMethod,
+            std::sync::Arc<dyn ecom_fulfilment::FulfilmentStrategy>,
+        >,
+    >,
     cache: CacheLayer,
     // Port trait objects
     catalog: Arc<dyn CatalogPort>,
@@ -237,6 +247,7 @@ impl AppState {
             worker_lock: None,
             #[cfg(feature = "realtime")]
             realtime_hub: None,
+            fulfilment_strategies: std::sync::Arc::new(std::collections::HashMap::new()),
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
@@ -324,6 +335,37 @@ impl AppState {
     #[cfg(feature = "realtime")]
     pub const fn realtime_hub(&self) -> Option<&std::sync::Arc<ecom_realtime::Hub>> {
         self.realtime_hub.as_ref()
+    }
+
+    /// Register a fulfilment strategy (replaces any prior one for its
+    /// method). Food brands register collection/dispatch/machine/locker
+    /// strategies at boot.
+    /// # Panics
+    ///
+    /// Panics if the strategies map has been shared (cloned) before
+    /// boot completes — construction is single-threaded by design.
+    #[must_use]
+    /// Attach a fulfilment strategy.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the strategy is already set (double-attach is a wiring bug).
+    pub fn with_fulfilment_strategy(
+        mut self,
+        strategy: std::sync::Arc<dyn ecom_fulfilment::FulfilmentStrategy>,
+    ) -> Self {
+        Arc::get_mut(&mut self.fulfilment_strategies)
+            .expect("strategies map is uniquely held during boot")
+            .insert(strategy.method(), strategy);
+        self
+    }
+
+    /// The registered strategy for `method`, if any.
+    pub fn fulfilment_strategy(
+        &self,
+        method: &ecom_fulfilment::FulfilmentMethod,
+    ) -> Option<std::sync::Arc<dyn ecom_fulfilment::FulfilmentStrategy>> {
+        self.fulfilment_strategies.get(method).cloned()
     }
 
     #[must_use]
