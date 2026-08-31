@@ -810,6 +810,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         // Admin Dispatch (food-ops: riders, zones, assignments)
         .route(
+            "/admin/dispatch/riders",
+            get(dispatch::list_riders).post(dispatch::create_rider),
+        )
+        .route(
+            "/admin/dispatch/riders/{id}",
+            get(dispatch::get_rider).patch(dispatch::toggle_rider_active),
+        )
+        .route(
             "/admin/dispatch/zones",
             get(dispatch::list_zones).post(dispatch::create_zone),
         )

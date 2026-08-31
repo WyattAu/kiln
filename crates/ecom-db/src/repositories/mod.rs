@@ -33,6 +33,7 @@ pub mod po_repo;
 pub mod product_repo;
 pub mod promo_repo;
 pub mod refund_eligibility;
+pub mod rider_repo;
 pub mod refund_repo;
 pub mod review_repo;
 pub mod seo_backlink_repo;

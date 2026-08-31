@@ -95,6 +95,31 @@ pub async fn update_order_status(
     // dedicated `send_shipping_email` / `send_delivered_email` endpoints below.
     let order = repo.update_status(id, &body.status).await?;
 
+    // ── Emit domain event for collection completion ────────────────
+    // When an order transitions to "collected", publish an event so the
+    // dispatch board and order status page show real-time updates.
+    if body.status == "collected" {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO domain_events (id, topic, kind, payload)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(format!("order:{id}"))
+        .bind("order.collected")
+        .bind(serde_json::json!({
+            "order_id": id.to_string(),
+        }))
+        .execute(state.pool())
+        .await
+        {
+            tracing::warn!(
+                error = %e,
+                order_id = %id,
+                "update_order_status: failed to emit order.collected event (non-fatal)"
+            );
+        }
+    }
+
     Ok(Json(ApiResponse::ok(order)))
 }
 

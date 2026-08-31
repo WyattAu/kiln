@@ -21,6 +21,128 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 
+// ── Rider Profile endpoints ────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRiderRequest {
+    pub name: String,
+    pub phone: Option<String>,
+    pub vehicle_type: Option<String>,
+    pub zone_id: Option<Uuid>,
+}
+
+/// POST /api/v1/admin/dispatch/riders — create or update a rider profile.
+pub async fn create_rider(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(body): Json<CreateRiderRequest>,
+) -> Result<(StatusCode, Json<ApiResponse<RiderProfileResponse>>), CoreError> {
+    // Use a test user ID for now; in production, link to auth user.
+    let user_id = uuid::Uuid::now_v7();
+    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .upsert(user_id, &body.name, body.phone.as_deref(), body.vehicle_type.as_deref(), body.zone_id)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+
+    tracing::info!(rider_id = %profile.id, name = %profile.name, "rider profile created");
+
+    Ok((
+        StatusCode::CREATED,
+        Json(ApiResponse::ok(RiderProfileResponse {
+            id: profile.id,
+            user_id: profile.user_id,
+            name: profile.name,
+            phone: profile.phone,
+            vehicle_type: profile.vehicle_type,
+            is_active: profile.is_active,
+            zone_id: profile.zone_id,
+        })),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+pub struct RiderProfileResponse {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    pub phone: Option<String>,
+    pub vehicle_type: Option<String>,
+    pub is_active: bool,
+    pub zone_id: Option<Uuid>,
+}
+
+/// GET /api/v1/admin/dispatch/riders — list all rider profiles.
+pub async fn list_riders(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<RiderProfileResponse>>>, CoreError> {
+    let profiles = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .list()
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+
+    let response: Vec<RiderProfileResponse> = profiles
+        .into_iter()
+        .map(|p| RiderProfileResponse {
+            id: p.id,
+            user_id: p.user_id,
+            name: p.name,
+            phone: p.phone,
+            vehicle_type: p.vehicle_type,
+            is_active: p.is_active,
+            zone_id: p.zone_id,
+        })
+        .collect();
+
+    Ok(Json(ApiResponse::ok(response)))
+}
+
+/// GET /api/v1/admin/dispatch/riders/:id — get rider profile by ID.
+pub async fn get_rider(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<RiderProfileResponse>>, CoreError> {
+    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
+        .ok_or_else(|| CoreError::NotFound("Rider not found".into()))?;
+
+    Ok(Json(ApiResponse::ok(RiderProfileResponse {
+        id: profile.id,
+        user_id: profile.user_id,
+        name: profile.name,
+        phone: profile.phone,
+        vehicle_type: profile.vehicle_type,
+        is_active: profile.is_active,
+        zone_id: profile.zone_id,
+    })))
+}
+
+/// PATCH /api/v1/admin/dispatch/riders/:id — toggle active status.
+pub async fn toggle_rider_active(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<StatusCode, CoreError> {
+    let active = body
+        .get("is_active")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| CoreError::BadRequest("is_active boolean required".into()))?;
+
+    let rows = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .set_active(id, active)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+
+    if rows == 0 {
+        return Err(CoreError::NotFound("Rider not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ── Zone endpoints ──────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
