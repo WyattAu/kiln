@@ -52,6 +52,7 @@ mod gocardless;
 pub(crate) mod health;
 mod loyalty;
 mod loyalty_redeem;
+pub(crate) mod dispatch;
 pub(crate) mod menu;
 mod merchant_feed;
 mod notifications;
@@ -64,6 +65,7 @@ pub(crate) mod products;
 mod promo_codes;
 mod purchase_orders;
 mod realtime;
+pub(crate) mod rider;
 mod refunds;
 mod resend_webhook;
 mod reviews;
@@ -805,6 +807,32 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/admin/refunds/{id}/process",
             post(refunds::process_refund).patch(refunds::process_refund_admin),
+        )
+        // Admin Dispatch (food-ops: riders, zones, assignments)
+        .route("/admin/dispatch/zones", get(dispatch::list_zones).post(dispatch::create_zone))
+        .route("/admin/dispatch/zones/{id}", delete(dispatch::delete_zone))
+        .route(
+            "/admin/dispatch/assignments",
+            get(dispatch::list_assignments),
+        )
+        .route(
+            "/admin/dispatch/assignments/{id}",
+            get(dispatch::get_assignment).patch(dispatch::advance_assignment),
+        )
+        // Rider endpoints
+        .route("/rider/location", post(rider::update_location))
+        .route("/rider/assignments", get(rider::list_my_assignments))
+        .route(
+            "/rider/assignments/{id}/accept",
+            post(rider::accept_assignment),
+        )
+        .route(
+            "/rider/assignments/{id}/pickup",
+            post(rider::pickup_assignment),
+        )
+        .route(
+            "/rider/assignments/{id}/deliver",
+            post(rider::deliver_assignment),
         )
         // Admin Shipping Claims (insurance guarantee)
         .route(
