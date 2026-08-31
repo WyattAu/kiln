@@ -420,6 +420,9 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+// Fresh-DB healing (round 6): wire_payment_reported_at — selected by
+        // the OrderRow read model.
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS wire_payment_reported_at TIMESTAMPTZ",
 // Fresh-DB healing (round 5, final): inventory_movements ledger
         // (1760000001) — the FIFO reservation writes a ledger row per batch.
         "CREATE TABLE IF NOT EXISTS inventory_movements (
