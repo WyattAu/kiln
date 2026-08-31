@@ -8,9 +8,16 @@
 //!   transitions the order to `ready_for_collection` and emits the
 //!   `order.ready_for_collection` domain event in the same statement
 //!   (transactional outbox, same CTE discipline as `mark_paid`).
+//! - [`DispatchStrategy`]: last-mile delivery — `submit` offers an
+//!   assignment, auto-assigns the nearest available rider, and emits
+//!   `order.dispatched`; `status` maps the dispatch assignment lifecycle.
 //!
 //! Wire from the brand binary:
-//! `AppState::with_fulfilment_strategy(Arc::new(CollectionStrategy::new(pool)))`.
+//! ```ignore
+//! AppState::new_with_brand_config(pool, config, brand_config).await
+//!     .with_fulfilment_strategy(Arc::new(CollectionStrategy::new(pool.clone())))
+//!     .with_fulfilment_strategy(Arc::new(DispatchStrategy::new(pool.clone())))
+//! ```
 
 use async_trait::async_trait;
 use ecom_fulfilment::{
@@ -211,6 +218,199 @@ impl FulfilmentStrategy for CollectionStrategy {
         // cancel + stock restore); the strategy does not duplicate it.
         let _ = reference;
         Ok(false)
+    }
+}
+
+/// Last-mile delivery fulfilment: `paid` → `dispatched` → `en_route` →
+/// `delivered`. Uses the `ops-dispatch` schema (PostGIS-backed) for
+/// rider assignment, location tracking, and CAS state transitions.
+#[derive(Debug, Clone)]
+pub struct DispatchStrategy {
+    pool: PgPool,
+}
+
+impl DispatchStrategy {
+    /// Create the strategy over the shared pool.
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Parse destination as `"lat,lng"` for the nearest-rider lookup.
+    fn parse_destination(destination: &str) -> anyhow::Result<(f64, f64)> {
+        let parts: Vec<&str> = destination.split(',').collect();
+        if parts.len() != 2 {
+            return Err(anyhow::anyhow!(
+                "dispatch destination must be 'lat,lng', got {destination}"
+            ));
+        }
+        let lat: f64 = parts[0]
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid latitude {}: {e}", parts[0]))?;
+        let lng: f64 = parts[1]
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid longitude {}: {e}", parts[1]))?;
+        Ok((lat, lng))
+    }
+
+    /// Map an `AssignmentStatus` to a `FulfilmentStatus`.
+    #[allow(dead_code)]
+    fn map_status(status: ops_dispatch::assignment::AssignmentStatus) -> FulfilmentStatus {
+        match status {
+            ops_dispatch::assignment::AssignmentStatus::Offered => FulfilmentStatus::Pending,
+            ops_dispatch::assignment::AssignmentStatus::Accepted => FulfilmentStatus::Accepted,
+            ops_dispatch::assignment::AssignmentStatus::PickedUp => FulfilmentStatus::InProgress,
+            ops_dispatch::assignment::AssignmentStatus::Delivered => FulfilmentStatus::Completed,
+            ops_dispatch::assignment::AssignmentStatus::Cancelled => {
+                FulfilmentStatus::Cancelled("cancelled".to_string())
+            }
+            ops_dispatch::assignment::AssignmentStatus::Failed => {
+                FulfilmentStatus::Failed("delivery failed".to_string())
+            }
+        }
+    }
+
+    /// Query the dispatch assignment status from the DB.
+    async fn query_status(&self, reference: &str) -> anyhow::Result<FulfilmentStatus> {
+        let assignment_id: Uuid = reference
+            .strip_prefix("dispatch:")
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| anyhow::anyhow!("invalid dispatch reference: {reference}"))?;
+
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT status FROM dispatch_assignments WHERE id = $1",
+        )
+        .bind(assignment_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row
+            .map(|(s,)| match s.as_str() {
+                "offered" => FulfilmentStatus::Pending,
+                "accepted" => FulfilmentStatus::Accepted,
+                "picked_up" => FulfilmentStatus::InProgress,
+                "delivered" => FulfilmentStatus::Completed,
+                "cancelled" => FulfilmentStatus::Cancelled("cancelled".to_string()),
+                "failed" => FulfilmentStatus::Failed("delivery failed".to_string()),
+                _ => FulfilmentStatus::Pending,
+            })
+            .unwrap_or(FulfilmentStatus::Failed("assignment not found".to_string())))
+    }
+}
+
+#[async_trait]
+impl FulfilmentStrategy for DispatchStrategy {
+    fn method(&self) -> FulfilmentMethod {
+        FulfilmentMethod::Dispatch
+    }
+
+    async fn submit(&self, request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome> {
+        let order_id: Uuid = request.order_id.parse().map_err(|e| {
+            anyhow::anyhow!("dispatch submit: invalid order id {}: {e}", request.order_id)
+        })?;
+
+        // 1. Create the dispatch assignment (idempotent per order).
+        let assignment_id = ops_dispatch::schema::offer_assignment(&self.pool, order_id)
+            .await
+            .map_err(|e| anyhow::anyhow!("dispatch offer failed: {e}"))?;
+
+        // 2. Try to auto-assign the nearest rider.
+        let rider_id = if let Ok((lat, lng)) = Self::parse_destination(&request.destination) {
+            ops_dispatch::schema::nearest_rider(&self.pool, lat, lng)
+                .await
+                .map_err(|e| anyhow::anyhow!("nearest rider lookup failed: {e}"))?
+        } else {
+            None
+        };
+
+        // 3. If a rider is available, CAS-claim the assignment.
+        if let Some(rider_id) = rider_id {
+            let claimed = ops_dispatch::schema::claim_assignment(
+                &self.pool,
+                assignment_id,
+                rider_id,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("dispatch claim failed: {e}"))?;
+
+            // 4. Emit domain event.
+            let event_id = Uuid::now_v7();
+            let payload = serde_json::json!({
+                "order_id": request.order_id,
+                "assignment_id": assignment_id.to_string(),
+                "rider_id": rider_id.to_string(),
+            });
+            if let Err(e) = sqlx::query(
+                "INSERT INTO domain_events (id, topic, kind, payload)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(event_id)
+            .bind(format!("order:{}", request.order_id))
+            .bind("order.dispatched")
+            .bind(payload)
+            .execute(&self.pool)
+            .await
+            {
+                tracing::warn!(%e, "dispatch: failed to emit domain event");
+            }
+
+            return Ok(FulfilmentOutcome {
+                reference: format!("dispatch:{assignment_id}"),
+                status: if claimed {
+                    FulfilmentStatus::Accepted
+                } else {
+                    FulfilmentStatus::Pending
+                },
+            });
+        }
+
+        // No rider available — keep as offered, waiting for auto-assign or manual.
+        Ok(FulfilmentOutcome {
+            reference: format!("dispatch:{assignment_id}"),
+            status: FulfilmentStatus::Pending,
+        })
+    }
+
+    async fn status(&self, reference: &str) -> anyhow::Result<FulfilmentStatus> {
+        self.query_status(reference).await
+    }
+
+    async fn cancel(&self, reference: &str) -> anyhow::Result<bool> {
+        let assignment_id: Uuid = reference
+            .strip_prefix("dispatch:")
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| anyhow::anyhow!("invalid dispatch reference: {reference}"))?;
+
+        let claimed = ops_dispatch::schema::advance_assignment(
+            &self.pool,
+            assignment_id,
+            ops_dispatch::assignment::AssignmentStatus::Cancelled,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("dispatch cancel failed: {e}"))?;
+
+        if claimed {
+            // Emit domain event.
+            let event_id = Uuid::now_v7();
+            let payload = serde_json::json!({
+                "order_id": reference,
+                "assignment_id": assignment_id.to_string(),
+            });
+            if let Err(e) = sqlx::query(
+                "INSERT INTO domain_events (id, topic, kind, payload)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(event_id)
+            .bind(format!("order:{}", reference))
+            .bind("order.cancelled")
+            .bind(payload)
+            .execute(&self.pool)
+            .await
+            {
+                tracing::warn!(%e, "dispatch: failed to emit cancel event");
+            }
+        }
+        Ok(claimed)
     }
 }
 

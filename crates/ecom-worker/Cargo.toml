@@ -21,6 +21,7 @@ flume.workspace = true
 async-trait = { workspace = true }
 ecom-fulfilment = { path = "../ecom-fulfilment" }
 ecom-realtime = { path = "../ecom-realtime" }
+ops-dispatch = { path = "../ops-dispatch" }
 deadpool-redis = { workspace = true }
 redis = { workspace = true }
 rust_decimal = { workspace = true }

@@ -15,6 +15,9 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "fcm")]
+pub mod fcm;
+
 /// Addressing for a push delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushTarget {
@@ -58,6 +61,7 @@ pub enum PushOutcome {
 }
 
 /// Outbound push port. Adapters: FCM v1, APNs (planned), log (default).
+#[async_trait::async_trait]
 pub trait PushPort: Send + Sync {
     /// Send `message` to `target`.
     ///
@@ -65,7 +69,7 @@ pub trait PushPort: Send + Sync {
     ///
     /// Adapter-defined transport errors; use [`PushOutcome`] for
     /// platform-level results instead of `Err` for those.
-    fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome>;
+    async fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome>;
 }
 
 /// No-op adapter: logs deliveries, always succeeds. The default until a
@@ -73,8 +77,9 @@ pub trait PushPort: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LogPushAdapter;
 
+#[async_trait::async_trait]
 impl PushPort for LogPushAdapter {
-    fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome> {
+    async fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome> {
         tracing::info!(
             platform = ?target.platform,
             title = %message.title,
@@ -88,8 +93,8 @@ impl PushPort for LogPushAdapter {
 mod tests {
     use super::*;
 
-    #[test]
-    fn log_adapter_reports_sent() {
+    #[tokio::test]
+    async fn log_adapter_reports_sent() {
         let port = LogPushAdapter;
         let outcome = port
             .send(
@@ -104,6 +109,7 @@ mod tests {
                     data: HashMap::new(),
                 },
             )
+            .await
             .expect("log adapter never fails");
         assert_eq!(outcome, PushOutcome::Sent);
     }
