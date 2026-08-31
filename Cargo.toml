@@ -173,6 +173,7 @@ clap = { version = "4", features = ["derive", "env"] }
 # Shared crates
 webhookkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/webhookkit" }
 healthkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/healthkit", features = ["axum"] }
+otelkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/otelkit", features = ["otlp"] }
 fetchkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/fetchkit" }
 retry-backoff = { path = "/home/wyatt/dev/src/github.com/WyattAu/retry-backoff" }
 
