@@ -499,7 +499,6 @@ impl OrderRepo {
         .bind(input.billing_address)
         .bind(input.user_id)
         .bind(input.payment_method)
-        .bind(input.fulfilment_method)
         .bind(promo_code_id)
         .bind(promo_code)
         .bind(discount_amount)
@@ -516,6 +515,8 @@ impl OrderRepo {
         .bind(input.consent_research)
         .bind(input.consent_terms)
         .bind(input.consent_ads)
+        // fulfilment_method is the LAST column ($33) — bind it last.
+        .bind(input.fulfilment_method)
         .fetch_one(&mut *tx)
         .await?;
 
