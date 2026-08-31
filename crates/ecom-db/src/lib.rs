@@ -420,6 +420,9 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+// Fresh-DB healing (round 7, final orders column): abandoned-cart
+        // promo linkage (the abandoned-cart worker's reminder offers).
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS abandoned_cart_promo_code_id UUID",
 // Fresh-DB healing (round 6): wire_payment_reported_at — selected by
         // the OrderRow read model.
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS wire_payment_reported_at TIMESTAMPTZ",
