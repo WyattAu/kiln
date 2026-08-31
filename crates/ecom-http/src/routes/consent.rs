@@ -73,8 +73,21 @@ pub async fn record_consent(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(256).collect::<String>());
 
-    // Link to user if authenticated (cookie present)
-    let user_id: Option<Uuid> = None; // TODO: extract from auth cookie when available
+    // Link to user if authenticated (cookie present) — opportunistically
+    // captures the strongest audit linkage; unauthenticated consent is
+    // still recorded with user_id = None.
+    let user_id: Option<Uuid> = {
+        use crate::middleware::auth::MaybeUser;
+        use axum::extract::FromRequestParts;
+        let (mut parts, _) = axum::http::Request::builder().body(()).unwrap().into_parts();
+        parts.headers = headers.clone();
+        MaybeUser::from_request_parts(&mut parts, &state)
+            .await
+            .ok()
+            .and_then(|maybe| maybe.0)
+            .map(|u| u.user_id.parse().ok())
+            .flatten()
+    };
 
     sqlx::query(
         "INSERT INTO consent_receipts (user_id, email, consent_type, granted, policy_version, source, ip_truncated, user_agent) \
