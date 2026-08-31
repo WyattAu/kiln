@@ -529,6 +529,31 @@ async fn create_order_uncached(
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
+    // ── Emit domain event for realtime hub ─────────────────────────
+    // Makes the order visible on the dispatch board and order status
+    // page via WebSocket. Non-critical: emit failure doesn't fail order.
+    if let Err(e) = sqlx::query(
+        "INSERT INTO domain_events (id, topic, kind, payload)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(format!("order:{order_id}"))
+    .bind("order.created")
+    .bind(serde_json::json!({
+        "order_id": order_id.to_string(),
+        "fulfilment_method": body.fulfilment_method,
+        "total": total.to_string(),
+    }))
+    .execute(state.pool())
+    .await
+    {
+        tracing::warn!(
+            error = %e,
+            order_id = %order_id,
+            "create_order: failed to emit order.created event (non-fatal)"
+        );
+    }
+
     // ── Analytics: immutable tax snapshot (best-effort) ───────────
     // Orders store VAT-inclusive totals, so the tax breakdown is derived
     // server-side from the same rules the public `/tax/calculate` endpoint
