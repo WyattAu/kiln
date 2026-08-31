@@ -41,6 +41,7 @@ mod consent;
 mod contact;
 mod creator;
 mod customers;
+pub(crate) mod dispatch;
 mod email_previews;
 mod email_tracking;
 mod emails;
@@ -52,7 +53,6 @@ mod gocardless;
 pub(crate) mod health;
 mod loyalty;
 mod loyalty_redeem;
-pub(crate) mod dispatch;
 pub(crate) mod menu;
 mod merchant_feed;
 mod notifications;
@@ -65,11 +65,11 @@ pub(crate) mod products;
 mod promo_codes;
 mod purchase_orders;
 mod realtime;
-pub(crate) mod rider;
 mod refunds;
 mod resend_webhook;
 mod reviews;
 mod revolut;
+pub(crate) mod rider;
 mod seo;
 mod shipping;
 mod stock;
@@ -809,7 +809,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(refunds::process_refund).patch(refunds::process_refund_admin),
         )
         // Admin Dispatch (food-ops: riders, zones, assignments)
-        .route("/admin/dispatch/zones", get(dispatch::list_zones).post(dispatch::create_zone))
+        .route(
+            "/admin/dispatch/zones",
+            get(dispatch::list_zones).post(dispatch::create_zone),
+        )
         .route("/admin/dispatch/zones/{id}", delete(dispatch::delete_zone))
         .route(
             "/admin/dispatch/assignments",

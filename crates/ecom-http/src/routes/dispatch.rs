@@ -46,10 +46,14 @@ pub async fn create_zone(
         return Err(CoreError::BadRequest("Zone name required".into()));
     }
     if body.polygon.len() < 3 {
-        return Err(CoreError::BadRequest("Polygon must have at least 3 vertices".into()));
+        return Err(CoreError::BadRequest(
+            "Polygon must have at least 3 vertices".into(),
+        ));
     }
     if body.polygon[0] != body.polygon[body.polygon.len() - 1] {
-        return Err(CoreError::BadRequest("Polygon ring must be closed (first == last vertex)".into()));
+        return Err(CoreError::BadRequest(
+            "Polygon ring must be closed (first == last vertex)".into(),
+        ));
     }
 
     let id = Uuid::now_v7();
@@ -130,8 +134,12 @@ pub struct ListAssignmentsParams {
     pub per_page: u32,
 }
 
-fn default_page() -> u32 { 1 }
-fn default_per_page() -> u32 { 20 }
+fn default_page() -> u32 {
+    1
+}
+fn default_per_page() -> u32 {
+    20
+}
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct AssignmentRow {
@@ -257,7 +265,12 @@ pub async fn advance_assignment(
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
         .then(|| "failed")
         .ok_or_else(|| CoreError::BadRequest("Cannot advance: wrong current status".into()))?,
-        _ => return Err(CoreError::BadRequest(format!("Invalid status: {}", body.status))),
+        _ => {
+            return Err(CoreError::BadRequest(format!(
+                "Invalid status: {}",
+                body.status
+            )));
+        }
     };
 
     let row = sqlx::query_as::<_, AssignmentRow>(

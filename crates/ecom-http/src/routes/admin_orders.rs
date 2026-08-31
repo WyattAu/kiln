@@ -519,6 +519,9 @@ pub async fn confirm_wire_payment(
         // the poller missed or that arrived after expiry (funds verified
         // out-of-band on the explorer). Runs the full pipeline.
         "crypto" => "Crypto",
+        // Revolut: same manual-verify pattern as wire transfer — the admin
+        // eyeballs the Revolut dashboard and clicks Confirm.
+        "revolut" => "Revolut",
         other => {
             return Err(CoreError::Conflict(format!(
                 "Manual payment confirmation is not available for payment method {other}"

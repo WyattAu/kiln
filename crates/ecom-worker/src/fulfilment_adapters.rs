@@ -277,12 +277,11 @@ impl DispatchStrategy {
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| anyhow::anyhow!("invalid dispatch reference: {reference}"))?;
 
-        let row: Option<(String,)> = sqlx::query_as(
-            "SELECT status FROM dispatch_assignments WHERE id = $1",
-        )
-        .bind(assignment_id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT status FROM dispatch_assignments WHERE id = $1")
+                .bind(assignment_id)
+                .fetch_optional(&self.pool)
+                .await?;
 
         Ok(row
             .map(|(s,)| match s.as_str() {
@@ -306,7 +305,10 @@ impl FulfilmentStrategy for DispatchStrategy {
 
     async fn submit(&self, request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome> {
         let order_id: Uuid = request.order_id.parse().map_err(|e| {
-            anyhow::anyhow!("dispatch submit: invalid order id {}: {e}", request.order_id)
+            anyhow::anyhow!(
+                "dispatch submit: invalid order id {}: {e}",
+                request.order_id
+            )
         })?;
 
         // 1. Create the dispatch assignment (idempotent per order).
@@ -325,13 +327,10 @@ impl FulfilmentStrategy for DispatchStrategy {
 
         // 3. If a rider is available, CAS-claim the assignment.
         if let Some(rider_id) = rider_id {
-            let claimed = ops_dispatch::schema::claim_assignment(
-                &self.pool,
-                assignment_id,
-                rider_id,
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!("dispatch claim failed: {e}"))?;
+            let claimed =
+                ops_dispatch::schema::claim_assignment(&self.pool, assignment_id, rider_id)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("dispatch claim failed: {e}"))?;
 
             // 4. Emit domain event.
             let event_id = Uuid::now_v7();

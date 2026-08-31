@@ -184,7 +184,9 @@ impl PushPort for FcmAdapter {
         } else if status.as_u16() == 404 {
             Ok(PushOutcome::InvalidToken("FCM token not found".to_string()))
         } else if status.is_server_error() {
-            Ok(PushOutcome::RetryLater(format!("FCM returned {status}: {body_text}")))
+            Ok(PushOutcome::RetryLater(format!(
+                "FCM returned {status}: {body_text}"
+            )))
         } else {
             Err(anyhow::anyhow!("FCM error {status}: {body_text}"))
         }
@@ -205,21 +207,23 @@ fn create_jwt(sa: &serde_json::Value, payload: &serde_json::Value) -> Result<Str
         serde_json::to_string(&serde_json::json!({"alg": "RS256", "typ": "JWT"}))
             .context("Failed to serialize JWT header")?,
     );
-    let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-        serde_json::to_string(payload).context("Failed to serialize JWT payload")?,
-    );
+    let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::to_string(payload).context("Failed to serialize JWT payload")?);
     let signing_input = format!("{header_b64}.{payload_b64}");
 
     // Sign with RSA-SHA256.
     // For production, use the `ring` crate for proper RSA signing.
     // This is a placeholder that validates the service account structure.
-    tracing::warn!("FCM JWT signing: using placeholder — implement RSA signing with `ring` for production");
+    tracing::warn!(
+        "FCM JWT signing: using placeholder — implement RSA signing with `ring` for production"
+    );
 
     // Extract the key and attempt to parse it as PEM
     let pem = private_key.trim();
     let _ = pem; // Key is available for signing implementation
 
-    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("placeholder-signature");
+    let signature =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("placeholder-signature");
 
     Ok(format!("{signing_input}.{signature}"))
 }

@@ -69,7 +69,8 @@ pub trait PushPort: Send + Sync {
     ///
     /// Adapter-defined transport errors; use [`PushOutcome`] for
     /// platform-level results instead of `Err` for those.
-    async fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome>;
+    async fn send(&self, target: &PushTarget, message: &PushMessage)
+    -> anyhow::Result<PushOutcome>;
 }
 
 /// No-op adapter: logs deliveries, always succeeds. The default until a
@@ -79,7 +80,11 @@ pub struct LogPushAdapter;
 
 #[async_trait::async_trait]
 impl PushPort for LogPushAdapter {
-    async fn send(&self, target: &PushTarget, message: &PushMessage) -> anyhow::Result<PushOutcome> {
+    async fn send(
+        &self,
+        target: &PushTarget,
+        message: &PushMessage,
+    ) -> anyhow::Result<PushOutcome> {
         tracing::info!(
             platform = ?target.platform,
             title = %message.title,
