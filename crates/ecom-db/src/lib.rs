@@ -420,6 +420,9 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+// Fresh-DB healing (round 4): batches soft-delete (1700000053) —
+        // the FIFO stock reservation filters on it.
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL",
 // Fresh-DB healing (round 3, final): locale (1700000061) and the
         // analytics-foundation tables (1760000001) that the order-creation
         // transaction and status trigger write into.
