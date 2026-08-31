@@ -179,6 +179,11 @@ pub struct BrandIdentity {
     #[serde(default)]
     pub theme: ThemeConfig,
 
+    /// Short prefix for order numbers (e.g. "HB", "KP"). Defaults to
+    /// "ORD" so commerce-only brands don't leak a name.
+    #[serde(default = "default_order_prefix")]
+    pub order_prefix: String,
+
     /// Favicon set.
     #[serde(default)]
     pub favicon: FaviconConfig,
@@ -324,6 +329,10 @@ fn default_font_serif() -> String {
 
 fn default_border_radius() -> String {
     "0.5rem".to_string()
+}
+
+fn default_order_prefix() -> String {
+    "ORD".to_string()
 }
 
 /// Favicon configuration.

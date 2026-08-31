@@ -374,7 +374,8 @@ async fn create_order_uncached(
     // ── Phase 5: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
-        "KP-{}-{:04}",
+        "{}-{}-{:04}",
+        state.brand_config().brand.order_prefix,
         now.format("%Y%m%d"),
         rand::random::<u16>() % 10000
     );

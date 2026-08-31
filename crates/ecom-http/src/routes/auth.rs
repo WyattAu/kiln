@@ -182,8 +182,13 @@ pub async fn login(
         };
         let factors = state.mfa().confirmed_factors(user.id, &["totp"]).await?;
         let ok = factors.iter().any(|f| {
-            ecom_auth::verify_totp(&f.payload, &user.email, "Kingston Peptides", code)
-                .unwrap_or(false)
+            ecom_auth::verify_totp(
+                &f.payload,
+                &user.email,
+                &state.brand_config().brand.name,
+                code,
+            )
+            .unwrap_or(false)
         });
         if !ok {
             state.login_attempts().record_failure(user.id).await?;
@@ -383,7 +388,8 @@ pub async fn register(
         let link = format!("{base_url}/account/verify-email?token={vtoken}");
         if let Some(sender) = state.email_sender() {
             let html = format!(
-                "<html><body><h2>Welcome to Kingston Peptides</h2><p>Confirm your email address:</p><p><a href='{link}'>{link}</a></p><p>This link expires in 24 hours.</p></body></html>"
+                "<html><body><h2>Welcome to {}</h2><p>Confirm your email address:</p><p><a href='{link}'>{link}</a></p><p>This link expires in 24 hours.</p></body></html>",
+                state.brand_config().brand.name
             );
             if let Err(e) = sender.send(&user.email, "Verify your email", &html).await {
                 tracing::warn!(error = %e, "failed to send verification email");
@@ -1093,7 +1099,7 @@ pub async fn totp_enroll(
 ) -> Result<Json<ApiResponse<TotpEnrollResponse>>, CoreError> {
     let pending = body.and_then(|b| b.0.pending_token);
     let (user_id, email) = resolve_enrollment_identity(&state, maybe, pending.as_deref())?;
-    let enrollment = ecom_auth::generate_totp_enrollment(&email, "Kingston Peptides")?;
+    let enrollment = ecom_auth::generate_totp_enrollment(&email, &state.brand_config().brand.name)?;
     let factor_id = state
         .mfa()
         .add_factor(user_id, "totp", &enrollment.secret_base32, None)
