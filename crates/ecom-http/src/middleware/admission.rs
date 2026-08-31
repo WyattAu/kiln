@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use ecom_core::CoreError;
 
 /// Paths that must never be shed: liveness probes and monitoring.
-const ALWAYS_ADMITTED: &[&str] = &["/health", "/api/v1/health", "/metrics"];
+const ALWAYS_ADMITTED: &[&str] = &["/health", "/api/v1/health", "/metrics", "/api/v1/metrics"];
 
 fn semaphore() -> &'static Arc<tokio::sync::Semaphore> {
     static SEM: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
@@ -29,7 +29,7 @@ fn semaphore() -> &'static Arc<tokio::sync::Semaphore> {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or(256);
+            .unwrap_or(64);
         tracing::info!(permits, "admission control: max concurrent requests");
         Arc::new(tokio::sync::Semaphore::new(permits))
     })

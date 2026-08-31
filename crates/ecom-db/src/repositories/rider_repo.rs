@@ -31,7 +31,7 @@ pub struct RiderProfileRepo {
 impl RiderProfileRepo {
     /// Create a repo handle.
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 

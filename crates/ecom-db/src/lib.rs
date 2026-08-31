@@ -33,7 +33,7 @@ pub struct PoolConfig {
 impl Default for PoolConfig {
     fn default() -> Self {
         Self {
-            max_connections: 20,
+            max_connections: 5,
             min_connections: 1,
             acquire_timeout_secs: 15,
             idle_timeout_secs: 600,
