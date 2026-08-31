@@ -1,6 +1,6 @@
 # AGENTS.md — ecom-engine
 
-Shared Rust e-commerce engine. Workspace of 6 crates consumed by brand repos via git dependency.
+Shared Rust e-commerce engine. Workspace of **13 crates** consumed by brand repos via git dependency.
 
 ## Crate Map
 
@@ -12,7 +12,7 @@ Shared Rust e-commerce engine. Workspace of 6 crates consumed by brand repos via
 | `ecom-http` | Axum routes, middleware, ports, adapters, state, config, OpenAPI contract | all others |
 | `ecom-wallet` | HD wallet (BIP32/39, BTC/ETH/SOL/Tron), WASM target | — |
 | `ecom-email` | Resend client, Tera templates | ecom-core |
-| `ecom-worker` | Background workers, job queue, invoice gen, email queue, event publisher | ecom-core, ecom-db, ecom-email, ecom-realtime |
+| `ecom-worker` | Background workers, job queue, invoice gen, email queue, event publisher | ecom-core, ecom-db, ecom-email, ecom-realtime, ecom-fulfilment, ops-dispatch |
 | `ecom-realtime` | Topic hub, WS fan-out, Redis Streams bridge/consumer | — |
 | `ecom-notify` | Push-notification port (FCM/APNs seam), log adapter | — |
 | `ecom-fulfilment` | Fulfilment strategy port (shipment/dispatch/machine/locker/collection) | — |
@@ -59,7 +59,7 @@ Workspace-level in `Cargo.toml`:
 - **insta** for snapshot tests (JSON + redactions). Snapshots live in `snapshots/` dirs.
 - **proptest** for property-based tests (in `ecom-core`).
 - **wiremock** for HTTP mock servers (in `ecom-http`).
-- **`SQLX_OFFLINE=true`** is set in CI — sqlx compile-time query checks use offline data from `.sqlx/`.
+- **`SQLX_OFFLINE=true`** is set in CI — no compile-time query checking is active (no `.sqlx/` cache exists; the engine uses runtime-checked queries only).
 - Miri runs only on `ecom-core` (`cargo +nightly miri test -p ecom-core --lib`).
 
 ## Architecture: Ports & Adapters
@@ -156,5 +156,5 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 - Brand repos depend on this workspace via git. Breaking changes here break downstream.
 - **Hexagonal boundary leaks**: `admin_orders.rs:310` calls `OrderRepo::new()` directly (invoice PDF handler). `bacs_dd.rs:38,92` calls `BacsDdRepo::new()` directly — there is no `BacsDdPort` or `BacsDdAdapter`. If adding new entities, always go through ports/adapters. If fixing these, add the missing port/adapter.
 - **Two ID macros**: `newtype_uuid!` (`types.rs`, v7/`Uuid::now_v7()`, adds `Ord`) and `define_id!` (`ids.rs`, v4/`Uuid::new_v4()`, adds `From<&$name>`). They generate different APIs. New ID types should use whichever is appropriate — or reconcile them.
-- **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files.
+- **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files. (Note: ~3 in production code, ~22 in tests.)
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.
