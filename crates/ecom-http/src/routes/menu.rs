@@ -216,6 +216,30 @@ pub async fn mark_sold_out(
     Ok(Json(ApiResponse::ok(())))
 }
 
+/// Admin: bulk 86 multiple items (ingredient shortage, closing time).
+pub async fn bulk_sold_out(
+    _auth: crate::middleware::auth::RequireAdminOrManager,
+    State(state): State<AppState>,
+    Json(body): Json<BulkSoldOutRequest>,
+) -> Result<Json<ApiResponse<usize>>, CoreError> {
+    require_food_ops(&state)?;
+    let repo =
+        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let mut count = 0;
+    for variant_id in &body.variant_ids {
+        if repo.mark_sold_out(*variant_id, body.until).await.is_ok() {
+            count += 1;
+        }
+    }
+    Ok(Json(ApiResponse::ok(count)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BulkSoldOutRequest {
+    pub variant_ids: Vec<Uuid>,
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 /// Sold-out request body.
 #[derive(Debug, Deserialize)]
 pub struct SoldOutRequest {
