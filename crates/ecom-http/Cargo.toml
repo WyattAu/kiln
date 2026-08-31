@@ -79,7 +79,11 @@ webhookkit = { workspace = true }
 healthkit = { workspace = true }
 
 # OpenTelemetry distributed tracing
-otelkit = { workspace = true }
+opentelemetry = "0.27"
+opentelemetry_sdk = { version = "0.27", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.27", features = ["tonic"] }
+tracing-opentelemetry = "0.28"
+opentelemetry-semantic-conventions = "0.27"
 
 # Optional Redis
 fred = { version = "9", features = ["i-all"], optional = true }
