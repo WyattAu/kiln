@@ -195,35 +195,26 @@ impl PushPort for FcmAdapter {
 
 /// Create a signed JWT for Google OAuth2 token exchange.
 ///
-/// Uses the service account's RSA private key to sign the JWT.
+/// Uses the service account's RSA private key to sign the JWT via `jsonwebtoken`.
 fn create_jwt(sa: &serde_json::Value, payload: &serde_json::Value) -> Result<String> {
-    use base64::Engine;
+    use jsonwebtoken::{encode, EncodingKey, Header};
 
-    let private_key = sa["private_key"]
+    let private_key_pem = sa["private_key"]
         .as_str()
         .context("Missing private_key in service account key")?;
 
-    let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-        serde_json::to_string(&serde_json::json!({"alg": "RS256", "typ": "JWT"}))
-            .context("Failed to serialize JWT header")?,
-    );
-    let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(serde_json::to_string(payload).context("Failed to serialize JWT payload")?);
-    let signing_input = format!("{header_b64}.{payload_b64}");
+    // jsonwebtoken expects the payload as a serde-compatible struct.
+    // Convert JSON values to a HashMap for encoding.
+    let claims: serde_json::Map<String, serde_json::Value> = payload
+        .as_object()
+        .context("JWT payload must be a JSON object")?
+        .clone();
 
-    // Sign with RSA-SHA256.
-    // For production, use the `ring` crate for proper RSA signing.
-    // This is a placeholder that validates the service account structure.
-    tracing::warn!(
-        "FCM JWT signing: using placeholder — implement RSA signing with `ring` for production"
-    );
+    let header = Header::new(jsonwebtoken::Algorithm::RS256);
+    let key = EncodingKey::from_rsa_pem(private_key_pem.as_bytes())
+        .context("Failed to parse RSA private key from PEM")?;
 
-    // Extract the key and attempt to parse it as PEM
-    let pem = private_key.trim();
-    let _ = pem; // Key is available for signing implementation
+    let token = encode(&header, &claims, &key).context("Failed to encode JWT")?;
 
-    let signature =
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("placeholder-signature");
-
-    Ok(format!("{signing_input}.{signature}"))
+    Ok(token)
 }
