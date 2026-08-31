@@ -2656,6 +2656,7 @@ dependencies = [
  "ecom-db",
  "ecom-email",
  "ecom-fulfilment",
+ "ecom-notify",
  "ecom-realtime",
  "ecom-wallet",
  "ecom-worker",

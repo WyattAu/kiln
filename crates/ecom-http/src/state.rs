@@ -113,6 +113,8 @@ pub struct AppState {
     alerts: Arc<dyn AlertPort>,
     workflows: Arc<dyn WorkflowPort>,
     activity_feed: Arc<dyn ActivityFeedPort>,
+    // Push notification port (FCM/APNs seam)
+    push: Arc<dyn ecom_notify::PushPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
     // ecom-auth: session store, MFA, lockout, verification, API keys
@@ -251,6 +253,7 @@ impl AppState {
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
+            push: Arc::new(ecom_notify::LogPushAdapter),
         }
     }
 
@@ -366,6 +369,19 @@ impl AppState {
         method: &ecom_fulfilment::FulfilmentMethod,
     ) -> Option<std::sync::Arc<dyn ecom_fulfilment::FulfilmentStrategy>> {
         self.fulfilment_strategies.get(method).cloned()
+    }
+
+    /// Install the push notification port (FCM/APNs).
+    #[must_use]
+    pub fn with_push_port(mut self, push: Arc<dyn ecom_notify::PushPort>) -> Self {
+        self.push = push;
+        self
+    }
+
+    /// Get the push notification port.
+    #[must_use]
+    pub fn push_port(&self) -> &Arc<dyn ecom_notify::PushPort> {
+        &self.push
     }
 
     #[must_use]

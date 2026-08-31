@@ -477,6 +477,37 @@ async fn confirm_payment_impl(
         );
     }
 
+    // ── Push notification ──────────────────────────────────────────
+    // Notify the customer that their payment was received. The push
+    // port handles platform routing (FCM/APNs); warn-only on failure.
+    {
+        use ecom_notify::{Platform, PushMessage, PushTarget};
+        let order_number = order.order_number.clone();
+        let total = format!("{:.2}", order.total);
+        let push = state.push_port();
+        if let Err(e) = push.send(
+            &PushTarget {
+                token: String::new(), // Will be filled when device tokens are stored
+                platform: Platform::Fcm, // Default; will be determined by user's platform
+            },
+            &PushMessage {
+                title: format!("Payment received"),
+                body: format!("Order #{order_number} (£{total}) has been confirmed. We're preparing your order."),
+                deeplink: Some(format!("homebite://orders/{order_id}")),
+                data: std::collections::HashMap::from([
+                    ("order_id".to_string(), order_id.to_string()),
+                    ("event".to_string(), "payment_confirmed".to_string()),
+                ]),
+            },
+        ).await {
+            tracing::debug!(
+                error = %e,
+                order_id = %order_id,
+                "confirm_payment: push notification failed (non-fatal)"
+            );
+        }
+    }
+
     Ok(true)
 }
 
