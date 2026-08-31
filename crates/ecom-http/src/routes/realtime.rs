@@ -85,13 +85,12 @@ async fn handle_socket(socket: WebSocket, hub: std::sync::Arc<ecom_realtime::Hub
         }
     });
 
-    // Inbound: drain until the client closes (we define no client→server
-    // frames yet; Ping/Pong are handled by axum automatically).
     while let Some(Ok(msg)) = receiver.next().await {
         if matches!(msg, Message::Close(_)) {
             break;
         }
     }
     send_task.abort();
-    tracing::debug!(topic, "realtime ws closed");
+    hub.unsubscribe(&topic).await;
+    tracing::debug!(%topic, "realtime ws closed");
 }

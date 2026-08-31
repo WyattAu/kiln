@@ -179,6 +179,21 @@ impl Hub {
         delivered
     }
 
+    /// Remove a topic whose last receiver dropped. Call on WS close so
+    /// topics do not linger until next publish (order:{id} topics never
+    /// publish again after completion).
+    pub async fn unsubscribe(&self, topic: &str) {
+        let should_remove = {
+            let topics = self.inner.topics.read().await;
+            topics
+                .get(topic)
+                .is_some_and(|s| s.receiver_count() == 0)
+        };
+        if should_remove {
+            self.inner.topics.write().await.remove(topic);
+        }
+    }
+
     /// Number of live topics (metrics/observability).
     pub async fn topic_count(&self) -> usize {
         self.inner.topics.read().await.len()

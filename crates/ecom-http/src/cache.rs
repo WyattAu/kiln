@@ -24,6 +24,11 @@ enum CacheInner {
     },
 }
 
+/// Grace window where an expired entry is kept for `get_stale` DB-timeout
+/// fallback. After this, the entry is evicted. Keeps the fallback useful
+/// without monotonic growth (stale entries previously lived forever).
+const STALE_GRACE: Duration = Duration::from_secs(60);
+
 #[derive(Clone)]
 struct CacheEntry {
     data: Vec<u8>,
@@ -55,10 +60,19 @@ impl CacheLayer {
         }
 
         tracing::info!("Using in-memory cache");
+        let store = std::sync::Arc::new(DashMap::new());
+        if !cfg!(test) {
+            let janitor_store = store.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    let now = Instant::now();
+                    janitor_store.retain(|_, v: &mut CacheEntry| now < v.expires_at + STALE_GRACE);
+                }
+            });
+        }
         Self {
-            inner: CacheInner::Memory {
-                store: std::sync::Arc::new(DashMap::new()),
-            },
+            inner: CacheInner::Memory { store },
         }
     }
 
@@ -86,6 +100,11 @@ impl CacheLayer {
             }
             CacheInner::Memory { store } => {
                 let entry = store.get(key)?;
+                if Instant::now() >= entry.expires_at + STALE_GRACE {
+                    drop(entry);
+                    store.remove(key);
+                    return None;
+                }
                 serde_json::from_slice(&entry.data).ok()
             }
         }
@@ -103,8 +122,10 @@ impl CacheLayer {
             CacheInner::Memory { store } => {
                 let entry = store.get(key)?;
                 if Instant::now() >= entry.expires_at {
-                    // Expired — return None but DON'T remove the entry.
-                    // It remains available for get_stale() as a DB-timeout fallback.
+                    if Instant::now() >= entry.expires_at + STALE_GRACE {
+                        drop(entry);
+                        store.remove(key);
+                    }
                     return None;
                 }
                 serde_json::from_slice(&entry.data).ok()

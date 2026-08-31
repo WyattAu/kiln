@@ -283,17 +283,17 @@ pub fn set_orders_by_status(status: &str, count: i64) {
 /// - UUIDs → `:id`
 /// - Numeric segments → `:num`
 /// - Truncated to first 3 segments
+static UUID_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        .expect("valid regex")
+});
+static NUM_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"/\d+").expect("valid regex"));
+
 #[allow(clippy::missing_panics_doc)]
 pub fn normalize_path(path: &str) -> String {
-    // Replace UUID-like segments
-    let uuid_re =
-        regex::Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-            .expect("valid regex");
-    let normalized = uuid_re.replace_all(path, ":id");
-
-    // Replace numeric segments
-    let num_re = regex::Regex::new(r"/\d+").expect("valid regex");
-    let normalized = num_re.replace_all(&normalized, "/:num");
+    let normalized = UUID_RE.replace_all(path, ":id");
+    let normalized = NUM_RE.replace_all(&normalized, "/:num");
 
     // Truncate to first 3 segments to avoid high cardinality
     let segments: Vec<&str> = normalized.split('/').take(4).collect();
