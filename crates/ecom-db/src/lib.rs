@@ -420,6 +420,23 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
+// Fresh-DB healing (round 5, final): inventory_movements ledger
+        // (1760000001) — the FIFO reservation writes a ledger row per batch.
+        "CREATE TABLE IF NOT EXISTS inventory_movements (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            product_variant_id UUID NOT NULL REFERENCES product_variants(id),
+            batch_id UUID REFERENCES batches(id),
+            movement_type TEXT NOT NULL,
+            quantity_delta INTEGER NOT NULL,
+            quantity_before INTEGER,
+            quantity_after INTEGER,
+            unit_cost NUMERIC,
+            source_type TEXT,
+            source_id TEXT,
+            reason TEXT,
+            actor_id UUID,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
 // Fresh-DB healing (round 4): batches soft-delete (1700000053) —
         // the FIFO stock reservation filters on it.
         "ALTER TABLE batches ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL",
