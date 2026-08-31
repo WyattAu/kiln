@@ -155,6 +155,33 @@ async fn confirm_payment_impl(
         "Payment confirmed — order marked as paid"
     );
 
+    // ── Emit domain event for realtime hub ─────────────────────────
+    // The event publisher will relay this to WebSocket subscribers
+    // (dispatch board, order status page). Non-critical: emit failure
+    // does not fail the payment.
+    if let Err(e) = sqlx::query(
+        "INSERT INTO domain_events (id, topic, kind, payload)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(format!("order:{order_id}"))
+    .bind("order.paid")
+    .bind(serde_json::json!({
+        "order_id": order_id.to_string(),
+        "order_number": order.order_number,
+        "provider": provider,
+        "total": order.total.to_string(),
+    }))
+    .execute(state.pool())
+    .await
+    {
+        tracing::warn!(
+            error = %e,
+            order_id = %order_id,
+            "confirm_payment: failed to emit order.paid event (non-fatal)"
+        );
+    }
+
     // ── Send payment received email ────────────────────────────────
     // Fetch order items once — used by both email and Telegram.
     let order_items: Vec<ecom_email::templates::OrderItemData> =
