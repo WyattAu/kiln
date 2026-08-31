@@ -29,6 +29,11 @@ enum CacheInner {
 /// without monotonic growth (stale entries previously lived forever).
 const STALE_GRACE: Duration = Duration::from_secs(60);
 
+/// Hard cap to bound peak memory under `q`-spam (`products:search:{:?q}`)
+/// combinatorial explosion. `2000 * 20KB ≈ 40 MB` — fits 512 MB free plan
+/// with baseline. Evicted via single random entry before insert (O(1)).
+const MAX_CACHE_ENTRIES: usize = 2000;
+
 #[derive(Clone)]
 struct CacheEntry {
     data: Vec<u8>,
@@ -154,6 +159,11 @@ impl CacheLayer {
             }
             CacheInner::Memory { store } => {
                 if let Ok(data) = serde_json::to_vec(value) {
+                    if store.len() >= MAX_CACHE_ENTRIES {
+                        if let Some(k) = store.iter().next().map(|e| e.key().clone()) {
+                            store.remove(&k);
+                        }
+                    }
                     let entry = CacheEntry {
                         data,
                         expires_at: Instant::now() + ttl,
@@ -183,14 +193,7 @@ impl CacheLayer {
                 }
             }
             CacheInner::Memory { store } => {
-                let keys_to_remove: Vec<String> = store
-                    .iter()
-                    .filter(|entry| matches_pattern(entry.key(), pattern))
-                    .map(|entry| entry.key().clone())
-                    .collect();
-                for key in keys_to_remove {
-                    store.remove(&key);
-                }
+                store.retain(|k, _| !matches_pattern(k, pattern));
             }
         }
     }

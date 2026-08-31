@@ -105,9 +105,7 @@ pub async fn list_products(
     };
     let total = total.cast_unsigned();
 
-    cache
-        .set(&cache_key, &(products.clone(), total), LIST_TTL)
-        .await;
+    cache.set(&cache_key, &(&products, total), LIST_TTL).await;
 
     Ok((
         headers,
@@ -225,9 +223,7 @@ pub async fn search_products(
     };
     let total = total.cast_unsigned();
 
-    cache
-        .set(&cache_key, &(products.clone(), total), LIST_TTL)
-        .await;
+    cache.set(&cache_key, &(&products, total), LIST_TTL).await;
 
     Ok((
         headers,

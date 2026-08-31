@@ -30,6 +30,23 @@ static IDEMPOTENCY_CACHE: std::sync::LazyLock<
 
 const IDEMPOTENCY_TTL: std::time::Duration = std::time::Duration::from_mins(30);
 
+static IDEMPOTENCY_JANITOR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn ensure_idempotency_janitor() {
+    if cfg!(test) {
+        return;
+    }
+    IDEMPOTENCY_JANITOR.get_or_init(|| {
+        tokio::spawn(async {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                interval.tick().await;
+                IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
+            }
+        });
+    });
+}
+
 /// POST /api/v1/orders/validate - validate cart items against DB
 ///
 /// OPTIMIZATION: Replaced N+1 pattern (querying each variant individually in a loop)
@@ -205,6 +222,7 @@ async fn create_order_inner(
         .map(std::string::ToString::to_string)
     {
         // Memory fast path (same-process sequential retries).
+        ensure_idempotency_janitor();
         IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
         if let Some(entry) = IDEMPOTENCY_CACHE.get(&idempotency_key) {
             let (cached_response, _) = entry.value();
@@ -694,6 +712,7 @@ async fn create_order_uncached(
         .map(std::string::ToString::to_string)
         && let Ok(response_json) = serde_json::to_string(&order_created)
     {
+        ensure_idempotency_janitor();
         IDEMPOTENCY_CACHE.insert(idempotency_key, (response_json, std::time::Instant::now()));
     }
 

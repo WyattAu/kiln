@@ -36,16 +36,23 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
 
-    impl IsRetryable for String {
+    #[derive(Debug)]
+    struct TestError(&'static str);
+    impl std::fmt::Display for TestError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl IsRetryable for TestError {
         fn is_retryable(&self) -> bool {
-            self == "retryable"
+            self.0 == "retryable"
         }
     }
 
     #[tokio::test]
     async fn succeeds_on_first_attempt() {
         let config = RetryConfig::no_retries();
-        let result = with_backoff(&config, || async { Ok::<i32, String>(42) }).await;
+        let result = with_backoff(&config, || async { Ok::<i32, TestError>(42) }).await;
         assert_eq!(result.unwrap(), 42);
     }
 
@@ -63,7 +70,7 @@ mod tests {
             async move {
                 let n = c.fetch_add(1, Ordering::SeqCst);
                 if n < 1 {
-                    Err("retryable".to_string())
+                    Err(TestError("retryable"))
                 } else {
                     Ok(42)
                 }
@@ -83,7 +90,7 @@ mod tests {
             let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
-                Err("fatal".to_string())
+                Err::<i32, TestError>(TestError("fatal"))
             }
         })
         .await;
@@ -105,7 +112,7 @@ mod tests {
             let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
-                Err::<i32, String>("retryable".to_string())
+                Err::<i32, TestError>(TestError("retryable"))
             }
         })
         .await;
