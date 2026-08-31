@@ -170,6 +170,12 @@ redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 # CLI / Config
 clap = { version = "4", features = ["derive", "env"] }
 
+# Shared crates
+webhookkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/webhookkit" }
+healthkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/healthkit", features = ["axum"] }
+fetchkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/fetchkit" }
+retry-backoff = { path = "/home/wyatt/dev/src/github.com/WyattAu/retry-backoff" }
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

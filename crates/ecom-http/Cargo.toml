@@ -69,9 +69,14 @@ base64.workspace = true
 image = { workspace = true }
 mime = { workspace = true }
 reqwest = { workspace = true }
+retry-backoff = { workspace = true }
 regex = "1"
 pulldown-cmark = { workspace = true }
 async-trait = "0.1"
+
+# Shared crates
+webhookkit = { workspace = true }
+healthkit = { workspace = true }
 
 # OpenTelemetry distributed tracing
 opentelemetry = "0.27"

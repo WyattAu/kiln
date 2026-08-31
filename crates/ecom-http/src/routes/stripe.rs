@@ -6,24 +6,18 @@
 
 #![allow(clippy::doc_markdown)]
 
-use std::fmt::Write;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::stripe_repo::CreateStripePayment;
-use hmac::{Hmac, Mac};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::state::AppState;
-
-type HmacSha256 = Hmac<Sha256>;
 
 const STRIPE_API_BASE: &str = "https://api.stripe.com/v1/payment_intents";
 
@@ -172,7 +166,7 @@ pub async fn webhook(
         )));
     }
 
-    // Verify webhook signature
+    // Verify webhook signature using webhookkit
     let sig = headers
         .get("stripe-signature")
         .and_then(|v| v.to_str().ok())
@@ -181,21 +175,22 @@ pub async fn webhook(
     let payload_str = std::str::from_utf8(&body)
         .map_err(|_| CoreError::BadRequest("Invalid UTF-8 in webhook body".into()))?;
 
-    // Parse the event
-    let event: serde_json::Value = if webhook_secret.is_empty() {
-        serde_json::from_slice(&body)
-            .map_err(|e| CoreError::BadRequest(format!("Invalid JSON: {e}")))?
-    } else {
-        // Verify signature using HMAC-SHA256
-        verify_stripe_signature(&webhook_secret, payload_str, sig)?;
-        serde_json::from_str(payload_str)
-            .map_err(|e| CoreError::BadRequest(format!("Invalid JSON: {e}")))?
-    };
+    let stripe_event = webhookkit::verify_stripe_webhook(payload_str, sig, &webhook_secret)
+        .map_err(|e| match e {
+            webhookkit::WebhookError::InvalidSignature => {
+                CoreError::BadRequest("Invalid Stripe signature".into())
+            }
+            webhookkit::WebhookError::ExpiredTimestamp => {
+                CoreError::BadRequest("Stripe signature timestamp expired".into())
+            }
+            _ => CoreError::BadRequest(format!("Webhook verification failed: {e}")),
+        })?;
 
-    let event_type = event["type"].as_str().unwrap_or("unknown");
+    let event = stripe_event.payload;
+    let event_type = &stripe_event.event_type;
     tracing::info!(event_type = %event_type, "Stripe webhook received");
 
-    match event_type {
+    match event_type.as_str() {
         "payment_intent.succeeded" => {
             let pi = &event["data"]["object"];
             let payment_intent_id = pi["id"].as_str().unwrap_or("");
@@ -328,55 +323,4 @@ fn require_stripe_key(state: &AppState) -> Result<String, CoreError> {
         ));
     }
     Ok(key)
-}
-
-/// Verify a Stripe webhook signature using HMAC-SHA256.
-fn verify_stripe_signature(secret: &str, payload: &str, sig_header: &str) -> Result<(), CoreError> {
-    let parts: std::collections::HashMap<&str, &str> = sig_header
-        .split(',')
-        .filter_map(|p| {
-            let mut iter = p.split('=');
-            let key = iter.next()?.trim();
-            let value = iter.next()?.trim();
-            Some((key, value))
-        })
-        .collect();
-
-    let timestamp = parts
-        .get("t")
-        .copied()
-        .ok_or_else(|| CoreError::BadRequest("Missing timestamp in Stripe signature".into()))?;
-    let v1_signature = parts
-        .get("v1")
-        .copied()
-        .ok_or_else(|| CoreError::BadRequest("Missing v1 signature in Stripe header".into()))?;
-
-    let signed_payload = format!("{timestamp}.{payload}");
-
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid HMAC key length")))?;
-    mac.update(signed_payload.as_bytes());
-
-    let expected_hex: String =
-        mac.finalize()
-            .into_bytes()
-            .iter()
-            .fold(String::new(), |mut acc, b| {
-                let _ = write!(acc, "{b:02x}");
-                acc
-            });
-
-    // Constant-time comparison
-    if expected_hex.len() == v1_signature.len()
-        && expected_hex
-            .as_bytes()
-            .iter()
-            .zip(v1_signature.as_bytes().iter())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
-    {
-        Ok(())
-    } else {
-        Err(CoreError::BadRequest("Invalid Stripe signature".into()))
-    }
 }

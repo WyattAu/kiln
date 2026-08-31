@@ -28,6 +28,7 @@ use crate::ports::{
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
 use ecom_core::BrandConfig;
+use healthkit::HealthRegistry;
 use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
 use ecom_email::templates::EmailGlobals;
@@ -126,6 +127,7 @@ pub struct AppState {
     email_changes: Arc<ecom_db::repositories::auth_repo::EmailChangeRepo>,
     store_credit: Arc<ecom_db::repositories::store_credit_repo::StoreCreditRepo>,
     token_secrets: ecom_auth::TokenSecrets,
+    health_registry: HealthRegistry,
 }
 
 impl AppState {
@@ -254,6 +256,7 @@ impl AppState {
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
             push: Arc::new(ecom_notify::LogPushAdapter),
+            health_registry: HealthRegistry::new(),
         }
     }
 
@@ -779,6 +782,12 @@ impl AppState {
     #[must_use]
     pub const fn token_secrets(&self) -> &ecom_auth::TokenSecrets {
         &self.token_secrets
+    }
+
+    /// Get the health check registry (for readiness/liveness probes).
+    #[must_use]
+    pub fn health_registry(&self) -> &HealthRegistry {
+        &self.health_registry
     }
 }
 

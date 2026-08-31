@@ -2,79 +2,39 @@
 //!
 //! Usage:
 //! ```ignore
-//! let result = retry::with_backoff(3, || async {
+//! use retry_backoff::RetryConfig;
+//!
+//! let result = retry::with_backoff(&RetryConfig::default(), || async {
 //!     client.post(url).send().await
 //! }).await;
 //! ```
 
-use std::time::Duration;
+pub use retry_backoff::{IsRetryable, RetryConfig, RetryError, with_backoff};
 
-/// Maximum delay between retries.
-const MAX_DELAY: Duration = Duration::from_secs(5);
+/// Newtype wrapper for `reqwest::Error` to implement [`IsRetryable`].
+///
+/// This exists because of Rust's orphan rules — we can't implement
+/// a foreign trait on a foreign type directly.
+#[derive(Debug)]
+pub struct ReqwestError(pub reqwest::Error);
 
-/// Initial delay before the first retry.
-const INITIAL_DELAY: Duration = Duration::from_millis(100);
-
-/// Trait for errors that can be classified as retryable.
-pub trait IsRetryable {
-    /// Should this error trigger a retry?
-    fn is_retryable(&self) -> bool;
+impl std::fmt::Display for ReqwestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
-impl IsRetryable for reqwest::Error {
+impl IsRetryable for ReqwestError {
     fn is_retryable(&self) -> bool {
-        self.is_timeout() || self.is_connect()
+        self.0.is_timeout() || self.0.is_connect()
     }
-}
-
-/// Execute an async operation with exponential backoff retry.
-///
-/// - `max_attempts`: Total number of attempts (including the first).
-/// - `operation`: The async closure to execute.
-///
-/// Returns `Ok(T)` on the first successful attempt, or `Err(E)` from the
-/// last attempt if all retries are exhausted.
-///
-/// # Delay Schedule
-///
-/// Attempt 1 fails → wait 100ms + jitter
-/// Attempt 2 fails → wait 200ms + jitter
-/// Attempt 3 fails → wait 400ms + jitter (capped at 5s)
-///
-/// Jitter is a random 0-50ms to prevent thundering herd.
-pub async fn with_backoff<F, Fut, T, E>(max_attempts: u32, operation: F) -> Result<T, E>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = Result<T, E>>,
-    E: IsRetryable,
-{
-    let mut delay = INITIAL_DELAY;
-
-    for attempt in 0..max_attempts {
-        match operation().await {
-            Ok(v) => return Ok(v),
-            Err(e) if e.is_retryable() && attempt + 1 < max_attempts => {
-                let jitter = Duration::from_millis(rand::random::<u64>() % 50);
-                let wait = (delay + jitter).min(MAX_DELAY);
-                tracing::warn!(
-                    attempt = attempt + 1,
-                    max_attempts,
-                    wait_ms = wait.as_millis(),
-                    "Retrying after retryable error"
-                );
-                tokio::time::sleep(wait).await;
-                delay = (delay * 2).min(MAX_DELAY);
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    unreachable!("loop must return before max_attempts is exceeded")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
 
     impl IsRetryable for String {
         fn is_retryable(&self) -> bool {
@@ -84,15 +44,23 @@ mod tests {
 
     #[tokio::test]
     async fn succeeds_on_first_attempt() {
-        let result: Result<i32, String> = with_backoff(3, || async { Ok(42) }).await;
+        let config = RetryConfig::no_retries();
+        let result: Result<i32, RetryError<String>> =
+            with_backoff(&config, || async { Ok(42) }).await;
         assert_eq!(result.unwrap(), 42);
     }
 
     #[tokio::test]
     async fn retries_on_retryable_error() {
-        let count = AtomicU32::new(0);
-        let result: Result<i32, String> = with_backoff(3, || {
-            let c = &count;
+        let count = Arc::new(AtomicU32::new(0));
+        let config = RetryConfig {
+            initial_delay: std::time::Duration::from_millis(1),
+            jitter: false,
+            ..Default::default()
+        };
+
+        let result: Result<i32, RetryError<String>> = with_backoff(&config, || {
+            let c = count.clone();
             async move {
                 let n = c.fetch_add(1, Ordering::SeqCst);
                 if n < 1 {
@@ -109,9 +77,11 @@ mod tests {
 
     #[tokio::test]
     async fn does_not_retry_non_retryable() {
-        let count = AtomicU32::new(0);
-        let result: Result<i32, String> = with_backoff(3, || {
-            let c = &count;
+        let count = Arc::new(AtomicU32::new(0));
+        let config = RetryConfig::aggressive();
+
+        let result: Result<i32, RetryError<String>> = with_backoff(&config, || {
+            let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
                 Err("fatal".to_string())
@@ -124,9 +94,16 @@ mod tests {
 
     #[tokio::test]
     async fn exhausts_retries() {
-        let count = AtomicU32::new(0);
-        let result: Result<i32, String> = with_backoff(2, || {
-            let c = &count;
+        let count = Arc::new(AtomicU32::new(0));
+        let config = RetryConfig {
+            max_retries: 1,
+            initial_delay: std::time::Duration::from_millis(1),
+            jitter: false,
+            ..Default::default()
+        };
+
+        let result: Result<i32, RetryError<String>> = with_backoff(&config, || {
+            let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
                 Err("retryable".to_string())

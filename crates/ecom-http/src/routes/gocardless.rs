@@ -110,6 +110,7 @@ struct GcPayment {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct GcWebhookPayload {
     events: Vec<GcEvent>,
 }
@@ -844,10 +845,6 @@ pub async fn webhook(
     headers: HeaderMap,
     body_bytes: Bytes,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    type HmacSha256 = Hmac<Sha256>;
-
     let webhook_secret = &state.config().gocardless_webhook_secret;
     if webhook_secret.is_empty() {
         return Err(CoreError::BadRequest(
@@ -856,39 +853,57 @@ pub async fn webhook(
     }
 
     // GoCardless sends signature in "Webhook-Signature" header
-    // as "hex=..." (HMAC-SHA256 of raw body)
     let signature_header = headers
         .get("Webhook-Signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    // Extract the hex value from "hex=abcd1234..." or just "abcd1234..."
-    let provided_sig = signature_header
-        .strip_prefix("hex=")
-        .unwrap_or(signature_header);
+    let payload_str = std::str::from_utf8(&body_bytes)
+        .map_err(|_| CoreError::BadRequest("Invalid UTF-8 in webhook body".into()))?;
 
-    let mut mac = HmacSha256::new_from_slice(webhook_secret.as_bytes())
-        .map_err(|_| CoreError::Internal(anyhow::anyhow!("Invalid webhook secret length")))?;
-    mac.update(&body_bytes);
-    let computed = hex::encode(mac.finalize().into_bytes());
+    // Verify signature using webhookkit
+    let gc_event = webhookkit::verify_gocardless_webhook(payload_str, signature_header, webhook_secret)
+        .map_err(|e| match e {
+            webhookkit::WebhookError::InvalidSignature => CoreError::Unauthorized,
+            _ => CoreError::BadRequest(format!("GoCardless webhook verification failed: {e}")),
+        })?;
 
-    if !constant_time_eq::constant_time_eq(computed.as_bytes(), provided_sig.as_bytes()) {
-        tracing::warn!("GoCardless webhook signature mismatch");
-        return Err(CoreError::Unauthorized);
-    }
+    // GoCardless events are in the "events" array — extract first event
+    let first_event = gc_event.payload.get("events")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
 
-    let payload: GcWebhookPayload = serde_json::from_slice(&body_bytes)
-        .map_err(|e| CoreError::BadRequest(format!("Invalid webhook payload: {e}")))?;
+    let event_type = first_event.get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let action = first_event.get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let links_value = first_event.get("links")
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
 
-    for event in &payload.events {
-        if let Err(e) = Box::pin(process_event(state.clone(), event)).await {
-            tracing::warn!(
-                event_type = %event.event_type,
-                action = %event.action,
-                error = %e,
-                "Failed to process GoCardless webhook event"
-            );
-        }
+    // Convert to the local GcEvent format for process_event
+    let event = GcEvent {
+        event_type,
+        action,
+        links: serde_json::from_value(links_value).unwrap_or(GcEventLinks {
+            payment: None,
+            mandate: None,
+        }),
+    };
+
+    if let Err(e) = Box::pin(process_event(state.clone(), &event)).await {
+        tracing::warn!(
+            event_type = %event.event_type,
+            action = %event.action,
+            error = %e,
+            "Failed to process GoCardless webhook event"
+        );
     }
 
     Ok(Json(ApiResponse::ok(serde_json::json!({"ok": true}))))

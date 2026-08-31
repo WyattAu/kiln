@@ -270,6 +270,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Health
         .route("/health", get(health::health))
         .route("/health/db", get(health::health_db))
+        .route("/health/readyz", get(health::readiness))
         // Tenant config (public, no auth)
         .route("/tenant/config", get(tenant_config::tenant_config))
         // Auth — stricter per-IP rate limit (login brute-force surface)

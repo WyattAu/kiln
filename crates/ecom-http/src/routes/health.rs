@@ -52,6 +52,34 @@ pub async fn health_db(State(pool): State<PgPool>) -> Result<Json<Value>, Status
     })))
 }
 
+/// Readiness probe using healthkit registry.
+///
+/// Returns 200 if all registered health checks pass, 503 otherwise.
+pub async fn readiness(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, StatusCode> {
+    let registry = state.health_registry();
+    let (status, checks) = registry
+        .check_readiness()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let response = json!({
+        "status": status.to_string(),
+        "checks": checks.iter().map(|c| json!({
+            "name": c.name,
+            "status": c.status.to_string(),
+            "duration_ms": c.duration.as_millis(),
+        })).collect::<Vec<_>>(),
+    });
+
+    if status.is_ready() {
+        Ok(Json(response))
+    } else {
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    }
+}
+
 /// Diagnostic endpoint showing system status (safe — no secrets exposed).
 pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
     let config = state.config();
