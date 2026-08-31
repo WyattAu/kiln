@@ -420,7 +420,39 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
-// Fresh-DB healing (continued): post-1700000022 chain columns/tables
+// Fresh-DB healing (round 3, final): locale (1700000061) and the
+        // analytics-foundation tables (1760000001) that the order-creation
+        // transaction and status trigger write into.
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS locale VARCHAR(8) NOT NULL DEFAULT 'en'",
+        "CREATE TABLE IF NOT EXISTS order_attribution (
+            order_id UUID PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+            visitor_id TEXT,
+            client_session_id UUID,
+            customer_id UUID,
+            email_key TEXT,
+            first_touch_channel TEXT,
+            last_touch_channel TEXT,
+            last_non_direct_channel TEXT,
+            first_touch_campaign_id TEXT,
+            last_touch_campaign_id TEXT,
+            last_non_direct_campaign_id TEXT,
+            touchpoint_count INTEGER NOT NULL DEFAULT 0,
+            touchpoints JSONB NOT NULL DEFAULT '[]'::jsonb,
+            captured_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            schema_version SMALLINT NOT NULL DEFAULT 1
+        )",
+        "CREATE TABLE IF NOT EXISTS order_status_history (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            from_status TEXT,
+            to_status TEXT NOT NULL,
+            changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            changed_by UUID,
+            source TEXT NOT NULL DEFAULT 'system',
+            metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_order_status_history_order ON order_status_history (order_id, changed_at)",
+        // Fresh-DB healing (continued): post-1700000022 chain columns/tables
         // (payment_method from 1700000045; promo/referral from 1790000016
         // and 1700000051).
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'crypto'",

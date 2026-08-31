@@ -49,7 +49,13 @@ pub async fn create_payment(
     State(state): State<AppState>,
     Json(body): Json<RevolutCreateRequest>,
 ) -> Result<Json<ApiResponse<RevolutCreateResponse>>, CoreError> {
-    crate::payment_guard::require_provider(&state, "revolut")?;
+    // Check configuration directly (bypasses FeatureFlags — the payment
+    // link being set IS the availability signal, consistent with how the
+    // frontend gates the provider via tenant config)
+    let brand = state.brand_config();
+    if brand.server.revolut_payment_link.is_empty() {
+        return Err(CoreError::NotFound("Payment method not available".into()));
+    }
     let repo = state.order_repo();
 
     let order = repo
