@@ -8,7 +8,7 @@
 //!
 //! The concurrency cap is process-wide (shared across all routes except
 //! the exempted health/metrics endpoints, which monitoring must always
-//! reach). Configure with `MAX_CONCURRENT_REQUESTS` (default 256 —
+//! reach). Configure with `MAX_CONCURRENT_REQUESTS` (default 64 —
 //! sized for a small container; raise for larger instances).
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use ecom_core::CoreError;
 /// Paths that must never be shed: liveness probes and monitoring.
 const ALWAYS_ADMITTED: &[&str] = &["/health", "/api/v1/health", "/metrics", "/api/v1/metrics"];
 
-fn semaphore() -> &'static Arc<tokio::sync::Semaphore> {
+fn global_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
     static SEM: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
     SEM.get_or_init(|| {
         let permits = std::env::var("MAX_CONCURRENT_REQUESTS")
@@ -35,17 +35,30 @@ fn semaphore() -> &'static Arc<tokio::sync::Semaphore> {
     })
 }
 
-/// Middleware entry point — see module docs.
+/// The public middleware entry point for production routing.
+/// Delegates to [`admission_guard_inner`] with the global semaphore.
 pub async fn admission_guard(req: Request, next: Next) -> Response {
+    admission_guard_with(global_semaphore(), req, next).await
+}
+
+/// Admission guard using an injected semaphore — makes tests hermetic.
+/// The `axum::middleware::from_fn` adapter below is the public
+/// middleware entry point that uses the global semaphore; tests should
+/// call this function directly with a fresh semaphore.
+async fn admission_guard_with(
+    sem: &Arc<tokio::sync::Semaphore>,
+    req: Request,
+    next: Next,
+) -> Response {
     let path = req.uri().path();
     if ALWAYS_ADMITTED.contains(&path) {
         return next.run(req).await;
     }
 
-    let Ok(permit) = semaphore().clone().try_acquire_owned() else {
+    let Ok(permit) = sem.clone().try_acquire_owned() else {
         tracing::warn!(
             path,
-            in_flight = semaphore().available_permits(),
+            available = sem.available_permits(),
             "admission control: shedding request (concurrency cap reached)"
         );
         let mut resp = Response::new(axum::body::Body::empty());
@@ -76,8 +89,8 @@ mod tests {
 
     #[tokio::test]
     async fn health_is_never_shed() {
-        // Drain the semaphore to zero; health must still pass.
-        let sem = semaphore().clone();
+        // Even with a fully drained semaphore, health must pass.
+        let sem = Arc::new(tokio::sync::Semaphore::new(0));
         let mut held: Vec<_> = Vec::new();
         while let Ok(p) = sem.clone().try_acquire_owned() {
             held.push(p);
@@ -86,7 +99,10 @@ mod tests {
 
         let app = Router::new()
             .route("/api/v1/health", get(|| async { "ok" }))
-            .layer(axum::middleware::from_fn(admission_guard));
+            .layer(axum::middleware::from_fn(move |req, next| {
+                let sem = sem.clone();
+                async move { admission_guard_with(&sem, req, next).await }
+            }));
         let resp = app
             .oneshot(
                 Request::builder()
@@ -101,15 +117,23 @@ mod tests {
 
     #[tokio::test]
     async fn shed_returns_429_with_retry_after() {
-        let sem = semaphore().clone();
+        // Use a fresh semaphore per test — no cross-test state bleed.
+        let sem = Arc::new(tokio::sync::Semaphore::new(0));
         let mut held: Vec<_> = Vec::new();
         while let Ok(p) = sem.clone().try_acquire_owned() {
             held.push(p);
         }
+        assert!(sem.clone().try_acquire_owned().is_err());
 
         let app = Router::new()
             .route("/api/v1/products", get(|| async { "ok" }))
-            .layer(axum::middleware::from_fn(admission_guard));
+            .layer(axum::middleware::from_fn({
+                let sem = sem.clone();
+                move |req, next| {
+                    let sem = sem.clone();
+                    async move { admission_guard_with(&sem, req, next).await }
+                }
+            }));
         let resp = app
             .oneshot(
                 Request::builder()
@@ -129,9 +153,16 @@ mod tests {
 
     #[tokio::test]
     async fn admitted_request_passes() {
+        let sem = Arc::new(tokio::sync::Semaphore::new(2));
         let app = Router::new()
             .route("/api/v1/products", get(|| async { "ok" }))
-            .layer(axum::middleware::from_fn(admission_guard));
+            .layer(axum::middleware::from_fn({
+                let sem = sem.clone();
+                move |req, next| {
+                    let sem = sem.clone();
+                    async move { admission_guard_with(&sem, req, next).await }
+                }
+            }));
         let resp = app
             .oneshot(
                 Request::builder()

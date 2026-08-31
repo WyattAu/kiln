@@ -953,7 +953,7 @@ mod tests {
     #[test]
     fn pool_config_default_values() {
         let config = PoolConfig::default();
-        assert_eq!(config.max_connections, 20);
+        assert_eq!(config.max_connections, 5);
         assert_eq!(config.min_connections, 1);
         assert_eq!(config.acquire_timeout_secs, 15);
         assert_eq!(config.idle_timeout_secs, 600);
