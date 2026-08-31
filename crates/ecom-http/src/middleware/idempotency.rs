@@ -59,7 +59,21 @@ const IDEMPOTENT_PATHS: &[&str] = &["/api/v1/orders", "/api/v1/payments"];
 static STORE: std::sync::OnceLock<IdempotencyStore> = std::sync::OnceLock::new();
 
 fn store() -> &'static IdempotencyStore {
-    STORE.get_or_init(IdempotencyStore::new)
+    STORE.get_or_init(|| {
+        let s = IdempotencyStore::new();
+        if !cfg!(test) {
+            tokio::spawn(async {
+                let mut interval = tokio::time::interval(Duration::from_secs(3600));
+                loop {
+                    interval.tick().await;
+                    if let Some(store) = STORE.get() {
+                        store.sweep();
+                    }
+                }
+            });
+        }
+        s
+    })
 }
 
 #[derive(Clone, Debug)]

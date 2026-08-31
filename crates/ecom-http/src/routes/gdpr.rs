@@ -121,6 +121,7 @@ async fn request_erasure_inner(
         )));
     }
     ERASURE_RATE_LIMIT.insert(ip_key, Instant::now());
+    ERASURE_RATE_LIMIT.retain(|_, t| t.elapsed() < ERASURE_RATE_LIMIT_DURATION);
 
     let gdpr_repo = state.gdpr_repo();
     let user_repo = state.user_repo();
