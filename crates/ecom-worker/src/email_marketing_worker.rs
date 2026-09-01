@@ -15,6 +15,10 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+/// Customers per keyset chunk in the marketing sync. Bounds the working
+/// set (profiles + their order stats) regardless of customer-base size.
+const SYNC_CHUNK: i64 = 1000;
+
 /// Configuration for the email marketing sync worker.
 #[derive(Debug, Clone)]
 pub struct EmailMarketingConfig {
@@ -113,61 +117,76 @@ pub async fn run(pool: PgPool, config: EmailMarketingConfig, worker_lock: Option
 }
 
 /// Perform a single sync cycle.
+///
+/// Iterates the customer base in email-ordered keyset chunks so memory
+/// stays bounded (the previous version loaded every customer with order
+/// stats into one Vec for the whole pass). The webhook call per customer
+/// is inherently sequential against an external API, but each chunk's
+/// profiles are dropped after it is processed.
 async fn sync_once(pool: &PgPool, config: &EmailMarketingConfig) -> anyhow::Result<()> {
-    // Fetch all customers with their order stats
-    let customers = fetch_customer_profiles(pool).await?;
-
-    if customers.is_empty() {
-        tracing::debug!("No customers to sync");
-        return Ok(());
-    }
-
-    tracing::info!(
-        customer_count = customers.len(),
-        "Syncing customer profiles to email platform"
-    );
-
     let client = ecom_http_crate_safe_client();
     let mut synced = 0;
     let mut failed = 0;
+    let mut cursor: Option<String> = None;
 
-    for customer in &customers {
-        match client
-            .post(&config.webhook_url)
-            .bearer_auth(&config.api_key)
-            .json(customer)
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status().is_success() => {
-                synced += 1;
+    loop {
+        let customers = fetch_customer_profiles(pool, cursor.as_deref()).await?;
+        if customers.is_empty() {
+            break;
+        }
+
+        tracing::info!(
+            customer_count = customers.len(),
+            "Syncing customer profiles to email platform"
+        );
+
+        for customer in &customers {
+            match client
+                .post(&config.webhook_url)
+                .bearer_auth(&config.api_key)
+                .json(customer)
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    synced += 1;
+                }
+                Ok(resp) => {
+                    failed += 1;
+                    tracing::warn!(
+                        email = %customer.email,
+                        status = %resp.status(),
+                        "Email platform rejected customer profile"
+                    );
+                }
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!(email = %customer.email, error = %e, "Failed to sync customer");
+                }
             }
-            Ok(resp) => {
-                failed += 1;
-                tracing::warn!(
-                    email = %customer.email,
-                    status = %resp.status(),
-                    "Email platform rejected customer profile"
-                );
-            }
-            Err(e) => {
-                failed += 1;
-                tracing::warn!(email = %customer.email, error = %e, "Failed to sync customer");
-            }
+        }
+
+        cursor = customers.last().map(|c| c.email.clone());
+        // Infallible for our constant; try_from keeps pedantic clippy quiet
+        // about the narrowing cast on 32-bit targets.
+        if customers.len() < usize::try_from(SYNC_CHUNK).unwrap_or(usize::MAX) {
+            break;
         }
     }
 
-    tracing::info!(
-        synced,
-        failed,
-        total = customers.len(),
-        "Email marketing sync complete"
-    );
+    tracing::info!(synced, failed, "Email marketing sync complete");
     Ok(())
 }
 
-/// Fetch all customers with their order statistics from the database.
-async fn fetch_customer_profiles(pool: &PgPool) -> anyhow::Result<Vec<CustomerProfile>> {
+/// Fetch one keyset chunk of customers with their order statistics.
+///
+/// `after_email` is the exclusive keyset cursor (the last email of the
+/// previous chunk); the rows are ordered by `email` (unique + indexed) so
+/// the cursor is stable. A chunk is at most [`SYNC_CHUNK`] customers.
+async fn fetch_customer_profiles(
+    pool: &PgPool,
+    after_email: Option<&str>,
+) -> anyhow::Result<Vec<CustomerProfile>> {
     let rows = sqlx::query_as::<_, CustomerStatsRow>(
         r"SELECT
             u.email,
@@ -180,10 +199,14 @@ async fn fetch_customer_profiles(pool: &PgPool) -> anyhow::Result<Vec<CustomerPr
          FROM users u
          LEFT JOIN orders o ON o.user_id = u.id AND o.status NOT IN ('cancelled', 'pending_payment')
          WHERE u.role IN ('customer', 'admin')
+           AND ($1::text IS NULL OR u.email > $1)
          GROUP BY u.id, u.email, u.first_name, u.last_name, u.created_at
          HAVING COUNT(o.id) > 0
-         ORDER BY lifetime_value DESC",
+         ORDER BY u.email ASC
+         LIMIT $2",
     )
+    .bind(after_email)
+    .bind(SYNC_CHUNK)
     .fetch_all(pool)
     .await?;
 
