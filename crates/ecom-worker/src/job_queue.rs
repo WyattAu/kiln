@@ -42,6 +42,11 @@ const RETRY_KEY: &str = "kp:jobs:retry";
 /// dequeue timestamp — enables visibility-timeout recovery).
 const INFLIGHT_KEY: &str = "kp:jobs:inflight";
 
+/// Page size for draining the retry/in-flight zsets. Bounds the number
+/// of job JSON payloads held in memory at once during a backlog spike
+/// (e.g. a mass email failure dumping thousands of jobs into retry).
+const ZSET_PROMOTE_PAGE_SIZE: usize = 200;
+
 /// Atomically move a member from a source zset to a destination list,
 /// but only if the member is still present in the source.
 ///
@@ -356,6 +361,12 @@ impl JobQueue {
     /// The Lua guard ensures a job that was acked or retried in the
     /// meantime is not duplicated. Returns the number of reclaimed jobs.
     ///
+    /// Stale jobs are drained in pages of [`ZSET_PROMOTE_PAGE_SIZE`]: a
+    /// mass worker crash must not materialize every in-flight JSON
+    /// payload in memory at once. Each promotion removes the member from
+    /// the zset (atomically, via Lua), so the next page continues where
+    /// this one ended, and a short or empty page ends the loop.
+    ///
     /// # Errors
     ///
     /// Returns an error if Redis communication or the duration
@@ -372,27 +383,46 @@ impl JobQueue {
             .await
             .context("Failed to get Redis connection")?;
 
-        let stale: Vec<String> = conn
-            .zrangebyscore::<_, _, _, Vec<String>>(INFLIGHT_KEY, 0.0, cutoff_ms)
-            .await
-            .context("Failed to scan in-flight jobs")?;
-
         let mut reclaimed = 0usize;
-        for json in &stale {
-            let moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
-                .key(INFLIGHT_KEY)
-                .key(QUEUE_KEY)
-                .arg(json.as_str())
-                .invoke_async(&mut conn)
+        let mut scanned = 0usize;
+        loop {
+            let page: Vec<String> = redis::cmd("ZRANGEBYSCORE")
+                .arg(INFLIGHT_KEY)
+                .arg(0.0)
+                .arg(cutoff_ms)
+                .arg("LIMIT")
+                .arg(0i64)
+                .arg(ZSET_PROMOTE_PAGE_SIZE)
+                .query_async::<Vec<String>>(&mut conn)
                 .await
-                .context("Failed to reclaim stale job")?;
-            reclaimed += usize::try_from(moved).unwrap_or(0);
+                .context("Failed to scan in-flight jobs")?;
+
+            if page.is_empty() {
+                break;
+            }
+
+            for json in &page {
+                let moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
+                    .key(INFLIGHT_KEY)
+                    .key(QUEUE_KEY)
+                    .arg(json.as_str())
+                    .invoke_async(&mut conn)
+                    .await
+                    .context("Failed to reclaim stale job")?;
+                reclaimed += usize::try_from(moved).unwrap_or(0);
+            }
+
+            scanned += page.len();
+
+            if page.len() < ZSET_PROMOTE_PAGE_SIZE {
+                break;
+            }
         }
 
         if reclaimed > 0 {
             tracing::warn!(
                 reclaimed,
-                scanned = stale.len(),
+                scanned,
                 "Reclaimed stale in-flight jobs (worker presumed dead)"
             );
         }
@@ -400,31 +430,55 @@ impl JobQueue {
     }
 
     /// Process the retry sorted set, moving due jobs back to the main queue.
+    ///
+    /// Due retries are drained in pages of [`ZSET_PROMOTE_PAGE_SIZE`]
+    /// (same bounding rationale as [`Self::reclaim_stale`]): this runs on
+    /// every dequeue, so a big backlog must not be loaded into memory or
+    /// promote each job with its own round-trip.
     #[allow(clippy::cast_precision_loss)]
     async fn process_retry_queue(&self, conn: &mut deadpool_redis::Connection) -> Result<()> {
         let now = Utc::now().timestamp_millis() as f64;
 
-        // Get jobs where score (retry_at) <= now
-        let results: Vec<String> = conn
-            .zrangebyscore::<_, _, _, Vec<String>>(RETRY_KEY, 0.0, now)
-            .await
-            .context("Failed to check retry queue")?;
-
-        for json in &results {
-            // Atomic ZREM+LPUSH: two racing consumers can neither
-            // duplicate nor drop the job (the old three-round-trip
-            // version could do both).
-            let _moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
-                .key(RETRY_KEY)
-                .key(QUEUE_KEY)
-                .arg(json.as_str())
-                .invoke_async(conn)
+        let mut promoted = 0usize;
+        loop {
+            // Get due jobs where score (retry_at) <= now, bounded to a page.
+            let page: Vec<String> = redis::cmd("ZRANGEBYSCORE")
+                .arg(RETRY_KEY)
+                .arg(0.0)
+                .arg(now)
+                .arg("LIMIT")
+                .arg(0i64)
+                .arg(ZSET_PROMOTE_PAGE_SIZE)
+                .query_async::<Vec<String>>(conn)
                 .await
-                .context("Failed to promote retry job to main queue")?;
+                .context("Failed to check retry queue")?;
+
+            if page.is_empty() {
+                break;
+            }
+
+            for json in &page {
+                // Atomic ZREM+LPUSH: two racing consumers can neither
+                // duplicate nor drop the job (the old three-round-trip
+                // version could do both).
+                let _moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
+                    .key(RETRY_KEY)
+                    .key(QUEUE_KEY)
+                    .arg(json.as_str())
+                    .invoke_async(conn)
+                    .await
+                    .context("Failed to promote retry job to main queue")?;
+            }
+
+            promoted += page.len();
+
+            if page.len() < ZSET_PROMOTE_PAGE_SIZE {
+                break;
+            }
         }
 
-        if !results.is_empty() {
-            tracing::debug!(count = results.len(), "Moved retry jobs back to main queue");
+        if promoted > 0 {
+            tracing::debug!(count = promoted, "Moved retry jobs back to main queue");
         }
 
         Ok(())
