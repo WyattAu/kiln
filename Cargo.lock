@@ -2670,6 +2670,7 @@ dependencies = [
  "image 0.25.10",
  "insta",
  "jsonwebtoken",
+ "loop-retry",
  "mime",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2682,7 +2683,6 @@ dependencies = [
  "redis",
  "regex",
  "reqwest",
- "retry-backoff",
  "rust_decimal",
  "sentry",
  "serde",
@@ -3579,7 +3579,7 @@ dependencies = [
 [[package]]
 name = "healthkit"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/healthkit.git?rev=aa7965eeaa04f8b9c36c15ab22ed49e2ee983231#aa7965eeaa04f8b9c36c15ab22ed49e2ee983231"
+source = "git+https://github.com/WyattAu/healthkit.git#aa7965eeaa04f8b9c36c15ab22ed49e2ee983231"
 dependencies = [
  "axum 0.8.9",
  "serde",
@@ -4406,6 +4406,16 @@ name = "log"
 version = "0.4.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
+
+[[package]]
+name = "loop-retry"
+version = "0.1.0"
+source = "git+https://github.com/WyattAu/retry-backoff.git#d126e511bac2a0d215f5ee6536fb6312986ecc4f"
+dependencies = [
+ "rand 0.9.5",
+ "thiserror 2.0.20",
+ "tokio",
+]
 
 [[package]]
 name = "loop9"
@@ -6271,16 +6281,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webpki-roots 1.0.9",
-]
-
-[[package]]
-name = "retry-backoff"
-version = "0.1.0"
-source = "git+https://github.com/WyattAu/retry-backoff.git?rev=9431b14e896f5c0700a617db60bc23f9a625387b#9431b14e896f5c0700a617db60bc23f9a625387b"
-dependencies = [
- "rand 0.9.5",
- "thiserror 2.0.20",
- "tokio",
 ]
 
 [[package]]
@@ -8593,7 +8593,7 @@ dependencies = [
 [[package]]
 name = "webhookkit"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/webhookkit.git?rev=0057d2b02795de43206f003169ad78e50f6bd679#0057d2b02795de43206f003169ad78e50f6bd679"
+source = "git+https://github.com/WyattAu/webhookkit.git#fdd7edd6ccedf456dc2812ede24d6ad9932bbe82"
 dependencies = [
  "hex",
  "hmac",
