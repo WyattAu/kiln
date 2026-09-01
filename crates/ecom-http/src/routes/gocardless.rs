@@ -862,28 +862,34 @@ pub async fn webhook(
         .map_err(|_| CoreError::BadRequest("Invalid UTF-8 in webhook body".into()))?;
 
     // Verify signature using webhookkit
-    let gc_event = webhookkit::verify_gocardless_webhook(payload_str, signature_header, webhook_secret)
-        .map_err(|e| match e {
-            webhookkit::WebhookError::InvalidSignature => CoreError::Unauthorized,
-            _ => CoreError::BadRequest(format!("GoCardless webhook verification failed: {e}")),
-        })?;
+    let gc_event =
+        webhookkit::verify_gocardless_webhook(payload_str, signature_header, webhook_secret)
+            .map_err(|e| match e {
+                webhookkit::WebhookError::InvalidSignature => CoreError::Unauthorized,
+                _ => CoreError::BadRequest(format!("GoCardless webhook verification failed: {e}")),
+            })?;
 
     // GoCardless events are in the "events" array — extract first event
-    let first_event = gc_event.payload.get("events")
+    let first_event = gc_event
+        .payload
+        .get("events")
         .and_then(|v| v.as_array())
         .and_then(|arr| arr.first())
         .cloned()
         .unwrap_or(serde_json::json!({}));
 
-    let event_type = first_event.get("type")
+    let event_type = first_event
+        .get("type")
         .and_then(|v| v.as_str())
         .unwrap_or("unknown")
         .to_string();
-    let action = first_event.get("action")
+    let action = first_event
+        .get("action")
         .and_then(|v| v.as_str())
         .unwrap_or("unknown")
         .to_string();
-    let links_value = first_event.get("links")
+    let links_value = first_event
+        .get("links")
         .cloned()
         .unwrap_or(serde_json::json!({}));
 

@@ -28,12 +28,12 @@ use crate::ports::{
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
 use ecom_core::BrandConfig;
-use healthkit::HealthRegistry;
 use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
 use ecom_email::templates::EmailGlobals;
 use ecom_wallet::HdWallet;
 use ecom_worker::{BrandInfo, EmailSender, JobQueue, NotificationService, SharedInvoiceSender};
+use healthkit::HealthRegistry;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 

@@ -185,9 +185,7 @@ impl Hub {
     pub async fn unsubscribe(&self, topic: &str) {
         let should_remove = {
             let topics = self.inner.topics.read().await;
-            topics
-                .get(topic)
-                .is_some_and(|s| s.receiver_count() == 0)
+            topics.get(topic).is_some_and(|s| s.receiver_count() == 0)
         };
         if should_remove {
             self.inner.topics.write().await.remove(topic);

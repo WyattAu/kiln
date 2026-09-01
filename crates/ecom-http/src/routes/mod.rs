@@ -427,10 +427,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/menu/{variant_id}/sold-out",
             post(menu::mark_sold_out).delete(menu::revive),
         )
-        .route(
-            "/admin/menu/sold-out/bulk",
-            post(menu::bulk_sold_out),
-        )
+        .route("/admin/menu/sold-out/bulk", post(menu::bulk_sold_out))
         .route(
             "/admin/menu/{variant_id}/ops",
             axum::routing::put(menu::set_ops),

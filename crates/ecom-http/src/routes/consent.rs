@@ -79,7 +79,10 @@ pub async fn record_consent(
     let user_id: Option<Uuid> = {
         use crate::middleware::auth::MaybeUser;
         use axum::extract::FromRequestParts;
-        let (mut parts, _) = axum::http::Request::builder().body(()).unwrap().into_parts();
+        let (mut parts, _) = axum::http::Request::builder()
+            .body(())
+            .unwrap()
+            .into_parts();
         parts.headers = headers.clone();
         MaybeUser::from_request_parts(&mut parts, &state)
             .await

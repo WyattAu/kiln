@@ -55,9 +55,7 @@ pub async fn health_db(State(pool): State<PgPool>) -> Result<Json<Value>, Status
 /// Readiness probe using healthkit registry.
 ///
 /// Returns 200 if all registered health checks pass, 503 otherwise.
-pub async fn readiness(
-    State(state): State<AppState>,
-) -> Result<Json<Value>, StatusCode> {
+pub async fn readiness(State(state): State<AppState>) -> Result<Json<Value>, StatusCode> {
     let registry = state.health_registry();
     let (status, checks) = registry
         .check_readiness()

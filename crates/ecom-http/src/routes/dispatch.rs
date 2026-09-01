@@ -40,7 +40,13 @@ pub async fn create_rider(
     // Use a test user ID for now; in production, link to auth user.
     let user_id = uuid::Uuid::now_v7();
     let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
-        .upsert(user_id, &body.name, body.phone.as_deref(), body.vehicle_type.as_deref(), body.zone_id)
+        .upsert(
+            user_id,
+            &body.name,
+            body.phone.as_deref(),
+            body.vehicle_type.as_deref(),
+            body.zone_id,
+        )
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
 

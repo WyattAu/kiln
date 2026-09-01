@@ -9,7 +9,7 @@
 //! }).await;
 //! ```
 
-pub use retry_backoff::{IsRetryable, RetryConfig, with_backoff};
+pub use retry_backoff::{IsRetryable, RetryConfig, RetryError, with_backoff};
 
 /// Newtype wrapper for `reqwest::Error` to implement [`IsRetryable`].
 ///
@@ -33,26 +33,37 @@ impl IsRetryable for ReqwestError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    #[derive(Debug)]
-    struct TestError(&'static str);
-    impl std::fmt::Display for TestError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(self.0)
-        }
-    }
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    struct TestError(String);
+
     impl IsRetryable for TestError {
         fn is_retryable(&self) -> bool {
             self.0 == "retryable"
         }
     }
 
+    impl From<String> for TestError {
+        fn from(s: String) -> Self {
+            Self(s)
+        }
+    }
+
+    impl std::fmt::Display for TestError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
+        }
+    }
+
+    impl std::error::Error for TestError {}
+
     #[tokio::test]
     async fn succeeds_on_first_attempt() {
         let config = RetryConfig::no_retries();
-        let result = with_backoff(&config, || async { Ok::<i32, TestError>(42) }).await;
+        let result: Result<i32, RetryError<TestError>> =
+            with_backoff(&config, || async { Ok(42) }).await;
         assert_eq!(result.unwrap(), 42);
     }
 
@@ -65,12 +76,12 @@ mod tests {
             ..Default::default()
         };
 
-        let result = with_backoff(&config, || {
+        let result: Result<i32, RetryError<TestError>> = with_backoff(&config, || {
             let c = count.clone();
             async move {
                 let n = c.fetch_add(1, Ordering::SeqCst);
                 if n < 1 {
-                    Err(TestError("retryable"))
+                    Err("retryable".to_string().into())
                 } else {
                     Ok(42)
                 }
@@ -86,11 +97,11 @@ mod tests {
         let count = Arc::new(AtomicU32::new(0));
         let config = RetryConfig::aggressive();
 
-        let result = with_backoff(&config, || {
+        let result: Result<i32, RetryError<TestError>> = with_backoff(&config, || {
             let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
-                Err::<i32, TestError>(TestError("fatal"))
+                Err("fatal".to_string().into())
             }
         })
         .await;
@@ -108,11 +119,11 @@ mod tests {
             ..Default::default()
         };
 
-        let result = with_backoff(&config, || {
+        let result: Result<i32, RetryError<TestError>> = with_backoff(&config, || {
             let c = count.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
-                Err::<i32, TestError>(TestError("retryable"))
+                Err("retryable".to_string().into())
             }
         })
         .await;

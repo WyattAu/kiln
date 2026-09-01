@@ -197,7 +197,7 @@ impl PushPort for FcmAdapter {
 ///
 /// Uses the service account's RSA private key to sign the JWT via `jsonwebtoken`.
 fn create_jwt(sa: &serde_json::Value, payload: &serde_json::Value) -> Result<String> {
-    use jsonwebtoken::{encode, EncodingKey, Header};
+    use jsonwebtoken::{EncodingKey, Header, encode};
 
     let private_key_pem = sa["private_key"]
         .as_str()
