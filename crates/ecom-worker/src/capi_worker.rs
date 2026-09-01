@@ -137,6 +137,9 @@ impl CapiWorker {
             "Starting CAPI worker"
         );
 
+        // Consume the immediate first tick: don't burst a full conversion
+        // pass at boot (avoids the restart -> heavy cycle -> OOM loop).
+        interval.tick().await;
         loop {
             interval.tick().await;
             // Distributed lock: skip cycle if another instance holds the lock

@@ -398,12 +398,7 @@ impl EmailClient {
     }
 
     /// Serialise and POST a fully-built email request to the active provider.
-    async fn dispatch(
-        &self,
-        to: &str,
-        subject: &str,
-        body: EmailBody,
-    ) -> Result<EmailResult> {
+    async fn dispatch(&self, to: &str, subject: &str, body: EmailBody) -> Result<EmailResult> {
         self.dispatch_with_meta(to, subject, body, None, None).await
     }
 

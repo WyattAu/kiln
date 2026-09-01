@@ -171,9 +171,9 @@ redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 clap = { version = "4", features = ["derive", "env"] }
 
 # Shared crates
-webhookkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/webhookkit" }
-healthkit = { path = "/home/wyatt/dev/src/github.com/WyattAu/healthkit", features = ["axum"] }
-retry-backoff = { path = "/home/wyatt/dev/src/github.com/WyattAu/retry-backoff" }
+webhookkit = { git = "https://github.com/WyattAu/webhookkit.git", rev = "0057d2b02795de43206f003169ad78e50f6bd679" }
+healthkit = { git = "https://github.com/WyattAu/healthkit.git", rev = "aa7965eeaa04f8b9c36c15ab22ed49e2ee983231", features = ["axum"] }
+retry-backoff = { git = "https://github.com/WyattAu/retry-backoff.git", rev = "9431b14e896f5c0700a617db60bc23f9a625387b" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

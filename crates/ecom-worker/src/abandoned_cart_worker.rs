@@ -137,6 +137,9 @@ impl AbandonedCartWorker {
             );
         }
 
+        // Consume the immediate first tick: don't burst a full recovery pass
+        // at boot (avoids the restart -> heavy cycle -> OOM -> restart loop).
+        interval.tick().await;
         loop {
             interval.tick().await;
             // The distributed lock is acquired inside `run_cycle` (not here)

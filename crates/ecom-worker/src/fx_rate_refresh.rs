@@ -110,6 +110,9 @@ impl FxRateRefreshWorker {
             interval_secs = self.config.interval_secs,
             "FX rate refresh worker started"
         );
+        // Consume the immediate first tick: don't burst an FX refresh at
+        // boot (avoids the restart -> heavy cycle -> OOM -> restart loop).
+        interval.tick().await;
         loop {
             interval.tick().await;
             // Distributed lock: skip cycle if another instance holds the lock

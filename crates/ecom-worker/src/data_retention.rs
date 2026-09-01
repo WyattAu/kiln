@@ -68,6 +68,10 @@ impl DataRetentionWorker {
             "Starting data retention worker"
         );
 
+        // Consume the immediate first tick: the retention cycle touches big
+        // tables (DELETEs + matview refresh), so running it at every boot
+        // turns one OOM into a crash loop on memory-constrained instances.
+        interval.tick().await;
         loop {
             interval.tick().await;
             // Distributed lock: skip cycle if another instance holds the lock

@@ -184,6 +184,9 @@ impl ReorderReminderWorker {
             );
         }
 
+        // Consume the immediate first tick: don't burst a full reminder pass
+        // at boot (avoids the restart -> heavy cycle -> OOM -> restart loop).
+        interval.tick().await;
         loop {
             interval.tick().await;
             // Distributed lock: skip cycle if another instance holds the lock

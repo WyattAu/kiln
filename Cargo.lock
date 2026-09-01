@@ -3579,6 +3579,7 @@ dependencies = [
 [[package]]
 name = "healthkit"
 version = "0.1.0"
+source = "git+https://github.com/WyattAu/healthkit.git?rev=aa7965eeaa04f8b9c36c15ab22ed49e2ee983231#aa7965eeaa04f8b9c36c15ab22ed49e2ee983231"
 dependencies = [
  "axum 0.8.9",
  "serde",
@@ -6275,6 +6276,7 @@ dependencies = [
 [[package]]
 name = "retry-backoff"
 version = "0.1.0"
+source = "git+https://github.com/WyattAu/retry-backoff.git?rev=9431b14e896f5c0700a617db60bc23f9a625387b#9431b14e896f5c0700a617db60bc23f9a625387b"
 dependencies = [
  "rand 0.9.5",
  "thiserror 2.0.20",
@@ -8591,6 +8593,7 @@ dependencies = [
 [[package]]
 name = "webhookkit"
 version = "0.1.0"
+source = "git+https://github.com/WyattAu/webhookkit.git?rev=0057d2b02795de43206f003169ad78e50f6bd679#0057d2b02795de43206f003169ad78e50f6bd679"
 dependencies = [
  "hex",
  "hmac",
