@@ -63,7 +63,7 @@ fn store() -> &'static IdempotencyStore {
         let s = IdempotencyStore::new();
         if !cfg!(test) {
             tokio::spawn(async {
-                let mut interval = tokio::time::interval(Duration::from_secs(3600));
+                let mut interval = tokio::time::interval(Duration::from_hours(1));
                 loop {
                     interval.tick().await;
                     if let Some(store) = STORE.get() {

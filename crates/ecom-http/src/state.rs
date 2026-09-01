@@ -155,12 +155,8 @@ impl AppState {
 
     /// Build the full `AppState` from a pool, `config`, and `brand_config`.
     async fn build_state(pool: PgPool, config: Config, brand_config: BrandConfig) -> Self {
-        let cache = CacheLayer::new(if config.redis_url.is_empty() {
-            None
-        } else {
-            Some(config.redis_url.as_str())
-        })
-        .await;
+        let redis = if config.redis_url.is_empty() { None } else { Some(config.redis_url.as_str()) };
+        let cache = CacheLayer::new(redis).await;
         let stock_service = StockService::new(pool.clone());
         let token_secrets = ecom_auth::TokenSecrets::from_env();
         // Fail boot on weak token secrets: a short HS256 secret silently
@@ -786,7 +782,7 @@ impl AppState {
 
     /// Get the health check registry (for readiness/liveness probes).
     #[must_use]
-    pub fn health_registry(&self) -> &HealthRegistry {
+    pub const fn health_registry(&self) -> &HealthRegistry {
         &self.health_registry
     }
 }

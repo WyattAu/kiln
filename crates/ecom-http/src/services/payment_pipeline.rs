@@ -491,7 +491,7 @@ async fn confirm_payment_impl(
                 platform: Platform::Fcm, // Default; will be determined by user's platform
             },
             &PushMessage {
-                title: format!("Payment received"),
+                title: "Payment received".to_string(),
                 body: format!("Order #{order_number} (£{total}) has been confirmed. We're preparing your order."),
                 deeplink: Some(format!("homebite://orders/{order_id}")),
                 data: std::collections::HashMap::from([
