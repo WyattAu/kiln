@@ -4410,7 +4410,7 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 [[package]]
 name = "loop-retry"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/retry-backoff.git#d126e511bac2a0d215f5ee6536fb6312986ecc4f"
+source = "git+https://github.com/WyattAu/retry-backoff.git?rev=d126e511bac2a0d215f5ee6536fb6312986ecc4f#d126e511bac2a0d215f5ee6536fb6312986ecc4f"
 dependencies = [
  "rand 0.9.5",
  "thiserror 2.0.20",

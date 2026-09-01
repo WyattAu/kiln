@@ -173,7 +173,7 @@ clap = { version = "4", features = ["derive", "env"] }
 # Shared crates
 webhookkit = { git = "https://github.com/WyattAu/webhookkit.git" }
 healthkit = { git = "https://github.com/WyattAu/healthkit.git", features = ["axum"] }
-retry-backoff = { git = "https://github.com/WyattAu/retry-backoff.git", rev = "9431b14e896f5c0700a617db60bc23f9a625387b", package = "loop-retry" }
+retry-backoff = { git = "https://github.com/WyattAu/retry-backoff.git", rev = "d126e511bac2a0d215f5ee6536fb6312986ecc4f", package = "loop-retry" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
