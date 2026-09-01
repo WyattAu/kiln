@@ -12,6 +12,11 @@ use std::time::Duration;
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
 
+/// Rows per multi-row upsert into `customer_quant_scores`. Bounds the
+/// working set and statement size — small enough to stay well under
+/// Postgres' parameter limits, large enough to cut round-trips.
+const QUANT_DESK_CHUNK: usize = 250;
+
 /// Customer order-history features used by the scoring models.
 #[derive(Debug, Clone)]
 struct CustomerFeatures {
@@ -51,26 +56,34 @@ impl QuantDeskWorker {
         let features = self.extract_features().await?;
         tracing::info!(customers = features.len(), "Quant desk: scoring customers");
 
-        for f in &features {
-            let churn_risk = compute_churn_risk(f);
-            let next_purchase_days = predict_next_purchase_days(f);
-            let segment = classify_segment(f, churn_risk);
-
-            let _ = sqlx::query(
-                r"INSERT INTO customer_quant_scores (user_id, churn_risk, next_purchase_days, segment, scored_at)
-                   VALUES ($1, $2, $3, $4, now())
-                   ON CONFLICT (user_id) DO UPDATE SET
+        // Chunked multi-row upsert — the previous per-customer `execute` loop
+        // made one round-trip per customer (N+1) and kept the profile Vec
+        // alive for the whole pass. Batching bounds the working set and cuts
+        // the cycle from N round-trips to N/CHUNK.
+        for chunk in features.chunks(QUANT_DESK_CHUNK) {
+            let mut qb = sqlx::QueryBuilder::new(
+                r"INSERT INTO customer_quant_scores
+                       (user_id, churn_risk, next_purchase_days, segment, scored_at)
+                   VALUES ",
+            );
+            qb.push_values(chunk, |mut b, f| {
+                let churn_risk = compute_churn_risk(f);
+                let next_purchase_days = predict_next_purchase_days(f);
+                let segment = classify_segment(f, churn_risk);
+                b.push_bind(f.user_id)
+                    .push_bind(churn_risk)
+                    .push_bind(next_purchase_days)
+                    .push_bind(segment)
+                    .push("now()");
+            });
+            qb.push(
+                r" ON CONFLICT (user_id) DO UPDATE SET
                      churn_risk = EXCLUDED.churn_risk,
                      next_purchase_days = EXCLUDED.next_purchase_days,
                      segment = EXCLUDED.segment,
                      scored_at = now()",
-            )
-            .bind(f.user_id)
-            .bind(churn_risk)
-            .bind(next_purchase_days)
-            .bind(&segment)
-            .execute(&self.pool)
-            .await;
+            );
+            let _ = qb.build().execute(&self.pool).await;
         }
 
         Ok(())
