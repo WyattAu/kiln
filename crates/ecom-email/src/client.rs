@@ -35,8 +35,15 @@ pub struct EmailLogEvent {
     pub bcc: Option<Vec<String>>,
 }
 
-/// Type alias for the unbounded sender used by the logging channel.
-pub type EmailLogSender = mpsc::UnboundedSender<EmailLogEvent>;
+/// Type alias for the bounded sender used by the logging channel.
+///
+/// Bounded on purpose: events carry the full rendered HTML body, and an
+/// unbounded channel grows without limit when the DB-backed writer stalls
+/// (slow/flaky database) — the same unbounded-channel class that previously
+/// OOM'd the API on analytics ingest. The sender uses [`mpsc::Sender::try_send`]
+/// with drop-on-full semantics, so a full channel drops the audit row (loudly)
+/// instead of blocking the email send or growing memory.
+pub type EmailLogSender = mpsc::Sender<EmailLogEvent>;
 
 /// Email client using the Resend API.
 #[derive(Clone)]
@@ -375,7 +382,8 @@ impl EmailClient {
                 bcc,
             };
             // Non-blocking send — if channel is full/closed, drop the event
-            if tx.send(event).is_err() {
+            // (the email itself was already sent; only its audit row is lost).
+            if tx.try_send(event).is_err() {
                 tracing::warn!("Email log channel full or closed — event dropped");
             }
         }

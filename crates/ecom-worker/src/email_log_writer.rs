@@ -28,7 +28,7 @@ use std::time::Duration;
 use ecom_db::repositories::email_log_repo::{EmailLogRepo, InsertEmailLog};
 use ecom_email::client::EmailLogEvent;
 use sqlx::PgPool;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 /// Tunables for [`run`] / [`spawn`].
@@ -82,7 +82,7 @@ impl EmailLogSink for EmailLogRepo {
 /// Spawn the writer on the tokio runtime and return its handle.
 pub fn spawn(
     pool: PgPool,
-    rx: UnboundedReceiver<EmailLogEvent>,
+    rx: Receiver<EmailLogEvent>,
     config: EmailLogWriterConfig,
 ) -> tokio::task::JoinHandle<WriterStats> {
     tokio::spawn(run(rx, EmailLogRepo::new(pool), config))
@@ -90,7 +90,7 @@ pub fn spawn(
 
 /// Consume events until the channel closes, persisting them durably.
 pub async fn run<S: EmailLogSink>(
-    mut rx: UnboundedReceiver<EmailLogEvent>,
+    mut rx: Receiver<EmailLogEvent>,
     sink: S,
     config: EmailLogWriterConfig,
 ) -> WriterStats {
@@ -228,7 +228,7 @@ fn into_iter_rev(chunk: Vec<InsertEmailLog>) -> impl DoubleEndedIterator<Item = 
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex, PoisonError};
-    use tokio::sync::mpsc::unbounded_channel;
+    use tokio::sync::mpsc;
 
     #[derive(Default)]
     struct MockState {
@@ -305,12 +305,12 @@ mod tests {
 
     #[tokio::test]
     async fn flushes_and_drains_on_shutdown() {
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = mpsc::channel(64);
         let sink = MockSink::default();
         let handle = tokio::spawn(run(rx, sink.clone(), EmailLogWriterConfig::default()));
-        tx.send(event("a@example.com")).unwrap();
-        tx.send(event("b@example.com")).unwrap();
-        tx.send(event("c@example.com")).unwrap();
+        tx.try_send(event("a@example.com")).unwrap();
+        tx.try_send(event("b@example.com")).unwrap();
+        tx.try_send(event("c@example.com")).unwrap();
         drop(tx);
 
         let stats = handle.await.unwrap();
@@ -326,7 +326,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn retains_and_retries_after_failure() {
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = mpsc::channel(64);
         let sink = MockSink::failing_first(1);
         let config = EmailLogWriterConfig {
             flush_interval: Duration::from_millis(10),
@@ -334,7 +334,7 @@ mod tests {
             ..EmailLogWriterConfig::default()
         };
         let handle = tokio::spawn(run(rx, sink.clone(), config));
-        tx.send(event("a@example.com")).unwrap();
+        tx.try_send(event("a@example.com")).unwrap();
 
         // First attempt fails; the backoff gate must hold off retries.
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -354,7 +354,7 @@ mod tests {
 
     #[tokio::test]
     async fn drops_oldest_when_buffer_full() {
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = mpsc::channel(64);
         let sink = MockSink::failing_first(usize::MAX);
         let config = EmailLogWriterConfig {
             max_pending: 2,
@@ -363,7 +363,7 @@ mod tests {
         };
         let handle = tokio::spawn(run(rx, sink.clone(), config));
         for name in ["a", "b", "c", "d"] {
-            tx.send(event(name)).unwrap();
+            tx.try_send(event(name)).unwrap();
         }
         drop(tx);
 
