@@ -154,6 +154,7 @@ impl AppState {
     }
 
     /// Build the full `AppState` from a pool, `config`, and `brand_config`.
+    #[allow(clippy::too_many_lines)]
     async fn build_state(pool: PgPool, config: Config, brand_config: BrandConfig) -> Self {
         let redis = if config.redis_url.is_empty() {
             None

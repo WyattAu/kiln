@@ -319,7 +319,7 @@ async fn create_order_uncached(
     mut body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
     // ── Phase 1: Validate request ────────────────────────────────
-    validate_order_request(&body)?;
+    validate_order_request(&body, state.brand_config().features.food_ops)?;
 
     // Customer referral codes are also percentage promo codes, but arrive in
     // the referral field from `?ref=`. Keep affiliate codes backward compatible
@@ -723,11 +723,16 @@ async fn create_order_uncached(
 /// European delivery countries served by the Wallid (EUR) bank rail.
 const WALLID_COUNTRIES: [&str; 6] = ["BE", "FR", "IE", "NL", "PT", "ES"];
 
-fn validate_order_request(body: &CreateOrderRequest) -> Result<(), CoreError> {
+fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(), CoreError> {
     // Legal gates: server-side evidence that the customer attested 18+,
     // research-use-only, and accepted the terms. Client-only checkboxes
     // were unauditable; direct API calls bypassed them entirely.
-    if !body.consent_age || !body.consent_research || !body.consent_terms {
+    //
+    // Food-ops brands (food_takeaway/food_delivery) skip the pharma-specific
+    // consent fields — they're irrelevant for food orders.
+    if !food_ops
+        && (!body.consent_age || !body.consent_research || !body.consent_terms)
+    {
         return Err(CoreError::BadRequest(
             "Order requires 18+ age confirmation, research-use acknowledgement and terms acceptance".into(),
         ));
@@ -1003,25 +1008,28 @@ fn resolve_free_gift_target_for_order(
     Ok((None, None))
 }
 
-/// Extract `user_id` from JWT cookie if present.
+/// Extract `user_id` from JWT cookie or Bearer header if present.
 fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
-    headers
-        .get(axum::http::header::COOKIE)
+    // Try Bearer header first, then cookie.
+    let token = headers
+        .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|cookie_header| {
-            cookie_header.split(';').find_map(|c| {
-                let c = c.trim();
-                c.strip_prefix("access_token=")
-            })
-        })
-        .and_then(|token| {
-            // Dual-validation window: legacy tokens still accepted here
-            // (order attribution only — not an authz decision).
-            let allow_legacy = std::env::var("AUTH_STRICT_TOKENS").map_or(true, |v| v != "1");
-            ecom_auth::validate_access_token(token, &state.token_secrets().session, allow_legacy)
-                .ok()
-        })
-        .and_then(|claims| claims.sub.parse::<Uuid>().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .or_else(|| {
+            headers
+                .get(axum::http::header::COOKIE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|cookie_header| {
+                    cookie_header.split(';').find_map(|c| {
+                        let c = c.trim();
+                        c.strip_prefix("access_token=")
+                    })
+                })
+        })?;
+    let allow_legacy = std::env::var("AUTH_STRICT_TOKENS").map_or(true, |v| v != "1");
+    let claims = ecom_auth::validate_access_token(token, &state.token_secrets().session, allow_legacy)
+        .ok()?;
+    claims.sub.parse::<Uuid>().ok()
 }
 
 /// Send order confirmation email via notification service or email queue.
@@ -1796,15 +1804,15 @@ mod tests {
             landing_path: None,
         };
 
-        assert!(validate_order_request(&mk("AU")).is_err());
-        assert!(validate_order_request(&mk("NZ")).is_err());
-        assert!(validate_order_request(&mk("JP")).is_err());
+        assert!(validate_order_request(&mk("AU"), false).is_err());
+        assert!(validate_order_request(&mk("NZ"), false).is_err());
+        assert!(validate_order_request(&mk("JP"), false).is_err());
         // Case-insensitive
-        assert!(validate_order_request(&mk("au")).is_err());
+        assert!(validate_order_request(&mk("au"), false).is_err());
         // UK / US / EU OK
-        assert!(validate_order_request(&mk("GB")).is_ok());
-        assert!(validate_order_request(&mk("US")).is_ok());
-        assert!(validate_order_request(&mk("DE")).is_ok());
+        assert!(validate_order_request(&mk("GB"), false).is_ok());
+        assert!(validate_order_request(&mk("US"), false).is_ok());
+        assert!(validate_order_request(&mk("DE"), false).is_ok());
     }
 
     #[test]
@@ -1845,17 +1853,17 @@ mod tests {
         };
 
         // Fena is the UK rail: allowed for GB, rejected elsewhere.
-        assert!(validate_order_request(&mk("GB", "fena")).is_ok());
-        assert!(validate_order_request(&mk("FR", "fena")).is_err());
+        assert!(validate_order_request(&mk("GB", "fena"), false).is_ok());
+        assert!(validate_order_request(&mk("FR", "fena"), false).is_err());
         // Wallid is the European rail: allowed for its six countries,
         // rejected for GB and non-served countries.
-        assert!(validate_order_request(&mk("BE", "wallid")).is_ok());
-        assert!(validate_order_request(&mk("ES", "wallid")).is_ok());
-        assert!(validate_order_request(&mk("GB", "wallid")).is_err());
-        assert!(validate_order_request(&mk("US", "wallid")).is_err());
+        assert!(validate_order_request(&mk("BE", "wallid"), false).is_ok());
+        assert!(validate_order_request(&mk("ES", "wallid"), false).is_ok());
+        assert!(validate_order_request(&mk("GB", "wallid"), false).is_err());
+        assert!(validate_order_request(&mk("US", "wallid"), false).is_err());
         // Other rails are not country-gated here.
-        assert!(validate_order_request(&mk("FR", "crypto")).is_ok());
-        assert!(validate_order_request(&mk("GB", "wire_transfer")).is_ok());
+        assert!(validate_order_request(&mk("FR", "crypto"), false).is_ok());
+        assert!(validate_order_request(&mk("GB", "wire_transfer"), false).is_ok());
     }
 
     #[test]
@@ -1891,7 +1899,7 @@ mod tests {
             referrer: None,
             landing_path: None,
         };
-        assert!(validate_order_request(&body).is_err());
+        assert!(validate_order_request(&body, false).is_err());
     }
 
     #[test]
@@ -1935,13 +1943,13 @@ mod tests {
         // Fena: GB only
         for c in ["GB", "gb"] {
             assert!(
-                validate_order_request(&mk(c, "fena")).is_ok(),
+                validate_order_request(&mk(c, "fena"), false).is_ok(),
                 "fena+{c} should pass"
             );
         }
         for c in ["US", "FR", "DE", "IE", "NL", "ES", "AU", "NZ", "JP"] {
             assert!(
-                validate_order_request(&mk(c, "fena")).is_err(),
+                validate_order_request(&mk(c, "fena"), false).is_err(),
                 "fena+{c} should fail"
             );
         }
@@ -1949,13 +1957,13 @@ mod tests {
         // Wallid: BE, FR, IE, NL, PT, ES only
         for c in ["BE", "FR", "IE", "NL", "PT", "ES"] {
             assert!(
-                validate_order_request(&mk(c, "wallid")).is_ok(),
+                validate_order_request(&mk(c, "wallid"), false).is_ok(),
                 "wallid+{c} should pass"
             );
         }
         for c in ["GB", "US", "DE", "AU", "NZ", "JP"] {
             assert!(
-                validate_order_request(&mk(c, "wallid")).is_err(),
+                validate_order_request(&mk(c, "wallid"), false).is_err(),
                 "wallid+{c} should fail"
             );
         }
@@ -1964,7 +1972,7 @@ mod tests {
         for c in ["AU", "NZ", "JP"] {
             for m in ["crypto", "wire_transfer", "fena", "wallid"] {
                 assert!(
-                    validate_order_request(&mk(c, m)).is_err(),
+                    validate_order_request(&mk(c, m), false).is_err(),
                     "{m}+{c} should fail (prohibited)"
                 );
             }
@@ -1973,11 +1981,11 @@ mod tests {
         // Crypto and wire_transfer: no country gate (except prohibited)
         for c in ["GB", "US", "FR", "DE", "BE", "IE", "NL", "PT", "ES"] {
             assert!(
-                validate_order_request(&mk(c, "crypto")).is_ok(),
+                validate_order_request(&mk(c, "crypto"), false).is_ok(),
                 "crypto+{c} should pass"
             );
             assert!(
-                validate_order_request(&mk(c, "wire_transfer")).is_ok(),
+                validate_order_request(&mk(c, "wire_transfer"), false).is_ok(),
                 "wire+{c} should pass"
             );
         }
@@ -1985,12 +1993,12 @@ mod tests {
         // No shipping address defaults to GB
         let mut no_addr = mk("GB", "crypto");
         no_addr.shipping_address = None;
-        assert!(validate_order_request(&no_addr).is_ok());
+        assert!(validate_order_request(&no_addr, false).is_ok());
 
         // Empty items always fails
         let mut empty = mk("GB", "crypto");
         empty.items = vec![];
-        assert!(validate_order_request(&empty).is_err());
+        assert!(validate_order_request(&empty, false).is_err());
     }
 
     #[test]

@@ -1140,7 +1140,7 @@ pub async fn totp_confirm(
     if pending.id != factor_id {
         return Err(CoreError::BadRequest("Enrollment mismatch".into()));
     }
-    if !ecom_auth::verify_totp(&pending.payload, &email, "Kingston Peptides", &body.code)? {
+    if !ecom_auth::verify_totp(&pending.payload, &email, &state.brand_config().brand.name, &body.code)? {
         return Err(CoreError::BadRequest("Invalid code".into()));
     }
     state.mfa().confirm_factor(factor_id).await?;
@@ -1188,7 +1188,7 @@ pub async fn mfa_verify(
         if ecom_auth::verify_totp(
             &factor.payload,
             &pending.email,
-            "Kingston Peptides",
+            &state.brand_config().brand.name,
             &body.code,
         )? {
             state.mfa().touch_used(factor.id).await?;
@@ -1363,7 +1363,7 @@ pub async fn step_up(
     } else if let Some(code) = body.totp_code.as_deref() {
         let factors = state.mfa().confirmed_factors(user_id, &["totp"]).await?;
         let ok = factors.iter().any(|f| {
-            ecom_auth::verify_totp(&f.payload, &auth.email, "Kingston Peptides", code)
+            ecom_auth::verify_totp(&f.payload, &auth.email, &state.brand_config().brand.name, code)
                 .unwrap_or(false)
         });
         if !ok {
@@ -1674,9 +1674,10 @@ pub async fn email_change_request(
         // To the NEW address: actionable confirmation (24h expiry).
         let html = format!(
             "<html><body><h2>Confirm your new email address</h2>\
-             <p>You requested changing your Kingston Peptides account email to this address.</p>\
+             <p>You requested changing your {} account email to this address.</p>\
              <p><a href='{link}'>Confirm the change</a></p>\
-             <p>This link expires in 24 hours and can be used once.</p></body></html>"
+             <p>This link expires in 24 hours and can be used once.</p></body></html>",
+            state.brand_config().brand.name
         );
         if let Err(e) = sender
             .send(&new_email, "Confirm your email change", &html)
@@ -1832,7 +1833,7 @@ pub async fn totp_disable(
         if ecom_auth::verify_totp(
             &factor.payload,
             &auth.email,
-            "Kingston Peptides",
+            &state.brand_config().brand.name,
             &body.code,
         )? {
             verified = true;
