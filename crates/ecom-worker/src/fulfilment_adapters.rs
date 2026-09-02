@@ -283,18 +283,17 @@ impl DispatchStrategy {
                 .fetch_optional(&self.pool)
                 .await?;
 
-        Ok(row
-            .map_or_else(
-                || FulfilmentStatus::Failed("assignment not found".to_string()),
-                |(s,)| match s.as_str() {
-                    "accepted" => FulfilmentStatus::Accepted,
-                    "picked_up" => FulfilmentStatus::InProgress,
-                    "delivered" => FulfilmentStatus::Completed,
-                    "cancelled" => FulfilmentStatus::Cancelled("cancelled".to_string()),
-                    "failed" => FulfilmentStatus::Failed("delivery failed".to_string()),
-                    _ => FulfilmentStatus::Pending,
-                },
-            ))
+        Ok(row.map_or_else(
+            || FulfilmentStatus::Failed("assignment not found".to_string()),
+            |(s,)| match s.as_str() {
+                "accepted" => FulfilmentStatus::Accepted,
+                "picked_up" => FulfilmentStatus::InProgress,
+                "delivered" => FulfilmentStatus::Completed,
+                "cancelled" => FulfilmentStatus::Cancelled("cancelled".to_string()),
+                "failed" => FulfilmentStatus::Failed("delivery failed".to_string()),
+                _ => FulfilmentStatus::Pending,
+            },
+        ))
     }
 }
 

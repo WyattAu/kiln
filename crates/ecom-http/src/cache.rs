@@ -160,7 +160,9 @@ impl CacheLayer {
             CacheInner::Memory { store } => {
                 if let Ok(data) = serde_json::to_vec(value) {
                     let first_key = store.iter().next().map(|e| e.key().clone());
-                    if store.len() >= MAX_CACHE_ENTRIES && let Some(k) = first_key {
+                    if store.len() >= MAX_CACHE_ENTRIES
+                        && let Some(k) = first_key
+                    {
                         store.remove(&k);
                     }
                     let entry = CacheEntry {

@@ -155,7 +155,11 @@ impl AppState {
 
     /// Build the full `AppState` from a pool, `config`, and `brand_config`.
     async fn build_state(pool: PgPool, config: Config, brand_config: BrandConfig) -> Self {
-        let redis = if config.redis_url.is_empty() { None } else { Some(config.redis_url.as_str()) };
+        let redis = if config.redis_url.is_empty() {
+            None
+        } else {
+            Some(config.redis_url.as_str())
+        };
         let cache = CacheLayer::new(redis).await;
         let stock_service = StockService::new(pool.clone());
         let token_secrets = ecom_auth::TokenSecrets::from_env();
