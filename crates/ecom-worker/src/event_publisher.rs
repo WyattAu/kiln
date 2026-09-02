@@ -19,6 +19,9 @@ use ecom_db::repositories::event_outbox_repo::EventOutboxRepo;
 use ecom_realtime::Hub;
 use sqlx::postgres::PgPool;
 
+/// Maximum event payload accepted by the realtime relay.
+pub const MAX_EVENT_PAYLOAD_BYTES: usize = 32 * 1024;
+
 /// Publisher configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -83,11 +86,24 @@ impl EventPublisher {
         if pending.is_empty() {
             return Ok(());
         }
-        let ids: Vec<uuid::Uuid> = pending.iter().map(|e| e.id).collect();
+        let mut ids = Vec::with_capacity(pending.len());
         for event in &pending {
-            self.hub
-                .publish(&event.topic, &event.kind, event.payload.clone())
-                .await;
+            if serde_json::to_vec(&event.payload)
+                .is_ok_and(|bytes| bytes.len() <= MAX_EVENT_PAYLOAD_BYTES)
+            {
+                self.hub
+                    .publish(&event.topic, &event.kind, event.payload.clone())
+                    .await;
+            } else {
+                tracing::warn!(
+                    event_id = %event.id,
+                    max_bytes = MAX_EVENT_PAYLOAD_BYTES,
+                    "oversized domain event skipped by realtime relay"
+                );
+            }
+            // Always advance the outbox marker: a malformed or oversized
+            // live-only payload must not pin the head of the durable queue.
+            ids.push(event.id);
         }
         self.repo.mark_published(&ids).await?;
         tracing::debug!(count = pending.len(), "domain events relayed to hub");
@@ -101,6 +117,7 @@ mod tests {
 
     #[test]
     fn config_defaults_are_sane() {
+        assert!(MAX_EVENT_PAYLOAD_BYTES > 0);
         let c = Config::default();
         assert!(c.interval_secs >= 1);
         assert!(c.batch_size > 0 && c.batch_size <= 500);

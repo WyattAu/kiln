@@ -2733,6 +2733,7 @@ dependencies = [
  "chrono",
  "dashmap",
  "deadpool-redis",
+ "flume",
  "redis",
  "serde",
  "serde_json",

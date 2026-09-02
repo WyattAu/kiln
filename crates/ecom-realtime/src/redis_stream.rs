@@ -13,62 +13,101 @@
 //! entry list — consumers must tolerate duplicates, which broadcast
 //! UIs naturally do).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use deadpool_redis::Pool;
-use redis::AsyncCommands as _;
 
 use crate::{Bridge, Event, Hub};
 
 /// The shared stream key all replicas bridge into.
 pub const STREAM_KEY: &str = "ecom:events";
+/// Maximum serialized event payload accepted by the live bridge.
+pub const MAX_EVENT_BYTES: usize = 32 * 1024;
+/// Maximum retained Redis stream entries.
+pub const STREAM_MAXLEN: usize = 10_000;
+/// Maximum events waiting for a Redis writer.
+pub const BRIDGE_QUEUE_CAPACITY: usize = 512;
+/// Number of fixed Redis writer tasks.
+pub const BRIDGE_WRITER_COUNT: usize = 2;
 
 /// Bridge implementation: `XADD`s every event to the shared stream.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RedisStreamBridge {
-    pool: Pool,
+    tx: Arc<flume::Sender<Event>>,
+}
+
+impl std::fmt::Debug for RedisStreamBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedisStreamBridge")
+            .field("queue_capacity", &BRIDGE_QUEUE_CAPACITY)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RedisStreamBridge {
-    /// Create a bridge over an existing deadpool.
+    /// Create a bridge with a bounded queue and fixed writer tasks.
     #[must_use]
+    #[allow(clippy::needless_pass_by_value)]
     pub fn new(pool: Pool) -> Self {
-        Self { pool }
+        let (tx, rx) = flume::bounded::<Event>(BRIDGE_QUEUE_CAPACITY);
+        let rx = Arc::new(rx);
+        for _ in 0..BRIDGE_WRITER_COUNT {
+            let pool = pool.clone();
+            let rx = rx.clone();
+            tokio::spawn(async move {
+                while let Ok(event) = rx.recv_async().await {
+                    let mut conn = match pool.get().await {
+                        Ok(conn) => conn,
+                        Err(error) => {
+                            tracing::warn!(%error, "redis stream bridge: pool acquire failed");
+                            continue;
+                        }
+                    };
+                    let payload = event.payload.to_string();
+                    let result: Result<(), redis::RedisError> = redis::cmd("XADD")
+                        .arg(STREAM_KEY)
+                        .arg("MAXLEN")
+                        .arg("~")
+                        .arg(STREAM_MAXLEN)
+                        .arg("*")
+                        .arg("topic")
+                        .arg(event.topic)
+                        .arg("kind")
+                        .arg(event.kind)
+                        .arg("payload")
+                        .arg(payload)
+                        .arg("ts")
+                        .arg(event.ts)
+                        .query_async(&mut conn)
+                        .await;
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "redis stream bridge: XADD failed");
+                    }
+                }
+            });
+        }
+        Self { tx: Arc::new(tx) }
     }
 }
 
 impl Bridge for RedisStreamBridge {
     fn fan_out(&self, event: Event) {
-        let pool = self.pool.clone();
-        // Fire-and-forget: the durable path is the DB outbox; the
-        // stream is the live layer. A dropped fan-out degrades to
-        // local-only delivery, never fails the publisher.
-        tokio::spawn(async move {
-            let mut conn = match pool.get().await {
-                Ok(conn) => conn,
-                Err(error) => {
-                    tracing::warn!(%error, "redis stream bridge: pool acquire failed");
-                    return;
-                }
-            };
-            let ts = event.ts.to_string();
-            let payload = event.payload.to_string();
-            let result: Result<(), redis::RedisError> = conn
-                .xadd(
-                    STREAM_KEY,
-                    "*",
-                    &[
-                        ("topic", event.topic.as_str()),
-                        ("kind", event.kind.as_str()),
-                        ("payload", payload.as_str()),
-                        ("ts", ts.as_str()),
-                    ],
-                )
-                .await;
-            if let Err(error) = result {
-                tracing::warn!(%error, "redis stream bridge: XADD failed");
-            }
-        });
+        let bytes = event.payload.to_string().len();
+        if bytes > MAX_EVENT_BYTES {
+            tracing::warn!(
+                bytes,
+                max_bytes = MAX_EVENT_BYTES,
+                "realtime event dropped: payload too large"
+            );
+            return;
+        }
+        if self.tx.try_send(event).is_err() {
+            tracing::warn!(
+                capacity = BRIDGE_QUEUE_CAPACITY,
+                "realtime event dropped: bridge queue full"
+            );
+        }
     }
 }
 
@@ -86,7 +125,7 @@ impl StreamConsumer {
     /// `ecom-hub:{hostname}:{pid}`) so every replica's group receives
     /// every event.
     #[must_use]
-    pub fn new(pool: Pool, group: String, consumer: String) -> Self {
+    pub const fn new(pool: Pool, group: String, consumer: String) -> Self {
         Self {
             pool,
             group,
@@ -134,6 +173,7 @@ impl StreamConsumer {
         // Pass 2 — ">": block briefly for new entries.
         for read in ["0", ">"] {
             let mut conn = self.pool.get().await?;
+            #[allow(clippy::type_complexity)]
             let entries: Option<Vec<(String, Vec<(String, Vec<(String, String)>)>)>> =
                 redis::cmd("XREADGROUP")
                     .arg("GROUP")
@@ -180,6 +220,14 @@ impl StreamConsumer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bridge_limits_are_finite() {
+        assert!(BRIDGE_QUEUE_CAPACITY > 0);
+        assert!(BRIDGE_WRITER_COUNT > 0);
+        assert!(STREAM_MAXLEN > BRIDGE_QUEUE_CAPACITY);
+        assert!(MAX_EVENT_BYTES <= 64 * 1024);
+    }
 
     async fn test_pool() -> Option<Pool> {
         let url = std::env::var("REDIS_URL").unwrap_or_default();
