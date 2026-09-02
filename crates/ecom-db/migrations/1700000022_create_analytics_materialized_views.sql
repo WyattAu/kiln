@@ -52,7 +52,10 @@ order_periods AS (
     fo.email,
     fo.cohort_date,
     DATE(o.created_at) AS order_date,
-    EXTRACT(DAY FROM DATE(o.created_at) - fo.cohort_date)::int AS days_since_first
+    -- DATE - DATE in Postgres already yields integer days; wrapping it in
+    -- EXTRACT(DAY FROM <integer>) is invalid (extract expects an interval)
+    -- and aborted the whole migration chain on fresh databases.
+    (DATE(o.created_at) - fo.cohort_date)::int AS days_since_first
   FROM public.orders o
   JOIN first_orders fo ON fo.email = o.email
   WHERE o.status NOT IN ('cancelled', 'refunded')
