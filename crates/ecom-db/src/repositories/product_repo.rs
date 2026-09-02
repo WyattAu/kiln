@@ -80,6 +80,23 @@ pub struct ProductListItem {
     /// Count of approved reviews.
     #[sqlx(default)]
     pub review_count: i64,
+    /// Active variant summaries (id/name/price) for cart construction.
+    /// Populated by a second batched query in listing endpoints; empty
+    /// when a product has no active variants.
+    #[sqlx(skip)]
+    #[serde(default)]
+    pub variants: Vec<VariantSummary>,
+}
+
+/// Slim variant projection for listing payloads — everything a cart
+/// needs to reference a purchasable line (the GUI sends `id` as
+/// `variant_id` on `POST /orders`).
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct VariantSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub price: Decimal,
 }
 
 /// A product search result with a relevance score.
@@ -249,6 +266,48 @@ impl ProductRepo {
         Ok(())
     }
 
+    /// Batch-attach active variant summaries (id/name/price) to a product
+    /// page (join-free). One query for the whole page — the cart flow needs
+    /// real `variant_id`s, and the GUI never calls the detail endpoints.
+    pub async fn attach_variants(&self, rows: &mut [ProductListItem]) -> Result<(), sqlx::Error> {
+        /// Row projection: variant columns plus the owning product id.
+        #[derive(sqlx::FromRow)]
+        struct VariantRow {
+            product_id: Uuid,
+            id: Uuid,
+            name: String,
+            price: Decimal,
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+        let variants: Vec<VariantRow> = sqlx::query_as(
+            r"SELECT product_id, id, name, price
+                 FROM product_variants
+                WHERE is_active = true AND product_id = ANY($1)
+                ORDER BY price ASC",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut map: std::collections::HashMap<Uuid, Vec<VariantSummary>> =
+            std::collections::HashMap::new();
+        for row in variants {
+            map.entry(row.product_id).or_default().push(VariantSummary {
+                id: row.id,
+                name: row.name,
+                price: row.price,
+            });
+        }
+        for row in rows.iter_mut() {
+            if let Some(list) = map.get(&row.id) {
+                row.variants = list.clone();
+            }
+        }
+        Ok(())
+    }
+
     pub async fn list_active_summary(
         &self,
         page: i64,
@@ -270,6 +329,7 @@ impl ProductRepo {
         .await?;
         let mut rows = rows;
         self.attach_ratings(&mut rows).await?;
+        self.attach_variants(&mut rows).await?;
 
         let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE is_active = true")
             .fetch_one(&self.pool)
@@ -365,6 +425,7 @@ impl ProductRepo {
 
         let mut rows = query_builder.fetch_all(&self.pool).await?;
         self.attach_ratings(&mut rows).await?;
+        self.attach_variants(&mut rows).await?;
 
         let count_sql = format!(r"SELECT COUNT(*) FROM products WHERE {where_clause}");
         let mut count_query = sqlx::query_as::<_, (i64,)>(&count_sql);
@@ -1418,7 +1479,9 @@ impl ProductRepo {
                 b.constituent_label,
                 b.constituents
                FROM products p
-               JOIN product_variants pv ON pv.product_id = p.id
+               LEFT JOIN product_variants pv
+                 ON pv.product_id = p.id
+                 AND pv.is_active = true
                LEFT JOIN batches b
                  ON b.product_variant_id = pv.id
                  AND b.status = 'active'
@@ -1715,14 +1778,14 @@ pub struct VariantBatchRow {
     pub display_image: Option<String>,
     pub display_price: Option<Decimal>,
     pub compare_at_price: Option<Decimal>,
-    pub variant_id: Uuid,
-    pub variant_name: String,
-    pub sku: String,
-    pub price: Decimal,
-    pub stock: i32,
-    pub variant_is_active: bool,
-    pub variant_created_at: DateTime<Utc>,
-    pub variant_updated_at: DateTime<Utc>,
+    pub variant_id: Option<Uuid>,
+    pub variant_name: Option<String>,
+    pub sku: Option<String>,
+    pub price: Option<Decimal>,
+    pub stock: Option<i32>,
+    pub variant_is_active: Option<bool>,
+    pub variant_created_at: Option<DateTime<Utc>>,
+    pub variant_updated_at: Option<DateTime<Utc>>,
     pub mass: Option<i16>,
     pub image_url: Option<String>,
     pub batch_id: Option<Uuid>,

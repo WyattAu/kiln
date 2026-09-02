@@ -415,23 +415,32 @@ pub async fn get_product_by_slug_full(
         std::collections::HashMap::new();
 
     for row in &rows {
+        // LEFT JOIN: a variant-less product yields one row with NULL
+        // variant columns — the product still resolves, just no variants.
+        let Some(variant_id) = row.variant_id else {
+            continue;
+        };
         let variant = VariantRow {
-            id: row.variant_id,
+            id: variant_id,
             product_id: row.product_id,
-            name: row.variant_name.clone(),
-            sku: row.sku.clone(),
-            price: row.price,
+            name: row.variant_name.clone().unwrap_or_default(),
+            sku: row.sku.clone().unwrap_or_default(),
+            price: row.price.unwrap_or_default(),
             compare_at_price: row.compare_at_price,
-            stock: row.stock,
-            is_active: row.variant_is_active,
-            created_at: row.variant_created_at,
-            updated_at: row.variant_updated_at,
+            stock: row.stock.unwrap_or_default(),
+            is_active: row.variant_is_active.unwrap_or(true),
+            created_at: row
+                .variant_created_at
+                .unwrap_or_else(chrono::Utc::now),
+            updated_at: row
+                .variant_updated_at
+                .unwrap_or_else(chrono::Utc::now),
             mass: row.mass,
             image_url: row.image_url.clone(),
         };
 
         let entry = variants_map
-            .entry(row.variant_id)
+            .entry(variant_id)
             .or_insert_with(|| (variant, Vec::new()));
 
         if let (
