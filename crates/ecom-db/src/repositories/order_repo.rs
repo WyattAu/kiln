@@ -397,28 +397,53 @@ impl OrderRepo {
     }
 
     /// Export orders with optional status and date range filters.
+    /// Export orders as CSV source rows with hard memory bounds.
+    ///
+    /// **Memory safety:** absent date filters default to the last 30 days,
+    /// and the result is hard-capped at 5001 rows (one sentinel past the
+    /// 5000-row export limit, so the caller can detect truncation). The
+    /// previous implementation fetched the ENTIRE orders table (34 columns,
+    /// including JSONB shipping/billing addresses and notes) into memory on
+    /// the `(None, None, None)` branch — a single export would allocate
+    /// 200+ MB and OOM the 512 MB instance.
     pub async fn export(
         &self,
         status: Option<&str>,
         from_date: Option<&str>,
         to_date: Option<&str>,
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
+        const EXPORT_LIMIT_PLUS_ONE: u32 = 5001;
+        let now = chrono::Utc::now();
+        let from = from_date.map_or_else(
+            || (now - chrono::Duration::days(30)).to_rfc3339(),
+            str::to_string,
+        );
+        let to = to_date.map_or_else(|| now.to_rfc3339(), str::to_string);
+
         let base = r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
-              FROM orders";
-        let orders = match (status, from_date, to_date) {
-            (Some(s), Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz AND created_at <= $3::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).bind(t).fetch_all(&self.pool).await?,
-            (Some(s), Some(f), None) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at >= $2::timestamptz ORDER BY created_at DESC")).bind(s).bind(f).fetch_all(&self.pool).await?,
-            (Some(s), None, Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status AND created_at <= $2::timestamptz ORDER BY created_at DESC")).bind(s).bind(t).fetch_all(&self.pool).await?,
-            (Some(s), None, None) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE status = $1::order_status ORDER BY created_at DESC")).bind(s).fetch_all(&self.pool).await?,
-            (None, Some(f), Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE created_at >= $1::timestamptz AND created_at <= $2::timestamptz ORDER BY created_at DESC")).bind(f).bind(t).fetch_all(&self.pool).await?,
-            (None, Some(f), None) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE created_at >= $1::timestamptz ORDER BY created_at DESC")).bind(f).fetch_all(&self.pool).await?,
-            (None, None, Some(t)) => sqlx::query_as::<_, OrderRow>(&format!("{base} WHERE created_at <= $1::timestamptz ORDER BY created_at DESC")).bind(t).fetch_all(&self.pool).await?,
-            (None, None, None) => sqlx::query_as::<_, OrderRow>(&format!("{base} ORDER BY created_at DESC")).fetch_all(&self.pool).await?,
+              FROM orders WHERE created_at >= $1::timestamptz AND created_at <= $2::timestamptz";
+        let orders = if let Some(s) = status {
+            let sql = format!(
+                "{base} AND status = $3::order_status ORDER BY created_at DESC LIMIT {EXPORT_LIMIT_PLUS_ONE}"
+            );
+            sqlx::query_as::<_, OrderRow>(&sql)
+                .bind(&from)
+                .bind(&to)
+                .bind(s)
+                .fetch_all(&self.pool)
+                .await?
+        } else {
+            let sql = format!("{base} ORDER BY created_at DESC LIMIT {EXPORT_LIMIT_PLUS_ONE}");
+            sqlx::query_as::<_, OrderRow>(&sql)
+                .bind(&from)
+                .bind(&to)
+                .fetch_all(&self.pool)
+                .await?
         };
         Ok(orders)
     }

@@ -256,6 +256,11 @@ pub async fn export_orders(
     State(state): State<AppState>,
     Query(params): Query<ExportParams>,
 ) -> Result<Response<String>, CoreError> {
+    // Hard cap guard: the repo fetches at most 5001 rows (limit + 1 sentinel)
+    // with a default 30-day window, so an unfiltered export can never drag the
+    // whole orders table into memory (a prior OOM vector). Surface a clear
+    // error instead of silently returning a partial CSV.
+    const EXPORT_LIMIT: usize = 5000;
     let repo = state.order_repo();
     let orders = repo
         .export(
@@ -264,6 +269,13 @@ pub async fn export_orders(
             params.to_date.as_deref(),
         )
         .await?;
+
+    if orders.len() > EXPORT_LIMIT {
+        return Err(CoreError::BadRequest(
+            "Export limited to 5000 orders — add a date range or status filter to narrow the result"
+                .into(),
+        ));
+    }
 
     // Build CSV
     let mut csv = String::from("order_number,email,name,status,total,created_at\n");
