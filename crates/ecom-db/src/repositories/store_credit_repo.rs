@@ -219,7 +219,7 @@ impl StoreCreditRepo {
             r"SELECT id FROM orders
                WHERE credit_applied > 0
                  AND status = 'cancelled'
-                 AND updated_at < now() - make_interval(hours => $1)
+                 AND updated_at < now() - make_interval(hours => $1::int)
                LIMIT 100",
         )
         .bind(min_age_hours)

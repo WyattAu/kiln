@@ -11,7 +11,9 @@ use uuid::Uuid;
 /// Supported transactional email providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
+    /// Resend transactional email API.
     Resend,
+    /// Brevo transactional email API.
     Brevo,
 }
 
@@ -112,7 +114,9 @@ struct ResendRequest {
 /// A file attachment (base64-encoded).
 #[derive(Debug, Serialize, Clone)]
 pub struct ResendAttachment {
+    /// Attachment filename.
     pub filename: String,
+    /// Base64-encoded attachment content.
     pub content: String,
 }
 
@@ -132,6 +136,7 @@ struct ResendRetrieveResponse {
 
 /// Brevo v3 API request body (`POST /v3/smtp/email`).
 #[derive(Debug, Serialize)]
+#[allow(non_snake_case)]
 struct BrevoRequest {
     sender: BrevoSender,
     to: Vec<BrevoRecipient>,
@@ -170,6 +175,7 @@ struct BrevoAttachment {
 
 /// Brevo API response for sending an email.
 #[derive(Debug, Deserialize)]
+#[allow(non_snake_case)]
 struct BrevoSendResponse {
     messageId: String,
 }
@@ -179,7 +185,9 @@ struct BrevoSendResponse {
 /// Email delivery result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmailResult {
+    /// Provider message ID.
     pub message_id: String,
+    /// Recipient address.
     pub to: String,
 }
 
@@ -301,7 +309,7 @@ impl EmailClient {
         html: &str,
         template_name: &str,
     ) -> Result<EmailResult> {
-        let body = self.build_body(to, subject, html);
+        let body = Self::build_body(to, subject, html);
         self.dispatch_with_meta(to, subject, body, Some(order_id), Some(template_name))
             .await
     }
@@ -321,8 +329,8 @@ impl EmailClient {
         if attachments.is_empty() {
             return self.send(to, subject, html).await;
         }
-        let mut body = self.build_body(to, subject, html);
-        self.set_attachments(&mut body, attachments);
+        let mut body = Self::build_body(to, subject, html);
+        Self::set_attachments(&mut body, attachments);
         self.dispatch(to, subject, body).await
     }
 
@@ -342,8 +350,8 @@ impl EmailClient {
         html: &str,
         text: Option<&str>,
     ) -> Result<EmailResult> {
-        let mut body = self.build_body(to, subject, html);
-        self.set_text(&mut body, text);
+        let mut body = Self::build_body(to, subject, html);
+        Self::set_text(&mut body, text);
         self.dispatch(to, subject, body).await
     }
 
@@ -379,7 +387,7 @@ impl EmailClient {
     // ── Internal helpers ────────────────────────────────────────────
 
     /// Build a request body for the active provider.
-    fn build_body(&self, to: &str, subject: &str, html: &str) -> EmailBody {
+    fn build_body(to: &str, subject: &str, html: &str) -> EmailBody {
         EmailBody {
             to: to.to_string(),
             subject: subject.to_string(),
@@ -389,11 +397,11 @@ impl EmailClient {
         }
     }
 
-    fn set_text(&self, body: &mut EmailBody, text: Option<&str>) {
+    fn set_text(body: &mut EmailBody, text: Option<&str>) {
         body.text = Some(text.map_or_else(|| html_to_text(&body.html), String::from));
     }
 
-    fn set_attachments(&self, body: &mut EmailBody, attachments: Vec<Attachment>) {
+    fn set_attachments(body: &mut EmailBody, attachments: Vec<Attachment>) {
         body.attachments = attachments;
     }
 
@@ -614,6 +622,7 @@ impl EmailClient {
 
 /// Provider-agnostic body used internally before serialisation.
 struct EmailBody {
+    #[allow(dead_code)]
     to: String,
     subject: String,
     html: String,

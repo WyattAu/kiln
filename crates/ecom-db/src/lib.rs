@@ -352,10 +352,9 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id)",
         "CREATE INDEX IF NOT EXISTS idx_reviews_approved ON product_reviews(is_approved) WHERE is_approved = true",
         // subscriptions tables -- from 1700000031
-        // Note: can't use DO $$ blocks with sqlx::query, so we use a different approach.
-        // The enum may already exist; if not, the CREATE TABLE will fail, which is non-fatal.
-        // On next deploy with the migration runner working, the enum will be created properly.
-        "CREATE TYPE public.subscription_status AS ENUM ('active', 'paused', 'cancelled', 'expired', 'past_due')",
+        // Use a catalog guard because this patch runs after partially applied
+        // migrations and must be harmless when the enum already exists.
+        "DO $$ BEGIN CREATE TYPE public.subscription_status AS ENUM ('active', 'paused', 'cancelled', 'expired', 'past_due'); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
         "CREATE TABLE IF NOT EXISTS public.subscriptions (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             user_id UUID NOT NULL REFERENCES public.users(id),
