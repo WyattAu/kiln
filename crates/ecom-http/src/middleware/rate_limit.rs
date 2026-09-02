@@ -269,11 +269,28 @@ impl RateLimiter {
 #[derive(Clone)]
 pub struct RateLimitLayer {
     limiter: RateLimiter,
+    /// Dedicated higher-capacity tier for `/api/v1/admin/*` requests.
+    ///
+    /// Admin terminal pages (order blotter, stream, views) fire sustained
+    /// bursts after a page load or instance restart that exhaust the public
+    /// 100/min tier. When set, admin paths are checked against this limiter
+    /// instead; unset falls back to the shared [`RateLimitLayer::limiter`].
+    admin_limiter: Option<RateLimiter>,
 }
 
 impl RateLimitLayer {
     pub const fn new(limiter: RateLimiter) -> Self {
-        Self { limiter }
+        Self {
+            limiter,
+            admin_limiter: None,
+        }
+    }
+
+    /// Route `/api/v1/admin/*` requests through a dedicated limiter tier.
+    #[must_use]
+    pub fn with_admin_limiter(mut self, limiter: RateLimiter) -> Self {
+        self.admin_limiter = Some(limiter);
+        self
     }
 }
 
@@ -284,6 +301,7 @@ impl<S> Layer<S> for RateLimitLayer {
         RateLimitService {
             inner,
             limiter: self.limiter.clone(),
+            admin_limiter: self.admin_limiter.clone(),
         }
     }
 }
@@ -292,6 +310,7 @@ impl<S> Layer<S> for RateLimitLayer {
 pub struct RateLimitService<S> {
     inner: S,
     limiter: RateLimiter,
+    admin_limiter: Option<RateLimiter>,
 }
 
 impl<S, ReqBody> Service<Request<ReqBody>> for RateLimitService<S>
@@ -311,6 +330,7 @@ where
     fn call(&mut self, req: Request<ReqBody>) -> Self::Future {
         let mut inner = self.inner.clone();
         let limiter = self.limiter.clone();
+        let admin_limiter = self.admin_limiter.clone();
 
         Box::pin(async move {
             let path = req.uri().path().to_string();
@@ -343,6 +363,16 @@ where
                 .unwrap_or_else(|| "unknown".to_string());
 
             let path = req.uri().path().to_string();
+
+            // Admin terminal traffic (blotter, stream, views, orders) fires
+            // sustained bursts after page loads and instance restarts that
+            // exhaust the public tier; route it through the dedicated admin
+            // limiter when one is configured.
+            let limiter = if path == "/api/v1/admin" || path.starts_with("/api/v1/admin/") {
+                admin_limiter.unwrap_or(limiter)
+            } else {
+                limiter
+            };
 
             let user_agent = req
                 .headers()
