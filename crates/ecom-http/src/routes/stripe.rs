@@ -80,6 +80,12 @@ pub async fn create_intent(
 
     // Create PaymentIntent via Stripe API
     let client = crate::http_client::build_http_client();
+    let return_url = format!(
+        "{}/app/orders?token={}&order_id={}",
+        state.config().public_base_url.trim_end_matches('/'),
+        body.token,
+        order.id
+    );
     let params = [
         ("amount".to_string(), amount_pence.to_string()),
         ("currency".to_string(), "gbp".to_string()),
@@ -92,6 +98,9 @@ pub async fn create_intent(
             "automatic_payment_methods[enabled]".to_string(),
             "true".to_string(),
         ),
+        // Redirect-based methods (Alipay, WeChat Pay) require a return URL;
+        // point them back at the live order-status page.
+        ("return_url".to_string(), return_url),
     ];
 
     let resp = client
