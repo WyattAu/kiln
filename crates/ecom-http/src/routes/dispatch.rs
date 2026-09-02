@@ -1,14 +1,14 @@
 //! Dispatch routes — admin zone management, assignment operations.
 //!
 //! - `GET  /api/v1/admin/dispatch/zones` — list delivery zones
-//! - `POST /api/v1/admin/dispatch/zones` — create a zone (PostGIS polygon)
+//! - `POST /api/v1/admin/dispatch/zones` — create a zone (`PostGIS` polygon)
 //! - `DELETE /api/v1/admin/dispatch/zones/:id` — remove a zone
 //! - `GET  /api/v1/admin/dispatch/assignments` — list assignments with filters
 //! - `GET  /api/v1/admin/dispatch/assignments/:id` — single assignment detail
 //! - `PATCH /api/v1/admin/dispatch/assignments/:id` — advance status (CAS)
 //!
 //! All endpoints require admin authentication.
-//! Zone creation requires a valid GeoJSON Polygon and a name.
+//! Zone creation requires a valid `GeoJSON` Polygon and a name.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -135,7 +135,7 @@ pub async fn toggle_rider_active(
 ) -> Result<StatusCode, CoreError> {
     let active = body
         .get("is_active")
-        .and_then(|v| v.as_bool())
+        .and_then(serde_json::Value::as_bool)
         .ok_or_else(|| CoreError::BadRequest("is_active boolean required".into()))?;
 
     let rows = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
@@ -154,7 +154,7 @@ pub async fn toggle_rider_active(
 #[derive(Debug, Deserialize)]
 pub struct CreateZoneRequest {
     pub name: String,
-    /// GeoJSON Polygon coordinates: `[[lng, lat], ...]` ring.
+    /// `GeoJSON` Polygon coordinates: `[[lng, lat], ...]` ring.
     pub polygon: Vec<[f64; 2]>,
 }
 
@@ -178,6 +178,7 @@ pub async fn create_zone(
             "Polygon must have at least 3 vertices".into(),
         ));
     }
+    #[allow(clippy::float_cmp)]
     if body.polygon[0] != body.polygon[body.polygon.len() - 1] {
         return Err(CoreError::BadRequest(
             "Polygon ring must be closed (first == last vertex)".into(),
@@ -262,10 +263,10 @@ pub struct ListAssignmentsParams {
     pub per_page: u32,
 }
 
-fn default_page() -> u32 {
+const fn default_page() -> u32 {
     1
 }
-fn default_per_page() -> u32 {
+const fn default_per_page() -> u32 {
     20
 }
 
@@ -287,8 +288,8 @@ pub async fn list_assignments(
     State(state): State<AppState>,
     Query(params): Query<ListAssignmentsParams>,
 ) -> Result<Json<ApiResponse<Vec<AssignmentRow>>>, CoreError> {
-    let limit = params.per_page.min(100) as i64;
-    let offset = ((params.page.max(1) - 1) as i64) * limit;
+    let limit = i64::from(params.per_page.min(100));
+    let offset = i64::from(params.page.max(1) - 1) * limit;
 
     let rows = if let Some(status) = &params.status {
         sqlx::query_as::<_, AssignmentRow>(
@@ -335,7 +336,7 @@ pub async fn get_assignment(
 /// PATCH /api/v1/admin/dispatch/assignments/:id — advance status (CAS).
 #[derive(Debug, Deserialize)]
 pub struct AdvanceAssignmentRequest {
-    /// Target status: "accepted", "picked_up", "delivered", "cancelled", "failed".
+    /// Target status: "accepted", "`picked_up`", "delivered", "cancelled", "failed".
     pub status: String,
     /// Rider ID required when advancing to "accepted".
     pub rider_id: Option<Uuid>,
@@ -364,7 +365,7 @@ pub async fn advance_assignment(
         )
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
-        .then(|| "picked_up")
+        .then_some("picked_up")
         .ok_or_else(|| CoreError::BadRequest("Cannot advance: wrong current status".into()))?,
         "delivered" => ops_dispatch::schema::advance_assignment(
             state.pool(),
@@ -373,7 +374,7 @@ pub async fn advance_assignment(
         )
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
-        .then(|| "delivered")
+        .then_some("delivered")
         .ok_or_else(|| CoreError::BadRequest("Cannot advance: wrong current status".into()))?,
         "cancelled" => ops_dispatch::schema::advance_assignment(
             state.pool(),
@@ -382,7 +383,7 @@ pub async fn advance_assignment(
         )
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
-        .then(|| "cancelled")
+        .then_some("cancelled")
         .ok_or_else(|| CoreError::BadRequest("Cannot advance: wrong current status".into()))?,
         "failed" => ops_dispatch::schema::advance_assignment(
             state.pool(),
@@ -391,7 +392,7 @@ pub async fn advance_assignment(
         )
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
-        .then(|| "failed")
+        .then_some("failed")
         .ok_or_else(|| CoreError::BadRequest("Cannot advance: wrong current status".into()))?,
         _ => {
             return Err(CoreError::BadRequest(format!(

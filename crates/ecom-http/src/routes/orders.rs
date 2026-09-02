@@ -38,7 +38,7 @@ fn ensure_idempotency_janitor() {
     }
     IDEMPOTENCY_JANITOR.get_or_init(|| {
         tokio::spawn(async {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            let mut interval = tokio::time::interval(std::time::Duration::from_hours(1));
             loop {
                 interval.tick().await;
                 IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);

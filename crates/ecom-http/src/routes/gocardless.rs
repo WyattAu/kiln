@@ -876,7 +876,7 @@ pub async fn webhook(
         .and_then(|v| v.as_array())
         .and_then(|arr| arr.first())
         .cloned()
-        .unwrap_or(serde_json::json!({}));
+        .unwrap_or_else(|| serde_json::json!({}));
 
     let event_type = first_event
         .get("type")
@@ -891,7 +891,7 @@ pub async fn webhook(
     let links_value = first_event
         .get("links")
         .cloned()
-        .unwrap_or(serde_json::json!({}));
+        .unwrap_or_else(|| serde_json::json!({}));
 
     // Convert to the local GcEvent format for process_event
     let event = GcEvent {

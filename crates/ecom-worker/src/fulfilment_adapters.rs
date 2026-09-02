@@ -284,16 +284,17 @@ impl DispatchStrategy {
                 .await?;
 
         Ok(row
-            .map(|(s,)| match s.as_str() {
-                "offered" => FulfilmentStatus::Pending,
-                "accepted" => FulfilmentStatus::Accepted,
-                "picked_up" => FulfilmentStatus::InProgress,
-                "delivered" => FulfilmentStatus::Completed,
-                "cancelled" => FulfilmentStatus::Cancelled("cancelled".to_string()),
-                "failed" => FulfilmentStatus::Failed("delivery failed".to_string()),
-                _ => FulfilmentStatus::Pending,
-            })
-            .unwrap_or(FulfilmentStatus::Failed("assignment not found".to_string())))
+            .map_or_else(
+                || FulfilmentStatus::Failed("assignment not found".to_string()),
+                |(s,)| match s.as_str() {
+                    "accepted" => FulfilmentStatus::Accepted,
+                    "picked_up" => FulfilmentStatus::InProgress,
+                    "delivered" => FulfilmentStatus::Completed,
+                    "cancelled" => FulfilmentStatus::Cancelled("cancelled".to_string()),
+                    "failed" => FulfilmentStatus::Failed("delivery failed".to_string()),
+                    _ => FulfilmentStatus::Pending,
+                },
+            ))
     }
 }
 
@@ -400,7 +401,7 @@ impl FulfilmentStrategy for DispatchStrategy {
                  VALUES ($1, $2, $3, $4)",
             )
             .bind(event_id)
-            .bind(format!("order:{}", reference))
+            .bind(format!("order:{reference}"))
             .bind("order.cancelled")
             .bind(payload)
             .execute(&self.pool)

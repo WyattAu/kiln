@@ -98,8 +98,8 @@ pub async fn update_order_status(
     // ── Emit domain event for collection completion ────────────────
     // When an order transitions to "collected", publish an event so the
     // dispatch board and order status page show real-time updates.
-    if body.status == "collected" {
-        if let Err(e) = sqlx::query(
+    if body.status == "collected"
+        && let Err(e) = sqlx::query(
             "INSERT INTO domain_events (id, topic, kind, payload)
              VALUES ($1, $2, $3, $4)",
         )
@@ -111,13 +111,12 @@ pub async fn update_order_status(
         }))
         .execute(state.pool())
         .await
-        {
-            tracing::warn!(
-                error = %e,
-                order_id = %id,
-                "update_order_status: failed to emit order.collected event (non-fatal)"
-            );
-        }
+    {
+        tracing::warn!(
+            error = %e,
+            order_id = %id,
+            "update_order_status: failed to emit order.collected event (non-fatal)"
+        );
     }
 
     Ok(Json(ApiResponse::ok(order)))

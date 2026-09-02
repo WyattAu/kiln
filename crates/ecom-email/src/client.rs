@@ -13,7 +13,7 @@ use uuid::Uuid;
 pub enum Provider {
     /// Resend transactional email API.
     Resend,
-    /// Brevo transactional email API.
+    /// Brevo (ex-Sendinblue) v3 transactional email API.
     Brevo,
 }
 
@@ -114,9 +114,9 @@ struct ResendRequest {
 /// A file attachment (base64-encoded).
 #[derive(Debug, Serialize, Clone)]
 pub struct ResendAttachment {
-    /// Attachment filename.
+    /// File name shown to the recipient.
     pub filename: String,
-    /// Base64-encoded attachment content.
+    /// Base64-encoded file content.
     pub content: String,
 }
 
@@ -141,11 +141,12 @@ struct BrevoRequest {
     sender: BrevoSender,
     to: Vec<BrevoRecipient>,
     subject: String,
-    htmlContent: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    textContent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    replyTo: Option<BrevoSender>,
+    #[serde(rename = "htmlContent")]
+    html_content: String,
+    #[serde(rename = "textContent", skip_serializing_if = "Option::is_none")]
+    text_content: Option<String>,
+    #[serde(rename = "replyTo", skip_serializing_if = "Option::is_none")]
+    reply_to: Option<BrevoSender>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachment: Option<Vec<BrevoAttachment>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,7 +178,8 @@ struct BrevoAttachment {
 #[derive(Debug, Deserialize)]
 #[allow(non_snake_case)]
 struct BrevoSendResponse {
-    messageId: String,
+    #[serde(rename = "messageId")]
+    message_id: String,
 }
 
 // ── Shared types ────────────────────────────────────────────────────
@@ -185,9 +187,9 @@ struct BrevoSendResponse {
 /// Email delivery result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmailResult {
-    /// Provider message ID.
+    /// The provider message ID.
     pub message_id: String,
-    /// Recipient address.
+    /// The recipient email.
     pub to: String,
 }
 
@@ -309,7 +311,7 @@ impl EmailClient {
         html: &str,
         template_name: &str,
     ) -> Result<EmailResult> {
-        let body = Self::build_body(to, subject, html);
+        let body = Self::build_body(subject, html);
         self.dispatch_with_meta(to, subject, body, Some(order_id), Some(template_name))
             .await
     }
@@ -329,7 +331,7 @@ impl EmailClient {
         if attachments.is_empty() {
             return self.send(to, subject, html).await;
         }
-        let mut body = Self::build_body(to, subject, html);
+        let mut body = Self::build_body(subject, html);
         Self::set_attachments(&mut body, attachments);
         self.dispatch(to, subject, body).await
     }
@@ -350,7 +352,7 @@ impl EmailClient {
         html: &str,
         text: Option<&str>,
     ) -> Result<EmailResult> {
-        let mut body = Self::build_body(to, subject, html);
+        let mut body = Self::build_body(subject, html);
         Self::set_text(&mut body, text);
         self.dispatch(to, subject, body).await
     }
@@ -387,9 +389,8 @@ impl EmailClient {
     // ── Internal helpers ────────────────────────────────────────────
 
     /// Build a request body for the active provider.
-    fn build_body(to: &str, subject: &str, html: &str) -> EmailBody {
+    fn build_body(subject: &str, html: &str) -> EmailBody {
         EmailBody {
-            to: to.to_string(),
             subject: subject.to_string(),
             html: html.to_string(),
             text: Some(html_to_text(html)),
@@ -560,9 +561,9 @@ impl EmailClient {
                 name: None,
             }],
             subject: body.subject,
-            htmlContent: body.html,
-            textContent: body.text,
-            replyTo: self.reply_to.as_ref().map(|email| BrevoSender {
+            html_content: body.html,
+            text_content: body.text,
+            reply_to: self.reply_to.as_ref().map(|email| BrevoSender {
                 email: email.clone(),
                 name: None,
             }),
@@ -611,10 +612,10 @@ impl EmailClient {
         let brevo_response: BrevoSendResponse =
             serde_json::from_str(&response_text).context("Failed to parse Brevo response")?;
 
-        tracing::info!(message_id = %brevo_response.messageId, to = %to, "Email sent successfully");
+        tracing::info!(message_id = %brevo_response.message_id, to = %to, "Email sent successfully");
 
         Ok(EmailResult {
-            message_id: brevo_response.messageId,
+            message_id: brevo_response.message_id,
             to: to.to_string(),
         })
     }
@@ -622,8 +623,6 @@ impl EmailClient {
 
 /// Provider-agnostic body used internally before serialisation.
 struct EmailBody {
-    #[allow(dead_code)]
-    to: String,
     subject: String,
     html: String,
     text: Option<String>,

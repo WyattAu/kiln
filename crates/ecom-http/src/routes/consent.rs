@@ -79,7 +79,7 @@ pub async fn record_consent(
     let user_id: Option<Uuid> = {
         use crate::middleware::auth::MaybeUser;
         use axum::extract::FromRequestParts;
-        let (mut parts, _) = axum::http::Request::builder()
+        let (mut parts, ()) = axum::http::Request::builder()
             .body(())
             .unwrap()
             .into_parts();
@@ -88,8 +88,7 @@ pub async fn record_consent(
             .await
             .ok()
             .and_then(|maybe| maybe.0)
-            .map(|u| u.user_id.parse().ok())
-            .flatten()
+            .and_then(|u| u.user_id.parse().ok())
     };
 
     sqlx::query(

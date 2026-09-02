@@ -27,7 +27,7 @@ enum CacheInner {
 /// Grace window where an expired entry is kept for `get_stale` DB-timeout
 /// fallback. After this, the entry is evicted. Keeps the fallback useful
 /// without monotonic growth (stale entries previously lived forever).
-const STALE_GRACE: Duration = Duration::from_secs(60);
+const STALE_GRACE: Duration = Duration::from_mins(1);
 
 /// Hard cap to bound peak memory under `q`-spam (`products:search:{:?q}`)
 /// combinatorial explosion. `2000 * 20KB ≈ 40 MB` — fits 512 MB free plan
@@ -70,7 +70,7 @@ impl CacheLayer {
             let janitor_store = store.clone();
             tokio::spawn(async move {
                 loop {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    tokio::time::sleep(Duration::from_mins(1)).await;
                     let now = Instant::now();
                     janitor_store.retain(|_, v: &mut CacheEntry| now < v.expires_at + STALE_GRACE);
                 }
@@ -159,10 +159,9 @@ impl CacheLayer {
             }
             CacheInner::Memory { store } => {
                 if let Ok(data) = serde_json::to_vec(value) {
-                    if store.len() >= MAX_CACHE_ENTRIES {
-                        if let Some(k) = store.iter().next().map(|e| e.key().clone()) {
-                            store.remove(&k);
-                        }
+                    let first_key = store.iter().next().map(|e| e.key().clone());
+                    if store.len() >= MAX_CACHE_ENTRIES && let Some(k) = first_key {
+                        store.remove(&k);
                     }
                     let entry = CacheEntry {
                         data,
