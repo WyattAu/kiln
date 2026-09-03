@@ -162,7 +162,7 @@ impl CustomerRepo {
         }
 
         let rows = q.fetch_all(&self.pool).await?;
-        let total = rows.first().map(|r| r.total_count).unwrap_or(0);
+        let total = rows.first().map_or(0, |r| r.total_count);
         let items = rows.into_iter().map(|r| r.row).collect();
 
         Ok((items, total))

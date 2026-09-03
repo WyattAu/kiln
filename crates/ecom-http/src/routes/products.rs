@@ -53,14 +53,16 @@ fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
 /// headers are emitted via `listing_response_headers`; a Cloudflare Cache
 /// Rule for this path is the edge-cache of record (see
 /// `docs/architecture/FRONTEND_AUDIT.md` for the deploy instructions).
-/// List query: shared pagination plus an optional vendor filter.
+/// Optional vendor filter for listing endpoints.
 ///
-/// `?vendor=<uuid>` restricts the listing to that vendor's catalog plus
-/// first-party (vendor-less) products. Omitted = everything (discovery).
-#[derive(Debug, Deserialize)]
-pub struct ProductListQuery {
-    #[serde(flatten)]
-    pub pagination: PaginationParams,
+/// Kept SEPARATE from [`PaginationParams`] (rather than `#[serde(flatten)]`
+/// into one struct) because flatten breaks `serde_urlencoded`'s numeric
+/// parsing — `?per_page=50` 400s under a flattened `Option<u32>`.
+/// Axum runs multiple `Query` extractors independently over the full
+/// query string, so this composes cleanly.
+#[derive(Debug, Deserialize, Default)]
+pub struct VendorFilter {
+    /// Vendor UUID — that vendor's catalog plus first-party items.
     pub vendor: Option<Uuid>,
 }
 
@@ -80,31 +82,33 @@ pub struct ProductListQuery {
 )]
 pub async fn list_products(
     State(state): State<AppState>,
-    Query(params): Query<ProductListQuery>,
+    Query(params): Query<PaginationParams>,
+    Query(vendor_filter): Query<VendorFilter>,
     request_headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<PaginatedResponse<ProductListItem>>), CoreError> {
+    let vendor = vendor_filter.vendor;
     let cache = state.cache();
     let cache_key = format!(
         "products:list:{}:{}:{}",
-        params.pagination.page(),
-        params.pagination.per_page(),
-        params.vendor.map(|v| v.to_string()).unwrap_or_default()
+        params.page(),
+        params.per_page(),
+        vendor.map(|v| v.to_string()).unwrap_or_default()
     );
     let headers = listing_response_headers(&request_headers);
 
     if let Some((products, total)) = cache.get::<(Vec<ProductListItem>, u64)>(&cache_key).await {
         return Ok((
             headers,
-            Json(PaginatedResponse::new(products, total, &params.pagination)),
+            Json(PaginatedResponse::new(products, total, &params)),
         ));
     }
 
     let repo = state.product_repo();
     let (products, total) = match repo
         .list_active_summary_filtered(
-            i64::from(params.pagination.page()),
-            i64::from(params.pagination.per_page()),
-            params.vendor,
+            i64::from(params.page()),
+            i64::from(params.per_page()),
+            vendor,
         )
         .await
     {
@@ -118,7 +122,7 @@ pub async fn list_products(
                 tracing::warn!("list_products: serving stale cache as fallback");
                 return Ok((
                     headers,
-                    Json(PaginatedResponse::new(products, total, &params.pagination)),
+                    Json(PaginatedResponse::new(products, total, &params)),
                 ));
             }
             return Err(CoreError::Internal(anyhow::anyhow!(e)));
@@ -130,7 +134,7 @@ pub async fn list_products(
 
     Ok((
         headers,
-        Json(PaginatedResponse::new(products, total, &params.pagination)),
+        Json(PaginatedResponse::new(products, total, &params)),
     ))
 }
 
