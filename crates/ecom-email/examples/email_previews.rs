@@ -74,14 +74,14 @@ fn dummy_brand() -> BrandConfig {
     let mut brand = BrandConfig::default();
     brand.brand.name = "Kingston Peptides".into();
     brand.brand.domain = "kingstonpeptides.com".into();
-    brand.brand.legal_name = "Kingston Trade Solutions Ltd".into();
+    brand.brand.legal_name = "Kingston Peptides".into();
     brand.localization.default_locale = "en".into();
     brand.email.accent_color = "#2563eb".into();
     // Deliberately excludes the company name — the footer legal line below
     // renders `legal_name` + company number + registered office, so including
     // the name here would duplicate it in every email.
     brand.email.footer_text = "For research use only.".into();
-    brand.legal.company_number = "17291602".into();
+    brand.legal.company_number = "".into();
     brand.legal.terms_url = "/terms".into();
     brand.legal.privacy_url = "/privacy".into();
     brand.legal.refund_url = "/returns".into();
