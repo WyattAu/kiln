@@ -42,6 +42,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/v1/fena/payment/create",
     "/api/v1/fena/payment/verify",
     "/api/v1/fena/webhook",
+    // NiftiPay hosted-checkout create/verify carry the order token in the
+    // body/path (token-based auth, no ambient credentials); the webhook
+    // arrives from an external provider, HMAC-signed.
+    "/api/v1/niftipay/payment/create",
+    "/api/v1/niftipay/payment/verify",
+    "/api/v1/niftipay/webhook",
     "/api/v1/gocardless/create",
     "/api/v1/gocardless/complete",
     "/api/v1/gocardless/ibp/create",

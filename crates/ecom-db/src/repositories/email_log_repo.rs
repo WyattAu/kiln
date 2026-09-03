@@ -57,6 +57,12 @@ pub struct EmailLogFilters {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
+    /// Sent-at window (RFC 3339), inclusive.
+    #[serde(default)]
+    pub from: Option<DateTime<Utc>>,
+    /// Sent-at window upper bound (RFC 3339), inclusive.
+    #[serde(default)]
+    pub to: Option<DateTime<Utc>>,
     /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
     /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
     #[serde(default)]
@@ -189,6 +195,15 @@ impl EmailLogRepo {
         }
         if filters.order_id.is_some() {
             conditions.push(format!("order_id = ${param_idx}"));
+            param_idx += 1;
+        }
+        if filters.from.is_some() {
+            conditions.push(format!("sent_at >= ${param_idx}"));
+            param_idx += 1;
+        }
+        if filters.to.is_some() {
+            conditions.push(format!("sent_at <= ${param_idx}"));
+            param_idx += 1;
         }
         if filters.exclude_test.unwrap_or(false) {
             conditions.push(
@@ -225,6 +240,12 @@ impl EmailLogRepo {
         if let Some(oid) = filters.order_id {
             q = q.bind(oid);
         }
+        if let Some(from) = filters.from {
+            q = q.bind(from);
+        }
+        if let Some(to) = filters.to {
+            q = q.bind(to);
+        }
         let rows = q
             .bind(i64::from(per_page))
             .bind(offset)
@@ -245,6 +266,12 @@ impl EmailLogRepo {
         }
         if let Some(oid) = filters.order_id {
             cq = cq.bind(oid);
+        }
+        if let Some(from) = filters.from {
+            cq = cq.bind(from);
+        }
+        if let Some(to) = filters.to {
+            cq = cq.bind(to);
         }
         let (total,) = cq.fetch_one(&self.pool).await?;
 

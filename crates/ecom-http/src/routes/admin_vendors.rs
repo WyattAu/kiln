@@ -40,18 +40,23 @@ pub async fn get_by_slug(
     Ok(Json(ApiResponse::ok(vendor)))
 }
 
-/// `GET /api/v1/admin/vendors` — full list with aggregates.
+/// `GET /api/v1/admin/vendors` — paginated list with aggregates.
 pub async fn admin_list(
     State(state): State<AppState>,
     _auth: crate::middleware::auth::RequireAdminOrManager,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedResponse<ecom_db::repositories::vendor_repo::VendorSummary>>, CoreError> {
-    let rows = VendorRepo::new(state.pool().clone())
-        .list(None)
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let per_page = i64::from(params.per_page.unwrap_or(50).clamp(1, 200));
+    let (rows, total) = VendorRepo::new(state.pool().clone())
+        .list_paginated(None, per_page, (page - 1) * per_page)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
-    let total = rows.len() as u64;
-    Ok(Json(PaginatedResponse::new(rows, total, &params)))
+    Ok(Json(PaginatedResponse::new(
+        rows,
+        u64::try_from(total).unwrap_or(0),
+        &params,
+    )))
 }
 
 /// `POST /api/v1/admin/vendors` — onboard a vendor.

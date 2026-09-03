@@ -534,7 +534,7 @@ pub async fn batch_variants(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
     axum::extract::Query(params): axum::extract::Query<BatchVariantsQuery>,
-) -> Result<Json<ApiResponse<Vec<VariantRow>>>, CoreError> {
+) -> Result<Json<ApiResponse<Vec<serde_json::Value>>>, CoreError> {
     let ids: Vec<Uuid> = params
         .ids
         .split(',')
@@ -546,7 +546,40 @@ pub async fn batch_variants(
 
     let repo = state.product_repo();
     let variants = repo.list_variants_by_product_ids(&ids).await?;
-    Ok(Json(ApiResponse::ok(variants)))
+
+    // Merge live 86-state (`menu_item_ops`) into each row so the admin UI
+    // renders the real availability instead of a hardcoded default.
+    let variant_ids: Vec<Uuid> = variants.iter().map(|v| v.id).collect();
+    let ops = ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone())
+        .fetch_many(&variant_ids)
+        .await
+        .unwrap_or_default();
+    let ops_by_variant: std::collections::HashMap<Uuid, _> =
+        ops.into_iter().map(|o| (o.variant_id, o)).collect();
+
+    let out: Vec<serde_json::Value> = variants
+        .into_iter()
+        .map(|v| {
+            let mut value = serde_json::to_value(&v).unwrap_or(serde_json::Value::Null);
+            if let Some(obj) = value.as_object_mut() {
+                if let Some(ops) = ops_by_variant.get(&v.id) {
+                    obj.insert("sold_out".into(), serde_json::Value::Bool(ops.sold_out));
+                    obj.insert(
+                        "sold_out_until".into(),
+                        ops.sold_out_until.map_or(serde_json::Value::Null, |t| {
+                            serde_json::Value::String(t.to_rfc3339())
+                        }),
+                    );
+                } else {
+                    obj.insert("sold_out".into(), serde_json::Value::Bool(false));
+                    obj.insert("sold_out_until".into(), serde_json::Value::Null);
+                }
+            }
+            value
+        })
+        .collect();
+
+    Ok(Json(ApiResponse::ok(out)))
 }
 
 #[derive(Debug, serde::Deserialize)]

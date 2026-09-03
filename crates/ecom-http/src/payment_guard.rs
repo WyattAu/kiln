@@ -28,6 +28,7 @@ pub fn require_provider(state: &AppState, provider: &str) -> Result<(), CoreErro
         "wallid" => flags.wallid_payments,
         "bacs_dd" => false, // No dedicated flag yet
         "revolut" => flags.revolut_payments,
+        "niftipay" => flags.niftipay_payments,
         _ => {
             tracing::warn!(provider = %provider, "Unknown payment provider in guard check");
             false

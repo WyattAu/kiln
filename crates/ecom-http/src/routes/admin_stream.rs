@@ -150,15 +150,20 @@ pub async fn admin_stream(
                 }
                 _ = ticker_tick.tick() => {
                     // ── Ticker snapshot (single round-trip) ────────────
+                    // Revenue basis mirrors AnalyticsRepo::PAID_STATUSES_SQL
+                    // (realized revenue, `created_at` basis) so the ticker and
+                    // the dashboard summary cannot disagree.
                     if let Ok((revenue_today, orders_today, pending_payments, unacked_alerts, failed_emails_1h, open_refunds)) =
                         sqlx::query_as::<_, (rust_decimal::Decimal, i64, i64, i64, i64, i64)>(
-                            r"SELECT
-                                 COALESCE((SELECT SUM(total) FROM orders WHERE status IN ('paid','processing','shipped','delivered') AND updated_at >= date_trunc('day', now())), 0),
+                            format!(r"SELECT
+                                 COALESCE((SELECT SUM(total) FROM orders WHERE status IN {} AND created_at >= date_trunc('day', now())), 0),
                                  (SELECT COUNT(*) FROM orders WHERE created_at >= date_trunc('day', now())),
                                  (SELECT COUNT(*) FROM orders WHERE status = 'pending_payment'),
                                  (SELECT COUNT(*) FROM alert_history WHERE sent_at > now() - INTERVAL '1 hour'),
                                  (SELECT COUNT(*) FROM email_log WHERE status = 'failed' AND sent_at > now() - INTERVAL '1 hour'),
                                  (SELECT COUNT(*) FROM refunds WHERE status IN ('pending','approved'))",
+                                ecom_db::repositories::analytics_repo::PAID_STATUSES_SQL,
+                            ).as_str(),
                         )
                         .fetch_one(&pool)
                         .await

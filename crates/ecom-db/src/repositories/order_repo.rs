@@ -98,6 +98,15 @@ pub struct OrderFilters {
     /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
     #[serde(default)]
     pub exclude_test: Option<bool>,
+    /// Marketplace scoping: only orders belonging to this vendor.
+    #[serde(default)]
+    pub vendor_id: Option<Uuid>,
+    /// Created-at window (RFC 3339), inclusive.
+    #[serde(default)]
+    pub from: Option<DateTime<Utc>>,
+    /// Created-at window upper bound (RFC 3339), inclusive.
+    #[serde(default)]
+    pub to: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,6 +155,21 @@ fn push_order_conditions<'a>(b: &mut sqlx::QueryBuilder<'a, sqlx::Postgres>, f: 
         cond!(
             "email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'"
         );
+    }
+    if let Some(vid) = f.vendor_id {
+        b.push(if first { " WHERE " } else { " AND " });
+        b.push("vendor_id = ").push_bind(vid);
+        first = false;
+    }
+    if let Some(from) = f.from {
+        b.push(if first { " WHERE " } else { " AND " });
+        b.push("created_at >= ").push_bind(from);
+        first = false;
+    }
+    if let Some(to) = f.to {
+        b.push(if first { " WHERE " } else { " AND " });
+        b.push("created_at <= ").push_bind(to);
+        first = false;
     }
 }
 

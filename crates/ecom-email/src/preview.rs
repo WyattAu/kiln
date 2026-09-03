@@ -355,7 +355,7 @@ fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
         seller_legal_name: "Kingston Peptides".into(),
         seller_email: "support@kingstonpeptides.com".into(),
         seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
-        seller_company_number: "".into(),
+        seller_company_number: String::new(),
         buyer_name: "Jane Doe".into(),
         buyer_email: CUSTOMER_EMAIL.into(),
         buyer_address: "12 Rosewood Lane\nManchester\nM1 2AB\nUnited Kingdom".into(),

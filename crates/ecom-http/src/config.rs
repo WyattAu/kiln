@@ -199,6 +199,34 @@ pub struct Config {
     )]
     pub fena_api_base: String,
 
+    /// `NiftiPay` API key (Dashboard → Settings). Drives availability of
+    /// the card-to-crypto checkout rail — empty disables the provider.
+    #[arg(long, env = "NIFTIPAY_API_KEY", default_value = "")]
+    pub niftipay_api_key: String,
+
+    /// `NiftiPay` webhook secret (returned once when registering the
+    /// webhook). Required to verify `x-signature` HMAC-SHA256 signatures.
+    #[arg(long, env = "NIFTIPAY_WEBHOOK_SECRET", default_value = "")]
+    pub niftipay_webhook_secret: String,
+
+    /// `NiftiPay` API base URL.
+    #[arg(
+        long,
+        env = "NIFTIPAY_API_BASE",
+        default_value = "https://www.niftipay.com"
+    )]
+    pub niftipay_api_base: String,
+
+    /// `NiftiPay` default on-ramp network for card-to-crypto checkout
+    /// (`BTC` | `LTC` | `ETH` | `SOL` | `XRP`).
+    #[arg(long, env = "NIFTIPAY_DEFAULT_NETWORK", default_value = "ETH")]
+    pub niftipay_default_network: String,
+
+    /// `NiftiPay` default on-ramp asset (`ETH`, `USDT`, `USDC`, …; ERC-20
+    /// tokens require `network = ETH`).
+    #[arg(long, env = "NIFTIPAY_DEFAULT_ASSET", default_value = "USDT")]
+    pub niftipay_default_asset: String,
+
     /// Bacs DD provider API base URL (e.g., `SmartDebit`, London & Zurich).
     #[arg(long, env = "BACS_DD_API_BASE", default_value = "")]
     pub bacs_dd_api_base: String,

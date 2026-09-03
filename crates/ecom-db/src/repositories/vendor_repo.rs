@@ -43,9 +43,10 @@ pub struct VendorRow {
 }
 
 /// A vendor with catalog/order aggregates for admin listings.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
 pub struct VendorSummary {
     #[serde(flatten)]
+    #[sqlx(flatten)]
     pub vendor: VendorRow,
     /// Active product count.
     pub product_count: i64,
@@ -113,37 +114,51 @@ impl VendorRepo {
 
     /// List vendors (optionally filtered by status) with aggregates.
     pub async fn list(&self, status: Option<&str>) -> Result<Vec<VendorSummary>, sqlx::Error> {
-        let rows: Vec<VendorRow> = sqlx::query_as(
-            r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
-                     phone, prep_minutes, status, commission_percent,
-                     created_at, updated_at
-               FROM vendors
-              WHERE ($1::text IS NULL OR status = $1)
-              ORDER BY name ASC",
+        let rows: Vec<VendorSummary> = sqlx::query_as(
+            r"SELECT v.id, v.name, v.slug, v.logo_url, v.hero_image_url, v.address, v.hours,
+                     v.phone, v.prep_minutes, v.status, v.commission_percent,
+                     v.created_at, v.updated_at,
+                     (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
+                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count
+                FROM vendors v
+               WHERE ($1::text IS NULL OR v.status = $1)
+               ORDER BY v.name ASC",
         )
         .bind(status)
         .fetch_all(&self.pool)
         .await?;
-        let mut out = Vec::with_capacity(rows.len());
-        for vendor in rows {
-            let product_count: (i64,) = sqlx::query_as(
-                "SELECT COUNT(*) FROM products WHERE vendor_id = $1 AND is_active = true",
-            )
-            .bind(vendor.id)
-            .fetch_one(&self.pool)
-            .await?;
-            let order_count: (i64,) =
-                sqlx::query_as("SELECT COUNT(*) FROM orders WHERE vendor_id = $1")
-                    .bind(vendor.id)
-                    .fetch_one(&self.pool)
-                    .await?;
-            out.push(VendorSummary {
-                vendor,
-                product_count: product_count.0,
-                order_count: order_count.0,
-            });
-        }
-        Ok(out)
+        Ok(rows)
+    }
+
+    /// Paginated admin listing with aggregates + total count.
+    pub async fn list_paginated(
+        &self,
+        status: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<VendorSummary>, i64), sqlx::Error> {
+        let rows: Vec<VendorSummary> = sqlx::query_as(
+            r"SELECT v.id, v.name, v.slug, v.logo_url, v.hero_image_url, v.address, v.hours,
+                     v.phone, v.prep_minutes, v.status, v.commission_percent,
+                     v.created_at, v.updated_at,
+                     (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
+                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count
+                FROM vendors v
+               WHERE ($1::text IS NULL OR v.status = $1)
+               ORDER BY v.name ASC
+               LIMIT $2 OFFSET $3",
+        )
+        .bind(status)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        let total: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM vendors WHERE ($1::text IS NULL OR status = $1)")
+                .bind(status)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok((rows, total.0))
     }
 
     /// Fetch a vendor by id.

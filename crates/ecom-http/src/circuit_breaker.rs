@@ -126,6 +126,7 @@ pub struct CircuitBreakerRegistry {
     wallid: CircuitBreaker,
     stripe: CircuitBreaker,
     gocardless: CircuitBreaker,
+    niftipay: CircuitBreaker,
 }
 
 impl CircuitBreakerRegistry {
@@ -145,6 +146,7 @@ impl CircuitBreakerRegistry {
             wallid: CircuitBreaker::new(threshold, timeout),
             stripe: CircuitBreaker::new(threshold, timeout),
             gocardless: CircuitBreaker::new(threshold, timeout),
+            niftipay: CircuitBreaker::new(threshold, timeout),
         }
     }
 
@@ -156,6 +158,7 @@ impl CircuitBreakerRegistry {
             "wallid" => Some(&self.wallid),
             "stripe" => Some(&self.stripe),
             "gocardless" => Some(&self.gocardless),
+            "niftipay" => Some(&self.niftipay),
             _ => None,
         }
     }

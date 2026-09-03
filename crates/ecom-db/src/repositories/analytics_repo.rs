@@ -13,6 +13,18 @@ pub struct AnalyticsRepo {
 /// `OrderRepo`/`PaymentRepo` so admin KPIs stay consistent with admin listings.
 const TEST_EXCLUDE_FRAGMENT: &str = " AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'";
 
+/// Canonical **realized-revenue** basis for all revenue KPIs.
+///
+/// The order statuses whose `total` counts toward revenue. Everything else
+/// (`pending_payment`, `cancelled`, `refunded`) is excluded — the old
+/// `NOT IN ('cancelled','refunded')` basis inflated headline revenue with
+/// unpaid and abandoned checkouts. Date basis is always `created_at`.
+///
+/// Every revenue/SUM query in the workspace must use this fragment so the
+/// dashboard, ticker, and charts cannot disagree.
+pub const PAID_STATUSES_SQL: &str = "('paid', 'processing', 'under_review', \
+     'ready_for_collection', 'shipped', 'delivered', 'collected')";
+
 impl AnalyticsRepo {
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
@@ -276,7 +288,7 @@ impl AnalyticsRepo {
         let orders_today_sql =
             format!("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = CURRENT_DATE{test}");
         let revenue_today_sql = format!(
-            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE DATE(created_at) = CURRENT_DATE AND status NOT IN ('cancelled', 'refunded'){test}"
+            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE DATE(created_at) = CURRENT_DATE AND status IN {PAID_STATUSES_SQL}{test}"
         );
         let (active_carts, pending_payments, orders_today, revenue_today) = tokio::join!(
             sqlx::query_as::<_, (i64,)>(&active_carts_sql).fetch_one(&self.pool),
@@ -311,7 +323,7 @@ impl AnalyticsRepo {
                COUNT(*) AS order_count,
                AVG(total) AS avg_order_value
              FROM orders
-             WHERE status NOT IN ('cancelled', 'refunded')
+             WHERE status IN {PAID_STATUSES_SQL}
                AND created_at > NOW() - INTERVAL '{interval}'
              GROUP BY period
              ORDER BY period ASC"
@@ -384,14 +396,14 @@ impl AnalyticsRepo {
         days_ahead: i32,
     ) -> Result<Vec<(chrono::NaiveDate, Decimal, Decimal, Decimal)>, sqlx::Error> {
         // Compute 30-day moving average daily demand
-        let row: (Decimal,) = sqlx::query_as(
+        let row: (Decimal,) = sqlx::query_as(&format!(
             "SELECT COALESCE(SUM(quantity), 0)::numeric / 30.0
              FROM order_items oi
              JOIN orders o ON o.id = oi.order_id
              WHERE oi.product_variant_id = $1
                AND o.created_at > NOW() - INTERVAL '30 days'
-               AND o.status NOT IN ('cancelled', 'refunded')",
-        )
+               AND o.status IN {PAID_STATUSES_SQL}"
+        ))
         .bind(product_variant_id)
         .fetch_one(&self.pool)
         .await?;
@@ -418,28 +430,28 @@ impl AnalyticsRepo {
         product_variant_id: uuid::Uuid,
     ) -> Result<(Decimal, Decimal), sqlx::Error> {
         // Actual sales in last 30 days
-        let actual: (Decimal,) = sqlx::query_as(
+        let actual: (Decimal,) = sqlx::query_as(&format!(
             "SELECT COALESCE(SUM(quantity), 0)::numeric
              FROM order_items oi
              JOIN orders o ON o.id = oi.order_id
              WHERE oi.product_variant_id = $1
                AND o.created_at > NOW() - INTERVAL '30 days'
-               AND o.status NOT IN ('cancelled', 'refunded')",
-        )
+               AND o.status IN {PAID_STATUSES_SQL}"
+        ))
         .bind(product_variant_id)
         .fetch_one(&self.pool)
         .await?;
 
         // Historical average (30-60 days ago) as baseline forecast
-        let historical: (Decimal,) = sqlx::query_as(
+        let historical: (Decimal,) = sqlx::query_as(&format!(
             "SELECT COALESCE(SUM(quantity), 0)::numeric
              FROM order_items oi
              JOIN orders o ON o.id = oi.order_id
              WHERE oi.product_variant_id = $1
                AND o.created_at > NOW() - INTERVAL '60 days'
                AND o.created_at <= NOW() - INTERVAL '30 days'
-               AND o.status NOT IN ('cancelled', 'refunded')",
-        )
+               AND o.status IN {PAID_STATUSES_SQL}"
+        ))
         .bind(product_variant_id)
         .fetch_one(&self.pool)
         .await?;
@@ -463,7 +475,7 @@ impl AnalyticsRepo {
     pub async fn get_low_stock_forecasts(
         &self,
     ) -> Result<Vec<(uuid::Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error> {
-        sqlx::query_as::<_, (uuid::Uuid, String, String, i64, Decimal, Option<Decimal>)>(
+        sqlx::query_as::<_, (uuid::Uuid, String, String, i64, Decimal, Option<Decimal>)>(&format!(
             "SELECT
                pv.id AS variant_id,
                p.name AS product_name,
@@ -476,10 +488,10 @@ impl AnalyticsRepo {
                END AS days_until_stockout
              FROM product_variants pv
              JOIN products p ON p.id = pv.product_id
-             LEFT JOIN order_items oi ON oi.product_variant_id = pv.id
-             LEFT JOIN orders o ON o.id = oi.order_id
-               AND o.created_at > NOW() - INTERVAL '30 days'
-               AND o.status NOT IN ('cancelled', 'refunded')
+              LEFT JOIN order_items oi ON oi.product_variant_id = pv.id
+              LEFT JOIN orders o ON o.id = oi.order_id
+                AND o.created_at > NOW() - INTERVAL '30 days'
+                AND o.status IN {PAID_STATUSES_SQL}
              WHERE pv.is_active = true
                AND pv.stock > 0
              GROUP BY pv.id, p.name, pv.name, pv.stock
@@ -493,7 +505,7 @@ impl AnalyticsRepo {
                  ELSE pv.stock / (SUM(oi.quantity)::numeric / 30.0)
                END <= 7
              ORDER BY days_until_stockout ASC",
-        )
+        ))
         .fetch_all(&self.pool)
         .await
     }
@@ -518,7 +530,7 @@ impl AnalyticsRepo {
         };
         let total_orders_sql = format!("SELECT COUNT(*) FROM orders WHERE 1=1{test}");
         let total_revenue_sql = format!(
-            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status NOT IN ('cancelled', 'refunded'){test}"
+            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status IN {PAID_STATUSES_SQL}{test}"
         );
         let pending_payments_sql = format!(
             "SELECT COUNT(*) FROM payments p LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'pending'{payment_test}"

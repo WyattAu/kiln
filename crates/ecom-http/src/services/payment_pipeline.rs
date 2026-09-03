@@ -359,7 +359,10 @@ async fn confirm_payment_impl(
                         "crypto_cashback_10pct",
                         Some(order.id),
                         None,
-                        Some(&format!("10% cashback for crypto order {}", order.order_number)),
+                        Some(&format!(
+                            "10% cashback for crypto order {}",
+                            order.order_number
+                        )),
                     )
                     .await
                 {

@@ -491,6 +491,13 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub revolut_payments: bool,
 
+    /// `NiftiPay` card-to-crypto rail: the customer pays by card at the
+    /// `NiftiPay` hosted checkout; the provider converts to crypto and
+    /// settles to the merchant's configured crypto invoice flow.
+    /// Availability is driven by `NIFTIPAY_API_KEY` being configured.
+    #[serde(default)]
+    pub niftipay_payments: bool,
+
     /// Apple Pay / Google Pay via Stripe Payment Request.
     #[serde(default)]
     pub apple_google_pay: bool,
@@ -642,6 +649,7 @@ impl Default for FeatureFlags {
             paypal_payments: false,
             wallid_payments: false,
             revolut_payments: false,
+            niftipay_payments: false,
             apple_google_pay: false,
             // Growth & operations (all OFF)
             bulk_pricing: false,
@@ -840,6 +848,13 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         key: "fena",
         label: "Pay by Bank (FENA)",
         description: "Open banking via FENA (deprecated; use Wallid)",
+        category: FeatureCategory::Payments,
+        requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "niftipay_payments",
+        label: "Card (NiftiPay)",
+        description: "Card-to-crypto checkout via NiftiPay hosted page",
         category: FeatureCategory::Payments,
         requires_config: true,
     },

@@ -56,6 +56,7 @@ mod loyalty;
 mod loyalty_redeem;
 pub(crate) mod menu;
 mod merchant_feed;
+pub mod niftipay;
 mod notifications;
 mod notify_wire;
 mod og_image;
@@ -448,6 +449,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route("/fena/status/{order_id}", get(fena::get_status))
         .route("/fena/webhook", post(fena::webhook))
+        // NiftiPay card-to-crypto (hosted checkout + signed webhook)
+        .route("/niftipay/payment/create", post(niftipay::create_payment))
+        .route(
+            "/niftipay/payment/verify/{order_id}",
+            post(niftipay::verify_payment),
+        )
+        .route("/niftipay/status/{order_id}", get(niftipay::get_status))
+        .route("/niftipay/webhook", post(niftipay::webhook))
         // Wire transfer — customer "Transfer Complete" button. Raises a
         // flag + Telegram ping; never marks an order paid.
         .route("/wire/notify", post(notify_wire::notify_wire_payment))

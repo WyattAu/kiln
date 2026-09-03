@@ -21,6 +21,12 @@ pub struct EmailListQuery {
     pub order_id: Option<Uuid>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
+    /// Sent-at window (RFC 3339), inclusive.
+    #[serde(default)]
+    pub from: Option<chrono::DateTime<chrono::Utc>>,
+    /// Sent-at window upper bound (RFC 3339), inclusive.
+    #[serde(default)]
+    pub to: Option<chrono::DateTime<chrono::Utc>>,
     /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
     /// `@test.com`, or `@t.local` synthetic test domains).
     #[serde(default)]
@@ -48,6 +54,8 @@ pub async fn list_emails(
         order_id: query.order_id,
         page: query.page,
         per_page: query.per_page,
+        from: query.from,
+        to: query.to,
         exclude_test: query.exclude_test,
     };
 

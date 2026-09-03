@@ -57,14 +57,16 @@ pub async fn payment_stats(
     let total = s.crypto_total + s.gc_total;
     let pending = s.crypto_pending + s.gc_pending;
     let completed = s.crypto_confirmed + s.gc_confirmed;
+    let completed_amount = s.crypto_completed_amount + s.gc_confirmed_amount;
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
-        "total": total,
         "total_count": total,
-        "pending": pending,
         "pending_count": pending,
-        "completed": completed,
-        "confirmed_count": completed,
-        "expired": s.expired,
+        "completed_count": completed,
+        "expired_count": s.expired,
+        // Money sums (Decimal → JSON string, render verbatim; never f64).
+        "completed_amount": completed_amount.to_string(),
+        "crypto_completed_amount": s.crypto_completed_amount.to_string(),
+        "gc_confirmed_amount": s.gc_confirmed_amount.to_string(),
     }))))
 }

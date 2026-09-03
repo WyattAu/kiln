@@ -36,7 +36,9 @@ pub async fn revenue(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    repo.refresh_revenue_daily().await.ok();
+    if let Err(e) = repo.refresh_revenue_daily().await {
+        tracing::warn!("mv_revenue_daily refresh failed — serving possibly stale data: {e}");
+    }
     let rows = repo.daily_revenue(30).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({"daily": rows}))))
 }
@@ -173,7 +175,9 @@ pub async fn forecast(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    repo.refresh_sales_velocity().await.ok();
+    if let Err(e) = repo.refresh_sales_velocity().await {
+        tracing::warn!("mv_sales_velocity refresh failed — serving possibly stale data: {e}");
+    }
     let rows = repo.forecast_data().await.unwrap_or_default();
 
     let forecast_items: Vec<serde_json::Value> = rows
@@ -322,7 +326,9 @@ pub async fn top_products(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    repo.refresh_top_products().await.ok();
+    if let Err(e) = repo.refresh_top_products().await {
+        tracing::warn!("mv_top_products refresh failed — serving possibly stale data: {e}");
+    }
     let rows = repo.top_products().await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({"products": rows}))))
 }
@@ -334,7 +340,9 @@ pub async fn chart_data(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
     let exclude_test = params.exclude_test.unwrap_or(false);
-    repo.refresh_revenue_daily().await.ok();
+    if let Err(e) = repo.refresh_revenue_daily().await {
+        tracing::warn!("mv_revenue_daily refresh failed — serving possibly stale data: {e}");
+    }
 
     let revenue_rows = repo.daily_revenue(365).await?;
 

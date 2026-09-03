@@ -7,7 +7,7 @@
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
     CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort,
-    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
+    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NiftiPayPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
     RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
     ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
@@ -22,15 +22,15 @@ use ecom_db::repositories::{
     ActivityFeedRepo, AddressRepo, AlertRepo, AnalyticsRepo, AuditRepo, BatchRepo, BlogRepo,
     CheckoutSessionRepo, ClaimRepo, CreateOrderInput, CustomerGroupRepo, CustomerRepo,
     EmailLogRepo, FeatureFlagRepo, FenaRepo, FraudRepo, FxRatesRepo, GdprRepo, LoyaltyRepo,
-    NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo, PromoRepo,
-    PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
+    NiftiPayRepo, NotificationPrefsRepo, OrderRepo, PayPalRepo, PaymentRepo, ProductRepo,
+    PromoRepo, PurchaseOrderRepo, RefundRepo, ReviewRepo, SeoBacklinkRepo, SeoGlossaryRepo,
     SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
     SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, WorkflowRepo,
     activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
     checkout_session_repo, claim_repo, customer_group_repo, customer_repo, email_log_repo,
     feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
-    notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo, product_repo,
-    promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
+    niftipay_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
+    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
     seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
     tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
 };
@@ -2009,6 +2009,88 @@ impl FenaPort for FenaAdapter {
         order_id: Uuid,
     ) -> Result<Option<(String, String, String, Decimal, Decimal)>, sqlx::Error> {
         self.repo.get_order_email_details(order_id).await
+    }
+}
+
+// ── NiftiPay (card-to-crypto) ─────────────────────────────────────
+
+pub struct NiftiPayAdapter {
+    repo: NiftiPayRepo,
+}
+
+impl NiftiPayAdapter {
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: NiftiPayRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl NiftiPayPort for NiftiPayAdapter {
+    async fn find_pending_payment_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, String, Decimal, String)>, sqlx::Error> {
+        self.repo.find_pending_payment_order(order_id).await
+    }
+    async fn create_payment(
+        &self,
+        order_id: Uuid,
+        niftipay_order_id: &str,
+        reference: &str,
+        fiat_amount: Decimal,
+        fiat_currency: &str,
+        network: &str,
+        asset: &str,
+        checkout_url: &str,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create_payment(
+                order_id,
+                niftipay_order_id,
+                reference,
+                fiat_amount,
+                fiat_currency,
+                network,
+                asset,
+                checkout_url,
+            )
+            .await
+    }
+    async fn latest_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<niftipay_repo::NiftiPayPaymentRow>, sqlx::Error> {
+        self.repo.latest_by_order(order_id).await
+    }
+    async fn find_by_niftipay_order_id(
+        &self,
+        niftipay_order_id: &str,
+    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error> {
+        self.repo.find_by_niftipay_order_id(niftipay_order_id).await
+    }
+    async fn find_by_reference(
+        &self,
+        reference: &str,
+    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error> {
+        self.repo.find_by_reference(reference).await
+    }
+    async fn update_payment_status(
+        &self,
+        payment_id: Uuid,
+        status: &str,
+        paid_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .update_payment_status(payment_id, status, paid_at)
+            .await
+    }
+    async fn get_status_by_order(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<niftipay_repo::NiftiPayStatusRow>, sqlx::Error> {
+        self.repo.get_status_by_order(order_id).await
     }
 }
 

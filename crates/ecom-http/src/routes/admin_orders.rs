@@ -6,6 +6,7 @@ use axum::http::header;
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::order_repo::{OrderFilters, OrderItemRow, OrderRepo, OrderRow};
 use ecom_worker::assemble_invoice_data;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use uuid::Uuid;
@@ -773,31 +774,40 @@ pub async fn bulk_update_status(
     if body.order_ids.is_empty() || body.order_ids.len() > 100 {
         return Err(CoreError::BadRequest("order_ids: 1-100 required".into()));
     }
-    let mut results = Vec::with_capacity(body.order_ids.len());
-    for id in &body.order_ids {
-        let single = update_order_status(
-            auth.clone(),
-            State(state.clone()),
-            Path(*id),
-            Json(UpdateStatusRequest {
-                status: body.status.clone(),
-            }),
-        )
+    // Bounded-concurrency fan-out of the single-order transition (which owns
+    // validation + side effects per order): same semantics as a serial loop,
+    // but the wall time is ~len/8 instead of len round-trip latencies.
+    let base_status = body.status.clone();
+    let results: Vec<BulkResult> = futures::stream::iter(body.order_ids.iter().copied())
+        .map(|id| {
+            let auth = auth.clone();
+            let state = state.clone();
+            let status = base_status.clone();
+            async move {
+                let single = update_order_status(
+                    auth,
+                    State(state),
+                    Path(id),
+                    Json(UpdateStatusRequest { status }),
+                )
+                .await;
+                match single {
+                    Ok(_) => BulkResult {
+                        order_id: id,
+                        ok: true,
+                        error: None,
+                    },
+                    Err(e) => BulkResult {
+                        order_id: id,
+                        ok: false,
+                        error: Some(e.to_string().chars().take(180).collect()),
+                    },
+                }
+            }
+        })
+        .buffer_unordered(8)
+        .collect::<Vec<_>>()
         .await;
-        let r = match single {
-            Ok(_) => BulkResult {
-                order_id: *id,
-                ok: true,
-                error: None,
-            },
-            Err(e) => BulkResult {
-                order_id: *id,
-                ok: false,
-                error: Some(e.to_string().chars().take(180).collect()),
-            },
-        };
-        results.push(r);
-    }
     let ok_count = results.iter().filter(|r| r.ok).count();
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "updated": ok_count,

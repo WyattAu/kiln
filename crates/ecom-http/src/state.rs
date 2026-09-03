@@ -6,11 +6,11 @@ use crate::adapters::{
     ActivityFeedAdapter, AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter,
     BatchAdapter, BlogAdapter, CatalogAdapter, CheckoutSessionAdapter, ClaimAdapter,
     CustomerAdapter, CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter, FenaAdapter,
-    FraudAdapter, FxRatesAdapter, GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter,
-    OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter,
-    ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter,
-    SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter, StripeAdapter,
-    SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
+    FraudAdapter, FxRatesAdapter, GdprAdapter, LoyaltyAdapter, NiftiPayAdapter,
+    NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter,
+    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter,
+    SeoInternalLinkAdapter, SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter,
+    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
     WishlistAdapter, WorkflowAdapter,
 };
 use crate::cache::CacheLayer;
@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
     CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort,
-    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
+    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NiftiPayPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
     RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
     ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
@@ -89,6 +89,7 @@ pub struct AppState {
     audit: Arc<dyn AuditPort>,
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
+    niftipay: Arc<dyn NiftiPayPort>,
     fx_rates: Arc<dyn FxRatesPort>,
     purchase_orders: Arc<dyn PurchaseOrderPort>,
     promo_codes: Arc<dyn PromoPort>,
@@ -216,6 +217,7 @@ impl AppState {
             audit: Arc::new(AuditAdapter::new(pool.clone())),
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
+            niftipay: Arc::new(NiftiPayAdapter::new(pool.clone())),
             fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
@@ -572,6 +574,12 @@ impl AppState {
         &self.fena
     }
 
+    /// Get the `NiftiPay` port.
+    #[must_use]
+    pub fn niftipay_repo(&self) -> &Arc<dyn NiftiPayPort> {
+        &self.niftipay
+    }
+
     /// Get the FX rates port.
     #[must_use]
     pub fn fx_rates_repo(&self) -> &Arc<dyn FxRatesPort> {
@@ -882,6 +890,7 @@ fn config_to_brand_config(config: &Config) -> BrandConfig {
     brand.features.wallid_payments = !config.wallid_api_key.is_empty();
     brand.features.stripe_payments = !config.stripe_secret_key.is_empty();
     brand.features.paypal_payments = !config.paypal_client_id.is_empty();
+    brand.features.niftipay_payments = !config.niftipay_api_key.is_empty();
     brand.email.from_email.clone_from(&config.admin_email);
 
     brand

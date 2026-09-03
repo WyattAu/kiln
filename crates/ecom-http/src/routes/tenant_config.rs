@@ -71,6 +71,7 @@ fn sync_payment_providers(
             "paypal" => flags.paypal_payments,
             "wallid" => flags.wallid_payments,
             "bacs_dd" => false, // No dedicated flag yet — controlled by config only
+            "niftipay" => flags.niftipay_payments,
             _ => provider.enabled, // Unknown providers keep their config default
         };
         provider.enabled = enabled;
@@ -108,6 +109,7 @@ fn apply_feature_overrides(
             "regulatory_scanner" => result.regulatory_scanner = row.is_enabled,
             "gdpr_tools" => result.gdpr_tools = row.is_enabled,
             "fena" => result.fena = row.is_enabled,
+            "niftipay_payments" => result.niftipay_payments = row.is_enabled,
             "wallid_payments" => result.wallid_payments = row.is_enabled,
             "paypal_payments" => result.paypal_payments = row.is_enabled,
             "apple_google_pay" => result.apple_google_pay = row.is_enabled,
