@@ -927,6 +927,12 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             UNIQUE (source, base_currency, quote_currency, as_of)
         )",
         "CREATE INDEX IF NOT EXISTS idx_fx_rates_lookup ON fx_rates_snapshot (quote_currency, as_of DESC)",
+        // ── v1.54.18 crypto-cashback ledger reason (from
+        // 17900000151_crypto_cashback_reason). The sqlx chain stalls at a
+        // checksum-mismatched older migration on long-lived databases, so the
+        // widening is re-applied here every boot (idempotent).
+        "ALTER TABLE store_credit_transactions DROP CONSTRAINT IF EXISTS store_credit_transactions_reason_check",
+        "ALTER TABLE store_credit_transactions ADD CONSTRAINT store_credit_transactions_reason_check CHECK (reason IN ('refund','redemption','release','adjustment','admin_grant','creator_earning','crypto_cashback_10pct'))",
     ];
 
     let mut failures = 0usize;
