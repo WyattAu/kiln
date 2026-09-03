@@ -118,6 +118,9 @@ pub struct AppState {
     push: Arc<dyn ecom_notify::PushPort>,
     circuit_breakers: CircuitBreakerRegistry,
     stock_service: StockService,
+    /// Product image storage (disk by default; blobkit-backed when
+    /// `STORAGE_BACKEND` says so).
+    product_storage: Arc<dyn crate::storage::ProductStorage>,
     // ecom-auth: session store, MFA, lockout, verification, API keys
     auth_sessions: Arc<ecom_db::repositories::auth_repo::AuthSessionRepo>,
     mfa: Arc<ecom_db::repositories::auth_repo::MfaRepo>,
@@ -163,6 +166,8 @@ impl AppState {
         };
         let cache = CacheLayer::new(redis).await;
         let stock_service = StockService::new(pool.clone());
+        let product_storage = crate::storage::from_config(&config.storage_backend)
+            .unwrap_or_else(|msg| panic!("FATAL: {msg}"));
         let token_secrets = ecom_auth::TokenSecrets::from_env();
         // Fail boot on weak token secrets: a short HS256 secret silently
         // yields forgeable session/reset/step-up tokens (historic behaviour
@@ -256,6 +261,7 @@ impl AppState {
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
+            product_storage,
             push: Arc::new(ecom_notify::LogPushAdapter),
             health_registry: HealthRegistry::new(),
         }
@@ -481,6 +487,12 @@ impl AppState {
     #[must_use]
     pub fn product_repo(&self) -> &Arc<dyn CatalogPort> {
         &self.catalog
+    }
+
+    /// Get the product image storage backend.
+    #[must_use]
+    pub fn product_storage(&self) -> &Arc<dyn crate::storage::ProductStorage> {
+        &self.product_storage
     }
 
     /// Get the user port.
