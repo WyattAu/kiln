@@ -79,6 +79,7 @@ async-trait = "0.1"
 # Shared crates
 webhookkit = { workspace = true }
 healthkit = { workspace = true }
+blobkit = { workspace = true }
 
 # OpenTelemetry distributed tracing
 opentelemetry = "0.27"

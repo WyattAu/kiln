@@ -76,6 +76,11 @@ pub struct Config {
     #[arg(long, env = "RUST_LOG", default_value = "info")]
     pub rust_log: String,
 
+    /// Product image storage backend: `disk` (default, same layout as
+    /// `/uploads` static serve) or `blobkit-memory` (tests).
+    #[arg(long, env = "STORAGE_BACKEND", default_value = "disk")]
+    pub storage_backend: String,
+
     // ── Database pool tuning ──────────────────────────────────────────
     /// Maximum number of database connections in the pool.
     #[arg(long, env = "DB_MAX_CONNECTIONS", default_value_t = 20)]
@@ -472,6 +477,7 @@ impl std::fmt::Debug for Config {
             .field("referral_encryption_key", &"[REDACTED]")
             .field("referral_discount_percent", &self.referral_discount_percent)
             .field("rust_log", &self.rust_log)
+            .field("storage_backend", &self.storage_backend)
             .field("db_max_connections", &self.db_max_connections)
             .field("db_min_connections", &self.db_min_connections)
             .field("gocardless_environment", &self.gocardless_environment)

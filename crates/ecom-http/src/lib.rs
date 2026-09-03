@@ -15,6 +15,7 @@
 //! | [`routes`] | All Axum route handlers (public + admin) |
 //! | [`middleware`] | Auth, CSRF, rate limiting, security headers, logging |
 //! | [`cache`] | Redis-backed or in-memory cache layer |
+//! | [`storage`] | Product image storage seam (disk / blobkit) |
 //! | [`exchange_rates`] | Fiat exchange rate fetching |
 
 #![allow(missing_docs)]
@@ -36,4 +37,5 @@ pub mod retry;
 pub mod routes;
 pub mod services;
 pub mod state;
+pub mod storage;
 pub mod telemetry;

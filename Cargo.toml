@@ -19,6 +19,7 @@ members = [
     "crates/vendor/loop-retry",
     "crates/vendor/money",
     "crates/vendor/media-kit",
+    "crates/vendor/blobkit",
 ]
 
 [workspace.package]
@@ -181,6 +182,10 @@ healthkit = { path = "crates/vendor/healthkit", features = ["axum"] }
 retry-backoff = { path = "crates/vendor/loop-retry", package = "loop-retry" }
 decimal-money = { path = "crates/vendor/money" }
 media-kit = { path = "crates/vendor/media-kit", features = ["webp-lossy"] }
+# Default features = std + memory: LocalStore for on-disk uploads, MemoryStore
+# for tests. For prod object storage, add features = ["s3"] — the S3Store stub
+# compiles unchanged without aws-sdk-s3, so that is a one-line change.
+blobkit = { path = "crates/vendor/blobkit" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

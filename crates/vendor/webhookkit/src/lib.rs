@@ -1,4 +1,5 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(missing_docs)]
 //! Webhook signature verification for Rust.
 //!
 //! Provides HMAC-SHA256 verification, timestamp validation, replay-attack
@@ -22,6 +23,22 @@ mod gocardless;
 mod replay;
 mod stripe;
 mod timestamp;
+
+/// C FFI bindings for cross-language interop.
+///
+/// When the `ffi` feature is enabled, a C header file (`webhookkit.h`) is
+/// generated at build time in the crate's `OUT_DIR`. The header declares
+/// [`webhookkit_verify_hmac_sha256`] and [`webhookkit_version`] with
+/// standard C linkage.
+///
+/// To locate the header at build time:
+///
+/// ```sh
+/// echo "$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "webhookkit") | .manifest_path' | xargs dirname)/target/debug/build/webhookkit-*/out/webhookkit.h"
+/// ```
+#[cfg(feature = "ffi")]
+#[allow(unsafe_code)]
+pub mod ffi;
 
 pub use error::WebhookError;
 pub use gocardless::{GoCardlessEvent, verify_gocardless_webhook};
@@ -73,6 +90,34 @@ pub(crate) fn compute_hmac_sha256(payload: &[u8], secret: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key size");
     mac.update(payload);
     hex::encode(mac.finalize().into_bytes())
+}
+
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn hmac_sign_verify_roundtrip(key in "\\PC{1,256}", message in "\\PC{1,256}") {
+            let sig = compute_hmac_sha256(message.as_bytes(), key.as_bytes());
+            prop_assert!(verify_hmac_sha256(message.as_bytes(), key.as_bytes(), sig.as_bytes()).is_ok());
+        }
+
+        #[test]
+        fn verify_wrong_secret_fails(key1 in "\\PC{1,256}", key2 in "\\PC{1,256}", message in "\\PC{1,256}") {
+            prop_assume!(key1 != key2);
+            let sig = compute_hmac_sha256(message.as_bytes(), key1.as_bytes());
+            prop_assert!(verify_hmac_sha256(message.as_bytes(), key2.as_bytes(), sig.as_bytes()).is_err());
+        }
+
+        #[test]
+        fn verify_wrong_message_fails(key in "\\PC{1,256}", msg1 in "\\PC{1,256}", msg2 in "\\PC{1,256}") {
+            prop_assume!(msg1 != msg2);
+            let sig = compute_hmac_sha256(msg1.as_bytes(), key.as_bytes());
+            prop_assert!(verify_hmac_sha256(msg2.as_bytes(), key.as_bytes(), sig.as_bytes()).is_err());
+        }
+    }
 }
 
 #[cfg(test)]

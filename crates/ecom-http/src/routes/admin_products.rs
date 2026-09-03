@@ -60,6 +60,10 @@ fn product_uploads_dir(product_id: &Uuid) -> PathBuf {
     uploads_dir().join(product_id.to_string())
 }
 
+fn product_key_prefix(product_id: &Uuid) -> String {
+    format!("{UPLOAD_BASE}/{product_id}")
+}
+
 /// Product image variants: thumb/medium/large at 200/800/1920, lossy WebP.
 /// Aspect-preserving fits never upscale a smaller source.
 fn product_variants() -> VariantSet {
@@ -108,24 +112,33 @@ fn validate_upload(data: &[u8]) -> Result<sniff::Format, CoreError> {
     Ok(format)
 }
 
-/// Decode the upload and write the three WebP variants, off the async
-/// runtime (decode/encode/fs are blocking work).
-async fn write_variants(dir: PathBuf, file_id: Uuid, data: bytes::Bytes) -> Result<(), CoreError> {
-    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+/// Decode the upload and write the three WebP variants off the async runtime
+/// (decode/encode are blocking work), then persist each variant through the
+/// configured [`ProductStorage`](crate::storage::ProductStorage).
+async fn write_variants(
+    storage: &dyn crate::storage::ProductStorage,
+    key_prefix: &str,
+    file_id: Uuid,
+    data: bytes::Bytes,
+) -> Result<(), CoreError> {
+    let generated = tokio::task::spawn_blocking(move || -> Result<_, CoreError> {
         let img = image::load_from_memory(&data)
             .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
-        let generated = product_variants()
+        product_variants()
             .generate(&img)
-            .map_err(|e| CoreError::Internal(anyhow::anyhow!("WebP encode failed: {e}")))?;
-        for (name, _, bytes) in &generated {
-            let filename = format!("{file_id}_{name}.webp");
-            std::fs::write(dir.join(filename), bytes)
-                .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
-        }
-        Ok(())
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("WebP encode failed: {e}")))
     })
     .await
-    .map_err(|e| CoreError::Internal(anyhow::anyhow!("Image processing task failed: {e}")))?
+    .map_err(|e| CoreError::Internal(anyhow::anyhow!("Image processing task failed: {e}")))??;
+
+    for (name, _, bytes) in &generated {
+        let key = format!("{key_prefix}/{file_id}_{name}.webp");
+        storage
+            .put(&key, bytes)
+            .await
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -145,9 +158,7 @@ pub async fn upload_images(
         return Err(CoreError::NotFound("Product not found".into()));
     }
 
-    let dir = product_uploads_dir(&id);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to create upload dir: {e}")))?;
+    let key_prefix = product_key_prefix(&id);
 
     let mut urls: Vec<String> = Vec::new();
     let mut file_count: usize = 0;
@@ -185,11 +196,19 @@ pub async fn upload_images(
 
         let file_id = Uuid::new_v4();
 
-        write_variants(dir.clone(), file_id, data.clone()).await?;
+        write_variants(
+            state.product_storage().as_ref(),
+            &key_prefix,
+            file_id,
+            data.clone(),
+        )
+        .await?;
 
-        let orig_filename = format!("{file_id}_original.{}", img_type.extension());
-        let orig_filepath = dir.join(&orig_filename);
-        std::fs::write(&orig_filepath, &*data)
+        let orig_key = format!("{key_prefix}/{file_id}_original.{}", img_type.extension());
+        state
+            .product_storage()
+            .put(&orig_key, &data)
+            .await
             .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
 
         let url = format!("/{UPLOAD_BASE}/{id}/{file_id}_large.webp");
@@ -643,9 +662,7 @@ pub async fn upload_variant_image(
     mut multipart: Multipart,
 ) -> Result<Json<ApiResponse<VariantRow>>, CoreError> {
     let upload_base = "uploads/variants";
-    let dir = PathBuf::from(upload_base).join(variant_id.to_string());
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Failed to create dir: {e}")))?;
+    let key_prefix = format!("{upload_base}/{variant_id}");
 
     while let Some(field) = multipart
         .next_field()
@@ -673,7 +690,7 @@ pub async fn upload_variant_image(
 
         let file_id = Uuid::new_v4();
 
-        write_variants(dir.clone(), file_id, data).await?;
+        write_variants(state.product_storage().as_ref(), &key_prefix, file_id, data).await?;
 
         let url = format!("/{upload_base}/{variant_id}/{file_id}_large.webp");
         let repo = state.product_repo();
