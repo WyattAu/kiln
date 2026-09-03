@@ -100,6 +100,11 @@ pub struct VariantSummary {
     pub id: Uuid,
     pub name: String,
     pub price: Decimal,
+    pub is_vegetarian: Option<bool>,
+    pub is_vegan: Option<bool>,
+    pub is_halal: Option<bool>,
+    pub is_gluten_free: Option<bool>,
+    pub allergens: Option<Vec<String>>,
 }
 
 /// A product search result with a relevance score.
@@ -292,13 +297,19 @@ impl ProductRepo {
             id: Uuid,
             name: String,
             price: Decimal,
+            is_vegetarian: Option<bool>,
+            is_vegan: Option<bool>,
+            is_halal: Option<bool>,
+            is_gluten_free: Option<bool>,
+            allergens: Option<Vec<String>>,
         }
         if rows.is_empty() {
             return Ok(());
         }
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let variants: Vec<VariantRow> = sqlx::query_as(
-            r"SELECT product_id, id, name, price
+            r"SELECT product_id, id, name, price,
+                      is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                  FROM product_variants
                 WHERE is_active = true AND product_id = ANY($1)
                 ORDER BY price ASC",
@@ -313,6 +324,11 @@ impl ProductRepo {
                 id: row.id,
                 name: row.name,
                 price: row.price,
+                is_vegetarian: row.is_vegetarian,
+                is_vegan: row.is_vegan,
+                is_halal: row.is_halal,
+                is_gluten_free: row.is_gluten_free,
+                allergens: row.allergens,
             });
         }
         for row in rows.iter_mut() {
