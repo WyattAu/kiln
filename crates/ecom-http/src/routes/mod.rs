@@ -281,6 +281,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
                 // Auth
                 .route("/auth/login", post(auth::login))
                 .route("/auth/register", post(auth::register))
+                .route("/auth/register/rider", post(auth::register_rider))
                 .route("/auth/logout", post(auth::logout))
                 .route("/auth/refresh", post(auth::refresh))
                 .route("/auth/me", get(auth::me))
@@ -838,6 +839,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(dispatch::get_rider).patch(dispatch::toggle_rider_active),
         )
         .route(
+            "/admin/dispatch/riders/{id}/status",
+            patch(dispatch::set_rider_status),
+        )
+        .route(
             "/admin/dispatch/zones",
             get(dispatch::list_zones).post(dispatch::create_zone),
         )
@@ -851,6 +856,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(dispatch::get_assignment).patch(dispatch::advance_assignment),
         )
         // Rider endpoints
+        .route("/rider/me", get(rider::me))
         .route("/rider/location", post(rider::update_location))
         .route("/rider/assignments", get(rider::list_my_assignments))
         .route(

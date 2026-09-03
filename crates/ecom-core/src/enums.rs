@@ -191,6 +191,12 @@ pub enum UserRole {
     Manager,
     Viewer,
     Customer,
+    /// Vendor staff (restaurant/kitchen operator). Scopes admin surfaces to
+    /// the vendor on `users.vendor_id`; retains normal buyer permissions.
+    VendorStaff,
+    /// Courier/rider. Self-registered, admin-approved; delivery-run surfaces
+    /// only.
+    Rider,
 }
 
 impl fmt::Display for UserRole {
@@ -200,6 +206,8 @@ impl fmt::Display for UserRole {
             Self::Manager => "manager",
             Self::Viewer => "viewer",
             Self::Customer => "customer",
+            Self::VendorStaff => "vendor_staff",
+            Self::Rider => "rider",
         };
         write!(f, "{s}")
     }
@@ -210,6 +218,13 @@ impl UserRole {
     #[must_use]
     pub const fn is_admin_or_manager(&self) -> bool {
         matches!(self, Self::Admin | Self::Manager)
+    }
+
+    /// Returns true for roles that operate a specific vendor's catalog and
+    /// orders (kitchen/staff). These users are scoped via `users.vendor_id`.
+    #[must_use]
+    pub const fn is_vendor_scoped(&self) -> bool {
+        matches!(self, Self::VendorStaff)
     }
 }
 

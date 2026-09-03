@@ -159,11 +159,15 @@ pub struct Claims {
     pub email: String,
     /// The account role at issue time.
     pub role: String,
+    /// Vendor scoping for marketplace staff (`users.vendor_id`). Absent on
+    /// tokens minted before vendor scoping existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor_id: Option<String>,
     /// Expiry (Unix seconds).
     pub exp: i64,
     /// Issued-at (Unix seconds).
     pub iat: i64,
-    /// Token purpose discriminator. Absent on legacy tokens.
+    /// Token purpose discriminator. Absent on legacy-token compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// Token type discriminator — blocks deserialization as a typ-less legacy access token.
     pub typ: Option<String>,
@@ -555,6 +559,7 @@ mod tests {
             sub: "user-123".into(),
             email: "t@example.com".into(),
             role: "customer".into(),
+            vendor_id: None,
             exp: 0,
             iat: 0,
             typ: None,

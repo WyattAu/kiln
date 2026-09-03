@@ -70,11 +70,13 @@ fn random_token() -> String {
 }
 
 /// Create a session and mint a full typed access/refresh pair.
+#[allow(clippy::too_many_arguments)]
 async fn issue_session(
     state: &AppState,
     user_id: &str,
     email: &str,
     role: &str,
+    vendor_id: Option<uuid::Uuid>,
     user_agent: Option<&str>,
     ip: Option<&str>,
 ) -> Result<(HeaderMap, String, String, String), CoreError> {
@@ -87,6 +89,7 @@ async fn issue_session(
         sub: user_id.to_string(),
         email: email.to_string(),
         role: role.to_string(),
+        vendor_id: vendor_id.map(|v| v.to_string()),
         exp: 0,
         iat: 0,
         typ: None,
@@ -230,6 +233,7 @@ pub async fn login(
         &user.id.to_string(),
         &user.email,
         &user.role,
+        user.vendor_id,
         user_agent.as_deref(),
         ip.as_deref(),
     )
@@ -277,6 +281,8 @@ fn clear_with_json(body: AuthResponse) -> (HeaderMap, Json<ApiResponse<AuthRespo
 fn parse_user_role(s: &str) -> Result<ecom_core::enums::UserRole, CoreError> {
     match s {
         "admin" => Ok(ecom_core::enums::UserRole::Admin),
+        "vendor_staff" => Ok(ecom_core::enums::UserRole::VendorStaff),
+        "rider" => Ok(ecom_core::enums::UserRole::Rider),
         "manager" => Ok(ecom_core::enums::UserRole::Manager),
         "viewer" => Ok(ecom_core::enums::UserRole::Viewer),
         "customer" => Ok(ecom_core::enums::UserRole::Customer),
@@ -413,6 +419,7 @@ pub async fn register(
         &user.id.to_string(),
         &user.email,
         &user.role,
+        user.vendor_id,
         user_agent.as_deref(),
         ip.as_deref(),
     )
@@ -525,6 +532,7 @@ pub async fn refresh(
         &sub,
         &email,
         &role,
+        user.vendor_id,
         user_agent.as_deref(),
         ip.as_deref(),
     )
@@ -1234,11 +1242,17 @@ pub async fn mfa_verify(
         .map(str::trim)
         .map(str::to_owned);
 
+    let mfa_user = state
+        .user_repo()
+        .find_by_id(pending.sub.parse().map_err(|_| CoreError::Unauthorized)?)
+        .await?
+        .ok_or(CoreError::Unauthorized)?;
     let (auth_headers, access, refresh, csrf_value) = issue_session(
         &state,
         &pending.sub,
         &pending.email,
         &pending.role,
+        mfa_user.vendor_id,
         user_agent.as_deref(),
         ip.as_deref(),
     )
@@ -1888,4 +1902,78 @@ fn visitor_id_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
         .split(';')
         .find_map(|c| c.trim().strip_prefix("kp_visitor_id="))
         .map(str::to_string)
+}
+
+// ── Rider self-registration (marketplace couriers) ──────────────────
+
+/// Rider signup payload. Creates a `rider`-role account plus a rider
+/// profile in the `pending` state; an admin must approve before the
+/// account can claim delivery work.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct RegisterRiderRequest {
+    pub email: String,
+    pub password: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub phone: String,
+    #[serde(default)]
+    pub vehicle_type: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/register/rider",
+    tag = "auth",
+    request_body = RegisterRiderRequest,
+    responses(
+        (status = 200, description = "Rider account created (pending approval)",
+         body = ecom_core::ApiResponse<UserResponse>),
+        (status = 409, description = "Email already registered"),
+    )
+)]
+pub async fn register_rider(
+    State(state): State<AppState>,
+    Json(body): Json<RegisterRiderRequest>,
+) -> Result<Json<ApiResponse<UserResponse>>, CoreError> {
+    let repo = state.user_repo();
+
+    let email = normalize_email(&body.email);
+    if email.is_empty() || body.password.is_empty() || body.phone.trim().is_empty() {
+        return Err(CoreError::Validation(
+            "Email, password, and phone are required".into(),
+        ));
+    }
+    validate_password_policy(&body.password)?;
+    let password_hash = ecom_auth::hash_password(&body.password)?;
+
+    let user = repo
+        .create(
+            &email,
+            &password_hash,
+            "rider",
+            body.first_name.trim(),
+            body.last_name.trim(),
+        )
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => {
+                CoreError::Conflict("Email already registered".into())
+            }
+            _ => CoreError::Internal(e.into()),
+        })?;
+
+    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .upsert(
+            user.id,
+            &format!("{} {}", body.first_name.trim(), body.last_name.trim()),
+            Some(body.phone.trim()),
+            body.vehicle_type.as_deref(),
+            None,
+        )
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    tracing::info!(user_id = %user.id, rider_id = %profile.id, "rider self-registration (pending approval)");
+
+    Ok(Json(ApiResponse::ok(user_response(&user))))
 }

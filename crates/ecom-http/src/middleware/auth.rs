@@ -32,6 +32,8 @@ fn parse_role(s: &str) -> Result<UserRole, CoreError> {
         "manager" => Ok(UserRole::Manager),
         "viewer" => Ok(UserRole::Viewer),
         "customer" => Ok(UserRole::Customer),
+        "vendor_staff" => Ok(UserRole::VendorStaff),
+        "rider" => Ok(UserRole::Rider),
         _ => Err(CoreError::BadRequest(format!("Unknown role: {s}"))),
     }
 }
@@ -128,6 +130,9 @@ pub struct AuthUser {
     pub user_id: String,
     pub email: String,
     pub role: UserRole,
+    /// Vendor scoping from the token (`users.vendor_id` at issue time).
+    /// `Some` for marketplace vendor staff — handlers must scope queries.
+    pub vendor_id: Option<uuid::Uuid>,
     /// Session id when the token is a typed ecom-auth token.
     pub session_id: Option<String>,
 }
@@ -150,8 +155,57 @@ where
             user_id: claims.sub,
             email: claims.email,
             role,
+            vendor_id: claims.vendor_id.and_then(|v| v.parse().ok()),
             session_id: claims.sid,
         })
+    }
+}
+
+/// Vendor-staff gate: only `vendor_staff` passes. Admins should use the
+/// unscoped admin routes instead.
+#[derive(Debug, Clone)]
+pub struct RequireVendorStaff(pub AuthUser);
+
+impl<S> FromRequestParts<S> for RequireVendorStaff
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+    Config: FromRef<S>,
+{
+    type Rejection = CoreError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        if !auth.role.is_vendor_scoped() {
+            return Err(CoreError::Forbidden("Vendor staff only".into()));
+        }
+        Ok(Self(auth))
+    }
+}
+
+/// Resolved vendor scoping for a staff request: `Some(vendor_id)` when the
+/// caller is vendor staff (queries MUST filter by it), `None` for full
+/// admins/managers. Any other role is rejected.
+#[derive(Debug, Clone)]
+pub struct VendorScope(pub Option<uuid::Uuid>);
+
+impl<S> FromRequestParts<S> for VendorScope
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+    Config: FromRef<S>,
+{
+    type Rejection = CoreError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        if auth.role.is_vendor_scoped() {
+            return Ok(Self(auth.vendor_id));
+        }
+        if auth.role.is_admin_or_manager() {
+            return Ok(Self(None));
+        }
+        Err(CoreError::Forbidden("Staff only".into()))
     }
 }
 

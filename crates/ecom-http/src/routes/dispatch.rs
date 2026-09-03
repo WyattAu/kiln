@@ -149,6 +149,42 @@ pub async fn toggle_rider_active(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// PATCH /api/v1/admin/dispatch/riders/:id/status — approve/suspend/pending.
+///
+/// Only `approved` riders can claim delivery work; self-registered riders
+/// start as `pending` and must be approved here.
+pub async fn set_rider_status(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<StatusCode, CoreError> {
+    use ecom_db::repositories::rider_repo::rider_status;
+    let status = body
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| CoreError::BadRequest("status string required".into()))?;
+    if !matches!(
+        status,
+        rider_status::PENDING | rider_status::APPROVED | rider_status::SUSPENDED
+    ) {
+        return Err(CoreError::BadRequest(
+            "status must be pending | approved | suspended".into(),
+        ));
+    }
+
+    let rows = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+        .set_status(id, status)
+        .await
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+
+    if rows == 0 {
+        return Err(CoreError::NotFound("Rider not found".into()));
+    }
+    tracing::info!(rider_id = %id, status, "rider lifecycle status set");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ── Zone endpoints ──────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]

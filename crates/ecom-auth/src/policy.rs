@@ -42,7 +42,11 @@ impl PolicyKind {
     #[must_use]
     pub const fn for_role(role: UserRole) -> Self {
         match role {
-            UserRole::Admin | UserRole::Manager => Self::Staff,
+            // Vendor staff operate a restaurant's orders/catalog — money and
+            // PII adjacent, so they ride the hardened staff pipeline (MFA).
+            UserRole::Admin | UserRole::Manager | UserRole::VendorStaff => Self::Staff,
+            // Riders and customers: password-first, MFA optional. Route-level
+            // authorization (not the pipeline) scopes what a rider may touch.
             // UserRole is non_exhaustive; unknown future roles get the
             // lower-trust customer pipeline.
             _ => Self::Customer,

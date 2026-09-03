@@ -14,6 +14,8 @@ pub struct UserRow {
     pub email_verified_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Vendor scoping for marketplace staff (None = unscoped/customer).
+    pub vendor_id: Option<Uuid>,
 }
 
 /// Repository for user database operations.
@@ -36,7 +38,7 @@ impl UserRepo {
     /// `CREATE UNIQUE INDEX CONCURRENTLY users_email_lower_idx ON users (LOWER(email));`
     pub async fn find_by_email(&self, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
-            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at
+            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at, vendor_id
                FROM users WHERE LOWER(email) = LOWER($1)",
         )
         .bind(email)
@@ -56,7 +58,7 @@ impl UserRepo {
         sqlx::query_as::<_, UserRow>(
             r"INSERT INTO users (email, password_hash, role, first_name, last_name)
                VALUES ($1, $2, $3::user_role, $4, $5)
-               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at",
+               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at, vendor_id",
         )
         .bind(email)
         .bind(password_hash)
@@ -79,7 +81,7 @@ impl UserRepo {
     /// Find a user by ID.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<UserRow>, sqlx::Error> {
         sqlx::query_as::<_, UserRow>(
-            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at
+            r"SELECT id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at, vendor_id
                FROM users WHERE id = $1",
         )
         .bind(id)

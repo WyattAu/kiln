@@ -120,6 +120,7 @@ pub trait IdentityProvider: Send + Sync {
             sub: user.id.clone(),
             email: user.email.clone(),
             role: user.role.clone(),
+            vendor_id: None,
             exp: 0,
             iat: 0,
             typ: None,
