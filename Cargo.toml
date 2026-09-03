@@ -14,6 +14,9 @@ members = [
     "crates/ops-dispatch",
     "crates/ops-vendor",
     "crates/ecom-worker",
+    "crates/vendor/healthkit",
+    "crates/vendor/webhookkit",
+    "crates/vendor/loop-retry",
 ]
 
 [workspace.package]
@@ -171,9 +174,9 @@ redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 clap = { version = "4", features = ["derive", "env"] }
 
 # Shared crates
-webhookkit = { git = "https://github.com/WyattAu/webhookkit.git" }
-healthkit = { git = "https://github.com/WyattAu/healthkit.git", features = ["axum"] }
-retry-backoff = { git = "https://github.com/WyattAu/retry-backoff.git", rev = "515c30a635deb01fadab287e413564690fa8ec93", package = "loop-retry" }
+webhookkit = { path = "crates/vendor/webhookkit" }
+healthkit = { path = "crates/vendor/healthkit", features = ["axum"] }
+retry-backoff = { path = "crates/vendor/loop-retry", package = "loop-retry" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

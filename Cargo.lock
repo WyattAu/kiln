@@ -3581,7 +3581,6 @@ dependencies = [
 [[package]]
 name = "healthkit"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/healthkit.git#aa7965eeaa04f8b9c36c15ab22ed49e2ee983231"
 dependencies = [
  "axum 0.8.9",
  "serde",
@@ -4412,7 +4411,6 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 [[package]]
 name = "loop-retry"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/retry-backoff.git?rev=515c30a635deb01fadab287e413564690fa8ec93#515c30a635deb01fadab287e413564690fa8ec93"
 dependencies = [
  "rand 0.9.5",
  "thiserror 2.0.20",
@@ -4686,7 +4684,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6490,7 +6488,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8595,7 +8593,6 @@ dependencies = [
 [[package]]
 name = "webhookkit"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/webhookkit.git#fdd7edd6ccedf456dc2812ede24d6ad9932bbe82"
 dependencies = [
  "hex",
  "hmac",
@@ -8744,15 +8741,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]
