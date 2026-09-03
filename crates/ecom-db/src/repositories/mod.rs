@@ -48,6 +48,7 @@ pub mod subscription_repo;
 pub mod tax_repo;
 pub mod tier_pricing_repo;
 pub mod user_repo;
+pub mod vendor_repo;
 pub mod wallid_repo;
 pub mod wishlist_repo;
 pub mod workflow_repo;

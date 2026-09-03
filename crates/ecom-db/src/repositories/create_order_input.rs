@@ -104,6 +104,10 @@ pub struct CreateOrderInput<'a> {
     pub apply_credit: bool,
     /// Payment method selected at checkout.
     pub payment_method: &'a str,
+    /// Owning vendor (marketplace). Derived at creation from the items —
+    /// `None` for operator-direct baskets, `Some` for a single-vendor basket.
+    /// Mixed-vendor baskets are rejected by the route, not the repo.
+    pub vendor_id: Option<Uuid>,
     /// Fulfilment method owning this order's lifecycle (`shipment` for
     /// every legacy order; `collection` for takeaway/collection).
     pub fulfilment_method: &'a str,
@@ -194,6 +198,7 @@ impl<'a> CreateOrderInput<'a> {
             user_id,
             apply_credit: false,
             payment_method,
+            vendor_id: None,
             fulfilment_method,
             locale: "en",
             display_currency: "GBP",

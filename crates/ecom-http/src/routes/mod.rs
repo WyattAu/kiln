@@ -25,6 +25,7 @@ mod admin_pricing;
 mod admin_products;
 mod admin_stream;
 mod admin_subscriptions;
+mod admin_vendors;
 mod admin_views;
 mod admin_workers;
 mod affiliates;
@@ -647,6 +648,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route("/admin/orders", get(admin_orders::list_orders))
         .route("/admin/orders/export", get(admin_orders::export_orders))
+        // Marketplace vendors (admin CRUD) + public directory.
+        .route(
+            "/admin/vendors",
+            get(admin_vendors::admin_list).post(admin_vendors::admin_create),
+        )
+        .route("/admin/vendors/{id}", patch(admin_vendors::admin_update))
+        .route("/vendors", get(admin_vendors::list_public))
+        .route("/vendors/{slug}", get(admin_vendors::get_by_slug))
         .route(
             "/admin/orders/{id}",
             get(admin_orders::get_order).patch(admin_orders::update_order_status),

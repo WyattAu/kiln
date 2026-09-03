@@ -18,6 +18,7 @@ ecom-notify = { path = "../ecom-notify" }
 ecom-realtime = { path = "../ecom-realtime", optional = true }
 ecom-worker = { path = "../ecom-worker" }
 ops-dispatch = { path = "../ops-dispatch" }
+ops-vendor = { path = "../ops-vendor" }
 
 # Web framework
 axum = { workspace = true }

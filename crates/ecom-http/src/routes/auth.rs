@@ -1140,7 +1140,12 @@ pub async fn totp_confirm(
     if pending.id != factor_id {
         return Err(CoreError::BadRequest("Enrollment mismatch".into()));
     }
-    if !ecom_auth::verify_totp(&pending.payload, &email, &state.brand_config().brand.name, &body.code)? {
+    if !ecom_auth::verify_totp(
+        &pending.payload,
+        &email,
+        &state.brand_config().brand.name,
+        &body.code,
+    )? {
         return Err(CoreError::BadRequest("Invalid code".into()));
     }
     state.mfa().confirm_factor(factor_id).await?;
@@ -1363,8 +1368,13 @@ pub async fn step_up(
     } else if let Some(code) = body.totp_code.as_deref() {
         let factors = state.mfa().confirmed_factors(user_id, &["totp"]).await?;
         let ok = factors.iter().any(|f| {
-            ecom_auth::verify_totp(&f.payload, &auth.email, &state.brand_config().brand.name, code)
-                .unwrap_or(false)
+            ecom_auth::verify_totp(
+                &f.payload,
+                &auth.email,
+                &state.brand_config().brand.name,
+                code,
+            )
+            .unwrap_or(false)
         });
         if !ok {
             return Err(CoreError::Unauthorized);

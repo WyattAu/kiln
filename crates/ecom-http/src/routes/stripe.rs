@@ -235,6 +235,43 @@ pub async fn webhook(
             {
                 tracing::error!(error = %e, order_id = %payment.order_id, "Stripe confirm_payment failed");
             }
+
+            // Marketplace commission ledger (non-fatal): compute the
+            // ops-vendor split for vendor orders and record it once.
+            // Operator-direct orders (no vendor) skip silently.
+            if let Ok(Some(payment)) = state
+                .stripe_repo()
+                .find_by_intent_id(payment_intent_id)
+                .await
+                && let Ok(Some((vendor_id, subtotal, commission_percent))) =
+                    ecom_db::repositories::vendor_repo::VendorRepo::new(state.pool().clone())
+                        .commission_context(payment.order_id)
+                        .await
+            {
+                let money = ecom_core::Money::from_decimal(subtotal);
+                match ops_vendor::commission::split(money, commission_percent) {
+                    Ok(split) => {
+                        if let Err(e) = ecom_db::repositories::vendor_repo::VendorRepo::new(
+                            state.pool().clone(),
+                        )
+                        .record_commission(
+                            payment.order_id,
+                            vendor_id,
+                            subtotal,
+                            commission_percent,
+                            split.platform_amount.as_decimal(),
+                            split.vendor_amount.as_decimal(),
+                        )
+                        .await
+                        {
+                            tracing::error!(error = %e, order_id = %payment.order_id, "commission ledger insert failed");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, order_id = %payment.order_id, "commission split failed");
+                    }
+                }
+            }
         }
         "payment_intent.payment_failed" => {
             let pi_id = event["data"]["object"]["id"].as_str().unwrap_or("");

@@ -2677,6 +2677,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "ops-dispatch",
+ "ops-vendor",
  "prometheus",
  "pulldown-cmark",
  "rand 0.9.5",

@@ -67,6 +67,16 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error> {
         self.repo.list_active_summary(page, limit).await
     }
+    async fn list_active_summary_filtered(
+        &self,
+        page: i64,
+        limit: i64,
+        vendor: Option<Uuid>,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error> {
+        self.repo
+            .list_active_summary_filtered(page, limit, vendor)
+            .await
+    }
     async fn list_all(
         &self,
         page: i64,
@@ -157,10 +167,11 @@ impl CatalogPort for CatalogAdapter {
         sort_by: Option<&str>,
         page: i64,
         per_page: i64,
+        vendor: Option<Uuid>,
     ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error> {
         self.repo
             .search_with_filters_summary(
-                query, category, min_price, max_price, sort_by, page, per_page,
+                query, category, min_price, max_price, sort_by, page, per_page, vendor,
             )
             .await
     }

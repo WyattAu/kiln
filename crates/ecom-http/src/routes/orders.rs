@@ -336,6 +336,28 @@ async fn create_order_uncached(
     // ── Phase 2: Fetch & validate variants, compute subtotal ─────
     let (order_items_data, subtotal) = fetch_and_validate_variants(state, &body).await?;
 
+    // ── Phase 2b: Derive the order's vendor (marketplace) ──────────
+    // One restaurant per order: collect distinct non-null vendors across
+    // the validated lines. Mixed-vendor baskets are rejected with a 400
+    // (the GUI binds the cart to a restaurant and confirms on switch).
+    let mut vendor_ids: Vec<uuid::Uuid> = Vec::new();
+    for (variant, _) in &order_items_data {
+        if let Some(vid) = variant.vendor_id
+            && !vendor_ids.contains(&vid)
+        {
+            vendor_ids.push(vid);
+        }
+    }
+    let order_vendor = match vendor_ids.len() {
+        0 => None,
+        1 => Some(vendor_ids[0]),
+        _ => {
+            return Err(CoreError::BadRequest(
+                "Order spans multiple restaurants — place one order per restaurant".into(),
+            ));
+        }
+    };
+
     // ── Phase 3: Validate promo code (if supplied) ───────────────
     // We re-run validation against current DB usage counts so a promo
     // exhausted by another customer mid-checkout cannot be applied.
@@ -494,6 +516,7 @@ async fn create_order_uncached(
         billing_address: body.billing_address.as_ref(),
         user_id,
         payment_method: &body.payment_method,
+        vendor_id: order_vendor,
         fulfilment_method,
         locale: &body.locale,
         display_currency: &display_currency,
@@ -730,9 +753,7 @@ fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(
     //
     // Food-ops brands (food_takeaway/food_delivery) skip the pharma-specific
     // consent fields — they're irrelevant for food orders.
-    if !food_ops
-        && (!body.consent_age || !body.consent_research || !body.consent_terms)
-    {
+    if !food_ops && (!body.consent_age || !body.consent_research || !body.consent_terms) {
         return Err(CoreError::BadRequest(
             "Order requires 18+ age confirmation, research-use acknowledgement and terms acceptance".into(),
         ));
@@ -1027,8 +1048,9 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
                 })
         })?;
     let allow_legacy = std::env::var("AUTH_STRICT_TOKENS").map_or(true, |v| v != "1");
-    let claims = ecom_auth::validate_access_token(token, &state.token_secrets().session, allow_legacy)
-        .ok()?;
+    let claims =
+        ecom_auth::validate_access_token(token, &state.token_secrets().session, allow_legacy)
+            .ok()?;
     claims.sub.parse::<Uuid>().ok()
 }
 

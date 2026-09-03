@@ -36,6 +36,13 @@ pub trait CatalogPort: Send + Sync {
         page: i64,
         limit: i64,
     ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error>;
+    /// Vendor-scoped listing: that vendor's catalog plus first-party items.
+    async fn list_active_summary_filtered(
+        &self,
+        page: i64,
+        limit: i64,
+        vendor: Option<Uuid>,
+    ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error>;
     async fn list_all(
         &self,
         page: i64,
@@ -101,6 +108,7 @@ pub trait CatalogPort: Send + Sync {
         sort_by: Option<&str>,
         page: i64,
         per_page: i64,
+        vendor: Option<Uuid>,
     ) -> Result<(Vec<product_repo::ProductListItem>, i64), sqlx::Error>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<product_repo::ProductRow>, sqlx::Error>;
     async fn exists(&self, id: Uuid) -> Result<bool, sqlx::Error>;

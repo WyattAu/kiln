@@ -53,6 +53,17 @@ fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
 /// headers are emitted via `listing_response_headers`; a Cloudflare Cache
 /// Rule for this path is the edge-cache of record (see
 /// `docs/architecture/FRONTEND_AUDIT.md` for the deploy instructions).
+/// List query: shared pagination plus an optional vendor filter.
+///
+/// `?vendor=<uuid>` restricts the listing to that vendor's catalog plus
+/// first-party (vendor-less) products. Omitted = everything (discovery).
+#[derive(Debug, Deserialize)]
+pub struct ProductListQuery {
+    #[serde(flatten)]
+    pub pagination: PaginationParams,
+    pub vendor: Option<Uuid>,
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/products",
@@ -60,6 +71,7 @@ fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
     params(
         ("page" = Option<u32>, Query, description = "1-based page number (default 1)"),
         ("per_page" = Option<u32>, Query, description = "Items per page, 1..=100 (default 20)"),
+        ("vendor" = Option<String>, Query, description = "Vendor UUID — vendor catalog plus first-party items"),
     ),
     responses(
         (status = 200, description = "Active products with pagination metadata",
@@ -68,23 +80,32 @@ fn listing_response_headers(request_headers: &HeaderMap) -> HeaderMap {
 )]
 pub async fn list_products(
     State(state): State<AppState>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<ProductListQuery>,
     request_headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<PaginatedResponse<ProductListItem>>), CoreError> {
     let cache = state.cache();
-    let cache_key = format!("products:list:{}:{}", params.page(), params.per_page());
+    let cache_key = format!(
+        "products:list:{}:{}:{}",
+        params.pagination.page(),
+        params.pagination.per_page(),
+        params.vendor.map(|v| v.to_string()).unwrap_or_default()
+    );
     let headers = listing_response_headers(&request_headers);
 
     if let Some((products, total)) = cache.get::<(Vec<ProductListItem>, u64)>(&cache_key).await {
         return Ok((
             headers,
-            Json(PaginatedResponse::new(products, total, &params)),
+            Json(PaginatedResponse::new(products, total, &params.pagination)),
         ));
     }
 
     let repo = state.product_repo();
     let (products, total) = match repo
-        .list_active_summary(i64::from(params.page()), i64::from(params.per_page()))
+        .list_active_summary_filtered(
+            i64::from(params.pagination.page()),
+            i64::from(params.pagination.per_page()),
+            params.vendor,
+        )
         .await
     {
         Ok(result) => result,
@@ -97,7 +118,7 @@ pub async fn list_products(
                 tracing::warn!("list_products: serving stale cache as fallback");
                 return Ok((
                     headers,
-                    Json(PaginatedResponse::new(products, total, &params)),
+                    Json(PaginatedResponse::new(products, total, &params.pagination)),
                 ));
             }
             return Err(CoreError::Internal(anyhow::anyhow!(e)));
@@ -109,7 +130,7 @@ pub async fn list_products(
 
     Ok((
         headers,
-        Json(PaginatedResponse::new(products, total, &params)),
+        Json(PaginatedResponse::new(products, total, &params.pagination)),
     ))
 }
 
@@ -202,6 +223,7 @@ pub async fn search_products(
             params.sort.as_deref(),
             page,
             per_page,
+            params.vendor,
         )
         .await
     {
@@ -281,6 +303,7 @@ pub struct SearchParams {
     pub sort: Option<String>,
     pub min_price: Option<f64>,
     pub max_price: Option<f64>,
+    pub vendor: Option<Uuid>,
 }
 
 /// GET /api/v1/products/popular - top products by rank
@@ -429,12 +452,8 @@ pub async fn get_product_by_slug_full(
             compare_at_price: row.compare_at_price,
             stock: row.stock.unwrap_or_default(),
             is_active: row.variant_is_active.unwrap_or(true),
-            created_at: row
-                .variant_created_at
-                .unwrap_or_else(chrono::Utc::now),
-            updated_at: row
-                .variant_updated_at
-                .unwrap_or_else(chrono::Utc::now),
+            created_at: row.variant_created_at.unwrap_or_else(chrono::Utc::now),
+            updated_at: row.variant_updated_at.unwrap_or_else(chrono::Utc::now),
             mass: row.mass,
             image_url: row.image_url.clone(),
         };

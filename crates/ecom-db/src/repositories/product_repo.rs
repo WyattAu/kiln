@@ -74,6 +74,9 @@ pub struct ProductListItem {
     pub display_price: Option<Decimal>,
     pub compare_at_price: Option<Decimal>,
     pub masses: Option<String>,
+    /// Owning vendor (NULL = first-party / operator-owned, visible everywhere).
+    #[sqlx(default)]
+    pub vendor_id: Option<Uuid>,
     /// Aggregate rating from approved reviews (NULL = no reviews).
     #[sqlx(default)]
     pub avg_rating: Option<rust_decimal::Decimal>,
@@ -313,27 +316,48 @@ impl ProductRepo {
         page: i64,
         limit: i64,
     ) -> Result<(Vec<ProductListItem>, i64), sqlx::Error> {
+        self.list_active_summary_filtered(page, limit, None).await
+    }
+
+    /// Vendor-scoped variant of [`Self::list_active_summary`].
+    ///
+    /// `Some(vendor)` returns that vendor's catalog **plus** first-party
+    /// (vendor-less) products, which are visible everywhere by design.
+    /// `None` returns everything (discovery views).
+    pub async fn list_active_summary_filtered(
+        &self,
+        page: i64,
+        limit: i64,
+        vendor: Option<Uuid>,
+    ) -> Result<(Vec<ProductListItem>, i64), sqlx::Error> {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductListItem>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                      created_at, updated_at,
                      category, min_price,
-                     display_image, display_price, compare_at_price, masses
+                     display_image, display_price, compare_at_price, masses,
+                     vendor_id
                FROM products WHERE is_active = true
+                 AND ($3::uuid IS NULL OR vendor_id IS NULL OR vendor_id = $3)
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
         )
         .bind(limit)
         .bind(offset)
+        .bind(vendor)
         .fetch_all(&self.pool)
         .await?;
         let mut rows = rows;
         self.attach_ratings(&mut rows).await?;
         self.attach_variants(&mut rows).await?;
 
-        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE is_active = true")
-            .fetch_one(&self.pool)
-            .await?;
+        let count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM products WHERE is_active = true
+              AND ($1::uuid IS NULL OR vendor_id IS NULL OR vendor_id = $1)",
+        )
+        .bind(vendor)
+        .fetch_one(&self.pool)
+        .await?;
 
         Ok((rows, count.0))
     }
@@ -353,6 +377,7 @@ impl ProductRepo {
         sort_by: Option<&str>,
         page: i64,
         per_page: i64,
+        vendor: Option<Uuid>,
     ) -> Result<(Vec<ProductListItem>, i64), sqlx::Error> {
         let offset = (page - 1) * per_page;
         let mut conditions = vec!["is_active = true".to_string()];
@@ -384,6 +409,14 @@ impl ProductRepo {
             bind_idx += 1;
         }
 
+        let vendor_idx = bind_idx;
+        bind_idx += 1;
+        // None = discovery: no filtering. Some(v) = that vendor's catalog
+        // plus first-party (vendor-less) items.
+        conditions.push(format!(
+            "(${vendor_idx} IS NULL OR vendor_id IS NULL OR vendor_id = ${vendor_idx})"
+        ));
+
         let where_clause = conditions.join(" AND ");
 
         let order_clause = match sort_by {
@@ -400,7 +433,8 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at,
                       category, min_price,
-                      display_image, display_price, compare_at_price, masses
+                      display_image, display_price, compare_at_price, masses,
+                      vendor_id
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -419,6 +453,12 @@ impl ProductRepo {
         }
         if let Some(max) = max_price {
             query_builder = query_builder.bind(max);
+        }
+        if let Some(v) = vendor {
+            query_builder = query_builder.bind(v);
+        } else {
+            // Placeholder keeps dollar indices aligned with the condition.
+            query_builder = query_builder.bind(None::<Uuid>);
         }
         query_builder = query_builder.bind(per_page);
         query_builder = query_builder.bind(offset);
@@ -440,6 +480,11 @@ impl ProductRepo {
         }
         if let Some(max) = max_price {
             count_query = count_query.bind(max);
+        }
+        if let Some(v) = vendor {
+            count_query = count_query.bind(v);
+        } else {
+            count_query = count_query.bind(None::<Uuid>);
         }
         let count = count_query.fetch_one(&self.pool).await?;
 
@@ -1221,7 +1266,8 @@ impl ProductRepo {
         ids: &[Uuid],
     ) -> Result<Vec<VariantForOrder>, sqlx::Error> {
         sqlx::query_as::<_, VariantForOrder>(
-            r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name
+            r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name,
+                      p.vendor_id
                FROM product_variants pv
                JOIN products p ON p.id = pv.product_id
                WHERE pv.id = ANY($1) AND pv.is_active = true AND p.is_active = true",
@@ -1678,6 +1724,9 @@ pub struct VariantForOrder {
     pub price: Decimal,
     pub stock: i32,
     pub product_name: String,
+    /// Owning vendor (NULL = first-party / operator-owned).
+    #[sqlx(default)]
+    pub vendor_id: Option<Uuid>,
 }
 
 /// A variant's price and active flags, for price validation.

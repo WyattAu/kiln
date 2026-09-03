@@ -502,10 +502,10 @@ impl OrderRepo {
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
                                   consent_age, consent_research, consent_terms, consent_ads,
-                                  fulfilment_method)
+                                  fulfilment_method, vendor_id)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32, $33)
+                       $29, $30, $31, $32, $33, $34)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -540,8 +540,9 @@ impl OrderRepo {
         .bind(input.consent_research)
         .bind(input.consent_terms)
         .bind(input.consent_ads)
-        // fulfilment_method is the LAST column ($33) — bind it last.
+        // fulfilment_method is the LAST column ($34) — bind it last.
         .bind(input.fulfilment_method)
+        .bind(input.vendor_id)
         .fetch_one(&mut *tx)
         .await?;
 
