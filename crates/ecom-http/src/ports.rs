@@ -48,6 +48,14 @@ pub trait CatalogPort: Send + Sync {
         page: i64,
         limit: i64,
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
+    /// Admin listing with an optional case-insensitive substring filter over
+    /// name, slug, and alias arrays. `None` returns every product.
+    async fn search_all(
+        &self,
+        search: Option<&str>,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error>;
     async fn find_by_slug(
         &self,
         slug: &str,

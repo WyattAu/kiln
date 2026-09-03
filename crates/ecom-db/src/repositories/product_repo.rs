@@ -543,6 +543,53 @@ impl ProductRepo {
         Ok((rows, count.0))
     }
 
+    /// List ALL products (including inactive) for admin view, with an
+    /// optional case-insensitive substring filter.
+    ///
+    /// When `search` is `Some`, matches against `name`, `slug`, and the
+    /// alias arrays (`other_names`, `hidden_names`) — the same alias surface
+    /// the storefront autocomplete indexes. A `None` (or empty) filter
+    /// returns every product, mirroring [`Self::list_all`].
+    pub async fn search_all(
+        &self,
+        search: Option<&str>,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<ProductRow>, i64), sqlx::Error> {
+        let offset = (page - 1) * limit;
+        let rows = sqlx::query_as::<_, ProductRow>(
+            r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+               FROM products
+               WHERE ($1::text IS NULL
+                      OR name ILIKE '%' || $1 || '%'
+                      OR slug ILIKE '%' || $1 || '%'
+                      OR other_names::text ILIKE '%' || $1 || '%'
+                      OR hidden_names::text ILIKE '%' || $1 || '%')
+               ORDER BY is_active DESC, name ASC
+               LIMIT $2 OFFSET $3",
+        )
+        .bind(search)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM products
+             WHERE ($1::text IS NULL
+                    OR name ILIKE '%' || $1 || '%'
+                    OR slug ILIKE '%' || $1 || '%'
+                    OR other_names::text ILIKE '%' || $1 || '%'
+                    OR hidden_names::text ILIKE '%' || $1 || '%')",
+        )
+        .bind(search)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok((rows, count.0))
+    }
+
     /// Find a product by slug, including its active variants.
     pub async fn find_by_slug(
         &self,

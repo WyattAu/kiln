@@ -262,14 +262,39 @@ pub async fn delete_image(
     }))))
 }
 
+/// Query params for `GET /api/v1/admin/products`.
+#[derive(Debug, serde::Deserialize)]
+pub struct ListProductsQuery {
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub per_page: Option<u32>,
+    /// Case-insensitive substring filter over product name, slug, and
+    /// aliases (`other_names` / `hidden_names`). Omitted or empty lists
+    /// every product, including inactive ones.
+    #[serde(default)]
+    pub search: Option<String>,
+}
+
 pub async fn list_products(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
-    Query(params): Query<PaginationParams>,
+    Query(q): Query<ListProductsQuery>,
 ) -> Result<Json<PaginatedResponse<ProductRow>>, CoreError> {
+    // Trim so a stray trailing space (e.g. a `+` decoded as space) still
+    // matches — `nad ` filters exactly like `nad`.
+    let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let params = PaginationParams {
+        page: q.page,
+        per_page: q.per_page,
+    };
     let repo = state.product_repo();
     let (products, total) = repo
-        .list_all(i64::from(params.page()), i64::from(params.per_page()))
+        .search_all(
+            search,
+            i64::from(params.page()),
+            i64::from(params.per_page()),
+        )
         .await?;
     Ok(Json(PaginatedResponse::new(
         products,

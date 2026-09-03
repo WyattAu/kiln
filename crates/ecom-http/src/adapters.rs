@@ -84,6 +84,14 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
         self.repo.list_all(page, limit).await
     }
+    async fn search_all(
+        &self,
+        search: Option<&str>,
+        page: i64,
+        limit: i64,
+    ) -> Result<(Vec<product_repo::ProductRow>, i64), sqlx::Error> {
+        self.repo.search_all(search, page, limit).await
+    }
     async fn find_by_slug(
         &self,
         slug: &str,
