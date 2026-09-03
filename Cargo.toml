@@ -17,6 +17,7 @@ members = [
     "crates/vendor/healthkit",
     "crates/vendor/webhookkit",
     "crates/vendor/loop-retry",
+    "crates/vendor/money",
 ]
 
 [workspace.package]
@@ -177,6 +178,7 @@ clap = { version = "4", features = ["derive", "env"] }
 webhookkit = { path = "crates/vendor/webhookkit" }
 healthkit = { path = "crates/vendor/healthkit", features = ["axum"] }
 retry-backoff = { path = "crates/vendor/loop-retry", package = "loop-retry" }
+decimal-money = { path = "crates/vendor/money" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

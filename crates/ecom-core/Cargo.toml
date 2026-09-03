@@ -13,6 +13,7 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
+decimal-money = { workspace = true }
 axum = { workspace = true }
 sqlx = { workspace = true }
 tracing.workspace = true
