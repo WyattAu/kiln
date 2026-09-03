@@ -460,6 +460,11 @@ pub async fn get_product_by_slug_full(
             updated_at: row.variant_updated_at.unwrap_or_else(chrono::Utc::now),
             mass: row.mass,
             image_url: row.image_url.clone(),
+            is_vegetarian: None,
+            is_vegan: None,
+            is_halal: None,
+            is_gluten_free: None,
+            allergens: None,
         };
 
         let entry = variants_map

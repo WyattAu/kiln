@@ -156,6 +156,16 @@ pub struct VariantRow {
     pub updated_at: DateTime<Utc>,
     pub mass: Option<i16>,
     pub image_url: Option<String>,
+    /// Dietary flags for menu badges.
+    pub is_vegetarian: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_vegan: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_halal: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_gluten_free: Option<bool>,
+    /// Allergen list for menu display.
+    pub allergens: Option<Vec<String>>,
 }
 
 /// Product with its variants.
@@ -562,7 +572,7 @@ impl ProductRepo {
         match product {
             Some(p) => {
                 let variants = sqlx::query_as::<_, VariantRow>(
-                    r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+                    r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                        FROM product_variants WHERE product_id = $1 AND is_active = true",
                 )
                 .bind(p.id)
@@ -1038,7 +1048,7 @@ impl ProductRepo {
         product_id: Uuid,
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                FROM product_variants WHERE product_id = $1",
         )
         .bind(product_id)
@@ -1057,7 +1067,7 @@ impl ProductRepo {
         product_ids: &[Uuid],
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                FROM product_variants
               WHERE product_id = ANY($1)
               ORDER BY product_id, mass NULLS LAST, name",
@@ -1130,7 +1140,8 @@ impl ProductRepo {
                is_gluten_free = COALESCE($13, is_gluten_free),
                allergens = COALESCE($14, allergens), updated_at = now()
                WHERE id = $1
-               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
+               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url,
+                         is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens",
         )
         .bind(id)
         .bind(name)
@@ -1465,6 +1476,11 @@ impl ProductRepo {
                     updated_at: r.updated_at,
                     mass: r.mass,
                     image_url: r.image_url,
+                    is_vegetarian: None,
+                    is_vegan: None,
+                    is_halal: None,
+                    is_gluten_free: None,
+                    allergens: None,
                 };
                 (variant, r.lowest_cost_price)
             })
