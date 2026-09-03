@@ -18,6 +18,7 @@ members = [
     "crates/vendor/webhookkit",
     "crates/vendor/loop-retry",
     "crates/vendor/money",
+    "crates/vendor/media-kit",
 ]
 
 [workspace.package]
@@ -179,6 +180,7 @@ webhookkit = { path = "crates/vendor/webhookkit" }
 healthkit = { path = "crates/vendor/healthkit", features = ["axum"] }
 retry-backoff = { path = "crates/vendor/loop-retry", package = "loop-retry" }
 decimal-money = { path = "crates/vendor/money" }
+media-kit = { path = "crates/vendor/media-kit", features = ["webp-lossy"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

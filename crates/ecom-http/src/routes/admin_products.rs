@@ -1,4 +1,3 @@
-use std::io::Cursor;
 use std::path::{Path as StdPath, PathBuf};
 
 use axum::Json;
@@ -8,7 +7,11 @@ use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
     CreateProduct, ProductRow, ProductWithVariants, RankingProductRow, UpdateProduct, VariantRow,
 };
-use image::DynamicImage;
+use media_kit::encode::OutFormat;
+use media_kit::meta::{Limits, enforce_limits};
+use media_kit::resize::{Filter, Fit};
+use media_kit::sniff;
+use media_kit::variants::{Variant, VariantSet};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,9 +19,10 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 
-const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
+const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 const MAX_FILES: usize = 10;
 const UPLOAD_BASE: &str = "uploads/products";
+const WEBP_QUALITY: f32 = 80.0;
 
 fn normalize_product_slug(slug: &str) -> Result<String, CoreError> {
     let normalized = slug.trim().to_ascii_lowercase();
@@ -56,40 +60,72 @@ fn product_uploads_dir(product_id: &Uuid) -> PathBuf {
     uploads_dir().join(product_id.to_string())
 }
 
-fn detect_image_type(data: &[u8]) -> Option<&'static str> {
-    if data.len() < 4 {
-        return None;
-    }
-    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some("jpg");
-    }
-    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        return Some("png");
-    }
-    if data.starts_with(b"RIFF") && data.len() >= 12 && &data[8..12] == b"WEBP" {
-        return Some("webp");
-    }
-    None
+/// Product image variants: thumb/medium/large at 200/800/1920, lossy WebP.
+/// Aspect-preserving fits never upscale a smaller source.
+fn product_variants() -> VariantSet {
+    VariantSet::new()
+        .with(
+            Variant::new(
+                "thumb",
+                Fit::MaxSide(200),
+                OutFormat::WebP(Some(WEBP_QUALITY)),
+            )
+            .filter(Filter::Lanczos3),
+        )
+        .with(
+            Variant::new(
+                "medium",
+                Fit::Width(800),
+                OutFormat::WebP(Some(WEBP_QUALITY)),
+            )
+            .filter(Filter::Lanczos3),
+        )
+        .with(
+            Variant::new(
+                "large",
+                Fit::Width(1920),
+                OutFormat::WebP(Some(WEBP_QUALITY)),
+            )
+            .filter(Filter::Lanczos3),
+        )
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn resize_image(img: &DynamicImage, max_width: u32) -> DynamicImage {
-    let w = img.width();
-    if w <= max_width {
-        return img.clone();
+/// Sniff the upload's real type and enforce size/dimension limits
+/// (decompression-bomb guard) before any decode happens.
+fn validate_upload(data: &[u8]) -> Result<sniff::Format, CoreError> {
+    let format = sniff::sniff(data)
+        .ok_or_else(|| CoreError::BadRequest("Only JPG, PNG, and WebP files are allowed".into()))?;
+    if !matches!(
+        format,
+        sniff::Format::Jpeg | sniff::Format::Png | sniff::Format::WebP
+    ) {
+        return Err(CoreError::BadRequest(
+            "Only JPG, PNG, and WebP files are allowed".into(),
+        ));
     }
-    let ratio = f64::from(max_width) / f64::from(w);
-    let h = (f64::from(img.height()) * ratio) as u32;
-    img.resize_exact(max_width, h, image::imageops::FilterType::Lanczos3)
+    enforce_limits(data, &Limits::new().max_bytes(MAX_FILE_SIZE))
+        .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+    Ok(format)
 }
 
-fn save_webp(img: &DynamicImage, path: &StdPath) -> Result<(), CoreError> {
-    let mut buf = Cursor::new(Vec::new());
-    img.write_to(&mut buf, image::ImageFormat::WebP)
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("WebP encode failed: {e}")))?;
-    std::fs::write(path, buf.into_inner())
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
-    Ok(())
+/// Decode the upload and write the three WebP variants, off the async
+/// runtime (decode/encode/fs are blocking work).
+async fn write_variants(dir: PathBuf, file_id: Uuid, data: bytes::Bytes) -> Result<(), CoreError> {
+    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+        let img = image::load_from_memory(&data)
+            .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+        let generated = product_variants()
+            .generate(&img)
+            .map_err(|e| CoreError::Internal(anyhow::anyhow!("WebP encode failed: {e}")))?;
+        for (name, _, bytes) in &generated {
+            let filename = format!("{file_id}_{name}.webp");
+            std::fs::write(dir.join(filename), bytes)
+                .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| CoreError::Internal(anyhow::anyhow!("Image processing task failed: {e}")))?
 }
 
 #[derive(Debug, Serialize)]
@@ -138,32 +174,20 @@ pub async fn upload_images(
             .await
             .map_err(|e| CoreError::BadRequest(format!("Failed to read file: {e}")))?;
 
-        if data.len() > MAX_FILE_SIZE {
+        if data.len() as u64 > MAX_FILE_SIZE {
             return Err(CoreError::BadRequest(format!(
                 "File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes",
                 size = data.len()
             )));
         }
 
-        let img_type = detect_image_type(&data).ok_or_else(|| {
-            CoreError::BadRequest("Only JPG, PNG, and WebP files are allowed".into())
-        })?;
-
-        let img = image::load_from_memory(&data)
-            .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+        let img_type = validate_upload(&data)?;
 
         let file_id = Uuid::new_v4();
 
-        let sizes: &[(u32, &str)] = &[(200, "thumb"), (800, "medium"), (1920, "large")];
+        write_variants(dir.clone(), file_id, data.clone()).await?;
 
-        for &(max_w, suffix) in sizes {
-            let resized = resize_image(&img, max_w);
-            let filename = format!("{file_id}_{suffix}.webp");
-            let filepath = dir.join(&filename);
-            save_webp(&resized, &filepath)?;
-        }
-
-        let orig_filename = format!("{file_id}_original.{img_type}");
+        let orig_filename = format!("{file_id}_original.{}", img_type.extension());
         let orig_filepath = dir.join(&orig_filename);
         std::fs::write(&orig_filepath, &*data)
             .map_err(|e| CoreError::Internal(anyhow::anyhow!("File write failed: {e}")))?;
@@ -613,29 +637,18 @@ pub async fn upload_variant_image(
             .await
             .map_err(|e| CoreError::BadRequest(format!("Failed to read file: {e}")))?;
 
-        if data.len() > MAX_FILE_SIZE {
+        if data.len() as u64 > MAX_FILE_SIZE {
             return Err(CoreError::BadRequest(format!(
                 "File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes",
                 size = data.len()
             )));
         }
 
-        let _img_type = detect_image_type(&data).ok_or_else(|| {
-            CoreError::BadRequest("Only JPG, PNG, and WebP files are allowed".into())
-        })?;
-
-        let img = image::load_from_memory(&data)
-            .map_err(|e| CoreError::BadRequest(format!("Invalid image: {e}")))?;
+        validate_upload(&data)?;
 
         let file_id = Uuid::new_v4();
-        let sizes: &[(u32, &str)] = &[(200, "thumb"), (800, "medium"), (1920, "large")];
 
-        for &(max_w, suffix) in sizes {
-            let resized = resize_image(&img, max_w);
-            let filename = format!("{file_id}_{suffix}.webp");
-            let filepath = dir.join(&filename);
-            save_webp(&resized, &filepath)?;
-        }
+        write_variants(dir.clone(), file_id, data).await?;
 
         let url = format!("/{upload_base}/{variant_id}/{file_id}_large.webp");
         let repo = state.product_repo();
