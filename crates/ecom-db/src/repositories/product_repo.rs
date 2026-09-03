@@ -100,6 +100,11 @@ pub struct VariantSummary {
     pub id: Uuid,
     pub name: String,
     pub price: Decimal,
+    pub is_vegetarian: Option<bool>,
+    pub is_vegan: Option<bool>,
+    pub is_halal: Option<bool>,
+    pub is_gluten_free: Option<bool>,
+    pub allergens: Option<Vec<String>>,
 }
 
 /// A product search result with a relevance score.
@@ -156,6 +161,16 @@ pub struct VariantRow {
     pub updated_at: DateTime<Utc>,
     pub mass: Option<i16>,
     pub image_url: Option<String>,
+    /// Dietary flags for menu badges.
+    pub is_vegetarian: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_vegan: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_halal: Option<bool>,
+    /// Dietary flags for menu badges.
+    pub is_gluten_free: Option<bool>,
+    /// Allergen list for menu display.
+    pub allergens: Option<Vec<String>>,
 }
 
 /// Product with its variants.
@@ -203,6 +218,8 @@ pub struct UpdateProduct {
     pub assay_constituents: Option<serde_json::Value>,
     pub hs_code: Option<String>,
     pub country_of_origin: Option<String>,
+    /// Owning vendor id (marketplace). `None` = leave unchanged.
+    pub vendor_id: Option<Uuid>,
 }
 
 /// Parameters for advanced product search.
@@ -280,13 +297,19 @@ impl ProductRepo {
             id: Uuid,
             name: String,
             price: Decimal,
+            is_vegetarian: Option<bool>,
+            is_vegan: Option<bool>,
+            is_halal: Option<bool>,
+            is_gluten_free: Option<bool>,
+            allergens: Option<Vec<String>>,
         }
         if rows.is_empty() {
             return Ok(());
         }
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let variants: Vec<VariantRow> = sqlx::query_as(
-            r"SELECT product_id, id, name, price
+            r"SELECT product_id, id, name, price,
+                      is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                  FROM product_variants
                 WHERE is_active = true AND product_id = ANY($1)
                 ORDER BY price ASC",
@@ -301,6 +324,11 @@ impl ProductRepo {
                 id: row.id,
                 name: row.name,
                 price: row.price,
+                is_vegetarian: row.is_vegetarian,
+                is_vegan: row.is_vegan,
+                is_halal: row.is_halal,
+                is_gluten_free: row.is_gluten_free,
+                allergens: row.allergens,
             });
         }
         for row in rows.iter_mut() {
@@ -607,7 +635,7 @@ impl ProductRepo {
         match product {
             Some(p) => {
                 let variants = sqlx::query_as::<_, VariantRow>(
-                    r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+                    r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                        FROM product_variants WHERE product_id = $1 AND is_active = true",
                 )
                 .bind(p.id)
@@ -793,6 +821,7 @@ impl ProductRepo {
                assay_constituents = COALESCE($15, assay_constituents),
                hs_code = COALESCE($16, hs_code),
                country_of_origin = COALESCE($17, country_of_origin),
+               vendor_id = COALESCE($18, vendor_id),
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
@@ -815,6 +844,7 @@ impl ProductRepo {
         .bind(input.assay_constituents)
         .bind(input.hs_code)
         .bind(input.country_of_origin)
+        .bind(input.vendor_id)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1081,7 +1111,7 @@ impl ProductRepo {
         product_id: Uuid,
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                FROM product_variants WHERE product_id = $1",
         )
         .bind(product_id)
@@ -1100,7 +1130,7 @@ impl ProductRepo {
         product_ids: &[Uuid],
     ) -> Result<Vec<VariantRow>, sqlx::Error> {
         sqlx::query_as::<_, VariantRow>(
-            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url
+            r"SELECT id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
                FROM product_variants
               WHERE product_id = ANY($1)
               ORDER BY product_id, mass NULLS LAST, name",
@@ -1154,6 +1184,11 @@ impl ProductRepo {
         mass: Option<i16>,
         image_url: Option<&str>,
         compare_at_price: Option<Decimal>,
+        is_vegetarian: Option<bool>,
+        is_vegan: Option<bool>,
+        is_halal: Option<bool>,
+        is_gluten_free: Option<bool>,
+        allergens: Option<Vec<String>>,
     ) -> Result<VariantRow, sqlx::Error> {
         let row = sqlx::query_as::<_, VariantRow>(
             r"UPDATE product_variants SET
@@ -1161,9 +1196,15 @@ impl ProductRepo {
                price = COALESCE($4, price), stock = COALESCE($5, stock),
                is_active = COALESCE($6, is_active), mass = COALESCE($7, mass),
                image_url = COALESCE($8, image_url),
-               compare_at_price = COALESCE($9, compare_at_price), updated_at = now()
+               compare_at_price = COALESCE($9, compare_at_price),
+               is_vegetarian = COALESCE($10, is_vegetarian),
+               is_vegan = COALESCE($11, is_vegan),
+               is_halal = COALESCE($12, is_halal),
+               is_gluten_free = COALESCE($13, is_gluten_free),
+               allergens = COALESCE($14, allergens), updated_at = now()
                WHERE id = $1
-               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
+               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url,
+                         is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens",
         )
         .bind(id)
         .bind(name)
@@ -1174,6 +1215,11 @@ impl ProductRepo {
         .bind(mass)
         .bind(image_url)
         .bind(compare_at_price)
+        .bind(is_vegetarian)
+        .bind(is_vegan)
+        .bind(is_halal)
+        .bind(is_gluten_free)
+        .bind(&allergens)
         .fetch_one(&self.pool)
         .await?;
 
@@ -1493,6 +1539,11 @@ impl ProductRepo {
                     updated_at: r.updated_at,
                     mass: r.mass,
                     image_url: r.image_url,
+                    is_vegetarian: None,
+                    is_vegan: None,
+                    is_halal: None,
+                    is_gluten_free: None,
+                    allergens: None,
                 };
                 (variant, r.lowest_cost_price)
             })

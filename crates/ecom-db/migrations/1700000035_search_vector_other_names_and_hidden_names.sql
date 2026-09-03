@@ -130,7 +130,7 @@ UPDATE products SET name = name;
 -- Drop + create (rather than IF NOT EXISTS) so a re-run replaces the index.
 
 DROP INDEX IF EXISTS idx_products_search;
-CREATE INDEX idx_products_search ON public.products USING GIN (search_vector);
+CREATE INDEX IF NOT EXISTS idx_products_search ON public.products USING GIN (search_vector);
 
 -- Enable pg_trgm: required for the `gin_trgm_ops` operator class below.
 -- 1700000020 also assumes pg_trgm is available. If the pg_trgm extension was

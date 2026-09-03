@@ -227,6 +227,11 @@ impl CatalogPort for CatalogAdapter {
         mass: Option<i16>,
         image_url: Option<&str>,
         compare_at_price: Option<Decimal>,
+        is_vegetarian: Option<bool>,
+        is_vegan: Option<bool>,
+        is_halal: Option<bool>,
+        is_gluten_free: Option<bool>,
+        allergens: Option<Vec<String>>,
     ) -> Result<product_repo::VariantRow, sqlx::Error> {
         self.repo
             .update_variant(
@@ -239,6 +244,11 @@ impl CatalogPort for CatalogAdapter {
                 mass,
                 image_url,
                 compare_at_price,
+                is_vegetarian,
+                is_vegan,
+                is_halal,
+                is_gluten_free,
+                allergens,
             )
             .await
     }

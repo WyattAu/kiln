@@ -532,6 +532,18 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             status TEXT NOT NULL DEFAULT 'open',
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )",
+        // The 1785612002 migration creates the full 14-column table, but if
+        // the minimal boot-patch table above already exists the migration's
+        // CREATE TABLE IF NOT EXISTS is skipped. Ensure the full columns.
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS claim_type TEXT NOT NULL DEFAULT 'late_delivery'",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS requested_remedy TEXT",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS remedy TEXT",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS delay_threshold_bd INTEGER",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS claim_date TIMESTAMPTZ NOT NULL DEFAULT now()",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS resolution_note TEXT",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS created_by TEXT",
+        "ALTER TABLE shipping_claims ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()",
         "CREATE TABLE IF NOT EXISTS email_log (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             message_id TEXT,

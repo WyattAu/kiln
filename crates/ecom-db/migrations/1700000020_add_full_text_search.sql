@@ -25,7 +25,7 @@ CREATE TRIGGER products_search_vector_trigger
 
 -- Recreate the GIN index (drop first to avoid duplicates)
 DROP INDEX IF EXISTS idx_products_search;
-CREATE INDEX idx_products_search ON public.products USING GIN (search_vector);
+CREATE INDEX IF NOT EXISTS idx_products_search ON public.products USING GIN (search_vector);
 
 -- Trigram GIN index for typo-tolerant similarity search on product names
 CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON public.products USING GIN (name gin_trgm_ops);

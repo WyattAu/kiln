@@ -11,9 +11,9 @@
 -- normal path, but hard deletes are possible via the repo) must never block
 -- order history queries.
 ALTER TABLE orders
-    ADD COLUMN abandoned_cart_promo_code_id uuid
+    ADD COLUMN IF NOT EXISTS abandoned_cart_promo_code_id uuid
         REFERENCES promo_codes (id) ON DELETE SET NULL;
 
 -- Support the worker's per-order lookup and the redeem guard's join.
-CREATE INDEX idx_orders_abandoned_cart_promo
+CREATE INDEX IF NOT EXISTS idx_orders_abandoned_cart_promo
     ON orders (abandoned_cart_promo_code_id);

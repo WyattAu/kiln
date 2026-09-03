@@ -341,6 +341,49 @@ async fn confirm_payment_impl(
         }
     }
 
+    // ── Crypto cashback: 10% of order total as store credit ──
+    // Customers paying with crypto earn 10% back as store credit.
+    // Only for account-holders (guest orders have no user_id to credit).
+    // Idempotent per order via the store_credit_transactions ledger
+    // (duplicate issues for the same order+reason are skipped).
+    // Failures are warn-only — cashback must never block confirmation.
+    if provider == "Crypto" {
+        if let Some(owner) = order.user_id {
+            let cashback = (order.total * rust_decimal::Decimal::new(10, 2)).round_dp(2);
+            if cashback > rust_decimal::Decimal::ZERO {
+                match state
+                    .store_credit()
+                    .issue(
+                        owner,
+                        cashback,
+                        "crypto_cashback_10pct",
+                        Some(order.id),
+                        None,
+                        Some(&format!("10% cashback for crypto order {}", order.order_number)),
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        tracing::info!(
+                            order_id = %order.id,
+                            user_id = %owner,
+                            cashback = %cashback,
+                            "Crypto cashback credited"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, order_id = %order.id, "crypto cashback failed (non-fatal)");
+                    }
+                }
+            }
+        } else {
+            tracing::debug!(
+                order_id = %order.id,
+                "crypto cashback skipped — guest order has no user_id"
+            );
+        }
+    }
+
     // Issue the customer's stable referral code only after payment is claimed
     // successfully. The encrypted token is safe to share; the server can
     // resolve its owner through the blind-indexed referral table.

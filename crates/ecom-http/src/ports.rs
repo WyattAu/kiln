@@ -151,6 +151,11 @@ pub trait CatalogPort: Send + Sync {
         mass: Option<i16>,
         image_url: Option<&str>,
         compare_at_price: Option<Decimal>,
+        is_vegetarian: Option<bool>,
+        is_vegan: Option<bool>,
+        is_halal: Option<bool>,
+        is_gluten_free: Option<bool>,
+        allergens: Option<Vec<String>>,
     ) -> Result<product_repo::VariantRow, sqlx::Error>;
     async fn delete_variant(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn toggle_variant_active(&self, id: Uuid) -> Result<bool, sqlx::Error>;

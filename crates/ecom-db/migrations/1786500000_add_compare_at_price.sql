@@ -6,8 +6,8 @@
 -- on every variant create/update/delete/toggle (same pattern as display_price).
 -- The mirror must never be edited directly.
 
-ALTER TABLE product_variants ADD COLUMN compare_at_price NUMERIC;
-ALTER TABLE products        ADD COLUMN compare_at_price NUMERIC;
+ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS compare_at_price NUMERIC;
+ALTER TABLE products        ADD COLUMN IF NOT EXISTS compare_at_price NUMERIC;
 
 COMMENT ON COLUMN product_variants.compare_at_price IS
   'Original ("was") price shown struck-through when on sale; NULL = not on sale. Admin-editable.';

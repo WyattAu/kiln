@@ -17,8 +17,8 @@
 -- still issue raw DELETE only after manually resolving stock rows.
 
 -- Up
-ALTER TABLE batches ADD COLUMN deleted_at TIMESTAMPTZ NULL;
-CREATE INDEX idx_batches_active_id ON batches(id) WHERE deleted_at IS NULL;
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
+CREATE INDEX IF NOT EXISTS idx_batches_active_id ON batches(id) WHERE deleted_at IS NULL;
 
 ALTER TABLE batch_variant_stocks
   DROP CONSTRAINT batch_variant_stocks_batch_id_fkey;

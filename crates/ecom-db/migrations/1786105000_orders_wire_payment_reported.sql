@@ -3,4 +3,4 @@
 -- (idempotent) when the customer notifies us. Purely informational — it
 -- never changes order status; the admin still confirms the payment after
 -- verifying the funds in the bank account.
-ALTER TABLE orders ADD COLUMN wire_payment_reported_at TIMESTAMPTZ NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS wire_payment_reported_at TIMESTAMPTZ NULL;
