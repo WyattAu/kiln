@@ -35,10 +35,10 @@ fn main() -> anyhow::Result<()> {
         invoice_date: now,
         due_date: now,
         seller_name: "Kingston Peptides".into(),
-        seller_legal_name: "Kingston Trade Solutions Ltd".into(),
+        seller_legal_name: "Kingston Peptides".into(),
         seller_email: "support@kingstonpeptides.com".into(),
         seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
-        seller_company_number: "17291602".into(),
+        seller_company_number: "".into(),
         buyer_name: "Jane Doe".into(),
         buyer_email: "jane.doe@example.com".into(),
         buyer_address: Some(serde_json::json!({

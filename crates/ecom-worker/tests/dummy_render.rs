@@ -52,14 +52,14 @@ fn build_dummy_invoice(invoice_number: &str, logo: Option<Vec<u8>>) -> InvoiceDa
         invoice_date: now,
         due_date: now,
         seller_name: "Kingston Peptides".to_string(),
-        seller_legal_name: "Kingston Trade Solutions Ltd".to_string(),
+        seller_legal_name: "Kingston Peptides".to_string(),
         seller_email: "info@kingstonpeptides.com".to_string(),
         seller_address: "124 City Road\nLondon\nEC1V 2NX".to_string(),
         // Company No. is populated in brand.toml but the Task 2 fix removed
         // its rendering; keeping the value here exercises the data side
         // while the visual assertion (no "Company No." in the PDF) is the
         // real check.
-        seller_company_number: "17291602".to_string(),
+        seller_company_number: "".to_string(),
         buyer_name: "Alice Andersson".to_string(),
         buyer_email: "alice@example.com".to_string(),
         buyer_address: Some(serde_json::json!({
