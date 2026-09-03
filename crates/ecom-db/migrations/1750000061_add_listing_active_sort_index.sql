@@ -25,7 +25,7 @@
 -- Why NOT `CONCURRENTLY`
 -- ──────────────────────
 -- sqlx-cli wraps every migration inside a transaction block, and
--- CREATE INDEX CONCURRENTLY cannot run inside a transaction. The
+-- CREATE INDEX IF NOT EXISTS CONCURRENTLY cannot run inside a transaction. The
 -- products table holds ~10–100 rows; the brief ACCESS EXCLUSIVE lock
 -- during index build is sub-second. Switching to CONCURRENTLY can be
 -- revisited at production-scale row counts (the change set would

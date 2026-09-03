@@ -17,6 +17,6 @@ CREATE TABLE IF NOT EXISTS gocardless_payments (
     updated_at              timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_gocardless_payments_order_id ON gocardless_payments (order_id);
-CREATE INDEX idx_gocardless_payments_gc_id ON gocardless_payments (gocardless_payment_id);
-CREATE INDEX idx_gocardless_payments_mandate ON gocardless_payments (mandate_id);
+CREATE INDEX IF NOT EXISTS idx_gocardless_payments_order_id ON gocardless_payments (order_id);
+CREATE INDEX IF NOT EXISTS idx_gocardless_payments_gc_id ON gocardless_payments (gocardless_payment_id);
+CREATE INDEX IF NOT EXISTS idx_gocardless_payments_mandate ON gocardless_payments (mandate_id);
