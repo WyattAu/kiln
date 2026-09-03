@@ -128,13 +128,13 @@ pub mod template_names {
 pub struct EmailGlobals {
     /// Brand display name (e.g. "Kingston Peptides").
     pub brand_name: String,
-    /// Legal entity name (e.g. "Kingston Trade Solutions Ltd").
+    /// Legal entity name (e.g. "Kingston Peptides").
     pub legal_name: String,
     /// Hex accent colour used for buttons and links.
     pub accent_color: String,
     /// Absolute URL of the email-header logo. Empty = render text wordmark.
     pub logo_url: String,
-    /// Short footer line (e.g. "Kingston Trade Solutions Ltd — For research use only.").
+    /// Short footer line (e.g. "Kingston Peptides — For research use only.").
     pub footer_text: String,
     /// Companies House registration number (empty if not registered).
     pub company_number: String,
