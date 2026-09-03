@@ -52,11 +52,11 @@ INSERT INTO seo_glossary (term, slug, definition, category, related_products, re
 
 ('Coupling Reagents', 'coupling-reagents',
  'Chemical agents used in SPPS to activate the carboxyl group of amino acids for peptide bond formation. Common examples include HBTU, HATU, PyBOP, and DIC/HOBt mixtures.',
- 'technique', ARRAY[], ARRAY['spps']),
+ 'technique', ARRAY[]::text[], ARRAY['spps']),
 
 ('TFA Salts', 'tfa-salts',
  'Trifluoroacetic acid salts that remain after peptide cleavage from the SPPS resin. TFA is used as a cleavage agent but residual salts can affect peptide solubility and biological activity. Removal or reduction is often necessary.',
- 'technique', ARRAY[], ARRAY['spps', 'coupling-reagents']),
+ 'technique', ARRAY[]::text[], ARRAY['spps', 'coupling-reagents']),
 
 ('Bacteriostatic Water', 'bacteriostatic-water',
  'Sterile water containing 0.9% benzyl alcohol as a preservative. The standard solvent for reconstituting lyophilised research peptides. The preservative inhibits bacterial growth, making it suitable for multiple withdrawals.',
@@ -73,15 +73,15 @@ INSERT INTO seo_glossary (term, slug, definition, category, related_products, re
 
 ('In Vitro Research', 'in-vitro-research',
  'Studies performed outside a living organism, typically in test tubes or culture dishes. All research peptides sold by Kingston Peptides are intended for in vitro research and analytical purposes only.',
- 'general', ARRAY[], ARRAY[]),
+ 'general', ARRAY[]::text[], ARRAY[]::text[]),
 
 ('Peptide Fragment', 'peptide-fragment',
  'A shorter chain of amino acids derived from a larger parent peptide. Fragments often retain the biological activity of specific regions of the parent molecule. TB-500 is a fragment of Thymosin Beta-4.',
- 'general', ARRAY['tb-500', 'bpc-157'], ARRAY[]),
+ 'general', ARRAY['tb-500', 'bpc-157'], ARRAY[]::text[]),
 
 ('CAS Number', 'cas-number',
  'A unique numerical identifier assigned by the Chemical Abstracts Service to every chemical substance described in scientific literature. Used to unambiguously identify compounds in regulatory and research contexts.',
- 'general', ARRAY['bpc-157', 'tb-500', 'ghk-cu', 'melanotan-ii'], ARRAY[]),
+ 'general', ARRAY['bpc-157', 'tb-500', 'ghk-cu', 'melanotan-ii'], ARRAY[]::text[]),
 
 ('Purity Grade', 'purity-grade',
  'The measured purity level of a research chemical, typically expressed as a percentage. Research peptides are commonly available in 95%, 98%, and 99%+ grades. Higher purity reduces the risk of confounding experimental results.',
@@ -89,16 +89,16 @@ INSERT INTO seo_glossary (term, slug, definition, category, related_products, re
 
 ('Melanocortin Receptor', 'melanocortin-receptor',
  'A family of G protein-coupled receptors (MC1R-MC5R) activated by melanocortin peptides. Involved in pigmentation, appetite regulation, sexual function, and energy homeostasis. Melanotan II is a non-selective agonist.',
- 'general', ARRAY['melanotan-ii', 'semax'], ARRAY[]),
+ 'general', ARRAY['melanotan-ii', 'semax'], ARRAY[]::text[]),
 
 ('Actin Polymerisation', 'actin-polymerisation',
  'The process by which actin monomers assemble into filamentous actin (F-actin). Critical for cell migration, wound healing, and cytoskeletal rearrangement. TB-500 promotes actin polymerisation as its primary mechanism.',
- 'general', ARRAY['tb-500'], ARRAY[]),
+ 'general', ARRAY['tb-500'], ARRAY[]::text[]),
 
 ('GABAergic System', 'gabaergic-system',
  'The neurotransmitter system involving gamma-aminobutyric acid (GABA), the primary inhibitory neurotransmitter in the central nervous system. Selank modulates this system for anxiolytic effects.',
- 'general', ARRAY['selank'], ARRAY[]),
+ 'general', ARRAY['selank'], ARRAY[]::text[]),
 
 ('Intranasal Administration', 'intranasal-administration',
  'Delivery of a substance through the nasal passages, providing direct access to the central nervous system via the olfactory and trigeminal nerve pathways. Common route for neuropeptide research.',
- 'general', ARRAY['semax', 'selank'], ARRAY[]);
+ 'general', ARRAY['semax', 'selank'], ARRAY[]::text[]);
