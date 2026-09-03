@@ -438,6 +438,11 @@ pub async fn update_variant(
             body.mass,
             body.image_url.as_deref(),
             body.compare_at_price,
+            body.is_vegetarian,
+            body.is_vegan,
+            body.is_halal,
+            body.is_gluten_free,
+            body.allergens.clone(),
         )
         .await?;
 
@@ -565,6 +570,16 @@ pub struct UpdateVariantRequest {
     /// Original ("was") price shown struck-through when on sale.
     /// `null` keeps the existing value; send an empty string to clear.
     pub compare_at_price: Option<Decimal>,
+    /// Dietary flags (`null` keeps existing).
+    pub is_vegetarian: Option<bool>,
+    /// Dietary flags (`null` keeps existing).
+    pub is_vegan: Option<bool>,
+    /// Dietary flags (`null` keeps existing).
+    pub is_halal: Option<bool>,
+    /// Dietary flags (`null` keeps existing).
+    pub is_gluten_free: Option<bool>,
+    /// Allergen list (`null` keeps existing).
+    pub allergens: Option<Vec<String>>,
 }
 
 // ── Variant Image Upload ─────────────────────────────────────────
@@ -634,6 +649,11 @@ pub async fn upload_variant_image(
                 None,
                 None,
                 Some(&url),
+                None,
+                None,
+                None,
+                None,
+                None,
                 None,
             )
             .await?;
