@@ -35,6 +35,15 @@ pub struct CustomerRow {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Customer row plus the windowed total, so listing costs a single
+/// round trip instead of list-then-count.
+#[derive(Debug, sqlx::FromRow)]
+struct CustomerRowWithTotal {
+    #[sqlx(flatten)]
+    row: CustomerRow,
+    total_count: i64,
+}
+
 /// Order summary for customer detail view.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct CustomerOrderSummary {
@@ -117,13 +126,17 @@ impl CustomerRepo {
             _ => "cm.last_order_at DESC NULLS LAST",
         };
 
+        // Single round trip: the windowed COUNT(*) travels with the page.
+        // Previously this was list-then-count (two round trips), which
+        // doubled pool pressure on every keystroke-driven admin search.
         let query = format!(
             "SELECT u.id, u.email, u.first_name, u.last_name, u.role::text,
                     COALESCE(cm.total_orders, 0) as total_orders,
                     COALESCE(cm.total_spend, 0) as total_spend,
                     cm.first_order_at, cm.last_order_at,
                     COALESCE(cm.tags, ARRAY[]::text[]) as tags,
-                    cm.notes, u.created_at, u.updated_at
+                    cm.notes, u.created_at, u.updated_at,
+                    COUNT(*) OVER() as total_count
              FROM users u
              LEFT JOIN customer_metadata cm ON u.id = cm.user_id
              {where_clause}
@@ -131,7 +144,7 @@ impl CustomerRepo {
              LIMIT $1 OFFSET $2"
         );
 
-        let mut q = sqlx::query_as::<_, CustomerRow>(&query)
+        let mut q = sqlx::query_as::<_, CustomerRowWithTotal>(&query)
             .bind(limit)
             .bind(offset);
 
@@ -148,25 +161,9 @@ impl CustomerRepo {
             q = q.bind(min_spend);
         }
 
-        let items = q.fetch_all(&self.pool).await?;
-
-        let count_query = format!(
-            "SELECT COUNT(*) FROM users u LEFT JOIN customer_metadata cm ON u.id = cm.user_id {where_clause}"
-        );
-        let mut cq = sqlx::query_as::<_, (i64,)>(&count_query);
-        if let Some(ref search) = filter.search {
-            cq = cq.bind(search);
-        }
-        if let Some(ref tag) = filter.tag {
-            cq = cq.bind(tag);
-        }
-        if let Some(min_orders) = filter.min_orders {
-            cq = cq.bind(min_orders);
-        }
-        if let Some(min_spend) = filter.min_spend {
-            cq = cq.bind(min_spend);
-        }
-        let total = cq.fetch_one(&self.pool).await?.0;
+        let rows = q.fetch_all(&self.pool).await?;
+        let total = rows.first().map(|r| r.total_count).unwrap_or(0);
+        let items = rows.into_iter().map(|r| r.row).collect();
 
         Ok((items, total))
     }
