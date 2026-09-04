@@ -20,6 +20,7 @@ members = [
     "crates/vendor/money",
     "crates/vendor/media-kit",
     "crates/vendor/blobkit",
+    "crates/vendor/geo-kit",
 ]
 
 [workspace.package]
@@ -186,6 +187,7 @@ media-kit = { path = "crates/vendor/media-kit", features = ["webp-lossy"] }
 # for tests. For prod object storage, add features = ["s3"] — the S3Store stub
 # compiles unchanged without aws-sdk-s3, so that is a one-line change.
 blobkit = { path = "crates/vendor/blobkit" }
+geo-kit = { path = "crates/vendor/geo-kit", features = ["regex"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

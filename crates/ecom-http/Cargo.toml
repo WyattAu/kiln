@@ -80,6 +80,7 @@ async-trait = "0.1"
 webhookkit = { workspace = true }
 healthkit = { workspace = true }
 blobkit = { workspace = true }
+geo-kit = { workspace = true }
 
 # OpenTelemetry distributed tracing
 opentelemetry = "0.27"

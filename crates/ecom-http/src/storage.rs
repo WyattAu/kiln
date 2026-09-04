@@ -41,21 +41,14 @@ pub trait ProductStorage: Send + Sync {
 }
 
 /// Validate a storage key: relative, non-empty, no `..` components.
+///
+/// Delegates to `blobkit::ObjectKey` so the disk backend enforces the exact
+/// same key grammar as the blobkit-backed backends — a key accepted here is
+/// guaranteed constructible as an `ObjectKey` later.
 fn validate_key(key: &str) -> Result<(), StorageError> {
-    if key.is_empty() {
-        return Err(StorageError::InvalidKey("empty key".into()));
-    }
-    let path = std::path::Path::new(key);
-    if path.is_absolute() {
-        return Err(StorageError::InvalidKey(format!("absolute key: {key}")));
-    }
-    if path
-        .components()
-        .any(|c| !matches!(c, std::path::Component::Normal(_)))
-    {
-        return Err(StorageError::InvalidKey(format!("key escapes root: {key}")));
-    }
-    Ok(())
+    blobkit::ObjectKey::try_from(key)
+        .map(|_| ())
+        .map_err(|e| StorageError::InvalidKey(e.to_string()))
 }
 
 /// Local-disk backend. The default — byte-identical to the historical

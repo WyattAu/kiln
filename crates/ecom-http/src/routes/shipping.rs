@@ -10,7 +10,8 @@ use crate::state::AppState;
 
 /// Validate UK postcode format.
 ///
-/// Accepted formats (with or without space):
+/// Delegates to `geo_kit::UkPostcode`, which accepts the same formats
+/// (with or without space, case-insensitive):
 /// - A9 9AA       (e.g. M1 1AA)
 /// - A99 9AA      (e.g. M60 1NW)
 /// - A9A 9AA      (e.g. W1A 1HQ)
@@ -19,90 +20,7 @@ use crate::state::AppState;
 /// - AA9A 9AA     (e.g. EC1A 1BB)
 /// - GIR 0AA      (special case)
 fn is_valid_uk_postcode(postcode: &str) -> bool {
-    let upper: String = postcode
-        .trim()
-        .to_uppercase()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-
-    if upper.is_empty() || upper.len() > 7 {
-        return false;
-    }
-
-    // GIR 0AA special case
-    if upper == "GIR0AA" {
-        return true;
-    }
-
-    // Must be at least 5 chars (e.g. M11AA) and at most 7 (e.g. EC1A1BB)
-    if upper.len() < 5 || upper.len() > 7 {
-        return false;
-    }
-
-    // Last 3 chars must be: digit + two uppercase letters (inward code)
-    let inward_start = upper.len() - 3;
-    let inward = &upper[inward_start..];
-    let inward_chars: Vec<char> = inward.chars().collect();
-    if inward_chars.len() != 3 {
-        return false;
-    }
-    if !inward_chars[0].is_ascii_digit() {
-        return false;
-    }
-    if !inward_chars[1].is_ascii_alphabetic() || !inward_chars[2].is_ascii_alphabetic() {
-        return false;
-    }
-
-    // Outward code: first 2-4 chars
-    let outward = &upper[..inward_start];
-
-    // Must start with 1 or 2 letters (area code)
-    let area_end = if outward.len() >= 2
-        && outward
-            .chars()
-            .nth(1)
-            .unwrap_or_default()
-            .is_ascii_alphabetic()
-    {
-        2
-    } else {
-        1
-    };
-
-    if area_end > outward.len() {
-        return false;
-    }
-
-    let area = &outward[..area_end];
-    // Area must be 1-2 letters
-    if !area.chars().all(|c| c.is_ascii_alphabetic()) {
-        return false;
-    }
-
-    // District part: remaining chars in outward code
-    let district = &outward[area_end..];
-    // District can be: empty, 1-2 digits, or 1-2 digits + a letter
-    match district.len() {
-        0 => { /* valid - some areas have no district digit */ }
-        1 => {
-            if !district.chars().next().unwrap_or_default().is_ascii_digit() {
-                return false;
-            }
-        }
-        2 => {
-            let chars: Vec<char> = district.chars().collect();
-            // Either two digits, or digit + letter
-            if !(chars[0].is_ascii_digit()
-                && (chars[1].is_ascii_digit() || chars[1].is_ascii_alphabetic()))
-            {
-                return false;
-            }
-        }
-        _ => return false,
-    }
-
-    true
+    geo_kit::UkPostcode::parse(postcode).is_ok()
 }
 
 #[derive(Debug, Serialize)]
