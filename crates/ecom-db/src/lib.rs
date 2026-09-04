@@ -955,6 +955,30 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_niftipay_payments_order ON niftipay_payments(order_id)",
         "CREATE INDEX IF NOT EXISTS idx_niftipay_payments_niftipay_id ON niftipay_payments(niftipay_order_id)",
         "CREATE INDEX IF NOT EXISTS idx_niftipay_payments_reference ON niftipay_payments(reference)",
+        // ── Marketplace vendors schema (from 1790000113_marketplace_vendors
+        // + 17900000171_vendor_user_scoping). Boot-patched because the sqlx
+        // chain stalls at the 1700000020 checksum mismatch on long-lived
+        // databases — without these, /api/v1/products 500s on
+        // products.vendor_id / product_variants.is_vegetarian. Food-ops-only
+        // tables (rider_profiles, dispatch_zones) are deliberately NOT
+        // patched: commerce binaries never query them.
+        "CREATE TABLE IF NOT EXISTS vendors (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            name TEXT NOT NULL,            slug TEXT NOT NULL UNIQUE,            logo_url TEXT,            hero_image_url TEXT,            address JSONB NOT NULL DEFAULT '{}'::jsonb,            hours JSONB NOT NULL DEFAULT '[]'::jsonb,            phone TEXT,            prep_minutes INTEGER NOT NULL DEFAULT 15,            status TEXT NOT NULL DEFAULT 'onboarding',            commission_percent NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (commission_percent >= 0 AND commission_percent <= 100),            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "CREATE INDEX IF NOT EXISTS idx_vendors_slug ON vendors(slug)",
+        "CREATE INDEX IF NOT EXISTS idx_vendors_status ON vendors(status)",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES vendors(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS idx_products_vendor ON products(vendor_id)",
+        "ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS is_vegetarian BOOLEAN",
+        "ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS is_vegan BOOLEAN",
+        "ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS is_halal BOOLEAN",
+        "ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS is_gluten_free BOOLEAN",
+        "ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS allergens TEXT[] NOT NULL DEFAULT '{}'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES vendors(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS idx_orders_vendor ON orders(vendor_id)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES vendors(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS idx_users_vendor_id ON users (vendor_id) WHERE vendor_id IS NOT NULL",
+        "CREATE TABLE IF NOT EXISTS vendor_commission_entries (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,            vendor_id UUID NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,            subtotal NUMERIC(12, 2) NOT NULL,            commission_percent NUMERIC(5, 2) NOT NULL,            commission_amount NUMERIC(12, 2) NOT NULL,            vendor_amount NUMERIC(12, 2) NOT NULL,            status TEXT NOT NULL DEFAULT 'pending',            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_commission_order ON vendor_commission_entries(order_id)",
+        "CREATE INDEX IF NOT EXISTS idx_vendor_commission_vendor ON vendor_commission_entries(vendor_id)",
     ];
 
     let mut failures = 0usize;
