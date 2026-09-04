@@ -8,6 +8,7 @@ members = [
     "crates/ecom-wallet",
     "crates/ecom-email",
     "crates/ecom-fulfilment",
+    "crates/ecom-identity",
     "crates/ecom-notify",
     "crates/ecom-realtime",
     "crates/ops-devices",

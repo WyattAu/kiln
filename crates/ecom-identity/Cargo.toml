@@ -1,0 +1,33 @@
+[package]
+name = "ecom-identity"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Kiln ID — shared identity service for Kiln commerce deployments"
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kiln-id"
+path = "src/main.rs"
+
+[dependencies]
+ecom-core = { path = "../ecom-core" }
+ecom-auth = { path = "../ecom-auth" }
+anyhow = "1"
+axum = { workspace = true }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { workspace = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tower-http = { workspace = true, features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+insta = { version = "1.39", features = ["json", "redactions"] }
