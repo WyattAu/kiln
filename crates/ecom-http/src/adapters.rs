@@ -1483,8 +1483,12 @@ impl AnalyticsPort for AnalyticsAdapter {
     ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error> {
         self.repo.get_low_stock_forecasts().await
     }
-    async fn summary(&self, exclude_test: bool) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
-        self.repo.summary(exclude_test).await
+    async fn summary(
+        &self,
+        exclude_test: bool,
+        vendor_id: Option<uuid::Uuid>,
+    ) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
+        self.repo.summary(exclude_test, vendor_id).await
     }
 }
 

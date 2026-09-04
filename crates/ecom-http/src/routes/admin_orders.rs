@@ -14,12 +14,28 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdminOrManager;
 use crate::state::AppState;
 use crate::state::brand_info_from_config;
+
+/// Vendor-staff ownership gate: `Some(vendor)` tokens may only touch orders
+/// belonging to their vendor. Full admins (`None`) see everything.
+fn assert_vendor_order(vendor: Option<uuid::Uuid>, order: &OrderRow) -> Result<(), CoreError> {
+    match vendor {
+        Some(v) if order.vendor_id == Some(v) => Ok(()),
+        Some(_) => Err(CoreError::NotFound("Order not found".into())),
+        None => Ok(()),
+    }
+}
 pub async fn list_orders(
-    _auth: RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
-    Query(filters): Query<OrderFilters>,
+    mut filters: Query<OrderFilters>,
 ) -> Result<Json<PaginatedResponse<OrderRow>>, CoreError> {
     let repo = state.order_repo();
+    // Vendor staff are locked to their vendor server-side; a client-supplied
+    // vendor_id is overwritten, never trusted.
+    if auth.0.is_some() {
+        filters.vendor_id = auth.0;
+        filters.exclude_test = Some(true);
+    }
     let page = filters.page.unwrap_or(1).max(1);
     let per_page = filters.per_page.unwrap_or(20).clamp(1, 100);
     let (orders, total) = repo.list(&filters).await?;
@@ -35,7 +51,7 @@ pub async fn list_orders(
 }
 
 pub async fn get_order(
-    _auth: RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<OrderWithItems>>, CoreError> {
@@ -44,6 +60,7 @@ pub async fn get_order(
         .find_by_id(id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    assert_vendor_order(auth.0, &order)?;
     let items = repo.get_items(id).await?;
     let payments = state.payment_repo().list_by_order(id).await?;
     let shipment = state.shipping_repo().find_latest_by_order(id).await?;
@@ -56,7 +73,7 @@ pub async fn get_order(
 }
 
 pub async fn update_order_status(
-    _auth: RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateStatusRequest>,
@@ -73,6 +90,7 @@ pub async fn update_order_status(
         .find_by_id(id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+    assert_vendor_order(auth.0, &current)?;
 
     let from: ecom_core::OrderStatus = current
         .status
@@ -767,7 +785,7 @@ pub struct BulkResult {
 /// Apply one status transition to many orders; per-row results so the
 /// blotter can show partial success.
 pub async fn bulk_update_status(
-    auth: RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Json(body): Json<BulkStatusRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {

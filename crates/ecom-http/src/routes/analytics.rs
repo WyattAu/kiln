@@ -294,14 +294,18 @@ pub async fn low_stock_forecasts(
 }
 
 pub async fn summary(
-    _auth: RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Query(params): Query<ExcludeTestQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.analytics_repo();
-    let exclude_test = params.exclude_test.unwrap_or(false);
+    let exclude_test = if auth.0.is_some() {
+        true
+    } else {
+        params.exclude_test.unwrap_or(false)
+    };
     let (total_orders, total_revenue, total_products, pending_payments) =
-        repo.summary(exclude_test).await?;
+        repo.summary(exclude_test, auth.0).await?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "total_orders": total_orders,
         "total_revenue": total_revenue,

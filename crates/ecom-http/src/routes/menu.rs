@@ -200,14 +200,39 @@ pub struct PrepQuote {
     pub prep_minutes: i32,
 }
 
+/// Vendor-staff ownership gate for a variant: `Some(vendor)` tokens may only
+/// touch variants whose product belongs to their vendor.
+async fn assert_vendor_variant(
+    pool: &sqlx::PgPool,
+    vendor: Option<uuid::Uuid>,
+    variant_id: Uuid,
+) -> Result<(), CoreError> {
+    let Some(v) = vendor else {
+        return Ok(()); // full admin
+    };
+    let owned: Option<(bool,)> = sqlx::query_as(
+        "SELECT (p.vendor_id = $1) FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id = $2",
+    )
+    .bind(v)
+    .bind(variant_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    match owned {
+        Some((true,)) => Ok(()),
+        _ => Err(CoreError::NotFound("Variant not found".into())),
+    }
+}
+
 /// Admin: 86 an item (auto-revive at `until` when provided).
 pub async fn mark_sold_out(
-    _auth: crate::middleware::auth::RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Path(variant_id): Path<Uuid>,
     Json(body): Json<SoldOutRequest>,
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
+    assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
     let repo =
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
     repo.mark_sold_out(variant_id, body.until)
@@ -218,7 +243,7 @@ pub async fn mark_sold_out(
 
 /// Admin: bulk 86 multiple items (ingredient shortage, closing time).
 pub async fn bulk_sold_out(
-    _auth: crate::middleware::auth::RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Json(body): Json<BulkSoldOutRequest>,
 ) -> Result<Json<ApiResponse<usize>>, CoreError> {
@@ -227,7 +252,11 @@ pub async fn bulk_sold_out(
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
     let mut count = 0;
     for variant_id in &body.variant_ids {
-        if repo.mark_sold_out(*variant_id, body.until).await.is_ok() {
+        if assert_vendor_variant(state.pool(), auth.0, *variant_id)
+            .await
+            .is_ok()
+            && repo.mark_sold_out(*variant_id, body.until).await.is_ok()
+        {
             count += 1;
         }
     }
@@ -249,11 +278,12 @@ pub struct SoldOutRequest {
 
 /// Admin: revive an 86'd item.
 pub async fn revive(
-    _auth: crate::middleware::auth::RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Path(variant_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
+    assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
     let repo =
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
     repo.revive(variant_id)
@@ -264,12 +294,13 @@ pub async fn revive(
 
 /// Admin: set prep time + daypart window.
 pub async fn set_ops(
-    _auth: crate::middleware::auth::RequireAdminOrManager,
+    auth: crate::middleware::auth::VendorScope,
     State(state): State<AppState>,
     Path(variant_id): Path<Uuid>,
     Json(body): Json<SetOpsRequest>,
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
+    assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
     let repo =
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
     repo.set_ops(

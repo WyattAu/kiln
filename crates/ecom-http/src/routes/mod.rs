@@ -844,6 +844,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             patch(dispatch::set_rider_status),
         )
         .route(
+            "/admin/vendors/{id}/staff",
+            post(admin_vendors::create_vendor_staff),
+        )
+        .route(
             "/admin/dispatch/zones",
             get(dispatch::list_zones).post(dispatch::create_zone),
         )

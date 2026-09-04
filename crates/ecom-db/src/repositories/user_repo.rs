@@ -69,6 +69,34 @@ impl UserRepo {
         .await
     }
 
+    /// Create a vendor-staff account bound to a marketplace vendor.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `sqlx::Error` (unique violation on duplicate email).
+    pub async fn create_vendor_staff(
+        &self,
+        email: &str,
+        password_hash: &str,
+        vendor_id: Uuid,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<UserRow, sqlx::Error> {
+        sqlx::query_as::<_, UserRow>(
+            r"INSERT INTO users (email, password_hash, role, vendor_id, first_name, last_name)
+               VALUES ($1, $2, 'vendor_staff', $3, $4, $5)
+               RETURNING id, email, password_hash, role::text, first_name, last_name,
+                         email_verified_at, created_at, updated_at, vendor_id",
+        )
+        .bind(email)
+        .bind(password_hash)
+        .bind(vendor_id)
+        .bind(first_name)
+        .bind(last_name)
+        .fetch_one(&self.pool)
+        .await
+    }
+
     /// Update the user's last login timestamp.
     pub async fn update_last_login(&self, id: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE users SET updated_at = now() WHERE id = $1")

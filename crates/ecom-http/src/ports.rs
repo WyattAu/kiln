@@ -841,7 +841,11 @@ pub trait AnalyticsPort: Send + Sync {
     async fn get_low_stock_forecasts(
         &self,
     ) -> Result<Vec<(Uuid, String, String, i64, Decimal, Option<Decimal>)>, sqlx::Error>;
-    async fn summary(&self, exclude_test: bool) -> Result<(i64, Decimal, i64, i64), sqlx::Error>;
+    async fn summary(
+        &self,
+        exclude_test: bool,
+        vendor_id: Option<uuid::Uuid>,
+    ) -> Result<(i64, Decimal, i64, i64), sqlx::Error>;
 }
 
 // ── Shipping ───────────────────────────────────────────────────────

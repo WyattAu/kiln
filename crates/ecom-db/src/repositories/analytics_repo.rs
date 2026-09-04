@@ -517,6 +517,7 @@ impl AnalyticsRepo {
     pub async fn summary(
         &self,
         exclude_test: bool,
+        vendor_id: Option<uuid::Uuid>,
     ) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
         let test = if exclude_test {
             TEST_EXCLUDE_FRAGMENT
@@ -528,19 +529,46 @@ impl AnalyticsRepo {
         } else {
             ""
         };
-        let total_orders_sql = format!("SELECT COUNT(*) FROM orders WHERE 1=1{test}");
+        // Vendor scoping: marketplace staff see their restaurant only.
+        let (vendor_orders, vendor_payment) = match vendor_id {
+            Some(_) => (" AND vendor_id = $1", " AND o.vendor_id = $1"),
+            None => ("", ""),
+        };
+        let total_orders_sql =
+            format!("SELECT COUNT(*) FROM orders WHERE 1=1{test}{vendor_orders}");
         let total_revenue_sql = format!(
-            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status IN {PAID_STATUSES_SQL}{test}"
+            "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status IN {PAID_STATUSES_SQL}{test}{vendor_orders}"
         );
         let pending_payments_sql = format!(
-            "SELECT COUNT(*) FROM payments p LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'pending'{payment_test}"
+            "SELECT COUNT(*) FROM payments p LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'pending'{payment_test}{vendor_payment}"
         );
+        let orders_q = sqlx::query_as::<_, (i64,)>(&total_orders_sql);
+        let orders_q = if vendor_id.is_some() {
+            orders_q.bind(vendor_id)
+        } else {
+            orders_q
+        };
+        let revenue_q = sqlx::query_as::<_, (Decimal,)>(&total_revenue_sql);
+        let revenue_q = if vendor_id.is_some() {
+            revenue_q.bind(vendor_id)
+        } else {
+            revenue_q
+        };
+        let pending_q = sqlx::query_as::<_, (i64,)>(&pending_payments_sql);
+        let pending_q = if vendor_id.is_some() {
+            pending_q.bind(vendor_id)
+        } else {
+            pending_q
+        };
         let (total_orders, total_revenue, total_products, pending_payments) = tokio::join!(
-            sqlx::query_as::<_, (i64,)>(&total_orders_sql).fetch_one(&self.pool),
-            sqlx::query_as::<_, (Decimal,)>(&total_revenue_sql).fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM products WHERE is_active = true",)
-                .fetch_one(&self.pool),
-            sqlx::query_as::<_, (i64,)>(&pending_payments_sql).fetch_one(&self.pool),
+            orders_q.fetch_one(&self.pool),
+            revenue_q.fetch_one(&self.pool),
+            sqlx::query_as::<_, (i64,)>(
+                "SELECT COUNT(*) FROM products WHERE is_active = true AND ($1::uuid IS NULL OR vendor_id = $1)",
+            )
+            .bind(vendor_id)
+            .fetch_one(&self.pool),
+            pending_q.fetch_one(&self.pool),
         );
 
         Ok((

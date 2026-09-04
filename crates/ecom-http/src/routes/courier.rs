@@ -470,3 +470,50 @@ pub async fn public_locker_sites(
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(sites)))
 }
+
+/// `GET /api/v1/courier/available` — paid locker orders with no active run.
+/// Rider-gated view for the "start a run" picker.
+pub async fn available_orders(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let _rider_id = rider_profile_id(&state, &auth).await?;
+    let rows: Vec<(
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        rust_decimal::Decimal,
+        Option<String>,
+    )> = sqlx::query_as(
+        r"SELECT o.id, o.order_number, o.first_name, LEFT(o.last_name, 1), o.status::text,
+                     o.total, v.name
+                FROM orders o
+                LEFT JOIN vendors v ON v.id = o.vendor_id
+                LEFT JOIN LATERAL (
+                     SELECT s.run_id FROM delivery_run_stops s
+                      WHERE s.order_id = o.id AND s.kind = 'pickup'
+                        AND s.status IN ('pending', 'collected') LIMIT 1
+                ) active ON true
+               WHERE o.fulfilment_method = 'locker'
+                 AND o.status IN ('paid', 'processing')
+                 AND o.locker_site_id IS NOT NULL
+                 AND active.run_id IS NULL
+               ORDER BY o.created_at ASC
+               LIMIT 100",
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(id, num, first, last_initial, status, total, vendor)| {
+            serde_json::json!({
+                "id": id, "order_number": num, "buyer": format!("{first} {}.", last_initial.unwrap_or_default()),
+                "status": status, "total": total, "vendor": vendor,
+            })
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(serde_json::Value::Array(out))))
+}

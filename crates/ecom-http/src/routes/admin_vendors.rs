@@ -88,3 +88,77 @@ pub async fn admin_update(
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(vendor)))
 }
+
+// ── Vendor staff accounts ───────────────────────────────────────────
+
+/// Vendor-staff creation payload.
+#[derive(Debug, serde::Deserialize)]
+pub struct CreateVendorStaff {
+    pub email: String,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
+}
+
+/// `POST /api/v1/admin/vendors/{id}/staff` — create a vendor-staff login.
+///
+/// Admin-only. Generates a 16-char temp password (shown ONCE in the
+/// response; only the argon2 hash is stored). The staff user is bound to
+/// the vendor: order/menu surfaces scope to it server-side.
+pub async fn create_vendor_staff(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CreateVendorStaff>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use rand::Rng;
+    // Generate the temp password up front: `ThreadRng` is not `Send` and
+    // must not live across the awaits below.
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    let temp_password: String = {
+        let mut rng = rand::rng();
+        (0..16)
+            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+            .collect()
+    };
+    let email = body.email.trim().to_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return Err(CoreError::BadRequest("valid email required".into()));
+    }
+    // Vendor must exist.
+    let vendor = VendorRepo::new(state.pool().clone())
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+
+    let hash = ecom_auth::hash_password(&temp_password)?;
+
+    let user = ecom_db::repositories::user_repo::UserRepo::new(state.pool().clone())
+        .create_vendor_staff(
+            &email,
+            &hash,
+            id,
+            body.first_name.as_deref().unwrap_or(""),
+            body.last_name.as_deref().unwrap_or(""),
+        )
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => {
+                CoreError::Conflict("Email already registered".into())
+            }
+            _ => CoreError::Internal(e.into()),
+        })?;
+
+    tracing::info!(vendor = %vendor.slug, user_id = %user.id, "vendor staff account created");
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "user_id": user.id.to_string(),
+        "email": user.email,
+        "role": user.role,
+        "vendor_id": id.to_string(),
+        "temp_password": temp_password,
+        "note": "Store this password now — it is not retrievable later. Staff must enroll TOTP at first login.",
+    }))))
+}
