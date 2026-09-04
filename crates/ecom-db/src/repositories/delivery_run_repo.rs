@@ -327,7 +327,7 @@ impl DeliveryRunRepo {
                SELECT $5, 'order:' || order_flip.id::text, 'order.locker_ready',
                       jsonb_build_object('order_id', order_flip.id::text)
                  FROM order_flip
-               RETURNING payload->>'order_id' AS order_id",
+               RETURNING (payload->>'order_id')::uuid AS order_id",
         )
         .bind(stop_id)
         .bind(rider_profile_id)

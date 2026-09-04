@@ -59,8 +59,10 @@ async fn fetch_rate_from_worker() -> Result<serde_json::Value, anyhow::Error> {
 }
 
 /// Fetch a rate from cache, CF Worker, CoinGecko, Binance, then Kraken.
+#[allow(clippy::too_many_arguments)]
 async fn fetch_rate(
     cache_key: &str,
+    worker_key: &str,
     coingecko_id: &str,
     vs: &str,
     binance_pair: &str,
@@ -73,20 +75,41 @@ async fn fetch_rate(
         return Ok(cached.rate);
     }
 
-    // Source 1: CoinGecko
+    // Source 1: CF Worker proxy (single Cloudflare endpoint, reachable from
+    // every deployment — some networks/DNS stacks cannot reach the direct
+    // crypto APIs at all).
+    if let Ok(worker_data) = fetch_rate_from_worker().await
+        && let Some(rate) = worker_data
+            .get("data")
+            .and_then(|d| d.get(worker_key))
+            .and_then(serde_json::Value::as_f64)
+    {
+        cache_rate(cache_key, rate);
+        return Ok(rate);
+    }
+
+    // Source 2: CoinGecko
     let url = format!(
         "https://api.coingecko.com/api/v3/simple/price?ids={coingecko_id}&vs_currencies={vs}"
     );
     match HTTP_CLIENT.get(&url).send().await {
         Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await
-                && let Some(rate) = body
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(rate) = body
                     .get(coingecko_id)
                     .and_then(|v| v.get(vs))
                     .and_then(serde_json::Value::as_f64)
-            {
-                cache_rate(cache_key, rate);
-                return Ok(rate);
+                {
+                    cache_rate(cache_key, rate);
+                    return Ok(rate);
+                }
+                tracing::debug!(
+                    cache_key,
+                    body = %body,
+                    "CoinGecko responded but no rate could be parsed"
+                );
+            } else {
+                tracing::warn!(cache_key, "CoinGecko returned non-JSON body");
             }
         }
         Err(e) => {
@@ -170,6 +193,7 @@ pub fn is_fallback_rate(key: &str) -> bool {
 pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
     fetch_rate(
         "btc_gbp",
+        "BTC_GBP",
         "bitcoin",
         "gbp",
         "BTCGBP",
@@ -183,6 +207,7 @@ pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
 pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
     fetch_rate(
         "eth_gbp",
+        "ETH_GBP",
         "ethereum",
         "gbp",
         "ETHGBP",
@@ -196,6 +221,7 @@ pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
 pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
     fetch_rate(
         "sol_gbp",
+        "SOL_GBP",
         "solana",
         "gbp",
         "SOLGBP",
@@ -209,6 +235,7 @@ pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
 pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
     fetch_rate(
         "bnb_gbp",
+        "BNB_GBP",
         "binancecoin",
         "gbp",
         "BNBGBP",
@@ -227,7 +254,18 @@ pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
         return Ok(cached.rate);
     }
 
-    // Source 1: CoinGecko
+    // Source 1: CF Worker (reachable from every deployment)
+    if let Ok(worker_data) = fetch_rate_from_worker().await
+        && let Some(rate) = worker_data
+            .get("data")
+            .and_then(|d| d.get("TRX_GBP"))
+            .and_then(serde_json::Value::as_f64)
+    {
+        cache_rate("trx_gbp", rate);
+        return Ok(rate);
+    }
+
+    // Source 2: CoinGecko
     let url = "https://api.coingecko.com/api/v3/simple/price?ids=tron&vs_currencies=gbp";
     match HTTP_CLIENT.get(url).send().await {
         Ok(resp) => {
