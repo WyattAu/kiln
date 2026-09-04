@@ -528,7 +528,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products WHERE is_active = true
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
                LIMIT $1 OFFSET $2",
@@ -554,7 +554,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                ORDER BY is_active DESC, name ASC
                LIMIT $1 OFFSET $2",
@@ -587,7 +587,7 @@ impl ProductRepo {
         let offset = (page - 1) * limit;
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE ($1::text IS NULL
                       OR name ILIKE '%' || $1 || '%'
@@ -625,7 +625,7 @@ impl ProductRepo {
     ) -> Result<Option<ProductWithVariants>, sqlx::Error> {
         let product = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products WHERE slug = $1",
         )
         .bind(slug)
@@ -663,7 +663,7 @@ impl ProductRepo {
 
         let rows = sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                     long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE is_active = true AND search_vector @@ to_tsquery('english', $1)
                ORDER BY ts_rank(search_vector, to_tsquery('english', $1)) DESC
@@ -727,7 +727,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                       created_at, updated_at, long_description, category, other_names, hidden_names,
-                      properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -1017,7 +1017,7 @@ impl ProductRepo {
         let sql = format!(
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at, long_description, category,
-                      other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
@@ -1068,7 +1068,7 @@ impl ProductRepo {
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products WHERE id = $1",
         )
         .bind(id)
@@ -1487,7 +1487,7 @@ impl ProductRepo {
     pub async fn list_popular(&self, limit: i64) -> Result<Vec<ProductRow>, sqlx::Error> {
         sqlx::query_as::<_, ProductRow>(
             r"SELECT id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses
+                      long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE is_active = true AND popularity_rank > 0
                ORDER BY popularity_rank ASC NULLS LAST
