@@ -206,7 +206,7 @@ impl EmailLogRepo {
             param_idx += 1;
         }
         if filters.exclude_test.unwrap_or(false) {
-            conditions.push(ecom_core::tenancy::sql_test_email_exclude("recipient"));
+            conditions.push(ecom_core::tenancy::sql_test_email_conditions("recipient"));
         }
 
         let where_clause = if conditions.is_empty() {

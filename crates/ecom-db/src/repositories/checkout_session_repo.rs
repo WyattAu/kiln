@@ -197,7 +197,7 @@ impl CheckoutSessionRepo {
             }
         }
         if exclude_test {
-            where_clauses.push(ecom_core::tenancy::sql_test_email_exclude("email"));
+            where_clauses.push(ecom_core::tenancy::sql_test_email_conditions("email"));
         }
 
         let mut param_idx = 1u32;

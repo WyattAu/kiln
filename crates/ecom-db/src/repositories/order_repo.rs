@@ -160,7 +160,7 @@ fn push_order_conditions<'a>(b: &mut sqlx::QueryBuilder<'a, sqlx::Postgres>, f: 
         first = false;
     }
     if f.exclude_test.unwrap_or(false) {
-        cond!(&ecom_core::tenancy::sql_test_email_exclude("email"));
+        cond!(&ecom_core::tenancy::sql_test_email_conditions("email"));
     }
     if let Some(vid) = f.vendor_id {
         b.push(if first { " WHERE " } else { " AND " });

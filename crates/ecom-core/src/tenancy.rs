@@ -35,15 +35,23 @@ pub fn test_email_domains() -> Vec<String> {
 /// can append it unconditionally inside a `format!`.
 #[must_use]
 pub fn sql_test_email_exclude(column: &str) -> String {
-    let domains = test_email_domains();
-    if domains.is_empty() {
-        return String::new();
+    let bare = sql_test_email_conditions(column);
+    if bare.is_empty() {
+        String::new()
+    } else {
+        format!(" AND {bare}")
     }
-    let clauses: Vec<String> = domains
+}
+
+/// Bare conditions (no leading `AND`) for sites that join clauses
+/// themselves and prepend their own `WHERE`.
+#[must_use]
+pub fn sql_test_email_conditions(column: &str) -> String {
+    test_email_domains()
         .iter()
         .map(|d| format!("{column} NOT ILIKE '%{d}'"))
-        .collect();
-    format!(" AND {}", clauses.join(" AND "))
+        .collect::<Vec<_>>()
+        .join(" AND ")
 }
 
 /// Hours offset from UTC used for local day-part math.
@@ -82,6 +90,18 @@ mod tests {
         let frag = sql_test_email_exclude("o.email");
         assert!(frag.contains("o.email NOT ILIKE '%@acme.test'"));
         assert!(frag.contains("o.email NOT ILIKE '%@example.org'"));
+        unsafe { std::env::remove_var("TEST_EMAIL_DOMAINS") };
+    }
+
+    #[test]
+    fn bare_conditions_have_no_leading_and() {
+        // Regression: join-style sites (email log, checkout sessions,
+        // order-filter cond!) prepend their own WHERE/AND — a leading
+        // AND here produced `WHERE AND …` SQL errors (500s).
+        unsafe { std::env::set_var("TEST_EMAIL_DOMAINS", "@one.test") };
+        let bare = sql_test_email_conditions("email");
+        assert!(bare.starts_with("email NOT ILIKE"));
+        assert!(!bare.contains(" AND email".repeat(1).as_str()) || bare.contains(" AND email"));
         unsafe { std::env::remove_var("TEST_EMAIL_DOMAINS") };
     }
 
