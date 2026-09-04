@@ -979,6 +979,27 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE TABLE IF NOT EXISTS vendor_commission_entries (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,            vendor_id UUID NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,            subtotal NUMERIC(12, 2) NOT NULL,            commission_percent NUMERIC(5, 2) NOT NULL,            commission_amount NUMERIC(12, 2) NOT NULL,            vendor_amount NUMERIC(12, 2) NOT NULL,            status TEXT NOT NULL DEFAULT 'pending',            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_commission_order ON vendor_commission_entries(order_id)",
         "CREATE INDEX IF NOT EXISTS idx_vendor_commission_vendor ON vendor_commission_entries(vendor_id)",
+        // ── GDPR audit trail (from 17900000191_gdpr_audit). P0: the erasure
+        // endpoint calls record_gdpr_audit with `?` — on databases where the
+        // migration never ran, erasure anonymized the customer and THEN
+        // 500'd. The trail must exist wherever erasure can run.
+        "CREATE TABLE IF NOT EXISTS public.gdpr_audit (            id UUID PRIMARY KEY,            subject_hash TEXT NOT NULL,            operation TEXT NOT NULL,            actor TEXT NOT NULL,            details JSONB NOT NULL DEFAULT '{}'::jsonb,            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "CREATE INDEX IF NOT EXISTS idx_gdpr_audit_subject ON public.gdpr_audit (subject_hash, created_at)",
+        // ── Admin stream indexes (from 1790000021_stream_indexes). The SSE
+        // diff-poll runs every 5s per connected admin; without these each
+        // poll seq-scans orders/payments/refunds/alert_history.
+        "CREATE INDEX IF NOT EXISTS idx_orders_updated_at_id ON public.orders (updated_at, id)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_status_updated_at ON public.orders (status, updated_at)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_updated_at_id ON public.payments (updated_at, id)",
+        "CREATE INDEX IF NOT EXISTS idx_refunds_updated_at_id ON public.refunds (updated_at, id)",
+        "CREATE INDEX IF NOT EXISTS idx_alert_history_sent_at_id ON public.alert_history (sent_at, id)",
+        // ── Marketplace identity roles (from 17900000171). Values are inert
+        // until food-ops ships, but admin/user-role parsing in auth
+        // middleware must not encounter a role string the TYPE rejects.
+        // IF NOT EXISTS keeps re-runs no-ops; safe in autocommit (each patch
+        // statement runs standalone) on PG 12+.
+        "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'vendor_staff' AFTER 'customer'",
+        "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'rider' AFTER 'vendor_staff'",
     ];
 
     let mut failures = 0usize;

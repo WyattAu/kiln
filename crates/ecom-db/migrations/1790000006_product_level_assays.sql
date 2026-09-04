@@ -3,6 +3,11 @@
 ALTER TABLE products
     ADD COLUMN IF NOT EXISTS assay_constituents JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+-- The backfill below reads batches.constituents; create it here so fresh
+-- databases have it (boot patches cover long-lived databases).
+ALTER TABLE batches
+    ADD COLUMN IF NOT EXISTS constituents JSONB DEFAULT '[]'::jsonb;
+
 -- Preserve the historical batch data before removing its product-level fields.
 -- For each analyte, the newest recorded value becomes the product assay row.
 UPDATE products p
