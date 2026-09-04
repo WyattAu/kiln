@@ -63,8 +63,8 @@ pub struct EmailLogFilters {
     /// Sent-at window upper bound (RFC 3339), inclusive.
     #[serde(default)]
     pub to: Option<DateTime<Utc>>,
-    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
-    /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
+    /// Exclude internal/test recipients (deployment-configured
+    /// `TEST_EMAIL_DOMAINS`) from admin listings.
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }
@@ -206,10 +206,7 @@ impl EmailLogRepo {
             param_idx += 1;
         }
         if filters.exclude_test.unwrap_or(false) {
-            conditions.push(
-                "recipient NOT ILIKE '%@kingstonpeptides.com' AND recipient NOT ILIKE '%@test.com' AND recipient NOT ILIKE '%@t.local'"
-                    .to_string(),
-            );
+            conditions.push(ecom_core::tenancy::sql_test_email_exclude("recipient"));
         }
 
         let where_clause = if conditions.is_empty() {

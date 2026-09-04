@@ -53,7 +53,7 @@ pub struct EmailNavLink {
     #[serde(default)]
     pub href: String,
     /// Absolute URL for the current locale (e.g.
-    /// `<https://kingstonpeptides.com/sv/products>`).
+    /// `<https://brand.example/sv/products>`).
     pub url: String,
 }
 
@@ -140,7 +140,7 @@ pub struct EmailGlobals {
     pub company_number: String,
     /// Multi-line registered office address.
     pub registered_office: String,
-    /// Public base URL for absolute links (e.g. `<https://kingstonpeptides.com>`).
+    /// Public base URL for absolute links (e.g. `<https://brand.example>`).
     /// Never carries a locale segment: used for non-storefront links such as
     /// the unsubscribe API route and the admin refund-review page, which live
     /// at the unlocalized root.
@@ -158,7 +158,7 @@ pub struct EmailGlobals {
     /// for any missing key. Set per-email via [`EmailGlobals::with_locale`].
     pub locale: String,
 
-    /// Customer support email (e.g. "info@kingstonpeptides.com").
+    /// Customer support email (e.g. "info@brand.example").
     /// Empty = don't render the support-contact line.
     pub contact_email: String,
     /// Absolute Terms of Service URL (e.g. `<https://kingstonpeptides.com/terms>`).

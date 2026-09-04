@@ -28,6 +28,7 @@ struct FeedRow {
 }
 
 /// `GET /api/v1/products/feed.xml`
+#[allow(clippy::too_many_lines)]
 pub async fn merchant_feed(State(state): State<AppState>) -> Result<Response, StatusCode> {
     let pool = state.pool();
     let rows = sqlx::query_as::<_, FeedRow>(
@@ -58,22 +59,32 @@ pub async fn merchant_feed(State(state): State<AppState>) -> Result<Response, St
     })?;
 
     let base = state.config().public_base_url.trim_end_matches('/');
-    let mut xml = String::with_capacity(64 * 1024 + rows.len() * 512);
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<rss version=\"2.0\" xmlns:g=\"http://base.google.com/ns/1.0\">\n");
-    xml.push_str("<channel>\n");
-    xml.push_str("<title>Kingston Peptides Product Feed</title>\n");
-    xml.push_str("<link>");
-    xml.push_str(base);
-    xml.push_str("</link>\n");
-    xml.push_str("<description>Research peptides, HPLC verified.</description>\n");
-
     let esc = |s: &str| -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     };
+
+    let mut xml = String::with_capacity(64 * 1024 + rows.len() * 512);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<rss version=\"2.0\" xmlns:g=\"http://base.google.com/ns/1.0\">\n");
+    xml.push_str("<channel>\n");
+    writeln!(
+        xml,
+        "<title>{} Product Feed</title>",
+        esc(&state.brand_config().brand.name)
+    )
+    .ok();
+    xml.push_str("<link>");
+    xml.push_str(base);
+    xml.push_str("</link>\n");
+    writeln!(
+        xml,
+        "<description>{}</description>",
+        esc(&state.brand_config().brand.tagline)
+    )
+    .ok();
 
     for r in &rows {
         let link = format!("{}/products/{}", base, r.slug);
@@ -115,7 +126,12 @@ pub async fn merchant_feed(State(state): State<AppState>) -> Result<Response, St
                 "out of stock"
             }
         );
-        xml.push_str("<g:brand>Kingston Peptides</g:brand>\n");
+        writeln!(
+            xml,
+            "<g:brand>{}</g:brand>",
+            esc(&state.brand_config().brand.name)
+        )
+        .ok();
         xml.push_str("<g:condition>new</g:condition>\n");
         xml.push_str("<g:google_product_category>Health &amp; Beauty &gt; Health Care &gt; Fitness &amp; Nutrition &gt; Vitamins &amp; Supplements</g:google_product_category>\n");
         if let Some(sku) = &r.sku {

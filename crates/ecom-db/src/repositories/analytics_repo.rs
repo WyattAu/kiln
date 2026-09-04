@@ -7,11 +7,13 @@ pub struct AnalyticsRepo {
     pool: PgPool,
 }
 
-/// SQL fragment excluding internal/test orders by email domain. Appended to a
-/// `WHERE` clause of a query over `orders` (the column is unambiguous while
-/// `orders` is the only table exposing `email`). Mirrors the exclusion used by
-/// `OrderRepo`/`PaymentRepo` so admin KPIs stay consistent with admin listings.
-const TEST_EXCLUDE_FRAGMENT: &str = " AND email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'";
+/// SQL fragment excluding internal/test orders by email domain (built from
+/// the deployment's `TEST_EMAIL_DOMAINS`). Appended to a `WHERE` clause of
+/// a query over `orders`. Mirrors the exclusion used by
+/// `OrderRepo`/`PaymentRepo` so admin KPIs stay consistent with listings.
+fn test_exclude_fragment() -> String {
+    ecom_core::tenancy::sql_test_email_exclude("email")
+}
 
 /// Canonical **realized-revenue** basis for all revenue KPIs.
 ///
@@ -226,9 +228,9 @@ impl AnalyticsRepo {
         exclude_test: bool,
     ) -> Result<Vec<(String, i64)>, sqlx::Error> {
         let test = if exclude_test {
-            TEST_EXCLUDE_FRAGMENT
+            test_exclude_fragment()
         } else {
-            ""
+            String::new()
         };
         let sql = format!(
             "SELECT status::text, COUNT(*) FROM orders WHERE 1=1{test} GROUP BY status ORDER BY count DESC"
@@ -245,9 +247,9 @@ impl AnalyticsRepo {
         exclude_test: bool,
     ) -> Result<Vec<(String, i64)>, sqlx::Error> {
         let test = if exclude_test {
-            TEST_EXCLUDE_FRAGMENT
+            test_exclude_fragment()
         } else {
-            ""
+            String::new()
         };
         let sql = format!(
             "SELECT status::text, COUNT(*) FROM orders \
@@ -270,14 +272,14 @@ impl AnalyticsRepo {
         exclude_test: bool,
     ) -> Result<(i64, i64, i64, Decimal), sqlx::Error> {
         let test = if exclude_test {
-            TEST_EXCLUDE_FRAGMENT
+            test_exclude_fragment()
         } else {
-            ""
+            String::new()
         };
         let payment_test = if exclude_test {
-            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local'"
+            ecom_core::tenancy::sql_test_email_exclude("o.email")
         } else {
-            ""
+            String::new()
         };
         let active_carts_sql = format!(
             "SELECT COUNT(*) FROM orders WHERE status = 'pending_payment' AND created_at > NOW() - INTERVAL '1 hour'{test}"
@@ -520,14 +522,14 @@ impl AnalyticsRepo {
         vendor_id: Option<uuid::Uuid>,
     ) -> Result<(i64, Decimal, i64, i64), sqlx::Error> {
         let test = if exclude_test {
-            TEST_EXCLUDE_FRAGMENT
+            test_exclude_fragment()
         } else {
-            ""
+            String::new()
         };
         let payment_test = if exclude_test {
-            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local'"
+            ecom_core::tenancy::sql_test_email_exclude("o.email")
         } else {
-            ""
+            String::new()
         };
         // Vendor scoping: marketplace staff see their restaurant only.
         let (vendor_orders, vendor_payment) = match vendor_id {

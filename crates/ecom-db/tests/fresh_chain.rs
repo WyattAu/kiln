@@ -70,12 +70,10 @@ async fn fresh_chain_converges_with_boot_patches() {
         "inventory_movements",
     ];
     for t in tables {
-        let ok: bool = sqlx::query_scalar(&format!(
-            "SELECT to_regclass('public.{t}') IS NOT NULL"
-        ))
-        .fetch_one(&pool)
-        .await
-        .unwrap_or(false);
+        let ok: bool = sqlx::query_scalar(&format!("SELECT to_regclass('public.{t}') IS NOT NULL"))
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(false);
         assert!(ok, "MISSING TABLE after chain+patches: {t}");
     }
 

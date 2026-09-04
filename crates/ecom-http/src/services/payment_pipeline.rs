@@ -429,7 +429,7 @@ async fn confirm_payment_impl(
         }) {
             Some(Ok(html)) => {
                 let subject = globals.as_ref().map_or_else(
-                    || "Your Kingston Peptides referral link".to_string(),
+                    || "Your referral link".to_string(),
                     |g| {
                         ecom_email::i18n::subject(
                             &g.locale,

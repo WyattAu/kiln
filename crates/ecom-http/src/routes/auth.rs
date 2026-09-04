@@ -1446,7 +1446,7 @@ fn webauthn_rp(state: &AppState) -> Result<ecom_auth::webauthn::Webauthn, CoreEr
         url::Url::parse(&base)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
-            .unwrap_or_else(|| "kingstonpeptides.com".to_string())
+            .unwrap_or_else(|| "localhost".to_string())
     });
     ecom_auth::build_webauthn(&rp_id, &origin)
 }
