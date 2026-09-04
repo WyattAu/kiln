@@ -1000,6 +1000,11 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // statement runs standalone) on PG 12+.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'vendor_staff' AFTER 'customer'",
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'rider' AFTER 'vendor_staff'",
+        // ── Locker sites (from 17900000181_delivery_runs). NOT food-ops-only:
+        // the core order INSERT (order_repo::create) references
+        // orders.locker_site_id, so order creation 500s without it.
+        "CREATE TABLE IF NOT EXISTS public.locker_sites (            id UUID PRIMARY KEY,            name TEXT NOT NULL,            slug TEXT NOT NULL UNIQUE,            address JSONB NOT NULL DEFAULT '{}'::jsonb,            lat DOUBLE PRECISION,            lng DOUBLE PRECISION,            hours JSONB NOT NULL DEFAULT '{}'::jsonb,            instructions TEXT,            status TEXT NOT NULL DEFAULT 'active',            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS locker_site_id UUID REFERENCES public.locker_sites(id)",
     ];
 
     let mut failures = 0usize;

@@ -30,6 +30,7 @@ COLUMNS=(
   "orders vendor_id"
   "users vendor_id"
   "orders invoice_number"
+  "orders locker_site_id"
   "batches constituents"
   "batches deleted_at"
   "product_variants is_vegetarian"

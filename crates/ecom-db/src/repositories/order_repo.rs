@@ -1690,7 +1690,7 @@ impl OrderRepo {
                  FROM orders o
                 WHERE o.user_id = $1
                   AND o.payment_method = 'crypto'
-                  AND o.status IN ('paid', 'processing', 'shipped', 'delivered', 'completed')
+                  AND o.status IN ('paid', 'processing', 'shipped', 'delivered')
                   AND NOT EXISTS (
                       SELECT 1 FROM store_credit_transactions t
                        WHERE t.order_id = o.id AND t.reason = 'crypto_cashback_10pct'
