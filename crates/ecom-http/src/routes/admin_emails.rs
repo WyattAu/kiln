@@ -27,8 +27,8 @@ pub struct EmailListQuery {
     /// Sent-at window upper bound (RFC 3339), inclusive.
     #[serde(default)]
     pub to: Option<chrono::DateTime<chrono::Utc>>,
-    /// Exclude internal/test recipients (emails ending in `@kingstonpeptides.com`,
-    /// `@test.com`, or `@t.local` synthetic test domains).
+    /// Exclude internal/test recipients (deployment-configured
+    /// `TEST_EMAIL_DOMAINS`).
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }

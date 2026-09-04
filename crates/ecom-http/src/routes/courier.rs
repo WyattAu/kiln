@@ -473,20 +473,22 @@ pub async fn public_locker_sites(
 
 /// `GET /api/v1/courier/available` — paid locker orders with no active run.
 /// Rider-gated view for the "start a run" picker.
+type AvailableOrderRow = (
+    Uuid,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    rust_decimal::Decimal,
+    Option<String>,
+);
+
 pub async fn available_orders(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let _rider_id = rider_profile_id(&state, &auth).await?;
-    let rows: Vec<(
-        Uuid,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        rust_decimal::Decimal,
-        Option<String>,
-    )> = sqlx::query_as(
+    let rows: Vec<AvailableOrderRow> = sqlx::query_as(
         r"SELECT o.id, o.order_number, o.first_name, LEFT(o.last_name, 1), o.status::text,
                      o.total, v.name
                 FROM orders o

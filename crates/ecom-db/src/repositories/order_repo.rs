@@ -102,8 +102,8 @@ pub struct OrderFilters {
     /// "Transfer Complete" button) that are still awaiting confirmation.
     #[serde(default)]
     pub wire_reported: Option<bool>,
-    /// Exclude internal/test orders (emails ending in `@kingstonpeptides.com`,
-    /// `@test.com`, or `@t.local` synthetic test domains) from admin listings.
+    /// Exclude internal/test orders (deployment-configured
+    /// `TEST_EMAIL_DOMAINS`) from admin listings.
     #[serde(default)]
     pub exclude_test: Option<bool>,
     /// Marketplace scoping: only orders belonging to this vendor.
@@ -160,9 +160,7 @@ fn push_order_conditions<'a>(b: &mut sqlx::QueryBuilder<'a, sqlx::Postgres>, f: 
         first = false;
     }
     if f.exclude_test.unwrap_or(false) {
-        cond!(
-            "email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'"
-        );
+        cond!(&ecom_core::tenancy::sql_test_email_exclude("email"));
     }
     if let Some(vid) = f.vendor_id {
         b.push(if first { " WHERE " } else { " AND " });
@@ -1041,7 +1039,7 @@ impl OrderRepo {
             .map(|_| " AND (o.email ILIKE $2 OR o.order_number ILIKE $2) ".to_string())
             .unwrap_or_default();
         let test_clause = if exclude_test {
-            " AND o.email NOT ILIKE '%@kingstonpeptides.com' AND o.email NOT ILIKE '%@test.com' AND o.email NOT ILIKE '%@t.local' ".to_string()
+            ecom_core::tenancy::sql_test_email_exclude("o.email")
         } else {
             String::new()
         };

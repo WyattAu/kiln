@@ -351,9 +351,9 @@ fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
         due_date: "01 Aug 2026".into(),
         order_number: ORDER_NUMBER.into(),
         order_token: ORDER_TOKEN.into(),
-        seller_name: "Kingston Peptides".into(),
-        seller_legal_name: "Kingston Peptides".into(),
-        seller_email: "support@kingstonpeptides.com".into(),
+        seller_name: "Example Store".into(),
+        seller_legal_name: "Example Store Ltd".into(),
+        seller_email: "support@example.com".into(),
         seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
         seller_company_number: String::new(),
         buyer_name: "Jane Doe".into(),
@@ -406,7 +406,7 @@ fn build_invoice(globals: &EmailGlobals) -> Result<EmailPreview> {
             "subject_invoice",
             &[
                 ("invoice_number", invoice_number),
-                ("seller_name", "Kingston Peptides"),
+                ("seller_name", "Example Store"),
             ],
         ),
         globals,
@@ -506,9 +506,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 product_slug: "tb-500".into(),
                 // Real product thumbnail — mirrors what the worker sends
                 // from `product_variants.image_url` (R2 CDN).
-                image_url: Some(
-                    "https://images.kingstonpeptides.com/variants/084d232e-72d3-4f80-9093-b00d03900e9c/1783650707574-MTT10_A_1to1_PNG.webp".into(),
-                ),
+                image_url: Some("https://images.example.com/variants/sample-1.png".into()),
                 image_initial: "T".into(),
                 price: price("34.99"),
                 last_ordered_label: "Last ordered 3 weeks ago".into(),
@@ -517,9 +515,7 @@ fn build_reorder_digest(globals: &EmailGlobals) -> Result<EmailPreview> {
                 product_name: "BPC-157".into(),
                 variant_name: "5mg vial".into(),
                 product_slug: "bpc-157".into(),
-                image_url: Some(
-                    "https://images.kingstonpeptides.com/variants/6d897df9-6300-4787-9e79-31c62f84c722/1783372212592-BAC10_A_1to1_PNG.webp".into(),
-                ),
+                image_url: Some("https://images.example.com/variants/sample-2.png".into()),
                 image_initial: "B".into(),
                 price: price("29.99"),
                 last_ordered_label: "Last ordered 3 weeks ago".into(),

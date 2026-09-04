@@ -83,6 +83,48 @@ jobs:
       - name: Run integration suites (incl. ignored DB tests)
         run: cargo test --workspace --locked --no-fail-fast --tests -- --include-ignored
 
+  fresh-chain:
+    name: Fresh-DB migration chain (every file, in order)
+    runs-on: ubuntu-latest
+    container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    timeout-minutes: 15
+    services:
+      postgres:
+        # pgvector variant: the chain requires the `vector` extension
+        # (1700000048) and `pg_trgm` (1700000054); vanilla postgres images
+        # lack vector and abort the chain there.
+        image: docker.io/pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ecom
+          POSTGRES_PASSWORD: ecom
+          POSTGRES_DB: chain_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://ecom:ecom@postgres:5432/chain_test
+      PGPASSWORD: ecom
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The REAL schema path: run_migrations (sqlx chain) then
+      # apply_schema_patches (boot patches) against an empty database, then
+      # assert the drift manifest. Catches self-reversing files, ordering
+      # bugs (a file consuming a table a later file creates), missing
+      # prerequisites, and divergence between the two schema paths.
+      - name: Chain + boot-patch convergence test
+        run: cargo test -p ecom-db --test fresh_chain --locked -- --ignored --nocapture
+      # Ops auditor: same manifest, plain bash, usable against any
+      # environment (prod, standby, staging).
+      - name: Schema drift script sanity
+        run: bash -n scripts/check-schema-drift.sh
+
+
   coverage:
     name: Coverage (tarpaulin)
     runs-on: ubuntu-latest

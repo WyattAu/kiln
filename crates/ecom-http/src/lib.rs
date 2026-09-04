@@ -23,6 +23,7 @@
 pub mod adapters;
 pub mod cache;
 pub mod circuit_breaker;
+pub mod composition;
 pub mod config;
 pub mod dtos;
 pub mod exchange_rates;

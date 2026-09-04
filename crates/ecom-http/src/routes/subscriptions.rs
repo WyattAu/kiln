@@ -398,7 +398,7 @@ pub async fn setup_mandate(
         .get("x-forwarded-host")
         .or_else(|| headers.get(axum::http::HeaderName::from_static("host")))
         .and_then(|v: &axum::http::HeaderValue| v.to_str().ok())
-        .unwrap_or("kingstonpeptides.com");
+        .unwrap_or("localhost");
     let scheme = if host.starts_with("localhost") {
         "http"
     } else {
@@ -426,7 +426,7 @@ pub async fn setup_mandate(
         .header("Accept", "application/json")
         .json(&serde_json::json!({
             "redirect_flows": {
-                "description": "Kingston Peptides Subscription",
+                "description": "Store subscription mandate",
                 "session_token": format!("sub-mandate-{id}"),
                 "success_redirect_url": success_url,
                 "links": {

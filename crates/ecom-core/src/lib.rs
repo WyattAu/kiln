@@ -25,6 +25,7 @@ pub mod ids;
 pub mod money;
 pub mod order_status;
 pub mod pagination;
+pub mod tenancy;
 pub mod types;
 
 pub use api::{ApiError, ApiErrorDetail, ApiResponse};

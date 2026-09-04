@@ -221,7 +221,7 @@ pub async fn create_redirect_flow(
         gc_api_base(&config.gocardless_environment)
     );
 
-    // Redirect URLs must point to the FRONTEND (kingstonpeptides.com),
+    // Redirect URLs must point to the FRONTEND (the storefront domain),
     // not the API. The frontend pages call the API to complete the flow.
     let frontend_url = &config.public_base_url;
 

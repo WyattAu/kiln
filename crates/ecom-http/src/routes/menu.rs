@@ -13,8 +13,6 @@ use uuid::Uuid;
 use crate::state::AppState;
 
 /// Venue-local UTC offset for daypart evaluation. Fixed UK pilot
-/// offset; becomes brand config when a non-UK venue launches.
-const PILOT_UTC_OFFSET_HOURS: i32 = 0;
 /// Buffer added to the max item prep time for handoff/packing.
 const HANDOFF_BUFFER_MINUTES: i32 = 2;
 
@@ -85,7 +83,7 @@ pub async fn availability(
     let (local_time, weekday) =
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRow::local_clock(
             now,
-            PILOT_UTC_OFFSET_HOURS,
+            ecom_core::tenancy::local_utc_offset_hours(),
         );
 
     let entries: Vec<AvailabilityEntry> = ids
@@ -160,7 +158,7 @@ pub async fn prep_quote(
     let (local_time, weekday) =
         ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRow::local_clock(
             now,
-            PILOT_UTC_OFFSET_HOURS,
+            ecom_core::tenancy::local_utc_offset_hours(),
         );
 
     let mut unavailable = Vec::new();

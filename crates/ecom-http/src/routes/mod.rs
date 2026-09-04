@@ -865,6 +865,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/courier/runs",
             post(courier::create_run).get(courier::list_runs),
         )
+        .route("/courier/available", get(courier::available_orders))
         .route("/courier/runs/{id}", get(courier::get_run))
         .route("/courier/runs/{id}/start", post(courier::start_run))
         .route("/courier/runs/{id}/complete", post(courier::complete_run))

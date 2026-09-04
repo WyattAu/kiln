@@ -29,6 +29,7 @@ use utoipa::OpenApi;
         crate::routes::products::list_products,
         crate::routes::auth::login,
         crate::routes::auth::register,
+        crate::routes::auth::register_rider,
         crate::routes::auth::refresh,
         crate::routes::orders::create_order,
         crate::routes::menu::availability,
@@ -84,5 +85,54 @@ mod tests {
             v["info"]["version"].as_str().is_some_and(|s| !s.is_empty()),
             "spec carries the crate version"
         );
+    }
+}
+
+/// Contract goldens (H2): the served spec's path list is snapshotted so a
+/// removed/renamed public route fails CI loudly, and the storefront-consumed
+/// auth response shapes are pinned — KP and brand frontends assert these
+/// exact JSON shapes (data.user.role, mfa_required.pending_token, ...).
+/// Changing them is a versioned, coordinated event, never an accident.
+#[cfg(test)]
+mod contract {
+    use super::*;
+    use crate::routes::auth::{AuthResponse, MfaRequiredInfo, UserResponse};
+
+    #[test]
+    fn public_path_list_is_stable() {
+        let doc = ApiDoc::openapi().to_json().expect("spec serializes");
+        let v: Value = serde_json::from_str(&doc).expect("spec is JSON");
+        let mut paths: Vec<String> = v["paths"]
+            .as_object()
+            .expect("paths object")
+            .keys()
+            .cloned()
+            .collect();
+        paths.sort();
+        insta::assert_json_snapshot!("openapi_public_paths", paths);
+    }
+
+    #[test]
+    fn auth_response_shape_is_stable() {
+        let res = AuthResponse {
+            user: UserResponse {
+                id: "0197b7d2-0000-7000-8000-000000000001".into(),
+                email: "customer@example.com".into(),
+                role: "customer".into(),
+                first_name: "Jane".into(),
+                last_name: "Doe".into(),
+                email_verified_at: None,
+                mfa_enabled: Some(false),
+            },
+            access_token: Some("ACCESS".into()),
+            refresh_token: Some("REFRESH".into()),
+            csrf_token: Some("CSRF".into()),
+            mfa_required: Some(MfaRequiredInfo {
+                pending_token: "PENDING".into(),
+                enrollment_required: false,
+                passkey_deadline_days: None,
+            }),
+        };
+        insta::assert_json_snapshot!("auth_response_shape", res);
     }
 }

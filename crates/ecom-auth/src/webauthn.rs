@@ -14,7 +14,7 @@ pub use webauthn_rs::prelude::{CredentialID, Passkey};
 pub const CHALLENGE_TTL_SECS: i64 = 300;
 
 /// Relying-party identity. The RP ID must be the registrable domain the
-/// site is served from (kingstonpeptides.com); origins lists the exact
+/// site is served from (the brand domain); origins lists the exact
 /// URLs allowed for ceremonies.
 pub fn build_webauthn(rp_id: &str, origin: &str) -> Result<Webauthn, CoreError> {
     use webauthn_rs::WebauthnBuilder;

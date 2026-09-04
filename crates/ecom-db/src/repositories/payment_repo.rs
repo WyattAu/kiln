@@ -166,9 +166,8 @@ impl PaymentRepo {
 
     /// List combined crypto + `GoCardless` payments (paginated).
     ///
-    /// When `exclude_test` is true, payments belonging to internal/test orders
-    /// (order emails ending in `@kingstonpeptides.com`, `@test.com`, or
-    /// `@t.local` synthetic test domains) are omitted from the result.
+    /// When `exclude_test` is true, payments belonging to internal/test
+    /// orders (deployment-configured `TEST_EMAIL_DOMAINS`) are omitted.
     pub async fn list_combined(
         &self,
         limit: i64,
@@ -176,12 +175,12 @@ impl PaymentRepo {
         exclude_test: bool,
     ) -> Result<Vec<PaymentRow>, sqlx::Error> {
         let test_exclusion = if exclude_test {
-            r"LEFT JOIN orders o ON o.id = combined.order_id
-              WHERE o.email NOT ILIKE '%@kingstonpeptides.com'
-                AND o.email NOT ILIKE '%@test.com'
-                AND o.email NOT ILIKE '%@t.local'"
+            format!(
+                "LEFT JOIN orders o ON o.id = combined.order_id WHERE 1=1{}",
+                ecom_core::tenancy::sql_test_email_exclude("o.email")
+            )
         } else {
-            ""
+            String::new()
         };
         sqlx::query_as::<_, PaymentRow>(&format!(
             r"SELECT id, order_id, method, amount, status, created_at FROM (
@@ -202,12 +201,12 @@ impl PaymentRepo {
     /// admin pagination.
     pub async fn count_combined(&self, exclude_test: bool) -> Result<i64, sqlx::Error> {
         let test_exclusion = if exclude_test {
-            r"LEFT JOIN orders o ON o.id = combined.order_id
-              WHERE o.email NOT ILIKE '%@kingstonpeptides.com'
-                AND o.email NOT ILIKE '%@test.com'
-                AND o.email NOT ILIKE '%@t.local'"
+            format!(
+                "LEFT JOIN orders o ON o.id = combined.order_id WHERE 1=1{}",
+                ecom_core::tenancy::sql_test_email_exclude("o.email")
+            )
         } else {
-            ""
+            String::new()
         };
         let (total,): (i64,) = sqlx::query_as(&format!(
             r"SELECT COUNT(*) FROM (

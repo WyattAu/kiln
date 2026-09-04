@@ -1053,6 +1053,22 @@ pub trait GdprPort: Send + Sync {
     async fn anonymize_addresses_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
     async fn delete_refresh_tokens_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
     async fn anonymize_audit_logs_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete_auth_sessions_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete_mfa_factors_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete_login_attempts_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn delete_identity_links_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn pseudonymize_consent_receipts(
+        &self,
+        email: &str,
+        hashed: &str,
+    ) -> Result<(), sqlx::Error>;
+    async fn record_gdpr_audit(
+        &self,
+        subject_hash: &str,
+        operation: &str,
+        actor: &str,
+        details: serde_json::Value,
+    ) -> Result<(), sqlx::Error>;
     async fn anonymize_notifications_by_email(
         &self,
         anonymized_email: &str,

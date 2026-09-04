@@ -197,9 +197,7 @@ impl CheckoutSessionRepo {
             }
         }
         if exclude_test {
-            where_clauses.push(
-                "email NOT ILIKE '%@kingstonpeptides.com' AND email NOT ILIKE '%@test.com' AND email NOT ILIKE '%@t.local'".to_string(),
-            );
+            where_clauses.push(ecom_core::tenancy::sql_test_email_exclude("email"));
         }
 
         let mut param_idx = 1u32;

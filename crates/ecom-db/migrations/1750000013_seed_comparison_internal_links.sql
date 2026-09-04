@@ -23,4 +23,5 @@ INSERT INTO seo_internal_links (source_type, source_slug, target_type, target_sl
 ('blog', 'where-to-buy-peptides-uk', 'blog', 'bpc-157-vs-tb-500-comparison', 'BPC-157 vs TB-500: Which Peptide for Your Research?', 'related'),
 ('blog', 'peptide-reconstitution-best-practices', 'blog', 'bacteriostatic-water-guide-expanded', 'Bacteriostatic Water: Complete Preparation Guide', 'related'),
 ('blog', 'peptide-batch-testing-guide', 'blog', 'where-to-buy-peptides-uk', 'Where to Buy Research Peptides in the UK', 'related'),
-('blog', 'research-peptide-regulations-by-country', 'blog', 'where-to-buy-peptides-uk', 'Where to Buy Research Peptides in the UK', 'related');
+('blog', 'research-peptide-regulations-by-country', 'blog', 'where-to-buy-peptides-uk', 'Where to Buy Research Peptides in the UK', 'related')
+ON CONFLICT DO NOTHING;

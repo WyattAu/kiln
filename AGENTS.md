@@ -158,3 +158,21 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 - **Two ID macros**: `newtype_uuid!` (`types.rs`, v7/`Uuid::now_v7()`, adds `Ord`) and `define_id!` (`ids.rs`, v4/`Uuid::new_v4()`, adds `From<&$name>`). They generate different APIs. New ID types should use whichever is appropriate — or reconcile them.
 - **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files. (Note: ~3 in production code, ~22 in tests.)
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.
+
+## Schema Hygiene (two paths that must converge)
+
+Schema reaches databases via TWO paths and both must produce the same objects:
+
+1. **Migration chain** (`crates/ecom-db/migrations/`) — authoritative on FRESH databases.
+2. **Boot patches** (`ecom-db/src/lib.rs::apply_schema_patches`) — authoritative on LONG-LIVED databases (prod), where the sqlx chain stalls at the `1700000020` checksum mismatch and aborts before running anything newer.
+
+**Rules:**
+- Every new migration with DDL **must** ship its boot-patch twin in the same commit (the `fresh-chain` CI job + `crates/ecom-db/tests/fresh_chain.rs` enforce convergence).
+- sqlx migration files are **up-only, executed whole** — never paste a "Down" section into them (a pasted Down block in `1700000053` self-reversed the migration and broke fresh DBs at `1700000054`).
+- Watch migration **ordering**: a file consuming `promo_codes`/`store_credit_transactions`/`dispatch_zones`/`invoice_number`/`constituents` runs BEFORE those creators; `1749999999_fresh_chain_dependency_tables.sql` pre-creates them idempotently — extend it rather than renumbering applied migrations.
+- Food-ops-only tables (`rider_profiles`, `dispatch_zones` beyond the FK stub, `locker_sites`, `delivery_runs`) are deliberately NOT boot-patched — commerce binaries never query them.
+- `scripts/check-schema-drift.sh` audits any live database (read-only) against the object manifest: `DATABASE_URL=... ./scripts/check-schema-drift.sh`.
+
+## Gotchas (build/deps)
+
+- NEVER run bare `cargo generate-lockfile` in downstream brand repos when bumping the engine pin — it silently bumps transitive deps and can break the Docker build (tinyvec 1.13 broke cargo-chef with "cannot find macro vec"). After any lockfile regen, check `git diff Cargo.lock` for unrelated bumps and pin them back (`cargo update -p <pkg> --precise <old>`).

@@ -26,12 +26,8 @@ ALTER TABLE batch_variant_stocks
   ADD CONSTRAINT batch_variant_stocks_batch_id_fkey
   FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE NO ACTION;
 
--- Down
-ALTER TABLE batch_variant_stocks
-  DROP CONSTRAINT batch_variant_stocks_batch_id_fkey;
-ALTER TABLE batch_variant_stocks
-  ADD CONSTRAINT batch_variant_stocks_batch_id_fkey
-  FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE CASCADE;
-
-DROP INDEX idx_batches_active_id;
-ALTER TABLE batches DROP COLUMN deleted_at;
+-- NOTE: sqlx migration files are up-only — the whole file executes in
+-- order. A pasted "Down" section here previously self-reversed this
+-- migration on fresh databases (dropped deleted_at + the index and
+-- restored the CASCADE), which then broke 1700000054's partial indexes
+-- and aborted the entire chain. Do NOT re-add a Down block.
