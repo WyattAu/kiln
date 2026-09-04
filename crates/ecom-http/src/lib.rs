@@ -30,6 +30,7 @@ pub mod http_client;
 pub mod invoice;
 pub mod metrics_registry;
 pub mod middleware;
+pub mod composition;
 pub mod openapi;
 pub mod payment_guard;
 pub mod ports;
