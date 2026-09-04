@@ -176,3 +176,23 @@ Schema reaches databases via TWO paths and both must produce the same objects:
 ## Gotchas (build/deps)
 
 - NEVER run bare `cargo generate-lockfile` in downstream brand repos when bumping the engine pin — it silently bumps transitive deps and can break the Docker build (tinyvec 1.13 broke cargo-chef with "cannot find macro vec"). After any lockfile regen, check `git diff Cargo.lock` for unrelated bumps and pin them back (`cargo update -p <pkg> --precise <old>`).
+
+## Crypto payment verification (payment_poller)
+
+- Supported & customer-exposed: ETH/ERC-20 (mainnet, Base, Arbitrum), quoted
+  in Decimal against live FX. BTC/L-BTC code paths are real but disabled in
+  brand.toml; SOL/TRON checkers exist but create_payment rejects them
+  (honest gating, not stubs).
+- The poller confirms payments itself (mark_paid_by_payment_id_if_pending)
+  and owns the crypto side-effect set: loyalty, referral mint, creator
+  commission, AND the 10% crypto cashback (award_crypto_cashback — parity
+  with payment_pipeline, which only fires on admin manual confirmations).
+  Keep the two side-effect sets in sync when adding new post-payment perks.
+- FX quoting is worker-first (`fetch_rate_from_worker`, Cloudflare —
+  reachable from every deployment); CoinGecko/Binance/Kraken are fallbacks.
+  `is_fallback_rate` makes payment creation FAIL CLOSED when only the
+  hardcoded fallback is available — never quote it (observed £1460 vs
+  £1820 real ≈ 24% misprice).
+- ETHERSCAN_API_KEY: unset = keyless 1 req/5s public tier; payment checks
+  then report inconclusive under load (by design — never guess), and the
+  7-day late-payment sweep self-heals expired-but-paid orders.
