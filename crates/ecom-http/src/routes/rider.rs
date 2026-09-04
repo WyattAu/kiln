@@ -25,7 +25,7 @@ use crate::state::AppState;
 /// Resolve the caller's rider identity: `Ok(profile_id)` when the user is an
 /// approved rider (or staff acting on their own profile); staff get their own
 /// profile if one exists.
-async fn rider_profile_id(state: &AppState, auth: &AuthUser) -> Result<Uuid, CoreError> {
+pub async fn rider_profile_id(state: &AppState, auth: &AuthUser) -> Result<Uuid, CoreError> {
     let Ok(uid) = auth.user_id.parse::<Uuid>() else {
         return Err(CoreError::Unauthorized);
     };

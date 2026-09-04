@@ -215,6 +215,9 @@ mod tests {
             fx_rate_locked_at: Utc::now(),
             fx_rate_source: "ecb_14:15+boe_16:00".into(),
             fx_rate_lock_expires_at: Utc::now(),
+            fulfilment_method: "shipment".to_string(),
+            vendor_id: None,
+            locker_site_id: None,
         }
     }
 

@@ -374,6 +374,7 @@ async fn create_order_uncached(
     let fulfilment_method = match requested_method {
         "shipment" => "shipment",
         "collection" if state.brand_config().features.food_ops => "collection",
+        "locker" if state.brand_config().features.food_lockers => "locker",
         other => {
             return Err(CoreError::BadRequest(format!(
                 "fulfilment method '{other}' is not available on this store"
@@ -381,11 +382,31 @@ async fn create_order_uncached(
         }
     };
 
+    // Locker checkout must name an active site; no shipping applies.
+    let locker_site_id = if fulfilment_method == "locker" {
+        let site_id = body.locker_site_id.ok_or_else(|| {
+            CoreError::BadRequest("locker_site_id is required for locker fulfilment".into())
+        })?;
+        let known: Option<(Uuid,)> =
+            sqlx::query_as("SELECT id FROM locker_sites WHERE id = $1 AND status = 'active'")
+                .bind(site_id)
+                .fetch_optional(state.pool())
+                .await
+                .map_err(|e| CoreError::Internal(e.into()))?;
+        if known.is_none() {
+            return Err(CoreError::BadRequest("unknown locker_site_id".into()));
+        }
+        Some(site_id)
+    } else {
+        None
+    };
+
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
-    // Collection orders carry no shipping — the strategy owns fulfilment
-    // economics; the flat zone fee is the shipment strategy's concern.
+    // Collection and locker orders carry no shipping — the strategy owns
+    // fulfilment economics; the flat zone fee is the shipment strategy's
+    // concern.
     let shipping_config = &state.brand_config().shipping;
-    let shipping = if fulfilment_method == "collection" {
+    let shipping = if matches!(fulfilment_method, "collection" | "locker") {
         Decimal::ZERO
     } else {
         calculate_shipping(
@@ -518,6 +539,7 @@ async fn create_order_uncached(
         payment_method: &body.payment_method,
         vendor_id: order_vendor,
         fulfilment_method,
+        locker_site_id,
         locale: &body.locale,
         display_currency: &display_currency,
         display_total,
@@ -1282,6 +1304,42 @@ pub async fn get_order_by_token(
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
     let items = repo.get_items(order.id).await?;
 
+    // Locker fulfilment panel: destination site + pickup-code state. The
+    // plaintext code is never stored or served — it lives in the buyer's
+    // email only.
+    let locker = if order.fulfilment_method == "locker" {
+        let site = order.locker_site_id.map(|sid| {
+            sqlx::query_as::<_, (String, serde_json::Value, serde_json::Value, Option<String>)>(
+                "SELECT name, address, hours, instructions FROM locker_sites WHERE id = $1",
+            )
+            .bind(sid)
+            .fetch_optional(state.pool())
+        });
+        let site = match site {
+            Some(fut) => fut.await.map_err(|e| CoreError::Internal(e.into()))?,
+            None => None,
+        };
+        let code_state: Option<(chrono::DateTime<chrono::Utc>,)> = sqlx::query_as(
+            "SELECT access_code_expires_at FROM delivery_run_stops
+                  WHERE order_id = $1 AND kind = 'dropoff' AND status = 'dropped'
+                  ORDER BY dropped_at DESC LIMIT 1",
+        )
+        .bind(order.id)
+        .fetch_optional(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+        Some(serde_json::json!({
+            "site": site.as_ref().map(|(n, a, h, i)| serde_json::json!({
+                "name": n, "address": a, "hours": h, "instructions": i,
+            })),
+            "ready": code_state.is_some(),
+            "code_expires_at": code_state.as_ref().map(|(t,)| t.to_rfc3339()),
+            "code_sent_to": if code_state.is_some() { Some(order.email.clone()) } else { None },
+        }))
+    } else {
+        None
+    };
+
     // Recovery promo: exposed only while the order is still redeemable, so
     // the order page can offer the code-entry UI. The amount shown here is
     // computed by the same validate_promo the redeem route applies — the
@@ -1321,6 +1379,9 @@ pub async fn get_order_by_token(
     let mut payload = serde_json::json!({ "order": order, "items": items });
     if let Some(promo) = recovery_promo {
         payload["recovery_promo"] = promo;
+    }
+    if let Some(locker) = locker {
+        payload["locker"] = locker;
     }
     Ok(Json(ApiResponse::ok(payload)))
 }
@@ -1471,9 +1532,12 @@ pub struct CreateOrderRequest {
     /// Fulfilment method for this order (see `ecom-fulfilment`).
     /// Absent (legacy clients) resolves to `shipment` — the exact
     /// historical path. `collection` is accepted only when the brand's
-    /// `food_ops` gate is on.
+    /// `food_ops` gate is on; `locker` only when `food_lockers` is on.
     #[serde(default)]
     pub fulfilment_method: Option<String>,
+    /// Locker site for `fulfilment_method = "locker"` checkout.
+    #[serde(default)]
+    pub locker_site_id: Option<Uuid>,
     /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
     /// Validated against the DB; on success the discount is applied and a
     /// usage row recorded in the same transaction as the order.
@@ -1793,6 +1857,7 @@ mod tests {
     fn validate_order_request_rejects_prohibited_countries() {
         let mk = |country: &str| CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1841,6 +1906,7 @@ mod tests {
     fn validate_order_request_enforces_bank_rail_country() {
         let mk = |country: &str, method: &str| CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1892,6 +1958,7 @@ mod tests {
     fn validate_order_request_rejects_empty_items() {
         let body = CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -1929,6 +1996,7 @@ mod tests {
         // Comprehensive matrix: every (country, payment_method) combination
         let mk = |country: &str, method: &str| CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -2027,6 +2095,7 @@ mod tests {
     fn extract_country_defaults_to_gb() {
         let body = CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,
@@ -2066,6 +2135,7 @@ mod tests {
     fn extract_country_reads_from_shipping_address() {
         let body = CreateOrderRequest {
             fulfilment_method: None,
+            locker_site_id: None,
             consent_age: true,
             consent_research: true,
             consent_terms: true,

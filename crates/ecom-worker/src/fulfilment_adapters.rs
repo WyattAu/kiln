@@ -457,3 +457,84 @@ mod tests {
         assert_eq!(outcome.status, FulfilmentStatus::Pending);
     }
 }
+
+// ── Locker strategy ─────────────────────────────────────────────────
+
+/// Locker fulfilment strategy.
+///
+/// The order stays `processing` after payment — the courier run owns the
+/// `ready_for_collection` transition (with the buyer's access code) when the
+/// order is dropped at its locker site. `submit` is therefore a pure
+/// acceptance marker.
+#[derive(Debug, Clone)]
+pub struct LockerStrategy {
+    pool: PgPool,
+}
+
+impl LockerStrategy {
+    /// Create the strategy over the shared pool.
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl FulfilmentStrategy for LockerStrategy {
+    fn method(&self) -> FulfilmentMethod {
+        FulfilmentMethod::Locker
+    }
+
+    async fn submit(&self, request: &FulfilmentRequest) -> anyhow::Result<FulfilmentOutcome> {
+        let order_id: Uuid = request.order_id.parse().map_err(|e| {
+            anyhow::anyhow!("locker submit: invalid order id {}: {e}", request.order_id)
+        })?;
+        // Sanity: the order must name a locker site; otherwise the run
+        // creation would reject it later with a confusing error.
+        let site: Option<(Option<uuid::Uuid>,)> =
+            sqlx::query_as("SELECT locker_site_id FROM orders WHERE id = $1")
+                .bind(order_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        match site {
+            Some((Some(_),)) | None => {}
+            Some((None,)) => {
+                return Err(anyhow::anyhow!(
+                    "locker order {order_id} has no locker_site_id — checkout bug"
+                ));
+            }
+        }
+        Ok(FulfilmentOutcome {
+            reference: format!("locker:{order_id}"),
+            status: FulfilmentStatus::Accepted,
+        })
+    }
+
+    async fn status(&self, reference: &str) -> anyhow::Result<FulfilmentStatus> {
+        let order_id: Uuid = reference
+            .strip_prefix("locker:")
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| anyhow::anyhow!("invalid locker reference {reference}"))?;
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT status::text FROM orders WHERE id = $1")
+                .bind(order_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let not_found = || FulfilmentStatus::Failed("order not found".to_string());
+        Ok(row
+            .as_ref()
+            .map_or_else(not_found, |(status,)| match status.as_str() {
+                "ready_for_collection" => FulfilmentStatus::InProgress,
+                "collected" => FulfilmentStatus::Completed,
+                "cancelled" => FulfilmentStatus::Cancelled("order cancelled".to_string()),
+                "refunded" => FulfilmentStatus::Failed("order refunded".to_string()),
+                _ => FulfilmentStatus::Pending,
+            }))
+    }
+
+    async fn cancel(&self, reference: &str) -> anyhow::Result<bool> {
+        // Cancellation flows through the order lifecycle.
+        let _ = reference;
+        Ok(false)
+    }
+}

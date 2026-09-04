@@ -40,6 +40,7 @@ mod blog_posts;
 mod checkout_sessions;
 mod consent;
 mod contact;
+pub(crate) mod courier;
 mod creator;
 mod customers;
 pub(crate) mod dispatch;
@@ -855,6 +856,23 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/dispatch/assignments/{id}",
             get(dispatch::get_assignment).patch(dispatch::advance_assignment),
         )
+        // Courier delivery runs (marketplace locker fulfilment)
+        .route(
+            "/courier/runs",
+            post(courier::create_run).get(courier::list_runs),
+        )
+        .route("/courier/runs/{id}", get(courier::get_run))
+        .route("/courier/runs/{id}/start", post(courier::start_run))
+        .route("/courier/runs/{id}/complete", post(courier::complete_run))
+        .route("/courier/stops/{id}/collect", post(courier::collect_stop))
+        .route("/courier/stops/{id}/drop", post(courier::drop_stop))
+        .route("/admin/courier/runs", get(courier::admin_active_runs))
+        .route(
+            "/admin/locker-sites",
+            get(courier::admin_locker_sites).post(courier::admin_create_locker_site),
+        )
+        // Public: active locker sites for the checkout dropdown
+        .route("/locker-sites", get(courier::public_locker_sites))
         // Rider endpoints
         .route("/rider/me", get(rider::me))
         .route("/rider/location", post(rider::update_location))

@@ -109,8 +109,11 @@ pub struct CreateOrderInput<'a> {
     /// Mixed-vendor baskets are rejected by the route, not the repo.
     pub vendor_id: Option<Uuid>,
     /// Fulfilment method owning this order's lifecycle (`shipment` for
-    /// every legacy order; `collection` for takeaway/collection).
+    /// every legacy order; `collection` for takeaway/collection; `locker`
+    /// for courier-to-locker).
     pub fulfilment_method: &'a str,
+    /// Destination locker site for `fulfilment_method = "locker"`.
+    pub locker_site_id: Option<Uuid>,
     /// Locale for transactional email rendering (e.g. `"en"`, `"de"`).
     /// Set by the frontend from the URL locale segment. Workers read this
     /// column to pick the right translation catalog.
@@ -200,6 +203,7 @@ impl<'a> CreateOrderInput<'a> {
             payment_method,
             vendor_id: None,
             fulfilment_method,
+            locker_site_id: None,
             locale: "en",
             display_currency: "GBP",
             display_total: total,

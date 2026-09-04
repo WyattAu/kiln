@@ -570,10 +570,27 @@ async fn submit_fulfilment_strategy(
     let Some(strategy) = state.fulfilment_strategy(&method) else {
         return Ok(());
     };
+    // Destination: locker orders carry their site id so strategies can act
+    // on the real destination (the old behavior passed "" — the dispatch
+    // nearest-rider path was dead code until this was plumbed).
+    let destination: String = if method == ecom_fulfilment::FulfilmentMethod::Locker {
+        sqlx::query_as::<_, (Option<uuid::Uuid>,)>(
+            "SELECT locker_site_id FROM orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(state.pool())
+        .await
+        .ok()
+        .and_then(|(sid,)| sid)
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
     let request = ecom_fulfilment::FulfilmentRequest {
         order_id: order_id.to_string(),
         method: method.clone(),
-        destination: String::new(),
+        destination,
         slot: None,
         items: Vec::new(),
     };

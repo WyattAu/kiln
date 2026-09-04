@@ -14,6 +14,7 @@ pub mod create_order_input;
 pub mod creator_repo;
 pub mod customer_group_repo;
 pub mod customer_repo;
+pub mod delivery_run_repo;
 pub mod email_log_repo;
 pub mod email_suppression_repo;
 pub mod event_outbox_repo;

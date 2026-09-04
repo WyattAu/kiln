@@ -65,6 +65,14 @@ pub struct OrderRow {
     pub fx_rate_source: String,
     /// When the 30-minute lock expires.
     pub fx_rate_lock_expires_at: DateTime<Utc>,
+    /// Fulfilment strategy owning this order (`shipment`/`collection`/
+    /// `locker`/`dispatch`). Legacy rows read as `shipment` via the column
+    /// default.
+    pub fulfilment_method: String,
+    /// Marketplace vendor (single-vendor orders); `None` = operator-direct.
+    pub vendor_id: Option<Uuid>,
+    /// Locker destination for `fulfilment_method = "locker"`.
+    pub locker_site_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -194,7 +202,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders",
         );
         push_order_conditions(&mut data, filters);
@@ -221,7 +230,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -251,7 +261,8 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id",
         )
         .bind(id)
         .bind(status)
@@ -301,7 +312,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -346,7 +358,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -374,7 +387,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -395,7 +409,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -412,7 +427,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -449,7 +465,8 @@ impl OrderRepo {
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
               FROM orders WHERE created_at >= $1::timestamptz AND created_at <= $2::timestamptz";
         let orders = if let Some(s) = status {
             let sql = format!(
@@ -481,7 +498,8 @@ impl OrderRepo {
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied",
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -526,10 +544,10 @@ impl OrderRepo {
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
                                   consent_age, consent_research, consent_terms, consent_ads,
-                                  fulfilment_method, vendor_id)
+                                  fulfilment_method, vendor_id, locker_site_id)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32, $33, $34)
+                       $29, $30, $31, $32, $33, $34, $35)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -564,9 +582,10 @@ impl OrderRepo {
         .bind(input.consent_research)
         .bind(input.consent_terms)
         .bind(input.consent_ads)
-        // fulfilment_method is the LAST column ($34) — bind it last.
+        // fulfilment_method is column $34, vendor_id $35, locker_site_id $36.
         .bind(input.fulfilment_method)
         .bind(input.vendor_id)
+        .bind(input.locker_site_id)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1314,7 +1333,8 @@ impl OrderRepo {
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
-                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied
+                     fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
+                     fulfilment_method, vendor_id, locker_site_id
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL
