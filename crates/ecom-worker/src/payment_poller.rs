@@ -802,12 +802,30 @@ impl PaymentPoller {
     /// skipped them, silently denying crypto customers their benefits.
     /// Non-fatal by design.
     async fn award_crypto_loyalty_and_referral(&self, payment_id: Uuid) {
-        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email, promo_code))) =
-            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String, Option<String>)>(
-                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email, o.promo_code
-                   FROM orders o JOIN payments p ON p.order_id = o.id
-                   WHERE p.id = $1",
-            )
+        let Ok(Some((
+            order_id_here,
+            owner,
+            subtotal,
+            discount_amount,
+            total,
+            email,
+            promo_code,
+        ))) = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                Option<Uuid>,
+                Decimal,
+                Decimal,
+                Decimal,
+                String,
+                Option<String>,
+            ),
+        >(
+            r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.total, o.email, o.promo_code
+               FROM orders o JOIN payments p ON p.order_id = o.id
+               WHERE p.id = $1",
+        )
             .bind(payment_id)
             .fetch_optional(&self.pool)
             .await
@@ -867,6 +885,56 @@ impl PaymentPoller {
                 Err(e) => {
                     tracing::warn!(error = %e, payment_id = %payment_id, "Creator attribution lookup failed");
                 }
+            }
+        }
+        // ── Crypto cashback: 10% of the order total as store credit ──
+        // Parity with payment_pipeline::confirm_payment (which only fires
+        // for admin-manually-confirmed crypto orders). Idempotent, warn-only.
+        if let Some(owner) = owner {
+            self.award_crypto_cashback(order_id_here, owner, total)
+                .await;
+        }
+    }
+
+    /// Credit the 10% crypto cashback for a confirmed payment, skipping
+    /// orders that already have a cashback ledger row (admin confirmations
+    /// route through `payment_pipeline`, which issues the same credit).
+    async fn award_crypto_cashback(&self, order_id: Uuid, owner: Uuid, total: Decimal) {
+        let cashback = (total * rust_decimal::Decimal::new(10, 2)).round_dp(2);
+        if cashback <= rust_decimal::Decimal::ZERO {
+            return;
+        }
+        let already: i64 = sqlx::query_scalar(
+            r"SELECT COUNT(*) FROM store_credit_transactions
+               WHERE order_id = $1 AND reason = 'crypto_cashback_10pct'",
+        )
+        .bind(order_id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or(1); // On lookup failure, skip rather than risk double-credit.
+        if already > 0 {
+            return;
+        }
+        match ecom_db::repositories::store_credit_repo::StoreCreditRepo::new(self.pool.clone())
+            .issue(
+                owner,
+                cashback,
+                "crypto_cashback_10pct",
+                Some(order_id),
+                None,
+                Some("10% cashback for crypto order (auto-confirmed on-chain)"),
+            )
+            .await
+        {
+            Ok(_) => {
+                tracing::info!(
+                    order_id = %order_id,
+                    cashback = %cashback,
+                    "Crypto cashback credited (poller)"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, order_id = %order_id, "crypto cashback failed (non-fatal)");
             }
         }
     }

@@ -230,6 +230,34 @@ pub async fn create_payment(
         }
     };
 
+    // Fail closed when every live rate source failed and the quote came
+    // from the hardcoded fallback: a stale fallback can misprice the
+    // payment by double-digit percent (observed: ETH £1460 fallback vs
+    // ~£1820 live). Refusing creation is recoverable for the customer
+    // (retry in minutes); mispricing is not.
+    let rate_key = match coin {
+        CryptoCoin::Eth => "eth_gbp",
+        CryptoCoin::Bnb => "bnb_gbp",
+        CryptoCoin::Usdt | CryptoCoin::Usdc | CryptoCoin::Dai | CryptoCoin::Lusdt => {
+            "gbp_usd_direct"
+        }
+        CryptoCoin::Btc | CryptoCoin::Lbtc => "btc_gbp",
+        CryptoCoin::Sol | CryptoCoin::Spl => "sol_gbp",
+        CryptoCoin::Trx | CryptoCoin::Trc20 => "trx_gbp",
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "{other} payments are not currently supported."
+            )));
+        }
+    };
+    if exchange_rates::is_fallback_rate(rate_key) {
+        tracing::warn!(rate_key, coin = %coin, "Rejecting crypto payment creation — only fallback rate available");
+        return Err(CoreError::BadRequest(
+            "Live exchange rates are temporarily unavailable. Please try again in a few minutes."
+                .into(),
+        ));
+    }
+
     // wallet_address is the merchant's master wallet identifier; payment_address
     // is the unique HD-derived address for this specific payment.
     let wallet_addr = state

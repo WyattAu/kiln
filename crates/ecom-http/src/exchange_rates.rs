@@ -34,6 +34,9 @@ const FALLBACK_GBP_USD: f64 = 1.335;
 struct CachedRate {
     rate: f64,
     fetched_at: DateTime<Utc>,
+    /// True when the rate is the hardcoded fallback (all live sources
+    /// failed) — payment creation must fail closed on these.
+    is_fallback: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -137,18 +140,30 @@ async fn fetch_rate(
 
     // Source 4: Hardcoded fallback
     tracing::warn!(cache_key, fallback, "All sources failed, using fallback");
-    cache_rate(cache_key, fallback);
+    cache_rate_flagged(cache_key, fallback, true);
     Ok(fallback)
 }
 
 fn cache_rate(key: &str, rate: f64) {
+    cache_rate_flagged(key, rate, false);
+}
+
+fn cache_rate_flagged(key: &str, rate: f64, is_fallback: bool) {
     RATES_CACHE.insert(
         key.to_string(),
         CachedRate {
             rate,
             fetched_at: Utc::now(),
+            is_fallback,
         },
     );
+}
+
+/// Whether the cached rate for `key` is the hardcoded fallback (all live
+/// sources failed). Missing entry → false (the caller is about to fetch).
+#[must_use]
+pub fn is_fallback_rate(key: &str) -> bool {
+    RATES_CACHE.get(key).is_some_and(|c| c.is_fallback)
 }
 
 /// Fetch BTC/GBP exchange rate.
@@ -279,6 +294,7 @@ pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
         }
     }
 
+    cache_rate_flagged("gbp_usd_direct", FALLBACK_GBP_USD, true);
     Ok(FALLBACK_GBP_USD)
 }
 
