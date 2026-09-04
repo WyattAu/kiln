@@ -104,12 +104,10 @@ async fn local_presigned_url_flow() {
     let store = LocalStore::new(dir.path().to_path_buf()).await.unwrap();
     let key = ObjectKey::new("presign.txt").unwrap();
     // Not found before put
-    assert!(
-        store
-            .presigned_url(&key, Duration::from_secs(60))
-            .await
-            .is_err()
-    );
+    assert!(store
+        .presigned_url(&key, Duration::from_secs(60))
+        .await
+        .is_err());
     store.put(key.clone(), Bytes::from("data")).await.unwrap();
     let url = store
         .presigned_url(&key, Duration::from_secs(60))

@@ -2,7 +2,7 @@ use blobkit::memory::MemoryStore;
 use blobkit::store::BlobStore;
 use blobkit::types::ObjectKey;
 use bytes::Bytes;
-use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 
 fn bench_memory_put(c: &mut Criterion) {
     let rt = tokio::runtime::Builder::new_multi_thread()

@@ -40,6 +40,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 #[cfg(feature = "s3")]
 use alloc::format;
 use alloc::string::String;

@@ -6,6 +6,7 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+#[cfg(feature = "std")]
 use alloc::string::String;
 use async_trait::async_trait;
 
@@ -41,8 +42,8 @@ use tracing::{debug, trace};
 ///
 /// # #[tokio::main]
 /// # async fn main() -> Result<(), blobkit::error::BlobError> {
-/// let store = LocalStore::new(PathBuf::from("/tmp/blobs")).await.unwrap();
-/// let key = ObjectKey::new("hello.txt").unwrap();
+/// let store = LocalStore::new(PathBuf::from("/tmp/blobs")).await?;
+/// let key = ObjectKey::new("hello.txt")?;
 /// store.put(key.clone(), Bytes::from("hello")).await?;
 /// # Ok(())
 /// # }
