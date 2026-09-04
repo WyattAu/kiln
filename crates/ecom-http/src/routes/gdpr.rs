@@ -175,7 +175,49 @@ async fn request_erasure_inner(
         tracing::info!(count = n, "email_log entries anonymized on erasure");
     }
 
-    tracing::info!(email = %email, "GDPR erasure request processed");
+    // Identity-adjacent stores the first erasure pass missed: sessions
+    // (UA/IP), MFA factors (secrets/credentials), login attempts (IPs),
+    // visitor↔customer stitching, and consent-receipt email evidence.
+    for user_id in &user_ids {
+        gdpr_repo.delete_auth_sessions_by_user(*user_id).await?;
+        gdpr_repo.delete_mfa_factors_by_user(*user_id).await?;
+        gdpr_repo.delete_login_attempts_by_user(*user_id).await?;
+        gdpr_repo.delete_identity_links_by_user(*user_id).await?;
+    }
+    // Consent receipts are retained as legal evidence; the direct
+    // identifier inside them is pseudonymized (salted SHA-256).
+    let receipt_hash = {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(email.as_bytes());
+        h.update(
+            std::env::var("MFA_SECRET")
+                .unwrap_or_else(|_| "gdpr-salt".to_string())
+                .as_bytes(),
+        );
+        format!("pseudonym-{}", &hex::encode(h.finalize())[..32])
+    };
+    gdpr_repo
+        .pseudonymize_consent_receipts(email, &receipt_hash)
+        .await?;
+
+    // Durable audit trail: subject is pseudonymized, so the record survives
+    // the erasure it describes.
+    let audit_hash = receipt_hash.clone();
+    gdpr_repo
+        .record_gdpr_audit(
+            &audit_hash,
+            "erasure",
+            "gdpr:endpoint",
+            serde_json::json!({
+                "users": user_ids.len(),
+                "email_log_entries": n,
+                "orders_anonymized_as": anonymized_email,
+            }),
+        )
+        .await?;
+
+    tracing::info!(email_hash = %audit_hash, "GDPR erasure request processed");
 
     Ok((
         StatusCode::ACCEPTED,
@@ -202,11 +244,15 @@ pub async fn request_erasure(
 }
 
 /// POST /api/v1/account/erasure - Request erasure of current user's data
+///
+/// Irreversible: requires step-up elevation (sudo mode), so a stolen
+/// session token alone cannot destroy the account.
 pub async fn self_erasure(
     auth: AuthUser,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<ApiResponse<serde_json::Value>>), CoreError> {
+    crate::routes::auth::check_step_up(&state, &auth, &headers, ecom_auth::OP_GDPR_ERASURE)?;
     let email = auth.email.clone();
     request_erasure_inner(&state, &email, &headers).await
 }

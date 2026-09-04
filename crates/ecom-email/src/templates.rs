@@ -996,10 +996,9 @@ pub fn payment_method_key(method: &str) -> String {
     match method {
         "crypto" => "method_crypto",
         "gocardless" => "method_direct_debit",
-        "stripe" => "method_card",
+        "stripe" | "niftipay" => "method_card",
         // NiftiPay is a card rail (card-to-crypto) — the customer pays by
         // card, so the existing translated card label is correct.
-        "niftipay" => "method_card",
         "paypal" => "method_paypal",
         _ => {
             tracing::warn!(payment_method = %method, "Unknown payment method; falling back to bank_transfer label");

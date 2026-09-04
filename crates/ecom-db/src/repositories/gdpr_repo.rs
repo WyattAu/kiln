@@ -136,6 +136,90 @@ impl GdprRepo {
         Ok(())
     }
 
+    /// Delete all auth sessions for a user (GDPR erasure) — session rows
+    /// carry user-agent + IP metadata.
+    pub async fn delete_auth_sessions_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete MFA factors for a user (GDPR erasure) — TOTP secrets,
+    /// `WebAuthn` credentials, recovery-code hashes.
+    pub async fn delete_mfa_factors_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM auth_mfa_factors WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete login-attempt rows for a user (GDPR erasure) — they retain
+    /// failure counts and (historically) IPs.
+    pub async fn delete_login_attempts_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM auth_login_attempts WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete visitor↔customer identity links for a user (GDPR erasure).
+    pub async fn delete_identity_links_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM analytics_identity_links WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Hash-replace the email evidence in consent receipts (GDPR erasure).
+    ///
+    /// The receipts themselves are legal evidence and are retained, but the
+    /// direct identifier is replaced with a salted SHA-256 so the trail can
+    /// no longer be joined to the person without the salt (held in
+    /// `MFA_SECRET`-adjacent server config).
+    pub async fn pseudonymize_consent_receipts(
+        &self,
+        email: &str,
+        hashed: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE consent_receipts SET email = $2 WHERE email = $1")
+            .bind(email)
+            .bind(hashed)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Record a durable GDPR operation in `gdpr_audit` (append-only).
+    ///
+    /// `subject_hash` is a salted hash of the erased identifier so the
+    /// operation trail survives the erasure itself without re-identifying
+    /// the subject.
+    pub async fn record_gdpr_audit(
+        &self,
+        subject_hash: &str,
+        operation: &str,
+        actor: &str,
+        details: serde_json::Value,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO gdpr_audit (id, subject_hash, operation, actor, details) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(subject_hash)
+        .bind(operation)
+        .bind(actor)
+        .bind(details)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Null out audit log user references for a user (GDPR erasure).
     pub async fn anonymize_audit_logs_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE audit_logs SET user_id = NULL WHERE user_id = $1")

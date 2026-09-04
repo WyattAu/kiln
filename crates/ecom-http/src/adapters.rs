@@ -1885,6 +1885,36 @@ impl GdprPort for GdprAdapter {
     async fn anonymize_audit_logs_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.anonymize_audit_logs_by_user(user_id).await
     }
+    async fn delete_auth_sessions_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_auth_sessions_by_user(user_id).await
+    }
+    async fn delete_mfa_factors_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_mfa_factors_by_user(user_id).await
+    }
+    async fn delete_login_attempts_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_login_attempts_by_user(user_id).await
+    }
+    async fn delete_identity_links_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.delete_identity_links_by_user(user_id).await
+    }
+    async fn pseudonymize_consent_receipts(
+        &self,
+        email: &str,
+        hashed: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.repo.pseudonymize_consent_receipts(email, hashed).await
+    }
+    async fn record_gdpr_audit(
+        &self,
+        subject_hash: &str,
+        operation: &str,
+        actor: &str,
+        details: serde_json::Value,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .record_gdpr_audit(subject_hash, operation, actor, details)
+            .await
+    }
     async fn anonymize_notifications_by_email(
         &self,
         anonymized_email: &str,
