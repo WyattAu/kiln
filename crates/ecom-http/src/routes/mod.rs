@@ -155,6 +155,12 @@ async fn admin_zone_guard(
     let (mut parts, body) = req.into_parts();
     match AuthUser::from_request_parts(&mut parts, &state).await {
         Ok(auth) if auth.role.is_admin_or_manager() => {}
+        // Marketplace vendor staff ride the admin zone for their scoped
+        // surfaces (orders, menu ops, summary). The structural guard lets
+        // them through; per-route `VendorScope` extractors still force
+        // server-side vendor filtering, and admin-only handlers (refunds,
+        // exports, invoices) keep their own `RequireAdmin` rejection.
+        Ok(auth) if auth.role.is_vendor_scoped() => {}
         Ok(auth) => {
             tracing::warn!(
                 user_id = %auth.user_id,
