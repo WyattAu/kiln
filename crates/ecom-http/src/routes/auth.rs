@@ -384,6 +384,8 @@ pub async fn register(
 
     repo.update_last_login(user.id).await?;
 
+    link_guest_orders_and_retroactive_cashback(&state, &email, user.id).await;
+
     // Issue a verification email (non-blocking; unverified accounts can
     // still browse and checkout — verification gates only email changes).
     let secrets = state.token_secrets();
@@ -434,6 +436,60 @@ pub async fn register(
     };
 
     Ok((auth_headers, Json(ApiResponse::ok(resp))))
+}
+
+/// Link historical guest orders to a new account and credit any
+/// retroactive 10% crypto cashback for already-paid crypto orders.
+/// Warn-only: registration must never fail over attribution bookkeeping.
+async fn link_guest_orders_and_retroactive_cashback(
+    state: &AppState,
+    email: &str,
+    user_id: uuid::Uuid,
+) {
+    match state.order_repo().link_guest_orders(email, user_id).await {
+        Ok(0) => {}
+        Ok(n) => {
+            tracing::info!(user_id = %user_id, linked = n, "guest orders linked at registration");
+            let orders = match state
+                .order_repo()
+                .paid_crypto_orders_without_cashback(user_id)
+                .await
+            {
+                Ok(orders) => orders,
+                Err(e) => {
+                    tracing::warn!(error = %e, user_id = %user_id, "retroactive cashback lookup failed");
+                    return;
+                }
+            };
+            for (order_id, order_number, total) in orders {
+                let cashback = (total * rust_decimal::Decimal::new(10, 2)).round_dp(2);
+                if cashback <= rust_decimal::Decimal::ZERO {
+                    continue;
+                }
+                if let Err(e) = state
+                    .store_credit()
+                    .issue(
+                        user_id,
+                        cashback,
+                        "crypto_cashback_10pct",
+                        Some(order_id),
+                        None,
+                        Some(&format!(
+                            "10% cashback for crypto order {order_number} (retroactive — order was guest checkout)"
+                        )),
+                    )
+                    .await
+                {
+                    tracing::warn!(error = %e, order_id = %order_id, "retroactive crypto cashback failed");
+                } else {
+                    tracing::info!(user_id = %user_id, order_id = %order_id, cashback = %cashback, "retroactive crypto cashback credited");
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, user_id = %user_id, "guest order linking failed");
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

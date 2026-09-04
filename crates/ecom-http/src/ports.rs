@@ -349,6 +349,11 @@ pub trait OrderPort: Send + Sync {
         new_display_total: Decimal,
     ) -> Result<order_repo::RecoveryRedeemOutcome, sqlx::Error>;
     async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error>;
+    async fn link_guest_orders(&self, email: &str, user_id: Uuid) -> Result<u64, sqlx::Error>;
+    async fn paid_crypto_orders_without_cashback(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal)>, sqlx::Error>;
 }
 
 // ── Users ──────────────────────────────────────────────────────────

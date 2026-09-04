@@ -564,6 +564,16 @@ impl OrderPort for OrderAdapter {
     async fn anonymize_old_orders(&self) -> Result<u64, sqlx::Error> {
         self.repo.anonymize_old_orders().await
     }
+
+    async fn link_guest_orders(&self, email: &str, user_id: Uuid) -> Result<u64, sqlx::Error> {
+        self.repo.link_guest_orders(email, user_id).await
+    }
+    async fn paid_crypto_orders_without_cashback(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal)>, sqlx::Error> {
+        self.repo.paid_crypto_orders_without_cashback(user_id).await
+    }
 }
 
 // ── Users ──────────────────────────────────────────────────────────

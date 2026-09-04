@@ -1657,6 +1657,49 @@ impl OrderRepo {
         .fetch_optional(&self.pool)
         .await
     }
+
+    /// Link historical guest orders to a freshly-registered account.
+    ///
+    /// Guest checkout leaves `orders.user_id` NULL; when the customer later
+    /// registers with the same email, those orders belong to the account —
+    /// order history, loyalty, and crypto cashback all key off `user_id`.
+    /// Case-insensitive match on the order email; only claims rows that are
+    /// still unclaimed. Returns the number of orders linked.
+    pub async fn link_guest_orders(&self, email: &str, user_id: Uuid) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE orders SET user_id = $1, updated_at = now()
+               WHERE lower(email) = lower($2) AND user_id IS NULL",
+        )
+        .bind(user_id)
+        .bind(email)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Paid crypto orders for a user that have NOT yet been credited the
+    /// 10% cashback (no `crypto_cashback_10pct` ledger row for the order).
+    /// Used for retroactive cashback after guest orders are linked at
+    /// registration. Returns `(order_id, order_number, total)`.
+    pub async fn paid_crypto_orders_without_cashback(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal)>, sqlx::Error> {
+        sqlx::query_as(
+            r"SELECT o.id, o.order_number, o.total
+                 FROM orders o
+                WHERE o.user_id = $1
+                  AND o.payment_method = 'crypto'
+                  AND o.status IN ('paid', 'processing', 'shipped', 'delivered', 'completed')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM store_credit_transactions t
+                       WHERE t.order_id = o.id AND t.reason = 'crypto_cashback_10pct'
+                  )",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+    }
 }
 
 /// A pending order the abandoned-cart worker may email, with its line items
