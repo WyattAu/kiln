@@ -413,6 +413,7 @@ pub async fn get_product_by_slug_full(
 
     let first = &rows[0];
     let product = ProductRow {
+        vendor_id: None,
         id: first.product_id,
         name: first.product_name.clone(),
         slug: first.slug.clone(),

@@ -35,6 +35,8 @@ pub struct ProductRow {
     pub compare_at_price: Option<Decimal>,
     /// Auto-computed: comma-separated distinct mass values sorted ascending (or NULL).
     pub masses: Option<String>,
+    /// Owning marketplace vendor (NULL = operator/first-party product).
+    pub vendor_id: Option<Uuid>,
 }
 
 /// Slim variant of [`ProductRow`] used by the public listing endpoints
@@ -363,8 +365,7 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active, popularity_rank,
                      created_at, updated_at,
                      category, min_price,
-                     display_image, display_price, compare_at_price, masses,
-                     vendor_id
+                     display_image, display_price, compare_at_price, masses, vendor_id
                FROM products WHERE is_active = true
                  AND ($3::uuid IS NULL OR vendor_id IS NULL OR vendor_id = $3)
                ORDER BY popularity_rank ASC NULLS LAST, name ASC
@@ -461,8 +462,7 @@ impl ProductRepo {
             r"SELECT id, name, slug, description, images, is_active,
                       popularity_rank, created_at, updated_at,
                       category, min_price,
-                      display_image, display_price, compare_at_price, masses,
-                      vendor_id
+                      display_image, display_price, compare_at_price, masses, vendor_id
                FROM products
                WHERE {where_clause}
                ORDER BY {order_clause}
