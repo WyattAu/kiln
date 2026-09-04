@@ -74,6 +74,11 @@ impl CheckoutSessionRepo {
         utm_content: Option<&str>,
     ) -> Result<CheckoutSessionRow, sqlx::Error> {
         let email = email.trim().to_lowercase();
+        // NOTE: `ip_address` is `inet` in Postgres but `Option<String>` on
+        // this struct — sqlx has no `inet -> String` decoder (see
+        // `audit_repo`, which selects `ip_address::text` for the same
+        // reason). Every `RETURNING *` / `SELECT *` here must cast, or
+        // row decoding fails and every caller sees a 500.
         sqlx::query_as::<_, CheckoutSessionRow>(
             r"WITH existing AS (
                  SELECT id FROM checkout_sessions
@@ -97,7 +102,11 @@ impl CheckoutSessionRepo {
                         utm_content = COALESCE($17, utm_content),
                         updated_at = now()
                   WHERE cs.id = (SELECT id FROM existing)
-                 RETURNING *
+                 RETURNING id, email, cart, locale, display_currency, session_id,
+                           visitor_id, ip_address::text AS ip_address, country, city,
+                           latitude, longitude, referrer, utm_source, utm_medium,
+                           utm_campaign, utm_term, utm_content, created_at, updated_at,
+                           converted_at, converted_order_id
                ),
                inserted AS (
                  INSERT INTO checkout_sessions
@@ -108,11 +117,25 @@ impl CheckoutSessionRepo {
                         $7::inet, $8, $9, $10, $11,
                         $12, $13, $14, $15, $16, $17
                   WHERE NOT EXISTS (SELECT 1 FROM existing)
-                 RETURNING *
+                 RETURNING id, email, cart, locale, display_currency, session_id,
+                           visitor_id, ip_address::text AS ip_address, country, city,
+                           latitude, longitude, referrer, utm_source, utm_medium,
+                           utm_campaign, utm_term, utm_content, created_at, updated_at,
+                           converted_at, converted_order_id
                )
-               SELECT * FROM updated
+               SELECT id, email, cart, locale, display_currency, session_id,
+                      visitor_id, ip_address, country, city,
+                      latitude, longitude, referrer, utm_source, utm_medium,
+                      utm_campaign, utm_term, utm_content, created_at, updated_at,
+                      converted_at, converted_order_id
+                 FROM updated
                UNION ALL
-               SELECT * FROM inserted",
+               SELECT id, email, cart, locale, display_currency, session_id,
+                      visitor_id, ip_address, country, city,
+                      latitude, longitude, referrer, utm_source, utm_medium,
+                      utm_campaign, utm_term, utm_content, created_at, updated_at,
+                      converted_at, converted_order_id
+                 FROM inserted",
         )
         .bind(email)
         .bind(session_id)
@@ -205,7 +228,7 @@ impl CheckoutSessionRepo {
         let offset_idx = param_idx + 1;
 
         let list_sql = format!(
-            "SELECT * FROM checkout_sessions WHERE {where_sql} ORDER BY updated_at DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
+            "SELECT id, email, cart, locale, display_currency, session_id, visitor_id, ip_address::text AS ip_address, country, city, latitude, longitude, referrer, utm_source, utm_medium, utm_campaign, utm_term, utm_content, created_at, updated_at, converted_at, converted_order_id FROM checkout_sessions WHERE {where_sql} ORDER BY updated_at DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
         );
         let count_sql = format!("SELECT COUNT(*) FROM checkout_sessions WHERE {where_sql}");
 

@@ -34,18 +34,21 @@ pub struct UpsertCheckoutSessionResponse {
 }
 
 /// Truncate an IP for privacy-preserving storage: IPv4 -> /24, IPv6 -> /48.
-fn truncate_ip(ip: &str) -> String {
+/// Returns `None` when the input is not a parseable IP — the caller binds
+/// NULL rather than a sentinel string, since the column is `inet` and
+/// values like `"unknown"` fail the `$7::inet` cast (500).
+fn truncate_ip(ip: &str) -> Option<String> {
     use std::net::IpAddr;
     match ip.parse::<IpAddr>() {
         Ok(IpAddr::V4(v4)) => {
             let o = v4.octets();
-            format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+            Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
         }
         Ok(IpAddr::V6(v6)) => {
             let seg = v6.segments();
-            format!("{:x}:{:x}:{:x}::/48", seg[0], seg[1], seg[2])
+            Some(format!("{:x}:{:x}:{:x}::/48", seg[0], seg[1], seg[2]))
         }
-        Err(_) => "unknown".to_string(),
+        Err(_) => None,
     }
 }
 
@@ -76,7 +79,7 @@ pub async fn upsert_checkout_session(
         .or_else(|| headers.get("x-forwarded-for"))
         .and_then(|v| v.to_str().ok())
         .map(|s| s.split(',').next().unwrap_or(s).trim().to_string())
-        .map(|ip| truncate_ip(&ip));
+        .and_then(|ip| truncate_ip(&ip));
 
     let country = headers
         .get("cf-ipcountry")
