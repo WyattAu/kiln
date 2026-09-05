@@ -26,6 +26,14 @@ brand repositories via git tags.
    `BrandConfig` + `TEST_EMAIL_DOMAINS` / `LOCAL_UTC_OFFSET_HOURS`
    (see `ecom-core::tenancy`).
 
+## Tag lanes
+
+KP's `v1.54.2x` tags are a transitional brand lane cut from `main` after
+the v1.58.x line existed (same code, lower numbers — exact pins, so
+functionally safe but non-monotonic). **The next KP pin lands on the
+main sequence (`v1.59+`)** and the v1.54 lane retires. Do not cut new
+parallel lanes: all brands consume one monotonic release train.
+
 ## Brand upgrade checklist
 
 1. Read the tag notes for `COMPAT NOTE` entries (e.g. v1.58.0 requires
