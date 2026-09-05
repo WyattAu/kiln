@@ -216,6 +216,12 @@ pub struct PaymentPoller {
     referral_creds: Option<(String, u8)>,
     /// Creator commission percent on referred-order subtotal.
     creator_commission_percent: u8,
+    /// Brand payment-confirmation hooks (invoked after the core side
+    /// effects on every confirmed on-chain payment).
+    payment_hooks: Vec<std::sync::Arc<dyn ecom_core::hooks::PaymentConfirmedHook>>,
+    /// Unix-second heartbeat updated after every successful cycle — the
+    /// brand binary's stall watchdog reads this via [`Self::heartbeat`].
+    heartbeat: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl PaymentPoller {
@@ -236,7 +242,26 @@ impl PaymentPoller {
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             referral_creds: None,
             creator_commission_percent: 10,
+            payment_hooks: Vec::new(),
+            heartbeat: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    /// Register brand payment-confirmation hooks (see `ecom_core::hooks`).
+    #[must_use]
+    pub fn with_payment_hooks(
+        mut self,
+        hooks: Vec<std::sync::Arc<dyn ecom_core::hooks::PaymentConfirmedHook>>,
+    ) -> Self {
+        self.payment_hooks = hooks;
+        self
+    }
+
+    /// Heartbeat handle for the brand-side stall watchdog: unix seconds of
+    /// the last successful (or attempted) poll cycle.
+    #[must_use]
+    pub fn heartbeat(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        std::sync::Arc::clone(&self.heartbeat)
     }
 
     #[must_use]
@@ -260,6 +285,8 @@ impl PaymentPoller {
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             referral_creds: None,
             creator_commission_percent: 10,
+            payment_hooks: Vec::new(),
+            heartbeat: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
@@ -323,6 +350,10 @@ impl PaymentPoller {
             if let Err(e) = self.poll_cycle().await {
                 tracing::error!(error = %e, "Payment poll cycle failed");
             }
+            self.heartbeat.store(
+                chrono::Utc::now().timestamp().max(0).cast_unsigned(),
+                std::sync::atomic::Ordering::Release,
+            );
             if let Some(ref lock) = self.worker_lock {
                 lock.release("payment_poller").await;
             }
@@ -802,30 +833,12 @@ impl PaymentPoller {
     /// skipped them, silently denying crypto customers their benefits.
     /// Non-fatal by design.
     async fn award_crypto_loyalty_and_referral(&self, payment_id: Uuid) {
-        let Ok(Some((
-            order_id_here,
-            owner,
-            subtotal,
-            discount_amount,
-            total,
-            email,
-            promo_code,
-        ))) = sqlx::query_as::<
-            _,
-            (
-                Uuid,
-                Option<Uuid>,
-                Decimal,
-                Decimal,
-                Decimal,
-                String,
-                Option<String>,
-            ),
-        >(
-            r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.total, o.email, o.promo_code
+        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email, promo_code))) =
+            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String, Option<String>)>(
+                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email, o.promo_code
                FROM orders o JOIN payments p ON p.order_id = o.id
                WHERE p.id = $1",
-        )
+            )
             .bind(payment_id)
             .fetch_optional(&self.pool)
             .await
@@ -887,56 +900,79 @@ impl PaymentPoller {
                 }
             }
         }
-        // ── Crypto cashback: 10% of the order total as store credit ──
-        // Parity with payment_pipeline::confirm_payment (which only fires
-        // for admin-manually-confirmed crypto orders). Idempotent, warn-only.
-        if let Some(owner) = owner {
-            self.award_crypto_cashback(order_id_here, owner, total)
-                .await;
+        // ── Brand post-confirmation hooks (cashback etc.) ──
+        // Parity with payment_pipeline is structural: both paths invoke the
+        // same PaymentConfirmedHook registry.
+        if let Some(owner) = owner
+            && let Some(ctx) = self.load_confirmation_ctx(payment_id, owner).await
+        {
+            for hook in &self.payment_hooks {
+                hook.on_payment_confirmed(&ctx).await;
+            }
         }
     }
 
-    /// Credit the 10% crypto cashback for a confirmed payment, skipping
-    /// orders that already have a cashback ledger row (admin confirmations
-    /// route through `payment_pipeline`, which issues the same credit).
-    async fn award_crypto_cashback(&self, order_id: Uuid, owner: Uuid, total: Decimal) {
-        let cashback = (total * rust_decimal::Decimal::new(10, 2)).round_dp(2);
-        if cashback <= rust_decimal::Decimal::ZERO {
-            return;
-        }
-        let already: i64 = sqlx::query_scalar(
-            r"SELECT COUNT(*) FROM store_credit_transactions
-               WHERE order_id = $1 AND reason = 'crypto_cashback_10pct'",
+    /// Load the brand-hook context for a confirmed payment (single query;
+    /// `None` if the order vanished mid-flight).
+    async fn load_confirmation_ctx(
+        &self,
+        payment_id: Uuid,
+        owner: Uuid,
+    ) -> Option<ecom_core::hooks::PaymentConfirmation> {
+        let row = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                String,
+                Option<String>,
+                Decimal,
+                Decimal,
+                Decimal,
+                String,
+                String,
+                String,
+                Uuid,
+                chrono::DateTime<chrono::Utc>,
+            ),
+        >(
+            r"SELECT o.id, o.order_number, o.user_id, o.total, o.subtotal,
+                      o.discount_amount, o.payment_method, o.email, o.locale,
+                      o.secure_token, o.updated_at
+                 FROM orders o JOIN payments p ON p.order_id = o.id
+                WHERE p.id = $1",
         )
-        .bind(order_id)
-        .fetch_one(&self.pool)
+        .bind(payment_id)
+        .fetch_optional(&self.pool)
         .await
-        .unwrap_or(1); // On lookup failure, skip rather than risk double-credit.
-        if already > 0 {
-            return;
-        }
-        match ecom_db::repositories::store_credit_repo::StoreCreditRepo::new(self.pool.clone())
-            .issue(
-                owner,
-                cashback,
-                "crypto_cashback_10pct",
-                Some(order_id),
-                None,
-                Some("10% cashback for crypto order (auto-confirmed on-chain)"),
-            )
-            .await
-        {
-            Ok(_) => {
-                tracing::info!(
-                    order_id = %order_id,
-                    cashback = %cashback,
-                    "Crypto cashback credited (poller)"
-                );
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, order_id = %order_id, "crypto cashback failed (non-fatal)");
-            }
-        }
+        .ok()
+        .flatten()?;
+        let (
+            order_id,
+            order_number,
+            _user_id,
+            total,
+            subtotal,
+            discount_amount,
+            payment_method,
+            email,
+            locale,
+            secure_token,
+            updated_at,
+        ) = row;
+        Some(ecom_core::hooks::PaymentConfirmation {
+            order_id,
+            order_number,
+            user_id: Some(owner),
+            email,
+            total,
+            subtotal,
+            discount_amount,
+            payment_method,
+            provider: "Crypto".to_string(),
+            locale,
+            secure_token,
+            confirmed_at: updated_at,
+        })
     }
 
     // A single cohesive paid-side-effect sequence (claim → loyalty →

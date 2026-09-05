@@ -21,6 +21,7 @@ pub mod enums;
 pub mod errors;
 pub mod filter;
 pub mod fx;
+pub mod hooks;
 pub mod ids;
 pub mod money;
 pub mod order_status;

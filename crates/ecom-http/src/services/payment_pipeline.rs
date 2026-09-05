@@ -341,51 +341,26 @@ async fn confirm_payment_impl(
         }
     }
 
-    // ── Crypto cashback: 10% of order total as store credit ──
-    // Customers paying with crypto earn 10% back as store credit.
-    // Only for account-holders (guest orders have no user_id to credit).
-    // Idempotent per order via the store_credit_transactions ledger
-    // (duplicate issues for the same order+reason are skipped).
-    // Failures are warn-only — cashback must never block confirmation.
-    if provider == "Crypto" {
-        if let Some(owner) = order.user_id {
-            let cashback = (order.total * rust_decimal::Decimal::new(10, 2)).round_dp(2);
-            if cashback > rust_decimal::Decimal::ZERO {
-                match state
-                    .store_credit()
-                    .issue(
-                        owner,
-                        cashback,
-                        "crypto_cashback_10pct",
-                        Some(order.id),
-                        None,
-                        Some(&format!(
-                            "10% cashback for crypto order {}",
-                            order.order_number
-                        )),
-                    )
-                    .await
-                {
-                    Ok(_) => {
-                        tracing::info!(
-                            order_id = %order.id,
-                            user_id = %owner,
-                            cashback = %cashback,
-                            "Crypto cashback credited"
-                        );
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, order_id = %order.id, "crypto cashback failed (non-fatal)");
-                    }
-                }
-            }
-        } else {
-            tracing::debug!(
-                order_id = %order.id,
-                "crypto cashback skipped — guest order has no user_id"
-            );
-        }
-    }
+    // ── Brand post-confirmation hooks ──
+    // Brand policy (e.g. Kingston's 10% crypto cashback) lives behind the
+    // PaymentConfirmedHook registry, NOT here. The on-chain poller invokes
+    // the same registry — parity is structural, not copy-pasted.
+    state
+        .run_payment_confirmed(&ecom_core::hooks::PaymentConfirmation {
+            order_id: order.id,
+            order_number: order.order_number.clone(),
+            user_id: order.user_id,
+            email: order.email.clone(),
+            total: order.total,
+            subtotal: order.subtotal,
+            discount_amount: order.discount_amount,
+            payment_method: order.payment_method.clone(),
+            provider: provider.to_string(),
+            locale: order.locale.clone(),
+            secure_token: order.secure_token,
+            confirmed_at: chrono::Utc::now(),
+        })
+        .await;
 
     // Issue the customer's stable referral code only after payment is claimed
     // successfully. The encrypted token is safe to share; the server can

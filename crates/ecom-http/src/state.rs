@@ -28,6 +28,9 @@ use crate::ports::{
 use crate::services::stock_service::StockService;
 use axum::extract::FromRef;
 use ecom_core::BrandConfig;
+use ecom_core::hooks::{
+    PaymentConfirmation, PaymentConfirmedHook, UserRegistered, UserRegisteredHook,
+};
 use ecom_db::repositories::EmailLogRepo;
 use ecom_email::EmailClient;
 use ecom_email::templates::EmailGlobals;
@@ -90,6 +93,10 @@ pub struct AppState {
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
     niftipay: Arc<dyn NiftiPayPort>,
+    /// Brand-extension hooks (set once by the brand binary after
+    /// construction; empty = no brand policy). See `ecom_core::hooks`.
+    payment_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn PaymentConfirmedHook>>>,
+    user_registered_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn UserRegisteredHook>>>,
     fx_rates: Arc<dyn FxRatesPort>,
     purchase_orders: Arc<dyn PurchaseOrderPort>,
     promo_codes: Arc<dyn PromoPort>,
@@ -218,6 +225,8 @@ impl AppState {
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
             niftipay: Arc::new(NiftiPayAdapter::new(pool.clone())),
+            payment_hooks: std::sync::OnceLock::new(),
+            user_registered_hooks: std::sync::OnceLock::new(),
             fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
@@ -578,6 +587,36 @@ impl AppState {
     #[must_use]
     pub fn niftipay_repo(&self) -> &Arc<dyn NiftiPayPort> {
         &self.niftipay
+    }
+
+    /// Register brand payment-confirmation hooks. Set once by the brand
+    /// binary right after construction; later calls are ignored.
+    pub fn set_payment_hooks(&self, hooks: Vec<std::sync::Arc<dyn PaymentConfirmedHook>>) {
+        let _ = self.payment_hooks.set(hooks);
+    }
+
+    /// Register brand registration hooks. Set once; later calls ignored.
+    pub fn set_user_registered_hooks(&self, hooks: Vec<std::sync::Arc<dyn UserRegisteredHook>>) {
+        let _ = self.user_registered_hooks.set(hooks);
+    }
+
+    /// Invoke every registered payment-confirmation hook. Warn-only:
+    /// a hook failure must never fail the payment.
+    pub async fn run_payment_confirmed(&self, ctx: &PaymentConfirmation) {
+        if let Some(hooks) = self.payment_hooks.get() {
+            for hook in hooks {
+                hook.on_payment_confirmed(ctx).await;
+            }
+        }
+    }
+
+    /// Invoke every registered user-registered hook (warn-only).
+    pub async fn run_user_registered(&self, user: &UserRegistered) {
+        if let Some(hooks) = self.user_registered_hooks.get() {
+            for hook in hooks {
+                hook.on_user_registered(user).await;
+            }
+        }
     }
 
     /// Get the FX rates port.
