@@ -23,7 +23,7 @@ use crate::middleware::auth::{AuthUser, RequireAdminOrManager};
 use crate::routes::rider::rider_profile_id;
 use crate::state::AppState;
 
-use ecom_db::repositories::delivery_run_repo::{DeliveryRun, DeliveryRunRepo, NewStop, RunStop};
+use ecom_db::repositories::delivery_run_repo::{DeliveryRun, NewStop, RunStop};
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRunRequest {
@@ -126,7 +126,8 @@ pub async fn create_run(
         });
     }
 
-    let (run, manifest) = DeliveryRunRepo::new(state.pool().clone())
+    let (run, manifest) = state
+        .delivery_run_repo()
         .create_run(rider_id, body.vehicle_note.as_deref(), &stops)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -145,7 +146,8 @@ pub async fn list_runs(
     Query(q): Query<RunsQuery>,
 ) -> Result<Json<ApiResponse<Vec<DeliveryRun>>>, CoreError> {
     let rider_id = rider_profile_id(&state, &auth).await?;
-    let runs = DeliveryRunRepo::new(state.pool().clone())
+    let runs = state
+        .delivery_run_repo()
         .runs_for_rider(rider_id, q.active.unwrap_or(false))
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -158,7 +160,8 @@ async fn owned_run(
     run_id: Uuid,
 ) -> Result<(Uuid, DeliveryRun), CoreError> {
     let rider_id = rider_profile_id(state, auth).await?;
-    let run = DeliveryRunRepo::new(state.pool().clone())
+    let run = state
+        .delivery_run_repo()
         .get_run(run_id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -176,7 +179,8 @@ pub async fn get_run(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let (_, run) = owned_run(&state, &auth, id).await?;
-    let stops = DeliveryRunRepo::new(state.pool().clone())
+    let stops = state
+        .delivery_run_repo()
         .run_stops(run.id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -193,14 +197,16 @@ pub async fn start_run(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<DeliveryRun>>, CoreError> {
     let (rider_id, _) = owned_run(&state, &auth, id).await?;
-    let ok = DeliveryRunRepo::new(state.pool().clone())
+    let ok = state
+        .delivery_run_repo()
         .start_run(id, rider_id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if !ok {
         return Err(CoreError::Conflict("Run is not in 'planned' state".into()));
     }
-    let run = DeliveryRunRepo::new(state.pool().clone())
+    let run = state
+        .delivery_run_repo()
         .get_run(id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -215,7 +221,7 @@ pub async fn collect_stop(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<RunStop>>, CoreError> {
     let rider_id = rider_profile_id(&state, &auth).await?;
-    let repo = DeliveryRunRepo::new(state.pool().clone());
+    let repo = state.delivery_run_repo().clone();
     let stop = repo
         .get_stop(id)
         .await
@@ -255,7 +261,7 @@ pub async fn drop_stop(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<RunStop>>, CoreError> {
     let rider_id = rider_profile_id(&state, &auth).await?;
-    let repo = DeliveryRunRepo::new(state.pool().clone());
+    let repo = state.delivery_run_repo().clone();
     let stop = repo
         .get_stop(id)
         .await
@@ -329,7 +335,8 @@ pub async fn complete_run(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<DeliveryRun>>, CoreError> {
     let (rider_id, _) = owned_run(&state, &auth, id).await?;
-    let ok = DeliveryRunRepo::new(state.pool().clone())
+    let ok = state
+        .delivery_run_repo()
         .complete_run(id, rider_id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -338,7 +345,8 @@ pub async fn complete_run(
             "Cannot complete: run not active or stops still pending".into(),
         ));
     }
-    let run = DeliveryRunRepo::new(state.pool().clone())
+    let run = state
+        .delivery_run_repo()
         .get_run(id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -353,7 +361,8 @@ pub async fn admin_active_runs(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let runs = DeliveryRunRepo::new(state.pool().clone())
+    let runs = state
+        .delivery_run_repo()
         .active_runs()
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -464,7 +473,8 @@ pub async fn public_locker_sites(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<Vec<ecom_db::repositories::delivery_run_repo::LockerSite>>>, CoreError>
 {
-    let sites = DeliveryRunRepo::new(state.pool().clone())
+    let sites = state
+        .delivery_run_repo()
         .active_locker_sites()
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;

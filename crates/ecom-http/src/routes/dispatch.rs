@@ -39,7 +39,8 @@ pub async fn create_rider(
 ) -> Result<(StatusCode, Json<ApiResponse<RiderProfileResponse>>), CoreError> {
     // Use a test user ID for now; in production, link to auth user.
     let user_id = uuid::Uuid::now_v7();
-    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profile = state
+        .rider_profile_repo()
         .upsert(
             user_id,
             &body.name,
@@ -82,7 +83,8 @@ pub async fn list_riders(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<Vec<RiderProfileResponse>>>, CoreError> {
-    let profiles = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profiles = state
+        .rider_profile_repo()
         .list()
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
@@ -109,7 +111,8 @@ pub async fn get_rider(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<RiderProfileResponse>>, CoreError> {
-    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profile = state
+        .rider_profile_repo()
         .get(id)
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?
@@ -138,7 +141,8 @@ pub async fn toggle_rider_active(
         .and_then(serde_json::Value::as_bool)
         .ok_or_else(|| CoreError::BadRequest("is_active boolean required".into()))?;
 
-    let rows = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let rows = state
+        .rider_profile_repo()
         .set_active(id, active)
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
@@ -173,7 +177,8 @@ pub async fn set_rider_status(
         ));
     }
 
-    let rows = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let rows = state
+        .rider_profile_repo()
         .set_status(id, status)
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;

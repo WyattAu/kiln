@@ -34,8 +34,7 @@ pub async fn payment_status(
     State(state): State<AppState>,
     Path(order_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<BacsDdStatusResponse>>, CoreError> {
-    let pool = state.pool();
-    let repo = ecom_db::repositories::BacsDdRepo::new(pool.clone());
+    let repo = state.bacs_dd_repo();
 
     let payment = repo
         .find_by_order_id(order_id)
@@ -99,8 +98,7 @@ pub async fn webhook(
     let payload: BacsDdWebhookPayload = serde_json::from_slice(&body)
         .map_err(|e| CoreError::BadRequest(format!("Invalid JSON: {e}")))?;
 
-    let pool = state.pool();
-    let repo = ecom_db::repositories::BacsDdRepo::new(pool.clone());
+    let repo = state.bacs_dd_repo();
 
     tracing::info!(
         provider_payment_id = %payload.provider_payment_id,

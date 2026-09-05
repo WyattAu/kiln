@@ -550,7 +550,8 @@ pub async fn batch_variants(
     // Merge live 86-state (`menu_item_ops`) into each row so the admin UI
     // renders the real availability instead of a hardcoded default.
     let variant_ids: Vec<Uuid> = variants.iter().map(|v| v.id).collect();
-    let ops = ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone())
+    let ops = state
+        .menu_item_ops_repo()
         .fetch_many(&variant_ids)
         .await
         .unwrap_or_default();

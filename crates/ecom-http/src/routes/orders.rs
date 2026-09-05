@@ -2219,3 +2219,138 @@ mod snapshot_tests {
         insta::assert_json_snapshot!("cart_validation", json);
     }
 }
+
+// ── Locker pickup-code verification (buyer self-collect) ────────────
+
+/// Pickup-code verification request.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PickupCodeRequest {
+    /// The 6-digit code emailed to the buyer at locker drop.
+    pub code: String,
+}
+
+/// Pickup-code verification response.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PickupCodeResponse {
+    pub collected: bool,
+    pub order_number: String,
+}
+
+/// Constant-time equality for equal-length strings (hex hashes).
+fn ct_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes()
+        .zip(b.bytes())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
+/// Per-token brute-force limiter: 10 attempts/hour (10^6 code space).
+static PICKUP_ATTEMPTS: std::sync::LazyLock<dashmap::DashMap<String, Vec<std::time::Instant>>> =
+    std::sync::LazyLock::new(dashmap::DashMap::new);
+const PICKUP_ATTEMPT_WINDOW: std::time::Duration = std::time::Duration::from_hours(1);
+const PICKUP_MAX_ATTEMPTS: usize = 10;
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/orders/{token}/pickup-code",
+    tag = "orders",
+    request_body = PickupCodeRequest,
+    responses(
+        (status = 200, description = "Code verified — order collected",
+         body = ecom_core::ApiResponse<PickupCodeResponse>),
+        (status = 401, description = "Wrong code"),
+        (status = 404, description = "Order or pickup stop not found"),
+        (status = 429, description = "Too many attempts"),
+    )
+)]
+#[allow(clippy::too_many_lines)]
+pub async fn verify_pickup_code(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+    Json(body): Json<PickupCodeRequest>,
+) -> Result<Json<ApiResponse<PickupCodeResponse>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    // Brute-force gate first: prune expired attempts, count the rest.
+    let now = std::time::Instant::now();
+    let mut attempts = PICKUP_ATTEMPTS.entry(token.to_string()).or_default();
+    attempts.retain(|t| now.duration_since(*t) < PICKUP_ATTEMPT_WINDOW);
+    if attempts.len() >= PICKUP_MAX_ATTEMPTS {
+        return Err(CoreError::BadRequest(
+            "Too many attempts — try again in an hour".into(),
+        ));
+    }
+    drop(attempts);
+
+    if order.status != "ready_for_collection" || order.fulfilment_method != "locker" {
+        return Err(CoreError::BadRequest(
+            "This order is not awaiting pickup".into(),
+        ));
+    }
+
+    let stop: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, access_code_hash FROM delivery_run_stops
+          WHERE order_id = $1 AND kind = 'dropoff' AND status = 'dropped'
+            AND access_code_hash IS NOT NULL
+            AND (access_code_expires_at IS NULL OR access_code_expires_at > now())
+          ORDER BY dropped_at DESC LIMIT 1",
+    )
+    .bind(order.id)
+    .fetch_optional(state.pool())
+    .await?;
+    let Some((_stop_id, code_hash)) = stop else {
+        return Err(CoreError::NotFound("No pickup code on file".into()));
+    };
+
+    // Constant-time compare of the SHA-256s (hash_recovery_code uppercases
+    // and trims — mirror that normalization).
+    let supplied = ecom_auth::hash_recovery_code(body.code.trim());
+    if !ct_eq(&supplied, &code_hash) {
+        PICKUP_ATTEMPTS
+            .entry(token.to_string())
+            .or_default()
+            .push(now);
+        return Err(CoreError::Unauthorized);
+    }
+
+    // Verified — flip to collected (CAS + outbox event, one statement).
+    let event_id = Uuid::now_v7();
+    let flipped = sqlx::query_scalar::<_, bool>(
+        r"WITH claimed AS (
+               UPDATE orders
+                  SET status = 'collected', updated_at = now()
+                WHERE id = $1 AND status = 'ready_for_collection'
+                RETURNING id
+           ), event AS (
+               INSERT INTO domain_events (id, topic, kind, payload)
+               SELECT $2, 'order:' || $1::text, 'order.collected',
+                      jsonb_build_object('order_id', $1::text)
+               WHERE EXISTS (SELECT 1 FROM claimed)
+               RETURNING true
+           )
+           SELECT EXISTS (SELECT 1 FROM event)",
+    )
+    .bind(order.id)
+    .bind(event_id)
+    .fetch_one(state.pool())
+    .await?;
+    if !flipped {
+        return Err(CoreError::Conflict(
+            "Order is no longer awaiting pickup".into(),
+        ));
+    }
+    PICKUP_ATTEMPTS.remove(&token.to_string());
+    tracing::info!(order_id = %order.id, "locker pickup verified by buyer code");
+
+    Ok(Json(ApiResponse::ok(PickupCodeResponse {
+        collected: true,
+        order_number: order.order_number,
+    })))
+}

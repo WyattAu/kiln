@@ -15,12 +15,12 @@ use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::{
     CreateOrderInput, activity_feed_repo, address_repo, alert_repo, api_key_repo, audit_repo,
     batch_repo, blog_repo, checkout_session_repo, claim_repo, customer_group_repo, customer_repo,
-    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo,
-    loyalty_repo, niftipay_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo,
-    po_repo, product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo,
-    seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo,
-    subscription_repo, tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo,
-    workflow_repo,
+    delivery_run_repo, email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo,
+    gdpr_repo, loyalty_repo, menu_item_ops_repo, notification_prefs_repo, order_repo, payment_repo,
+    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, rider_repo,
+    seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo,
+    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, vendor_repo,
+    wallid_repo, wishlist_repo, workflow_repo,
 };
 
 // ── Product / catalog ──────────────────────────────────────────────
@@ -385,6 +385,14 @@ pub trait UserPort: Send + Sync {
         anonymized_email: &str,
         email: &str,
     ) -> Result<(), sqlx::Error>;
+    async fn create_vendor_staff(
+        &self,
+        email: &str,
+        password_hash: &str,
+        vendor_id: Uuid,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error>;
 }
 
 // ── Payments ───────────────────────────────────────────────────────
@@ -1858,4 +1866,143 @@ pub trait FxRatesPort: Send + Sync {
     async fn upsert(&self, row: &fx_rates_repo::NewFxRateRow<'_>) -> Result<(), sqlx::Error>;
     async fn list_today(&self) -> Result<Vec<fx_rates_repo::FxRateRow>, sqlx::Error>;
     async fn last_fetched(&self) -> Result<Option<DateTime<Utc>>, sqlx::Error>;
+}
+
+// ── Marketplace: delivery runs, vendors, rider profiles, menu ops ──
+
+#[async_trait]
+#[allow(clippy::too_many_arguments)]
+pub trait DeliveryRunPort: Send + Sync {
+    async fn create_run(
+        &self,
+        rider_profile_id: Uuid,
+        vehicle_note: Option<&str>,
+        stops: &[delivery_run_repo::NewStop],
+    ) -> Result<
+        (
+            delivery_run_repo::DeliveryRun,
+            Vec<delivery_run_repo::RunStop>,
+        ),
+        sqlx::Error,
+    >;
+    async fn get_run(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<delivery_run_repo::DeliveryRun>, sqlx::Error>;
+    async fn runs_for_rider(
+        &self,
+        rider_profile_id: Uuid,
+        active_only: bool,
+    ) -> Result<Vec<delivery_run_repo::DeliveryRun>, sqlx::Error>;
+    async fn active_runs(&self) -> Result<Vec<delivery_run_repo::DeliveryRun>, sqlx::Error>;
+    async fn run_stops(&self, run_id: Uuid)
+    -> Result<Vec<delivery_run_repo::RunStop>, sqlx::Error>;
+    async fn get_stop(
+        &self,
+        stop_id: Uuid,
+    ) -> Result<Option<delivery_run_repo::RunStop>, sqlx::Error>;
+    async fn start_run(&self, run_id: Uuid, rider_profile_id: Uuid) -> Result<bool, sqlx::Error>;
+    async fn collect_pickup(
+        &self,
+        stop_id: Uuid,
+        rider_profile_id: Uuid,
+    ) -> Result<bool, sqlx::Error>;
+    async fn drop_order(
+        &self,
+        stop_id: Uuid,
+        rider_profile_id: Uuid,
+        code_hash: &str,
+        code_expires_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(bool, Option<Uuid>), sqlx::Error>;
+    async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn complete_run(&self, run_id: Uuid, rider_profile_id: Uuid)
+    -> Result<bool, sqlx::Error>;
+    async fn stop_email_context(
+        &self,
+        stop_id: Uuid,
+    ) -> Result<Option<(String, String, String, serde_json::Value, String)>, sqlx::Error>;
+    async fn active_locker_sites(&self) -> Result<Vec<delivery_run_repo::LockerSite>, sqlx::Error>;
+    async fn all_locker_sites(&self) -> Result<Vec<delivery_run_repo::LockerSite>, sqlx::Error>;
+    async fn create_locker_site(
+        &self,
+        name: &str,
+        slug: &str,
+        address: Option<serde_json::Value>,
+        lat: Option<f64>,
+        lng: Option<f64>,
+        hours: Option<serde_json::Value>,
+        instructions: Option<&str>,
+    ) -> Result<delivery_run_repo::LockerSite, sqlx::Error>;
+    async fn available_orders(&self) -> Result<Vec<serde_json::Value>, sqlx::Error>;
+}
+
+#[async_trait]
+pub trait VendorPort: Send + Sync {
+    async fn list(
+        &self,
+        status: Option<&str>,
+    ) -> Result<Vec<vendor_repo::VendorSummary>, sqlx::Error>;
+    async fn list_paginated(
+        &self,
+        status: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<vendor_repo::VendorSummary>, i64), sqlx::Error>;
+    async fn get(&self, id: Uuid) -> Result<Option<vendor_repo::VendorRow>, sqlx::Error>;
+    async fn by_slug(&self, slug: &str) -> Result<Option<vendor_repo::VendorRow>, sqlx::Error>;
+    async fn create(
+        &self,
+        body: &vendor_repo::CreateVendor,
+    ) -> Result<vendor_repo::VendorRow, sqlx::Error>;
+    async fn update(
+        &self,
+        id: Uuid,
+        body: &vendor_repo::UpdateVendor,
+    ) -> Result<vendor_repo::VendorRow, sqlx::Error>;
+    async fn commission_context(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, rust_decimal::Decimal, rust_decimal::Decimal)>, sqlx::Error>;
+}
+
+#[async_trait]
+pub trait RiderProfilePort: Send + Sync {
+    async fn upsert(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        phone: Option<&str>,
+        vehicle_type: Option<&str>,
+        zone_id: Option<Uuid>,
+    ) -> Result<rider_repo::RiderProfile, sqlx::Error>;
+    async fn get_by_user_id(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<rider_repo::RiderProfile>, sqlx::Error>;
+    async fn get(&self, id: Uuid) -> Result<Option<rider_repo::RiderProfile>, sqlx::Error>;
+    async fn list(&self) -> Result<Vec<rider_repo::RiderProfile>, sqlx::Error>;
+    async fn set_active(&self, id: Uuid, active: bool) -> Result<u64, sqlx::Error>;
+    async fn set_status(&self, id: Uuid, status: &str) -> Result<u64, sqlx::Error>;
+}
+
+#[async_trait]
+pub trait MenuItemOpsPort: Send + Sync {
+    async fn fetch_many(
+        &self,
+        variant_ids: &[Uuid],
+    ) -> Result<Vec<menu_item_ops_repo::MenuItemOpsRow>, sqlx::Error>;
+    async fn mark_sold_out(
+        &self,
+        variant_id: Uuid,
+        until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), sqlx::Error>;
+    async fn revive(&self, variant_id: Uuid) -> Result<(), sqlx::Error>;
+    async fn set_ops(
+        &self,
+        variant_id: Uuid,
+        prep_minutes: i32,
+        daypart_start: Option<chrono::NaiveTime>,
+        daypart_end: Option<chrono::NaiveTime>,
+        days: Vec<i32>,
+    ) -> Result<(), sqlx::Error>;
 }

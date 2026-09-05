@@ -101,6 +101,7 @@ pub struct UpdateVendor {
 }
 
 /// Repository for marketplace vendors + the commission ledger.
+#[derive(Clone)]
 pub struct VendorRepo {
     pool: PgPool,
 }

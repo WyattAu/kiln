@@ -243,10 +243,10 @@ pub async fn webhook(
                 .stripe_repo()
                 .find_by_intent_id(payment_intent_id)
                 .await
-                && let Ok(Some((vendor_id, subtotal, commission_percent))) =
-                    ecom_db::repositories::vendor_repo::VendorRepo::new(state.pool().clone())
-                        .commission_context(payment.order_id)
-                        .await
+                && let Ok(Some((vendor_id, subtotal, commission_percent))) = state
+                    .vendor_repo()
+                    .commission_context(payment.order_id)
+                    .await
             {
                 let money = ecom_core::Money::from_decimal(subtotal);
                 match ops_vendor::commission::split(money, commission_percent) {

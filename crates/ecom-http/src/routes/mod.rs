@@ -380,6 +380,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(promo_codes::validate_promo_code),
         )
         .route("/orders/lookup", post(orders::lookup_order))
+        .route(
+            "/orders/{token}/pickup-code",
+            post(orders::verify_pickup_code),
+        )
         .route("/orders/preview", post(fx::preview_order))
         .route(
             "/checkout-sessions",

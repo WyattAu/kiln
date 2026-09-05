@@ -76,8 +76,7 @@ pub async fn availability(
         ));
     }
 
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     let rows = repo.fetch_many(&ids).await?;
     let now = chrono::Utc::now();
     let (local_time, weekday) =
@@ -150,8 +149,7 @@ pub async fn prep_quote(
         return Err(CoreError::BadRequest("items must not be empty".into()));
     }
 
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     let ids: Vec<Uuid> = items.iter().map(|i| i.variant_id).collect();
     let rows = repo.fetch_many(&ids).await?;
     let now = chrono::Utc::now();
@@ -231,8 +229,7 @@ pub async fn mark_sold_out(
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
     assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     repo.mark_sold_out(variant_id, body.until)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -246,8 +243,7 @@ pub async fn bulk_sold_out(
     Json(body): Json<BulkSoldOutRequest>,
 ) -> Result<Json<ApiResponse<usize>>, CoreError> {
     require_food_ops(&state)?;
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     let mut count = 0;
     for variant_id in &body.variant_ids {
         if assert_vendor_variant(state.pool(), auth.0, *variant_id)
@@ -282,8 +278,7 @@ pub async fn revive(
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
     assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     repo.revive(variant_id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -299,8 +294,7 @@ pub async fn set_ops(
 ) -> Result<Json<ApiResponse<()>>, CoreError> {
     require_food_ops(&state)?;
     assert_vendor_variant(state.pool(), auth.0, variant_id).await?;
-    let repo =
-        ecom_db::repositories::menu_item_ops_repo::MenuItemOpsRepo::new(state.pool().clone());
+    let repo = state.menu_item_ops_repo();
     repo.set_ops(
         variant_id,
         body.prep_minutes,
