@@ -1,6 +1,6 @@
 [package]
 name = "blobkit"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.85"
 description = "Unified blob storage — trait + Memory + Local + S3 (aws-sdk-s3). Replaces S3Client::from_conf duplication."
@@ -50,3 +50,9 @@ tracing = ["dep:tracing"]
 [[bench]]
 name = "blob_bench"
 harness = false
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+indexing_slicing = "deny"
+panic = "deny"
