@@ -726,7 +726,12 @@ impl OrderRepo {
             let channel = attr.channel.unwrap_or("direct");
             let utm_campaign = attr.utm_campaign;
             let visitor_id = attr.visitor_id;
-            let client_session_id = attr.client_session_id;
+            // Column is UUID; the frontend sends a string that may be
+            // empty or non-UUID — parse or NULL (a text bind hard-errors
+            // the whole INSERT, 500ing order creation).
+            let client_session_id = attr
+                .client_session_id
+                .and_then(|s| uuid::Uuid::parse_str(s).ok());
             let referrer = attr.referrer;
             let landing_path = attr.landing_path;
             sqlx::query(

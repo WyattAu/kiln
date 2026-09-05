@@ -702,6 +702,12 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // shipment (every existing row); new orders persist the strategy
         // that owns their lifecycle.
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilment_method text",
+        // fulfilment_method was added as bare nullable text, leaving legacy
+        // rows NULL — and OrderRow decodes it as non-Option String, so every
+        // admin order query 500'd on legacy data (prod: 183/194 rows NULL).
+        // Backfill + set the default the column was always meant to have.
+        "UPDATE orders SET fulfilment_method = 'shipment' WHERE fulfilment_method IS NULL",
+        "ALTER TABLE orders ALTER COLUMN fulfilment_method SET DEFAULT 'shipment'",
         // Affiliate auto-approve previously keyed on 'delivered' only;
         // 'collected' is the same "customer has the goods" terminal
         // state for collection orders. Recreate the trigger function
