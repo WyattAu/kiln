@@ -1,6 +1,6 @@
 # AGENTS.md — ecom-engine
 
-Shared Rust e-commerce engine. Workspace of **13 crates** consumed by brand repos via git dependency.
+Shared Rust e-commerce engine. Workspace of **21 crates** (14 ecom/ops + 7 vendored kits) consumed by brand repos via git dependency.
 
 ## Crate Map
 
@@ -144,7 +144,7 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 
 ## CI Pipeline (Forgejo)
 
-`lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage and miri are `continue-on-error: true`.
+`lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage, miri, semgrep, typos, udeps and the cargo-audit step are `continue-on-error: true` (advisory). Gating: lint, unit tests, `test-integration` (live Postgres), `fresh-chain`, `deny`, release build.
 
 ## Gotchas
 
@@ -154,7 +154,7 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 - Route file: `ecom-http/src/routes/mod.rs` has 805 lines of route registration. Use `grep` to find where a handler is mounted.
 - `ecom-wallet` compiles to both `cdylib` (WASM) and `rlib` (native) — don't break the WASM target.
 - Brand repos depend on this workspace via git. Breaking changes here break downstream.
-- **Hexagonal boundary leaks**: `admin_orders.rs:310` calls `OrderRepo::new()` directly (invoice PDF handler). `bacs_dd.rs:38,92` calls `BacsDdRepo::new()` directly — there is no `BacsDdPort` or `BacsDdAdapter`. If adding new entities, always go through ports/adapters. If fixing these, add the missing port/adapter.
+- **Hexagonal boundary leaks**: `admin_orders.rs` calls `OrderRepo::new()` directly (several sites) (invoice PDF handler). `bacs_dd.rs:38,92` calls `BacsDdRepo::new()` directly — there is no `BacsDdPort` or `BacsDdAdapter`. If adding new entities, always go through ports/adapters. If fixing these, add the missing port/adapter.
 - **Two ID macros**: `newtype_uuid!` (`types.rs`, v7/`Uuid::now_v7()`, adds `Ord`) and `define_id!` (`ids.rs`, v4/`Uuid::new_v4()`, adds `From<&$name>`). They generate different APIs. New ID types should use whichever is appropriate — or reconcile them.
 - **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files. (Note: ~3 in production code, ~22 in tests.)
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.

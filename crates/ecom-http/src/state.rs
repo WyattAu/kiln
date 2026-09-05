@@ -6,11 +6,11 @@ use crate::adapters::{
     ActivityFeedAdapter, AddressAdapter, AlertAdapter, AnalyticsAdapter, AuditAdapter,
     BatchAdapter, BlogAdapter, CatalogAdapter, CheckoutSessionAdapter, ClaimAdapter,
     CustomerAdapter, CustomerGroupAdapter, EmailLogAdapter, FeatureFlagAdapter, FenaAdapter,
-    FraudAdapter, FxRatesAdapter, GdprAdapter, LoyaltyAdapter, NiftiPayAdapter,
-    NotificationPrefsAdapter, OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter,
-    PurchaseOrderAdapter, RefundAdapter, ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter,
-    SeoInternalLinkAdapter, SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter,
-    StripeAdapter, SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
+    FraudAdapter, FxRatesAdapter, GdprAdapter, LoyaltyAdapter, NotificationPrefsAdapter,
+    OrderAdapter, PayPalAdapter, PaymentAdapter, PromoAdapter, PurchaseOrderAdapter, RefundAdapter,
+    ReviewAdapter, SeoBacklinkAdapter, SeoGlossaryAdapter, SeoInternalLinkAdapter,
+    SeoRedirectAdapter, ShippingAdapter, StockAdjustmentAdapter, StripeAdapter,
+    SubscriptionAdapter, TaxAdapter, TierPricingAdapter, UserAdapter, WallidAdapter,
     WishlistAdapter, WorkflowAdapter,
 };
 use crate::cache::CacheLayer;
@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
     CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort,
-    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort, NiftiPayPort,
+    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
     NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
     RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
     ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
@@ -92,7 +92,6 @@ pub struct AppState {
     audit: Arc<dyn AuditPort>,
     gdpr: Arc<dyn GdprPort>,
     fena: Arc<dyn FenaPort>,
-    niftipay: Arc<dyn NiftiPayPort>,
     /// Brand-extension hooks (set once by the brand binary after
     /// construction; empty = no brand policy). See `ecom_core::hooks`.
     payment_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn PaymentConfirmedHook>>>,
@@ -224,7 +223,6 @@ impl AppState {
             audit: Arc::new(AuditAdapter::new(pool.clone())),
             gdpr: Arc::new(GdprAdapter::new(pool.clone())),
             fena: Arc::new(FenaAdapter::new(pool.clone())),
-            niftipay: Arc::new(NiftiPayAdapter::new(pool.clone())),
             payment_hooks: std::sync::OnceLock::new(),
             user_registered_hooks: std::sync::OnceLock::new(),
             fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
@@ -581,12 +579,6 @@ impl AppState {
     #[must_use]
     pub fn fena_repo(&self) -> &Arc<dyn FenaPort> {
         &self.fena
-    }
-
-    /// Get the `NiftiPay` port.
-    #[must_use]
-    pub fn niftipay_repo(&self) -> &Arc<dyn NiftiPayPort> {
-        &self.niftipay
     }
 
     /// Register brand payment-confirmation hooks. Set once by the brand

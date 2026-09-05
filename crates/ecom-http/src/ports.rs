@@ -1142,51 +1142,6 @@ pub trait FenaPort: Send + Sync {
     ) -> Result<Option<(String, String, String, Decimal, Decimal)>, sqlx::Error>;
 }
 
-// ── NiftiPay (card-to-crypto) ─────────────────────────────────────
-
-/// Storage port for `NiftiPay` hosted-checkout attempts.
-#[async_trait]
-pub trait NiftiPayPort: Send + Sync {
-    async fn find_pending_payment_order(
-        &self,
-        order_id: Uuid,
-    ) -> Result<Option<(Uuid, String, Decimal, String)>, sqlx::Error>;
-    #[allow(clippy::too_many_arguments)]
-    async fn create_payment(
-        &self,
-        order_id: Uuid,
-        niftipay_order_id: &str,
-        reference: &str,
-        fiat_amount: Decimal,
-        fiat_currency: &str,
-        network: &str,
-        asset: &str,
-        checkout_url: &str,
-    ) -> Result<Uuid, sqlx::Error>;
-    async fn latest_by_order(
-        &self,
-        order_id: Uuid,
-    ) -> Result<Option<niftipay_repo::NiftiPayPaymentRow>, sqlx::Error>;
-    async fn find_by_niftipay_order_id(
-        &self,
-        niftipay_order_id: &str,
-    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error>;
-    async fn find_by_reference(
-        &self,
-        reference: &str,
-    ) -> Result<Option<(Uuid, Uuid, String)>, sqlx::Error>;
-    async fn update_payment_status(
-        &self,
-        payment_id: Uuid,
-        status: &str,
-        paid_at: Option<DateTime<Utc>>,
-    ) -> Result<(), sqlx::Error>;
-    async fn get_status_by_order(
-        &self,
-        order_id: Uuid,
-    ) -> Result<Option<niftipay_repo::NiftiPayStatusRow>, sqlx::Error>;
-}
-
 // ── Purchase Orders (B2B) ──────────────────────────────────────────
 
 #[async_trait]

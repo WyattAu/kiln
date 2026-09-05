@@ -93,7 +93,7 @@ pub async fn update_location(
         body.heading,
     )
     .await
-    .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+    .map_err(|e| CoreError::Internal(e.into()))?;
 
     Ok(axum::Json(serde_json::json!({"status": "ok"})))
 }
@@ -141,7 +141,7 @@ pub async fn accept_assignment(
 
     let claimed = ops_dispatch::schema::claim_assignment(state.pool(), id, rider_id)
         .await
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+        .map_err(|e| CoreError::Internal(e.into()))?;
 
     if !claimed {
         return Err(CoreError::Conflict(
@@ -217,7 +217,7 @@ async fn advance(
 ) -> Result<axum::Json<ApiResponse<AssignmentRow>>, CoreError> {
     let claimed = ops_dispatch::schema::advance_assignment(state.pool(), id, to)
         .await
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("{e}")))?;
+        .map_err(|e| CoreError::Internal(e.into()))?;
 
     if !claimed {
         return Err(CoreError::Conflict(
