@@ -7,6 +7,7 @@
 //! downward. All monetary values use `rust_decimal::Decimal` — never `f64`.
 
 use std::io::{BufWriter, Cursor};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -144,7 +145,9 @@ pub struct InvoiceData {
     /// Terms-of-service URL.
     pub terms_url: String,
     /// PNG logo bytes rendered in the header (empty = text wordmark).
-    pub logo: Option<Vec<u8>>,
+    /// `Arc<[u8]>` so assembling `InvoiceData` from `BrandInfo` (or cloning it)
+    /// is a refcount bump instead of an ~80 KB byte copy.
+    pub logo: Option<Arc<[u8]>>,
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -739,14 +742,14 @@ impl<'a> Renderer<'a> {
         header_bottom: f32,
         header_h: f32,
     ) -> bool {
-        let Some(bytes) = &data.logo else {
+        let Some(bytes) = data.logo.as_deref() else {
             return false;
         };
         // Decode to a `DynamicImage` so we can downscale before embedding:
         // printpdf stores the image data uncompressed, so the full-resolution
         // source logo (2436x845) would bloat every PDF to ~8 MB.
-        let Ok(reader) = printpdf::image_crate::io::Reader::new(Cursor::new(bytes.as_slice()))
-            .with_guessed_format()
+        let Ok(reader) =
+            printpdf::image_crate::io::Reader::new(Cursor::new(bytes)).with_guessed_format()
         else {
             return false;
         };
@@ -1091,7 +1094,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
             .expect("PNG encode");
         let mut data = sample_data();
-        data.logo = Some(png);
+        data.logo = Some(Arc::from(png));
         let bytes = generate_invoice_pdf(&data).expect("PDF generation should succeed");
         assert!(!bytes.is_empty(), "PDF bytes must not be empty");
         assert_eq!(&bytes[..5], b"%PDF-");

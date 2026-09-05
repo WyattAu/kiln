@@ -27,7 +27,11 @@ fn dec(whole: i64, cents: i64) -> Decimal {
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let out_path = args.next().unwrap_or_else(|| "invoice-preview.pdf".into());
-    let logo = args.next().map(fs::read).transpose()?;
+    let logo = args
+        .next()
+        .map(fs::read)
+        .transpose()?
+        .map(std::sync::Arc::from);
 
     let now = Utc::now();
     let data = InvoiceData {

@@ -52,7 +52,11 @@ pub struct BrandInfo {
     /// Terms-of-service URL.
     pub terms_url: String,
     /// PNG logo bytes rendered in the invoice header (empty = text wordmark).
-    pub logo: Option<Vec<u8>>,
+    /// `Arc<[u8]>` keeps `BrandInfo` cheap to clone — `AppState` (which holds
+    /// it) is deep-cloned per request by the axum middleware stack, and a
+    /// plain `Vec<u8>` copy of the ~80 KB logo per clone was driving jemalloc
+    /// into geometrically growing, never-released arena extents (OOMs).
+    pub logo: Option<Arc<[u8]>>,
 }
 /// Orchestrates invoice generation and delivery.
 pub struct InvoiceSender {
@@ -268,7 +272,7 @@ pub fn assemble_invoice_data(
         terms_url: brand.terms_url.clone(),
         discount_amount: discount,
         promo_code: order.promo_code.clone(),
-        logo: brand.logo.clone(),
+        logo: brand.logo.clone(), // Arc bump — no byte copy (OOM fix)
     }
 }
 

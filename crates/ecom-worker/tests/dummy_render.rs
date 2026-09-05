@@ -21,7 +21,7 @@ use uuid::Uuid;
 use ecom_worker::invoice_generator::{InvoiceData, InvoiceLineItem, generate_invoice_pdf};
 
 /// Builds a complete `InvoiceData` for the dummy render.
-fn build_dummy_invoice(invoice_number: &str, logo: Option<Vec<u8>>) -> InvoiceData {
+fn build_dummy_invoice(invoice_number: &str, logo: Option<std::sync::Arc<[u8]>>) -> InvoiceData {
     let items = vec![
         InvoiceLineItem {
             description: "BPC-157 \u{2014} 5mg".to_string(),
@@ -110,7 +110,7 @@ fn render_kp_dummy_invoice_pdf() {
     // Defensive invariant: confirm the helper did its job.
     assert_eq!(invoice_number, "INV-20260812-0042");
 
-    let data = build_dummy_invoice(&invoice_number, Some(logo_bytes));
+    let data = build_dummy_invoice(&invoice_number, Some(std::sync::Arc::from(logo_bytes)));
     let pdf = generate_invoice_pdf(&data).expect("PDF gen");
     fs::write(&out_path, &pdf).expect("write pdf");
     eprintln!("wrote {} bytes to {}", pdf.len(), out_path);

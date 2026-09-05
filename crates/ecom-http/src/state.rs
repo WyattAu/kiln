@@ -54,7 +54,11 @@ pub struct AppState {
     invoice_sender: Option<SharedInvoiceSender>,
     /// Brand context (name, legal entity, address, logo bytes) shared by the
     /// invoice email sender and the admin PDF-download endpoint.
-    invoice_brand: Option<BrandInfo>,
+    /// `Arc`-wrapped: `AppState` is deep-cloned per request by the axum
+    /// middleware stack, and a plain `BrandInfo` copy (which owns an ~80 KB
+    /// logo `Vec<u8>`) per clone was the root cause of the production OOMs
+    /// (jemalloc extent-growth ratchet — see kp_ecom docs/OOM_POSTMORTEM.md).
+    invoice_brand: Option<Arc<BrandInfo>>,
     email_globals: Option<Arc<EmailGlobals>>,
     /// Distributed Redis worker lock, when Redis is available. Shared with
     /// worker-spawning code and admin manual-trigger routes so every cycle
@@ -336,14 +340,14 @@ impl AppState {
     /// Set the shared invoice brand context (used by the admin PDF endpoint).
     #[must_use]
     pub fn with_invoice_brand(mut self, brand: BrandInfo) -> Self {
-        self.invoice_brand = Some(brand);
+        self.invoice_brand = Some(Arc::new(brand));
         self
     }
 
     /// Get the shared invoice brand context, if configured.
     #[must_use]
-    pub const fn invoice_brand(&self) -> Option<&BrandInfo> {
-        self.invoice_brand.as_ref()
+    pub fn invoice_brand(&self) -> Option<&BrandInfo> {
+        self.invoice_brand.as_deref()
     }
 
     /// Set the distributed worker lock (built once at startup from the Redis
@@ -1022,6 +1026,6 @@ pub fn brand_info_from_config(
         currency: brand.currency.default.clone(),
         disclaimer,
         terms_url,
-        logo,
+        logo: logo.map(Arc::from),
     }
 }
