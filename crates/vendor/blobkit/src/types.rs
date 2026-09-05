@@ -346,9 +346,11 @@ impl FromStr for BlobId {
                 ));
             }
             let mut bytes = [0u8; 16];
-            for i in 0..16 {
-                let hex = &s[i * 2..i * 2 + 2];
-                bytes[i] = u8::from_str_radix(hex, 16)
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                let hex = s.get(i * 2..i * 2 + 2).ok_or_else(|| {
+                    crate::error::BlobError::invalid_key("invalid hex in BlobId")
+                })?;
+                *byte = u8::from_str_radix(hex, 16)
                     .map_err(|_| crate::error::BlobError::invalid_key("invalid hex in BlobId"))?;
             }
             Ok(Self(bytes))

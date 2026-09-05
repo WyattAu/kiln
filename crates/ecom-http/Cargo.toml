@@ -57,6 +57,7 @@ async-stream = "0.3"
 tokio-stream = "0.1"
 futures = "0.3"
 dashmap.workspace = true
+ws-kit.workspace = true
 sha2.workspace = true
 bytes.workspace = true
 utoipa.workspace = true

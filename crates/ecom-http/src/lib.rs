@@ -21,6 +21,7 @@
 #![allow(missing_docs)]
 
 pub mod adapters;
+pub mod admin_feed;
 pub mod cache;
 pub mod circuit_breaker;
 pub mod composition;

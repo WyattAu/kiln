@@ -96,6 +96,8 @@ pub struct AppState {
     /// construction; empty = no brand policy). See `ecom_core::hooks`.
     payment_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn PaymentConfirmedHook>>>,
     user_registered_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn UserRegisteredHook>>>,
+    /// Admin terminal feed (single-poller broadcast fanout).
+    admin_feed: crate::admin_feed::AdminFeedHub,
     fx_rates: Arc<dyn FxRatesPort>,
     purchase_orders: Arc<dyn PurchaseOrderPort>,
     promo_codes: Arc<dyn PromoPort>,
@@ -225,6 +227,7 @@ impl AppState {
             fena: Arc::new(FenaAdapter::new(pool.clone())),
             payment_hooks: std::sync::OnceLock::new(),
             user_registered_hooks: std::sync::OnceLock::new(),
+            admin_feed: crate::admin_feed::AdminFeedHub::new(),
             fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
             promo_codes: Arc::new(PromoAdapter::new(pool.clone())),
@@ -592,7 +595,7 @@ impl AppState {
         let _ = self.user_registered_hooks.set(hooks);
     }
 
-    /// Cloned payment-hook list for workers constructed outside AppState
+    /// Cloned payment-hook list for workers constructed outside `AppState`
     /// (the on-chain poller gets hooks via its own builder).
     #[must_use]
     pub fn payment_hooks_cloned(&self) -> Vec<std::sync::Arc<dyn PaymentConfirmedHook>> {
@@ -607,6 +610,13 @@ impl AppState {
                 hook.on_payment_confirmed(ctx).await;
             }
         }
+    }
+
+    /// Admin terminal feed hub (subscribe for SSE connections; the feed
+    /// poller broadcasts into it).
+    #[must_use]
+    pub const fn admin_feed_hub(&self) -> &crate::admin_feed::AdminFeedHub {
+        &self.admin_feed
     }
 
     /// Invoke every registered user-registered hook (warn-only).
