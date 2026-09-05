@@ -600,6 +600,13 @@ impl AppState {
         let _ = self.user_registered_hooks.set(hooks);
     }
 
+    /// Cloned payment-hook list for workers constructed outside AppState
+    /// (the on-chain poller gets hooks via its own builder).
+    #[must_use]
+    pub fn payment_hooks_cloned(&self) -> Vec<std::sync::Arc<dyn PaymentConfirmedHook>> {
+        self.payment_hooks.get().cloned().unwrap_or_default()
+    }
+
     /// Invoke every registered payment-confirmation hook. Warn-only:
     /// a hook failure must never fail the payment.
     pub async fn run_payment_confirmed(&self, ctx: &PaymentConfirmation) {
