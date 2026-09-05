@@ -124,6 +124,12 @@ pub struct AppState {
     seo_glossary: Arc<dyn SeoGlossaryPort>,
     customers: Arc<dyn CustomerPort>,
     stock_adjustments: Arc<dyn StockAdjustmentPort>,
+    delivery_runs: Arc<dyn crate::ports::DeliveryRunPort>,
+    vendors: Arc<dyn crate::ports::VendorPort>,
+    rider_profiles: Arc<dyn crate::ports::RiderProfilePort>,
+    menu_item_ops: Arc<dyn crate::ports::MenuItemOpsPort>,
+    bacs_dd: Arc<ecom_db::repositories::bacs_dd_repo::BacsDdRepo>,
+    creator: Arc<ecom_db::repositories::creator_repo::CreatorRepo>,
     alerts: Arc<dyn AlertPort>,
     workflows: Arc<dyn WorkflowPort>,
     activity_feed: Arc<dyn ActivityFeedPort>,
@@ -256,6 +262,16 @@ impl AppState {
             seo_glossary: Arc::new(SeoGlossaryAdapter::new(pool.clone())),
             customers: Arc::new(CustomerAdapter::new(pool.clone())),
             stock_adjustments: Arc::new(StockAdjustmentAdapter::new(pool.clone())),
+            delivery_runs: Arc::new(crate::adapters::DeliveryRunAdapter::new(pool.clone())),
+            vendors: Arc::new(crate::adapters::VendorAdapter::new(pool.clone())),
+            rider_profiles: Arc::new(crate::adapters::RiderProfileAdapter::new(pool.clone())),
+            menu_item_ops: Arc::new(crate::adapters::MenuItemOpsAdapter::new(pool.clone())),
+            bacs_dd: Arc::new(ecom_db::repositories::bacs_dd_repo::BacsDdRepo::new(
+                pool.clone(),
+            )),
+            creator: Arc::new(ecom_db::repositories::creator_repo::CreatorRepo::new(
+                pool.clone(),
+            )),
             alerts: Arc::new(AlertAdapter::new(pool.clone())),
             workflows: Arc::new(WorkflowAdapter::new(pool.clone())),
             activity_feed: Arc::new(ActivityFeedAdapter::new(pool.clone())),
@@ -774,6 +790,30 @@ impl AppState {
     #[must_use]
     pub fn stock_adjustment_repo(&self) -> &Arc<dyn StockAdjustmentPort> {
         &self.stock_adjustments
+    }
+
+    pub fn delivery_run_repo(&self) -> &Arc<dyn crate::ports::DeliveryRunPort> {
+        &self.delivery_runs
+    }
+
+    pub fn vendor_repo(&self) -> &Arc<dyn crate::ports::VendorPort> {
+        &self.vendors
+    }
+
+    pub fn rider_profile_repo(&self) -> &Arc<dyn crate::ports::RiderProfilePort> {
+        &self.rider_profiles
+    }
+
+    pub fn menu_item_ops_repo(&self) -> &Arc<dyn crate::ports::MenuItemOpsPort> {
+        &self.menu_item_ops
+    }
+
+    pub const fn bacs_dd_repo(&self) -> &Arc<ecom_db::repositories::bacs_dd_repo::BacsDdRepo> {
+        &self.bacs_dd
+    }
+
+    pub const fn creator_repo(&self) -> &Arc<ecom_db::repositories::creator_repo::CreatorRepo> {
+        &self.creator
     }
 
     /// Get the alert port.

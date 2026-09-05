@@ -1973,7 +1973,8 @@ pub async fn register_rider(
             _ => CoreError::Internal(e.into()),
         })?;
 
-    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profile = state
+        .rider_profile_repo()
         .upsert(
             user.id,
             &format!("{} {}", body.first_name.trim(), body.last_name.trim()),

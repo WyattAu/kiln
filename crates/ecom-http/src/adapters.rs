@@ -6,12 +6,13 @@
 
 use crate::ports::{
     ActivityFeedPort, AddressPort, AlertPort, AnalyticsPort, AuditPort, BatchPort, BlogPort,
-    CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, EmailLogPort,
-    FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
-    NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort, PurchaseOrderPort,
-    RefundPort, ReviewPort, SeoBacklinkPort, SeoGlossaryPort, SeoInternalLinkPort, SeoRedirectPort,
-    ShippingPort, StockAdjustmentPort, StripePort, SubscriptionPort, TaxPort, TierPricingPort,
-    UserPort, WallidPort, WishlistPort, WorkflowPort,
+    CatalogPort, CheckoutSessionPort, ClaimPort, CustomerGroupPort, CustomerPort, DeliveryRunPort,
+    EmailLogPort, FeatureFlagPort, FenaPort, FraudPort, FxRatesPort, GdprPort, LoyaltyPort,
+    MenuItemOpsPort, NotificationPrefsPort, OrderPort, PayPalPort, PaymentPort, PromoPort,
+    PurchaseOrderPort, RefundPort, ReviewPort, RiderProfilePort, SeoBacklinkPort, SeoGlossaryPort,
+    SeoInternalLinkPort, SeoRedirectPort, ShippingPort, StockAdjustmentPort, StripePort,
+    SubscriptionPort, TaxPort, TierPricingPort, UserPort, VendorPort, WallidPort, WishlistPort,
+    WorkflowPort,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -27,12 +28,13 @@ use ecom_db::repositories::{
     SeoInternalLinkRepo, SeoRedirectRepo, ShippingRepo, StockAdjustmentRepo, StripeRepo,
     SubscriptionRepo, TaxRepo, TierPricingRepo, UserRepo, WallidRepo, WishlistRepo, WorkflowRepo,
     activity_feed_repo, address_repo, alert_repo, audit_repo, batch_repo, blog_repo,
-    checkout_session_repo, claim_repo, customer_group_repo, customer_repo, email_log_repo,
-    feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo, loyalty_repo,
-    niftipay_repo, notification_prefs_repo, order_repo, payment_repo, paypal_repo, po_repo,
-    product_repo, promo_repo, refund_repo, review_repo, seo_backlink_repo, seo_glossary_repo,
-    seo_internal_link_repo, seo_redirect_repo, shipping_repo, stripe_repo, subscription_repo,
-    tax_repo, tier_pricing_repo, user_repo, wallid_repo, wishlist_repo, workflow_repo,
+    checkout_session_repo, claim_repo, customer_group_repo, customer_repo, delivery_run_repo,
+    email_log_repo, feature_flag_repo, fena_repo, fraud_repo, fx_rates_repo, gdpr_repo,
+    loyalty_repo, menu_item_ops_repo, notification_prefs_repo, order_repo, payment_repo,
+    paypal_repo, po_repo, product_repo, promo_repo, refund_repo, review_repo, rider_repo,
+    seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo, shipping_repo,
+    stripe_repo, subscription_repo, tax_repo, tier_pricing_repo, user_repo, vendor_repo,
+    wallid_repo, wishlist_repo, workflow_repo,
 };
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -636,6 +638,18 @@ impl UserPort for UserAdapter {
         email: &str,
     ) -> Result<(), sqlx::Error> {
         self.repo.anonymize_by_email(anonymized_email, email).await
+    }
+    async fn create_vendor_staff(
+        &self,
+        email: &str,
+        password_hash: &str,
+        vendor_id: Uuid,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<user_repo::UserRow, sqlx::Error> {
+        self.repo
+            .create_vendor_staff(email, password_hash, vendor_id, first_name, last_name)
+            .await
     }
 }
 
@@ -3355,5 +3369,341 @@ impl FxRatesPort for FxRatesAdapter {
     }
     async fn last_fetched(&self) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
         self.repo.last_fetched().await
+    }
+}
+
+// ── Marketplace ports (delivery runs / vendors / riders / menu ops) ──
+
+#[derive(Clone)]
+pub struct DeliveryRunAdapter {
+    repo: delivery_run_repo::DeliveryRunRepo,
+    pool: PgPool,
+}
+
+impl DeliveryRunAdapter {
+    #[must_use]
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            repo: delivery_run_repo::DeliveryRunRepo::new(pool.clone()),
+            pool,
+        }
+    }
+
+    const fn repo_pool(&self) -> &sqlx::PgPool {
+        &self.pool
+    }
+}
+
+#[async_trait]
+impl DeliveryRunPort for DeliveryRunAdapter {
+    async fn create_run(
+        &self,
+        rider_profile_id: Uuid,
+        vehicle_note: Option<&str>,
+        stops: &[delivery_run_repo::NewStop],
+    ) -> Result<
+        (
+            delivery_run_repo::DeliveryRun,
+            Vec<delivery_run_repo::RunStop>,
+        ),
+        sqlx::Error,
+    > {
+        self.repo
+            .create_run(rider_profile_id, vehicle_note, stops)
+            .await
+    }
+    async fn get_run(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<delivery_run_repo::DeliveryRun>, sqlx::Error> {
+        self.repo.get_run(id).await
+    }
+    async fn runs_for_rider(
+        &self,
+        rider_profile_id: Uuid,
+        active_only: bool,
+    ) -> Result<Vec<delivery_run_repo::DeliveryRun>, sqlx::Error> {
+        self.repo
+            .runs_for_rider(rider_profile_id, active_only)
+            .await
+    }
+    async fn active_runs(&self) -> Result<Vec<delivery_run_repo::DeliveryRun>, sqlx::Error> {
+        self.repo.active_runs().await
+    }
+    async fn run_stops(
+        &self,
+        run_id: Uuid,
+    ) -> Result<Vec<delivery_run_repo::RunStop>, sqlx::Error> {
+        self.repo.run_stops(run_id).await
+    }
+    async fn get_stop(
+        &self,
+        stop_id: Uuid,
+    ) -> Result<Option<delivery_run_repo::RunStop>, sqlx::Error> {
+        self.repo.get_stop(stop_id).await
+    }
+    async fn start_run(&self, run_id: Uuid, rider_profile_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.start_run(run_id, rider_profile_id).await
+    }
+    async fn collect_pickup(
+        &self,
+        stop_id: Uuid,
+        rider_profile_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.collect_pickup(stop_id, rider_profile_id).await
+    }
+    async fn drop_order(
+        &self,
+        stop_id: Uuid,
+        rider_profile_id: Uuid,
+        code_hash: &str,
+        code_expires_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(bool, Option<Uuid>), sqlx::Error> {
+        self.repo
+            .drop_order(stop_id, rider_profile_id, code_hash, code_expires_at)
+            .await
+    }
+    async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.maybe_advance_to_in_transit(run_id).await
+    }
+    async fn complete_run(
+        &self,
+        run_id: Uuid,
+        rider_profile_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.complete_run(run_id, rider_profile_id).await
+    }
+    async fn stop_email_context(
+        &self,
+        stop_id: Uuid,
+    ) -> Result<Option<(String, String, String, serde_json::Value, String)>, sqlx::Error> {
+        self.repo.stop_email_context(stop_id).await
+    }
+    async fn active_locker_sites(&self) -> Result<Vec<delivery_run_repo::LockerSite>, sqlx::Error> {
+        self.repo.active_locker_sites().await
+    }
+    async fn all_locker_sites(&self) -> Result<Vec<delivery_run_repo::LockerSite>, sqlx::Error> {
+        sqlx::query_as::<_, delivery_run_repo::LockerSite>(
+            "SELECT id, name, slug, address, lat, lng, hours, instructions, status
+             FROM locker_sites ORDER BY name ASC",
+        )
+        .fetch_all(self.repo_pool())
+        .await
+    }
+    async fn create_locker_site(
+        &self,
+        name: &str,
+        slug: &str,
+        address: Option<serde_json::Value>,
+        lat: Option<f64>,
+        lng: Option<f64>,
+        hours: Option<serde_json::Value>,
+        instructions: Option<&str>,
+    ) -> Result<delivery_run_repo::LockerSite, sqlx::Error> {
+        sqlx::query_as::<_, delivery_run_repo::LockerSite>(
+            "INSERT INTO locker_sites (id, name, slug, address, lat, lng, hours, instructions)
+             VALUES ($1, $2, $3, COALESCE($4, '{}'::jsonb), $5, $6, COALESCE($7, '{}'::jsonb), $8)
+             RETURNING id, name, slug, address, lat, lng, hours, instructions, status",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .bind(slug)
+        .bind(address)
+        .bind(lat)
+        .bind(lng)
+        .bind(hours)
+        .bind(instructions)
+        .fetch_one(self.repo_pool())
+        .await
+    }
+    async fn available_orders(&self) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+        let rows: Vec<(
+            Uuid,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            rust_decimal::Decimal,
+            Option<String>,
+        )> = sqlx::query_as(
+            r"SELECT o.id, o.order_number, o.first_name, LEFT(o.last_name, 1), o.status::text,
+                         o.total, v.name
+                    FROM orders o
+                    LEFT JOIN vendors v ON v.id = o.vendor_id
+                    LEFT JOIN LATERAL (
+                         SELECT s.run_id FROM delivery_run_stops s
+                          WHERE s.order_id = o.id AND s.kind = 'pickup'
+                            AND s.status IN ('pending', 'collected') LIMIT 1
+                    ) active ON true
+                   WHERE o.fulfilment_method = 'locker'
+                     AND o.status IN ('paid', 'processing')
+                     AND o.locker_site_id IS NOT NULL
+                     AND active.run_id IS NULL
+                   ORDER BY o.created_at ASC
+                   LIMIT 100",
+        )
+        .fetch_all(self.repo_pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, num, first, last_initial, status, total, vendor)| {
+                serde_json::json!({
+                    "id": id, "order_number": num,
+                    "buyer": format!("{first} {}.", last_initial.unwrap_or_default()),
+                    "status": status, "total": total, "vendor": vendor,
+                })
+            })
+            .collect())
+    }
+}
+
+#[derive(Clone)]
+pub struct VendorAdapter {
+    repo: vendor_repo::VendorRepo,
+}
+
+impl VendorAdapter {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: vendor_repo::VendorRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl VendorPort for VendorAdapter {
+    async fn list(
+        &self,
+        status: Option<&str>,
+    ) -> Result<Vec<vendor_repo::VendorSummary>, sqlx::Error> {
+        self.repo.list(status).await
+    }
+    async fn list_paginated(
+        &self,
+        status: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<vendor_repo::VendorSummary>, i64), sqlx::Error> {
+        self.repo.list_paginated(status, limit, offset).await
+    }
+    async fn get(&self, id: Uuid) -> Result<Option<vendor_repo::VendorRow>, sqlx::Error> {
+        self.repo.get(id).await
+    }
+    async fn by_slug(&self, slug: &str) -> Result<Option<vendor_repo::VendorRow>, sqlx::Error> {
+        self.repo.by_slug(slug).await
+    }
+    async fn create(
+        &self,
+        body: &vendor_repo::CreateVendor,
+    ) -> Result<vendor_repo::VendorRow, sqlx::Error> {
+        self.repo.create(body).await
+    }
+    async fn update(
+        &self,
+        id: Uuid,
+        body: &vendor_repo::UpdateVendor,
+    ) -> Result<vendor_repo::VendorRow, sqlx::Error> {
+        self.repo.update(id, body).await
+    }
+    async fn commission_context(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<(Uuid, rust_decimal::Decimal, rust_decimal::Decimal)>, sqlx::Error> {
+        self.repo.commission_context(order_id).await
+    }
+}
+
+#[derive(Clone)]
+pub struct RiderProfileAdapter {
+    repo: rider_repo::RiderProfileRepo,
+}
+
+impl RiderProfileAdapter {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: rider_repo::RiderProfileRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl RiderProfilePort for RiderProfileAdapter {
+    async fn upsert(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        phone: Option<&str>,
+        vehicle_type: Option<&str>,
+        zone_id: Option<Uuid>,
+    ) -> Result<rider_repo::RiderProfile, sqlx::Error> {
+        self.repo
+            .upsert(user_id, name, phone, vehicle_type, zone_id)
+            .await
+    }
+    async fn get_by_user_id(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<rider_repo::RiderProfile>, sqlx::Error> {
+        self.repo.get_by_user_id(user_id).await
+    }
+    async fn get(&self, id: Uuid) -> Result<Option<rider_repo::RiderProfile>, sqlx::Error> {
+        self.repo.get(id).await
+    }
+    async fn list(&self) -> Result<Vec<rider_repo::RiderProfile>, sqlx::Error> {
+        self.repo.list().await
+    }
+    async fn set_active(&self, id: Uuid, active: bool) -> Result<u64, sqlx::Error> {
+        self.repo.set_active(id, active).await
+    }
+    async fn set_status(&self, id: Uuid, status: &str) -> Result<u64, sqlx::Error> {
+        self.repo.set_status(id, status).await
+    }
+}
+
+#[derive(Clone)]
+pub struct MenuItemOpsAdapter {
+    repo: menu_item_ops_repo::MenuItemOpsRepo,
+}
+
+impl MenuItemOpsAdapter {
+    #[must_use]
+    pub const fn new(pool: PgPool) -> Self {
+        Self {
+            repo: menu_item_ops_repo::MenuItemOpsRepo::new(pool),
+        }
+    }
+}
+
+#[async_trait]
+impl MenuItemOpsPort for MenuItemOpsAdapter {
+    async fn fetch_many(
+        &self,
+        variant_ids: &[Uuid],
+    ) -> Result<Vec<menu_item_ops_repo::MenuItemOpsRow>, sqlx::Error> {
+        self.repo.fetch_many(variant_ids).await
+    }
+    async fn mark_sold_out(
+        &self,
+        variant_id: Uuid,
+        until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), sqlx::Error> {
+        self.repo.mark_sold_out(variant_id, until).await
+    }
+    async fn revive(&self, variant_id: Uuid) -> Result<(), sqlx::Error> {
+        self.repo.revive(variant_id).await
+    }
+    async fn set_ops(
+        &self,
+        variant_id: Uuid,
+        prep_minutes: i32,
+        daypart_start: Option<chrono::NaiveTime>,
+        daypart_end: Option<chrono::NaiveTime>,
+        days: Vec<i32>,
+    ) -> Result<(), sqlx::Error> {
+        self.repo
+            .set_ops(variant_id, prep_minutes, daypart_start, daypart_end, days)
+            .await
     }
 }

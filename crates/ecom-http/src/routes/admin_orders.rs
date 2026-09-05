@@ -440,7 +440,7 @@ pub async fn order_invoice_pdf(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Response<Body>, CoreError> {
-    let repo = OrderRepo::new(state.pool().clone());
+    let repo = state.order_repo();
     let order = repo
         .find_by_id(id)
         .await?
@@ -449,7 +449,7 @@ pub async fn order_invoice_pdf(
 
     // Prefer a previously-allocated invoice number; fall back to a deterministic
     // transient label so the generated PDF always carries a stable identifier.
-    let invoice_number = repo
+    let invoice_number = OrderRepo::new(state.pool().clone())
         .invoice_number_for(id)
         .await?
         .unwrap_or_else(|| format!("INV-DRAFT-{}", order.order_number));

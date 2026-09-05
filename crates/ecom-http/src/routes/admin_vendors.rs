@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, Query, State},
 };
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, pagination::PaginationParams};
-use ecom_db::repositories::vendor_repo::{CreateVendor, UpdateVendor, VendorRepo};
+use ecom_db::repositories::vendor_repo::{CreateVendor, UpdateVendor};
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -17,7 +17,8 @@ use crate::state::AppState;
 pub async fn list_public(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<Vec<ecom_db::repositories::vendor_repo::VendorRow>>>, CoreError> {
-    let vendors = VendorRepo::new(state.pool().clone())
+    let vendors = state
+        .vendor_repo()
         .list(Some("active"))
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -31,7 +32,8 @@ pub async fn get_by_slug(
     State(state): State<AppState>,
     Path(slug): Path<String>,
 ) -> Result<Json<ApiResponse<ecom_db::repositories::vendor_repo::VendorRow>>, CoreError> {
-    let vendor = VendorRepo::new(state.pool().clone())
+    let vendor = state
+        .vendor_repo()
         .by_slug(&slug)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -48,7 +50,8 @@ pub async fn admin_list(
 ) -> Result<Json<PaginatedResponse<ecom_db::repositories::vendor_repo::VendorSummary>>, CoreError> {
     let page = i64::from(params.page.unwrap_or(1).max(1));
     let per_page = i64::from(params.per_page.unwrap_or(50).clamp(1, 200));
-    let (rows, total) = VendorRepo::new(state.pool().clone())
+    let (rows, total) = state
+        .vendor_repo()
         .list_paginated(None, per_page, (page - 1) * per_page)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -68,7 +71,8 @@ pub async fn admin_create(
     if body.name.trim().is_empty() || body.slug.trim().is_empty() {
         return Err(CoreError::BadRequest("name and slug are required".into()));
     }
-    let vendor = VendorRepo::new(state.pool().clone())
+    let vendor = state
+        .vendor_repo()
         .create(&body)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -82,7 +86,8 @@ pub async fn admin_update(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateVendor>,
 ) -> Result<Json<ApiResponse<ecom_db::repositories::vendor_repo::VendorRow>>, CoreError> {
-    let vendor = VendorRepo::new(state.pool().clone())
+    let vendor = state
+        .vendor_repo()
         .update(id, &body)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -127,7 +132,8 @@ pub async fn create_vendor_staff(
         return Err(CoreError::BadRequest("valid email required".into()));
     }
     // Vendor must exist.
-    let vendor = VendorRepo::new(state.pool().clone())
+    let vendor = state
+        .vendor_repo()
         .get(id)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -135,7 +141,8 @@ pub async fn create_vendor_staff(
 
     let hash = ecom_auth::hash_password(&temp_password)?;
 
-    let user = ecom_db::repositories::user_repo::UserRepo::new(state.pool().clone())
+    let user = state
+        .user_repo()
         .create_vendor_staff(
             &email,
             &hash,

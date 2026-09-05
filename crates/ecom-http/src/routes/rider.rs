@@ -29,7 +29,8 @@ pub async fn rider_profile_id(state: &AppState, auth: &AuthUser) -> Result<Uuid,
     let Ok(uid) = auth.user_id.parse::<Uuid>() else {
         return Err(CoreError::Unauthorized);
     };
-    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profile = state
+        .rider_profile_repo()
         .get_by_user_id(uid)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
@@ -60,7 +61,8 @@ pub async fn me(
     let Ok(uid) = auth.user_id.parse::<Uuid>() else {
         return Err(CoreError::Unauthorized);
     };
-    let profile = ecom_db::repositories::rider_repo::RiderProfileRepo::new(state.pool().clone())
+    let profile = state
+        .rider_profile_repo()
         .get_by_user_id(uid)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?

@@ -8,7 +8,6 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use ecom_core::ApiResponse;
-use ecom_db::repositories::creator_repo::CreatorRepo;
 
 use crate::middleware::auth::{AuthUser, RequireAdmin};
 use crate::routes::auth::check_step_up;
@@ -55,7 +54,7 @@ pub async fn apply(
 
     let user_id = Uuid::parse_str(&auth.user_id)
         .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?;
-    let repo = CreatorRepo::new(state.pool().clone());
+    let repo = state.creator_repo();
     let links =
         serde_json::to_value(&body.social_links).map_err(|e| CoreError::Internal(e.into()))?;
     let row = repo
@@ -87,7 +86,7 @@ pub async fn my_profile(
         .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?;
     let pool = state.pool().clone();
     #[allow(clippy::significant_drop_tightening)]
-    let profile = CreatorRepo::new(pool.clone()).get(user_id).await?;
+    let profile = state.creator_repo().get(user_id).await?;
     let earnings: (Decimal,) = sqlx::query_as(
         r"SELECT COALESCE(SUM(amount), 0) FROM store_credit_transactions
             WHERE user_id = $1 AND reason = 'creator_earning'",
@@ -123,9 +122,7 @@ pub async fn admin_list(
     if !matches!(status, "pending" | "approved" | "rejected") {
         return Err(CoreError::BadRequest("Invalid status filter".into()));
     }
-    let rows = CreatorRepo::new(state.pool().clone())
-        .list_by_status(status, 100)
-        .await?;
+    let rows = state.creator_repo().list_by_status(status, 100).await?;
     Ok(Json(ApiResponse::ok(rows)))
 }
 
@@ -143,7 +140,8 @@ pub async fn admin_approve(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let reviewer = Uuid::parse_str(&auth.0.user_id)
         .map_err(|_| CoreError::BadRequest("Invalid admin ID".into()))?;
-    let ok = CreatorRepo::new(state.pool().clone())
+    let ok = state
+        .creator_repo()
         .approve(user_id, reviewer, body.note.as_deref())
         .await?;
     if !ok {
@@ -163,7 +161,8 @@ pub async fn admin_reject(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let reviewer = Uuid::parse_str(&auth.0.user_id)
         .map_err(|_| CoreError::BadRequest("Invalid admin ID".into()))?;
-    let ok = CreatorRepo::new(state.pool().clone())
+    let ok = state
+        .creator_repo()
         .reject(user_id, reviewer, body.note.as_deref())
         .await?;
     if !ok {
@@ -194,7 +193,7 @@ pub async fn admin_bonus(
         return Err(CoreError::BadRequest("Bonus must be positive".into()));
     }
     // Only approved creators can receive bonuses.
-    let repo = CreatorRepo::new(state.pool().clone());
+    let repo = state.creator_repo();
     let Some(profile) = repo.get(user_id).await? else {
         return Err(CoreError::NotFound(
             "No creator profile for this user".into(),

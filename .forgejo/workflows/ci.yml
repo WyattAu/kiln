@@ -22,6 +22,11 @@ jobs:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-lint
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-lint:/workspace/target-lint"
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +41,11 @@ jobs:
     name: Tests (nextest)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-test
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-test:/workspace/target-test"
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +66,9 @@ jobs:
     name: Integration tests (tests/ dirs, live Postgres)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-integration:/workspace/target-integration"
     timeout-minutes: 30
     services:
       postgres:
@@ -72,6 +85,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      CARGO_TARGET_DIR: /workspace/target-integration
       SQLX_OFFLINE: "true"
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/ecom_test
     steps:
@@ -97,6 +111,9 @@ jobs:
     name: Fresh-DB migration chain (every file, in order)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-fresh:/workspace/target-fresh"
     timeout-minutes: 15
     services:
       postgres:
@@ -116,6 +133,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      CARGO_TARGET_DIR: /workspace/target-fresh
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/chain_test
       PGPASSWORD: ecom
     steps:
@@ -139,6 +157,11 @@ jobs:
     name: Coverage (tarpaulin)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-coverage
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-coverage:/workspace/target-coverage"
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -166,6 +189,11 @@ jobs:
     name: UB Detection (Miri)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-miri
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-miri:/workspace/target-miri"
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -196,6 +224,11 @@ jobs:
     name: Spell Check (typos)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-typos
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-typos:/workspace/target-typos"
     timeout-minutes: 5
     continue-on-error: true
     steps:
@@ -214,6 +247,11 @@ jobs:
     name: Security (audit + deny)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-security
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-security:/workspace/target-security"
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -233,6 +271,11 @@ jobs:
     name: Unused Dependencies (udeps)
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-udeps
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-udeps:/workspace/target-udeps"
     timeout-minutes: 20
     continue-on-error: true
     steps:
@@ -250,6 +293,11 @@ jobs:
     name: Release Build
     runs-on: ubuntu-latest
     container: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+    env:
+      CARGO_TARGET_DIR: /workspace/target-build
+    volumes:
+      - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+      - "/opt/ci/cargo/target-build:/workspace/target-build"
     timeout-minutes: 30
     needs: [lint, test]
     steps:
