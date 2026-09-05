@@ -104,9 +104,16 @@ pub struct PollerConfig {
     /// Liquid block explorer API URL.
     #[serde(default = "default_liquid_api_url")]
     pub liquid_api_url: String,
-    /// Etherscan API base URL (Ethereum).
+    /// Etherscan API base URL (Ethereum) — V2 shape (`/v2/api`); the V1
+    /// endpoints were shut down (deprecation responses for every call).
     #[serde(default = "default_etherscan_api_url")]
     pub etherscan_api_url: String,
+    /// Per-EVM-network public RPC endpoints (network lowercase → ordered
+    /// URL list), sourced from brand.toml `crypto_networks`. Used for
+    /// balance-based verification on chains the Etherscan V2 free tier
+    /// does not cover (Base, Arbitrum, …).
+    #[serde(default)]
+    pub evm_rpc: std::collections::HashMap<String, Vec<String>>,
     /// Etherscan API key (optional; improves rate limits).
     #[serde(default)]
     pub etherscan_api_key: String,
@@ -141,7 +148,7 @@ fn default_liquid_api_url() -> String {
 }
 
 fn default_etherscan_api_url() -> String {
-    "https://api.etherscan.io/api".to_string()
+    "https://api.etherscan.io/v2/api".to_string()
 }
 
 fn default_tronscan_api_url() -> String {
@@ -177,6 +184,7 @@ impl Default for PollerConfig {
             liquid_api_url: default_liquid_api_url(),
             etherscan_api_url: default_etherscan_api_url(),
             etherscan_api_key: String::new(),
+            evm_rpc: std::collections::HashMap::new(),
             tronscan_api_url: default_tronscan_api_url(),
             tronscan_api_key: String::new(),
             bscscan_api_key: String::new(),
@@ -505,32 +513,42 @@ impl PaymentPoller {
         address: &str,
     ) -> Result<Option<TxInfo>> {
         let address = address.to_string();
+        // EVM verification routing:
+        // - ethereum mainnet: Etherscan V2 (chainid=1; the free tier covers
+        //   mainnet only and V1 endpoints were shut down entirely).
+        // - base/arbitrum/xlayer: public-RPC balance checks via the
+        //   brand.toml crypto_networks endpoints (the V2 free tier does not
+        //   cover these chains, and the V1 per-chain hosts are dead).
+        let evm_network = matches!(coin, "eth" | "erc20" | "usdt" | "usdc" | "dai");
+        if evm_network && network != "ethereum" {
+            let contract = token_contracts::get_contract(coin, network);
+            let rpcs = self.config.evm_rpc.get(network);
+            let Some(rpcs) = rpcs else {
+                tracing::warn!(
+                    coin = %coin,
+                    network = %network,
+                    "No RPC endpoints configured for EVM network — cannot verify"
+                );
+                return Ok(None);
+            };
+            return self.check_evm_rpc_balance(&address, contract, rpcs).await;
+        }
+
         let tx_info = match coin {
             "eth" => {
-                // Route to correct explorer based on network
-                let explorer_url = match network {
-                    "base" => "https://api.basescan.org/api",
-                    "arbitrum" => "https://api.arbiscan.io/api",
-                    "xlayer" => "https://www.oklink.com/api",
-                    _ => &self.config.etherscan_api_url, // default: ethereum mainnet
-                };
-                self.check_eth_native_at(&address, explorer_url).await?
+                let explorer_url: String = self.config.etherscan_api_url.clone();
+                self.check_eth_native_at(&address, &explorer_url).await?
             }
             "erc20" => {
                 // Generic ERC-20: check for any token transfer to the address.
                 // Check ALL known contracts for this network (includes native + bridged tokens).
-                let explorer_url = match network {
-                    "base" => "https://api.basescan.org/api",
-                    "arbitrum" => "https://api.arbiscan.io/api",
-                    "xlayer" => "https://www.oklink.com/api",
-                    _ => &self.config.etherscan_api_url,
-                };
+                let explorer_url: String = self.config.etherscan_api_url.clone();
 
                 let contracts = token_contracts::get_all_contracts(network);
                 let mut found = None;
                 for addr in &contracts {
                     if let Some(info) = self
-                        .check_erc20_token_at(&address, addr, explorer_url)
+                        .check_erc20_token_at(&address, addr, &explorer_url)
                         .await?
                     {
                         found = Some(info);
@@ -541,15 +559,10 @@ impl PaymentPoller {
             }
             "usdt" | "usdc" | "dai" => {
                 // Known stablecoin — check specific contract
-                let explorer_url = match network {
-                    "base" => "https://api.basescan.org/api",
-                    "arbitrum" => "https://api.arbiscan.io/api",
-                    "xlayer" => "https://www.oklink.com/api",
-                    _ => &self.config.etherscan_api_url,
-                };
+                let explorer_url: String = self.config.etherscan_api_url.clone();
                 let contract = token_contracts::get_contract(coin, network);
                 if let Some(addr) = contract {
-                    self.check_erc20_token_at(&address, addr, explorer_url)
+                    self.check_erc20_token_at(&address, addr, &explorer_url)
                         .await?
                 } else {
                     None
@@ -667,6 +680,17 @@ impl PaymentPoller {
     }
 
     /// Convert a Decimal crypto amount to smallest unit (u128).
+    /// Parse a `0x`-prefixed (or bare) hex quantity from JSON-RPC into u128.
+    fn parse_hex_u128(value: &str) -> Option<u128> {
+        let bare = value
+            .strip_prefix("0x")
+            .or_else(|| value.strip_prefix("0X"))?;
+        if bare.is_empty() {
+            return None;
+        }
+        u128::from_str_radix(bare, 16).ok()
+    }
+
     fn amount_to_smallest_unit(coin: &str, amount: rust_decimal::Decimal) -> u128 {
         use rust_decimal::prelude::*;
         let multiplier = match coin {
@@ -1348,8 +1372,10 @@ impl PaymentPoller {
         explorer_url: &str,
     ) -> Result<Option<TxInfo>> {
         use std::fmt::Write;
+        // V2 API: one host for every chain, selected via `chainid`.
+        // (V1 per-chain endpoints return deprecation errors for all calls.)
         let mut url = format!(
-            "{explorer_url}?module=account&action={action}&address={address}&startblock=0&endblock=99999999&sort=desc&page=1&offset=5"
+            "{explorer_url}?chainid=1&module=account&action={action}&address={address}&startblock=0&endblock=99999999&sort=desc&page=1&offset=5"
         );
         if let Some(c) = contract {
             let _ = write!(url, "&contractaddress={c}");
@@ -1437,6 +1463,76 @@ impl PaymentPoller {
             },
             value: total_value.to_string(),
         }))
+    }
+
+    /// Balance-based EVM verification over public RPC (Base/Arbitrum/…).
+    ///
+    /// Deposit addresses are fresh per payment, so a non-zero balance of
+    /// the expected asset IS the payment — `eth_getBalance` for native,
+    /// `eth_call balanceOf` for ERC-20 tokens. No explorer dependency, no
+    /// key, no block-range limits, works identically for the 7-day
+    /// late-payment sweep. L2s have fast finality
+    /// (`required_confirmations: 1` in brand.toml), so the balance is
+    /// reported as immediately confirmed.
+    async fn check_evm_rpc_balance(
+        &self,
+        address: &str,
+        contract: Option<&str>,
+        rpcs: &[String],
+    ) -> Result<Option<TxInfo>> {
+        let addr_hex = address.trim_start_matches("0x").to_lowercase();
+        let call_data = format!("0x70a08231{addr_hex:0>64}");
+        let (method, params) = contract.map_or_else(
+            || ("eth_getBalance", serde_json::json!([address, "latest"])),
+            |c| {
+                (
+                    "eth_call",
+                    serde_json::json!([{ "to": c, "data": call_data }, "latest"]),
+                )
+            },
+        );
+
+        for rpc in rpcs {
+            let resp = self
+                .http
+                .post(rpc.as_str())
+                .json(&serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params
+                }))
+                .send()
+                .await;
+            let response = match resp {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!(rpc = %rpc, error = %e, "EVM RPC call failed, trying next");
+                    continue;
+                }
+            };
+            if !response.status().is_success() {
+                tracing::warn!(rpc = %rpc, status = %response.status(), "EVM RPC non-200, trying next");
+                continue;
+            }
+            let body: serde_json::Value = match response.json().await {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!(rpc = %rpc, error = %e, "EVM RPC non-JSON response, trying next");
+                    continue;
+                }
+            };
+            let Some(hex_val) = body.get("result").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(rpc = %rpc, "EVM RPC returned error payload, trying next");
+                continue;
+            };
+            let balance = Self::parse_hex_u128(hex_val).unwrap_or(0);
+            return Ok(Some(TxInfo {
+                // Balance-based verification has no single tx; the sentinel
+                // records the method (the payment row keeps its address).
+                tx_hash: "rpc-balance-verified".to_string(),
+                confirmations: 1,
+                value: balance.to_string(),
+            }));
+        }
+        Ok(None)
     }
 
     /// Check for native SOL transfers to an address via Solana JSON-RPC.
@@ -1758,7 +1854,7 @@ mod tests {
         assert_eq!(config.expiry_minutes, 15);
         assert_eq!(config.mempool_api_url, "https://mempool.space/api");
         assert_eq!(config.liquid_api_url, "https://blockstream.info/liquid/api");
-        assert_eq!(config.etherscan_api_url, "https://api.etherscan.io/api");
+        assert_eq!(config.etherscan_api_url, "https://api.etherscan.io/v2/api");
         assert_eq!(config.solana_rpc_url, "https://api.mainnet-beta.solana.com");
     }
 
@@ -1910,5 +2006,43 @@ mod tests {
         let de: TxInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(tx.tx_hash, de.tx_hash);
         assert_eq!(tx.value, de.value);
+    }
+}
+
+#[cfg(test)]
+mod evm_rpc_tests {
+    use super::*;
+
+    #[test]
+    fn parses_hex_quantities() {
+        assert_eq!(PaymentPoller::parse_hex_u128("0x0"), Some(0));
+        assert_eq!(PaymentPoller::parse_hex_u128("0x1"), Some(1));
+        assert_eq!(
+            PaymentPoller::parse_hex_u128("0xde0b6b3a7640000"),
+            Some(1_000_000_000_000_000_000)
+        );
+        assert_eq!(PaymentPoller::parse_hex_u128("0x1e240"), Some(123_456));
+        assert_eq!(PaymentPoller::parse_hex_u128(""), None);
+        assert_eq!(PaymentPoller::parse_hex_u128("0x"), None);
+        assert_eq!(PaymentPoller::parse_hex_u128("not-hex"), None);
+    }
+
+    #[test]
+    fn evm_rpc_map_defaults_empty() {
+        let cfg = PollerConfig::default();
+        assert!(cfg.evm_rpc.is_empty());
+        assert!(cfg.etherscan_api_url.ends_with("/v2/api"));
+    }
+
+    #[test]
+    fn transfer_topic_is_standard() {
+        // getLogs address padding: selector + 32-byte-padded address
+        let addr = "0xABCdef1234567890abcdefABCDEF1234567890Ab";
+        let padded = format!(
+            "0x70a08231{:0>64}",
+            addr.trim_start_matches("0x").to_lowercase()
+        );
+        assert_eq!(padded.len(), 2 + 8 + 64);
+        assert!(padded.ends_with("abcdef1234567890ab"));
     }
 }

@@ -1173,6 +1173,10 @@ pub struct PaymentConfig {
     #[serde(default)]
     pub etherscan_api_key: String,
 
+    /// Multi-chain crypto network registry (`payments.crypto_networks`).
+    #[serde(default)]
+    pub crypto_networks: std::collections::HashMap<String, CryptoNetworkConfig>,
+
     /// `GoCardless` creditor scheme (e.g., `"sepa_core"`, `"bacs"`).
     #[serde(default)]
     pub gocardless_scheme: String,
@@ -1238,6 +1242,7 @@ impl Default for PaymentConfig {
             erc20_contracts: std::collections::HashMap::new(),
             solana_rpc_url: String::new(),
             etherscan_api_key: String::new(),
+            crypto_networks: std::collections::HashMap::new(),
             gocardless_scheme: String::new(),
             default_provider: default_payment_provider(),
             providers: default_providers(),
@@ -1266,6 +1271,7 @@ impl PaymentConfig {
             crypto_coins: self.crypto_coins.clone(),
             default_provider: self.default_provider.clone(),
             providers,
+            crypto_networks: self.crypto_networks.clone(),
         }
     }
 }
@@ -1279,6 +1285,57 @@ pub struct PublicPaymentConfig {
     pub default_provider: String,
     /// Payment providers with display configuration.
     pub providers: Vec<PublicPaymentProviderEntry>,
+    /// Multi-chain crypto network registry (RPC endpoints, confirmation
+    /// requirements) — served to the frontend for the network picker and
+    /// consumed by the payment poller for on-chain verification.
+    #[serde(default)]
+    pub crypto_networks: std::collections::HashMap<String, CryptoNetworkConfig>,
+}
+
+/// One entry of `payments.crypto_networks` (brand.toml).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CryptoNetworkConfig {
+    /// EIP-155 chain id (e.g. 1 = Ethereum, 8453 = Base).
+    #[serde(default)]
+    pub chain_id: u64,
+    /// Display name.
+    #[serde(default)]
+    pub name: String,
+    /// `L1` / `L2` label.
+    #[serde(default)]
+    pub chain_type: String,
+    /// `evm` / `tron` / `solana` family.
+    #[serde(default)]
+    pub chain_family: String,
+    /// Primary public RPC endpoint — used by on-chain verification.
+    #[serde(default)]
+    pub rpc_url: String,
+    /// Fallback RPCs, tried in order.
+    #[serde(default)]
+    pub fallback_rpc_urls: Vec<String>,
+    /// Explorer human URL.
+    #[serde(default)]
+    pub explorer_url: String,
+    /// Explorer API base (legacy V1 shape; the poller now prefers RPC).
+    #[serde(default)]
+    pub explorer_api_url: String,
+    /// Native gas symbol (e.g. `ETH`).
+    #[serde(default)]
+    pub native_symbol: String,
+    /// Average block time in seconds.
+    #[serde(default)]
+    pub block_time_seconds: f64,
+    /// Confirmations required before a payment is marked paid.
+    #[serde(default = "default_required_confirmations")]
+    pub required_confirmations: i32,
+    /// Whether customers may select this network. Missing = enabled.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Default confirmations for a crypto network entry.
+const fn default_required_confirmations() -> i32 {
+    1
 }
 
 /// Public payment provider entry (served to frontend).
