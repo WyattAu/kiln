@@ -128,7 +128,7 @@ impl UserRepo {
         sqlx::query_as::<_, UserRow>(
             r"UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
                WHERE id = $1
-               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at",
+               RETURNING id, email, password_hash, role::text, first_name, last_name, email_verified_at, created_at, updated_at, vendor_id",
         )
         .bind(id)
         .bind(first_name)

@@ -170,7 +170,7 @@ Schema reaches databases via TWO paths and both must produce the same objects:
 - Every new migration with DDL **must** ship its boot-patch twin in the same commit (the `fresh-chain` CI job + `crates/ecom-db/tests/fresh_chain.rs` enforce convergence).
 - sqlx migration files are **up-only, executed whole** — never paste a "Down" section into them (a pasted Down block in `1700000053` self-reversed the migration and broke fresh DBs at `1700000054`).
 - Watch migration **ordering**: a file consuming `promo_codes`/`store_credit_transactions`/`dispatch_zones`/`invoice_number`/`constituents` runs BEFORE those creators; `1749999999_fresh_chain_dependency_tables.sql` pre-creates them idempotently — extend it rather than renumbering applied migrations.
-- Food-ops-only tables (`rider_profiles`, `dispatch_zones` beyond the FK stub, `locker_sites`, `delivery_runs`) are deliberately NOT boot-patched — commerce binaries never query them.
+- Boot-patched marketplace tables: `locker_sites`, `delivery_runs`, `delivery_run_stops` (order INSERT and courier endpoints hard-require them). Genuinely food-ops-only tables (`rider_profiles`, `dispatch_zones` beyond the FK stub, device/telemetry) stay unpatched — commerce binaries never query them.
 - `scripts/check-schema-drift.sh` audits any live database (read-only) against the object manifest: `DATABASE_URL=... ./scripts/check-schema-drift.sh`.
 
 ## Gotchas (build/deps)

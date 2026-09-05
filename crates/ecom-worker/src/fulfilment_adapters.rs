@@ -380,35 +380,45 @@ impl FulfilmentStrategy for DispatchStrategy {
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| anyhow::anyhow!("invalid dispatch reference: {reference}"))?;
 
-        let claimed = ops_dispatch::schema::advance_assignment(
-            &self.pool,
-            assignment_id,
-            ops_dispatch::assignment::AssignmentStatus::Cancelled,
+        // Resolve the owning order first: the outbox event needs the real
+        // order UUID (topic `order:<order_id>`, payload.order_id a UUID —
+        // consumers cast payload->>'order_id' to uuid and a non-UUID value
+        // breaks every downstream decoder).
+        let order: Option<(Uuid,)> =
+            sqlx::query_as("SELECT order_id FROM dispatch_assignments WHERE id = $1")
+                .bind(assignment_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("dispatch cancel lookup failed: {e}"))?;
+        let Some(order_id) = order.map(|(o,)| o) else {
+            return Ok(false);
+        };
+
+        // CAS + outbox event in ONE statement — transactional discipline
+        // matching CollectionStrategy (module doc, lines 8-10).
+        let event_id = Uuid::now_v7();
+        let claimed = sqlx::query_scalar::<_, bool>(
+            r"WITH claimed AS (
+                   UPDATE dispatch_assignments
+                      SET status = 'cancelled'
+                    WHERE id = $1 AND status IN ('offered', 'accepted', 'picked_up')
+                    RETURNING id
+               ), event AS (
+                   INSERT INTO domain_events (id, topic, kind, payload)
+                   SELECT $2, 'order:' || $3::text, 'order.cancelled',
+                          jsonb_build_object('order_id', $3::text,
+                                             'assignment_id', $1::text)
+                   WHERE EXISTS (SELECT 1 FROM claimed)
+                   RETURNING true
+               )
+               SELECT EXISTS (SELECT 1 FROM event)",
         )
+        .bind(assignment_id)
+        .bind(event_id)
+        .bind(order_id)
+        .fetch_one(&self.pool)
         .await
         .map_err(|e| anyhow::anyhow!("dispatch cancel failed: {e}"))?;
-
-        if claimed {
-            // Emit domain event.
-            let event_id = Uuid::now_v7();
-            let payload = serde_json::json!({
-                "order_id": reference,
-                "assignment_id": assignment_id.to_string(),
-            });
-            if let Err(e) = sqlx::query(
-                "INSERT INTO domain_events (id, topic, kind, payload)
-                 VALUES ($1, $2, $3, $4)",
-            )
-            .bind(event_id)
-            .bind(format!("order:{reference}"))
-            .bind("order.cancelled")
-            .bind(payload)
-            .execute(&self.pool)
-            .await
-            {
-                tracing::warn!(%e, "dispatch: failed to emit cancel event");
-            }
-        }
         Ok(claimed)
     }
 }
