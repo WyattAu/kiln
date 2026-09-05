@@ -196,3 +196,11 @@ Schema reaches databases via TWO paths and both must produce the same objects:
 - ETHERSCAN_API_KEY: unset = keyless 1 req/5s public tier; payment checks
   then report inconclusive under load (by design — never guess), and the
   7-day late-payment sweep self-heals expired-but-paid orders.
+
+## Worktree convention (two-agent checkout)
+
+- `ecom-engine/` (main checkout, branch `main`): verticals/food-ops work.
+- `ecom-engine-kp/` (worktree, branch `kp-main`): Kingston-backend work
+  (hooks, brand-layer support). Push with `git push origin kp-main:main`.
+- Never run `git add -A` blindly — two agents may both have uncommitted
+  work in flight. Commit only staged, intentional files.
