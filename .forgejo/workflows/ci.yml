@@ -1,5 +1,9 @@
 name: Engine CI
 
+concurrency:
+  group: engine-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, staging]
@@ -40,7 +44,10 @@ jobs:
       - name: Install cargo-nextest
         run: |
           if ! command -v cargo-nextest >/dev/null 2>&1; then
-            cargo install cargo-nextest --locked
+            # Prebuilt binary — `cargo install` compiles from source for
+            # ~10 minutes and was timing out in the job window.
+            curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+            chmod +x "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-nextest"
           fi
       - name: Run nextest
         run: cargo nextest run --workspace --lib --locked
@@ -74,7 +81,10 @@ jobs:
       - name: Install cargo-nextest
         run: |
           if ! command -v cargo-nextest >/dev/null 2>&1; then
-            cargo install cargo-nextest --locked
+            # Prebuilt binary — `cargo install` compiles from source for
+            # ~10 minutes and was timing out in the job window.
+            curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+            chmod +x "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-nextest"
           fi
       # Run every tests/ directory INCLUDING the #[ignore]d tests that
       # need a live database (concurrency claims, session rotation/reuse).
@@ -177,8 +187,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install semgrep
-        run: pip install semgrep
+      # semgrep/semgrep container ships the CLI — no pip dance (pip
+      # installs were flaky against the image's Python version).
       - name: Run semgrep
         run: semgrep ci --config p/rust --config p/security-audit --error
 
