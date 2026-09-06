@@ -204,3 +204,14 @@ Schema reaches databases via TWO paths and both must produce the same objects:
   (hooks, brand-layer support). Push with `git push origin kp-main:main`.
 - Never run `git add -A` blindly — two agents may both have uncommitted
   work in flight. Commit only staged, intentional files.
+
+## CI cargo caches (self-hosted runners)
+
+- Per-job volumes: `/opt/ci/cargo/registry-<job>` (CARGO_HOME registry)
+  and `/opt/ci/cargo/target-<job>` (CARGO_TARGET_DIR). Pre-created on the
+  runner host with `a+rwX` — jobs execute as uid 1000, root-owned mounts
+  cause cargo `Permission denied` exit 101.
+- Registry volumes are PER-JOB: a shared registry raced crate unpacks
+  across parallel jobs (`.cargo-ok File exists`).
+- rust-toolchain.toml pins 1.96; rustup inside jobs syncs the channel on
+  first use (network needed once per prune).
