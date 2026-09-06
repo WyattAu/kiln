@@ -1,0 +1,5 @@
+# Toolchain pin — CI (runner image) and local must format/lint identically.
+# 1.96.0 is the toolchain baked into ghcr.io/wyattau/runner-images/rust-node:2.0.0;
+# a 1.97 rustfmt produces different output and failed CI's fmt gate.
+[toolchain]
+channel = "1.96"
