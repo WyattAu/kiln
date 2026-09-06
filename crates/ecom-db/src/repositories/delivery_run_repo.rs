@@ -54,6 +54,9 @@ pub struct RunStop {
     pub site_name: Option<String>,
     /// Pickup: vendor address jsonb; dropoff: locker site address jsonb.
     pub site_address: Option<serde_json::Value>,
+    /// Map coordinates (pickup: vendor lat/lng; dropoff: locker lat/lng).
+    pub lat: Option<f64>,
+    pub lng: Option<f64>,
     /// Buyer email initial + order total for pickup verification.
     pub order_number: Option<String>,
     pub order_total: Option<rust_decimal::Decimal>,
@@ -79,6 +82,8 @@ const STOP_SELECT: &str = r"SELECT s.id, s.run_id, s.seq, s.kind, s.order_id, s.
        s.status, s.note, s.collected_at, s.dropped_at,
        COALESCE(v.name, ls.name) AS site_name,
        CASE WHEN s.kind = 'pickup' THEN v.address ELSE ls.address END AS site_address,
+       CASE WHEN s.kind = 'pickup' THEN v.lat ELSE ls.lat END AS lat,
+       CASE WHEN s.kind = 'pickup' THEN v.lng ELSE ls.lng END AS lng,
        o.order_number, o.total AS order_total,
        o.first_name AS buyer_first_name,
        LEFT(o.last_name, 1) AS buyer_last_initial

@@ -36,10 +36,21 @@ pub struct VendorRow {
     pub status: String,
     /// Platform commission percent (0..=100).
     pub commission_percent: Decimal,
+    /// Latitude for map pins (NULL until geocoded).
+    pub lat: Option<f64>,
+    /// Longitude for map pins (NULL until geocoded).
+    pub lng: Option<f64>,
     /// Onboarding time.
     pub created_at: DateTime<Utc>,
     /// Last update.
     pub updated_at: DateTime<Utc>,
+    /// Average approved rating across the vendor's products (0 if unrated).
+    /// Present on read paths (defaults elsewhere).
+    #[sqlx(default)]
+    pub avg_rating: Decimal,
+    /// Approved-review count across the vendor's products.
+    #[sqlx(default)]
+    pub review_count: i64,
 }
 
 /// A vendor with catalog/order aggregates for admin listings.
@@ -77,6 +88,10 @@ pub struct CreateVendor {
     pub phone: Option<String>,
     /// Default prep time in minutes.
     pub prep_minutes: Option<i32>,
+    /// Latitude for map pins.
+    pub lat: Option<f64>,
+    /// Longitude for map pins.
+    pub lng: Option<f64>,
     /// Platform commission percent.
     pub commission_percent: Option<Decimal>,
 }
@@ -98,6 +113,10 @@ pub struct UpdateVendor {
     pub phone: Option<String>,
     /// Default prep time in minutes.
     pub prep_minutes: Option<i32>,
+    /// Latitude for map pins.
+    pub lat: Option<f64>,
+    /// Longitude for map pins.
+    pub lng: Option<f64>,
     /// Lifecycle status.
     pub status: Option<String>,
     /// Platform commission percent.
@@ -175,7 +194,9 @@ impl VendorRepo {
         sqlx::query_as(
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
-                     created_at, updated_at
+                     created_at, updated_at, lat, lng,
+                     COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
+                     (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE id = $1",
         )
         .bind(id)
@@ -188,7 +209,9 @@ impl VendorRepo {
         sqlx::query_as(
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
-                     created_at, updated_at
+                     created_at, updated_at, lat, lng,
+                     COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
+                     (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE slug = $1",
         )
         .bind(slug)
@@ -234,11 +257,13 @@ impl VendorRepo {
                      prep_minutes = COALESCE($8, prep_minutes),
                      status = COALESCE($9, status),
                      commission_percent = COALESCE($10, commission_percent),
+                     lat = COALESCE($11, lat),
+                     lng = COALESCE($12, lng),
                      updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, logo_url, hero_image_url, address, hours,
                          phone, prep_minutes, status, commission_percent,
-                         created_at, updated_at",
+                         created_at, updated_at, lat, lng",
         )
         .bind(id)
         .bind(&input.name)
@@ -250,6 +275,8 @@ impl VendorRepo {
         .bind(input.prep_minutes)
         .bind(&input.status)
         .bind(input.commission_percent)
+        .bind(input.lat)
+        .bind(input.lng)
         .fetch_one(&self.pool)
         .await
     }

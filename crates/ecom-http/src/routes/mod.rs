@@ -887,6 +887,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Public: active locker sites for the checkout dropdown
         .route("/locker-sites", get(courier::public_locker_sites))
         // Rider endpoints
+        .route("/kitchen/stock", get(menu::kitchen_stock))
         .route("/rider/me", get(rider::me))
         .route("/rider/location", post(rider::update_location))
         .route("/rider/assignments", get(rider::list_my_assignments))

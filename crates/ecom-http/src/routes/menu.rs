@@ -285,6 +285,55 @@ pub async fn revive(
     Ok(Json(ApiResponse::ok(())))
 }
 
+/// Kitchen: live stock levels for my vendor (read-only).
+///
+/// Per active variant: configured stock plus remaining across unexpired
+/// active batches, ascending by remaining so the scarcest items surface
+/// first. Low-stock thresholds are a board-side concern (see `KitchenBoard`
+/// `LOW_FLOOR`). Vendor comes from the token — never a query param.
+pub async fn kitchen_stock(
+    auth: crate::middleware::auth::RequireVendorStaff,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<serde_json::Value>>>, CoreError> {
+    let vendor: Uuid = auth
+        .0
+        .vendor_id
+        .ok_or_else(|| CoreError::Forbidden("No vendor assigned to this account".into()))?;
+    let rows: Vec<(Uuid, String, String, i32, i64)> = sqlx::query_as(
+        r"SELECT v.id, v.name, p.name,
+                 v.stock,
+                 COALESCE(
+                     (SELECT SUM(b.remaining_quantity) FROM batches b
+                       WHERE b.product_variant_id = v.id
+                         AND b.status = 'active'
+                         AND (b.expiry_date IS NULL OR b.expiry_date > CURRENT_DATE)),
+                     0
+                 )
+            FROM product_variants v
+            JOIN products p ON p.id = v.product_id
+           WHERE p.vendor_id = $1
+             AND p.is_active = true
+             AND v.is_active = true
+           ORDER BY 5 ASC, p.name ASC, v.name ASC",
+    )
+    .bind(vendor)
+    .fetch_all(state.pool())
+    .await?;
+    let out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(id, variant, product, stock, remaining)| {
+            serde_json::json!({
+                "variant_id": id,
+                "variant_name": variant,
+                "product_name": product,
+                "stock": stock,
+                "remaining": remaining,
+            })
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(out)))
+}
+
 /// Admin: set prep time + daypart window.
 pub async fn set_ops(
     auth: crate::middleware::auth::VendorScope,
