@@ -155,6 +155,19 @@ async fn confirm_payment_impl(
         "Payment confirmed — order marked as paid"
     );
 
+    // Best-effort status push (new paid order: customer confirmed note +
+    // courier run-offer if locker).
+    {
+        let pool = state.pool().clone();
+        let base = state.config().public_base_url.clone();
+        tokio::spawn(crate::services::status_push::queue_status_push(
+            pool,
+            base,
+            order_id,
+            "paid".to_string(),
+        ));
+    }
+
     // ── Emit domain event for realtime hub ─────────────────────────
     // The event publisher will relay this to WebSocket subscribers
     // (dispatch board, order status page). Non-critical: emit failure

@@ -320,6 +320,18 @@ pub async fn drop_stop(
             .map_err(|e| CoreError::Internal(e.into()))?;
     }
 
+    // Best-effort status push for the drop (parallel to the email).
+    if let Some(oid) = order_id {
+        let pool = state.pool().clone();
+        let base = state.config().public_base_url.clone();
+        tokio::spawn(crate::services::status_push::queue_status_push(
+            pool,
+            base,
+            oid,
+            "ready_for_collection".to_string(),
+        ));
+    }
+
     let stop = repo
         .get_stop(id)
         .await

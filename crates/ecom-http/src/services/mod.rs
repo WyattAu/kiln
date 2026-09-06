@@ -4,5 +4,6 @@ pub mod batch_service;
 pub mod fraud_engine;
 pub mod payment_pipeline;
 pub mod payment_reconciler;
+pub mod status_push;
 pub mod stock_service;
 pub mod telegram;

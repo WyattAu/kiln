@@ -94,6 +94,7 @@ opentelemetry-semantic-conventions = "0.27"
 fred = { version = "9", features = ["i-all"], optional = true }
 deadpool-redis = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }
+web-push = "0.11.0"
 
 [features]
 default = []

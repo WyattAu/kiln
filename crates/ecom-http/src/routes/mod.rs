@@ -66,6 +66,7 @@ mod paypal;
 pub(crate) mod products;
 mod promo_codes;
 mod purchase_orders;
+pub(crate) mod push;
 mod realtime;
 mod refunds;
 mod resend_webhook;
@@ -381,6 +382,8 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(promo_codes::validate_promo_code),
         )
         .route("/orders/lookup", post(orders::lookup_order))
+        .route("/push/subscribe", post(push::subscribe))
+        .route("/push/unsubscribe", delete(push::unsubscribe))
         .route(
             "/orders/{token}/pickup-code",
             post(orders::verify_pickup_code),

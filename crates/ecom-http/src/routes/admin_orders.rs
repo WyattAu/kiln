@@ -114,6 +114,21 @@ pub async fn update_order_status(
     // dedicated `send_shipping_email` / `send_delivered_email` endpoints below.
     let order = repo.update_status(id, &body.status).await?;
 
+    // Best-effort status push (Web Push next to email): paid, ready and
+    // collected transitions notify the customer; newly-runnable locker
+    // orders notify subscribed couriers.
+    if matches!(
+        body.status.as_str(),
+        "paid" | "ready_for_collection" | "collected"
+    ) {
+        let pool = state.pool().clone();
+        let base = state.config().public_base_url.clone();
+        let status = body.status.clone();
+        tokio::spawn(crate::services::status_push::queue_status_push(
+            pool, base, id, status,
+        ));
+    }
+
     // ── Emit domain event for collection completion ────────────────
     // When an order transitions to "collected", publish an event so the
     // dispatch board and order status page show real-time updates.
