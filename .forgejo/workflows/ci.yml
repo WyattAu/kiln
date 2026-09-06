@@ -25,9 +25,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-lint:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-lint:/workspace/target-lint"
+        - "/opt/ci/cargo/target-lint:/opt/ci/cargo/target-lint"
     env:
-      CARGO_TARGET_DIR: /workspace/target-lint
+      CARGO_HOME: /opt/ci/cargo/home-lint
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-lint
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +50,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-test:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-test:/workspace/target-test"
+        - "/opt/ci/cargo/target-test:/opt/ci/cargo/target-test"
     env:
-      CARGO_TARGET_DIR: /workspace/target-test
+      CARGO_HOME: /opt/ci/cargo/home-test
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-test
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +77,7 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-integration:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-integration:/workspace/target-integration"
+        - "/opt/ci/cargo/target-integration:/opt/ci/cargo/target-integration"
     timeout-minutes: 30
     services:
       postgres:
@@ -92,7 +94,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_TARGET_DIR: /workspace/target-integration
+      CARGO_HOME: /opt/ci/cargo/home-integration
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-integration
       SQLX_OFFLINE: "true"
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/ecom_test
     steps:
@@ -121,7 +124,7 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-fresh:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-fresh:/workspace/target-fresh"
+        - "/opt/ci/cargo/target-fresh:/opt/ci/cargo/target-fresh"
     timeout-minutes: 15
     services:
       postgres:
@@ -141,7 +144,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_TARGET_DIR: /workspace/target-fresh
+      CARGO_HOME: /opt/ci/cargo/home-fresh
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-fresh
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/chain_test
       PGPASSWORD: ecom
     steps:
@@ -168,9 +172,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-coverage:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-coverage:/workspace/target-coverage"
+        - "/opt/ci/cargo/target-coverage:/opt/ci/cargo/target-coverage"
     env:
-      CARGO_TARGET_DIR: /workspace/target-coverage
+      CARGO_HOME: /opt/ci/cargo/home-coverage
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-coverage
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -201,9 +206,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-miri:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-miri:/workspace/target-miri"
+        - "/opt/ci/cargo/target-miri:/opt/ci/cargo/target-miri"
     env:
-      CARGO_TARGET_DIR: /workspace/target-miri
+      CARGO_HOME: /opt/ci/cargo/home-miri
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-miri
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -237,9 +243,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-typos:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-typos:/workspace/target-typos"
+        - "/opt/ci/cargo/target-typos:/opt/ci/cargo/target-typos"
     env:
-      CARGO_TARGET_DIR: /workspace/target-typos
+      CARGO_HOME: /opt/ci/cargo/home-typos
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-typos
     timeout-minutes: 5
     continue-on-error: true
     steps:
@@ -261,9 +268,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-security:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-security:/workspace/target-security"
+        - "/opt/ci/cargo/target-security:/opt/ci/cargo/target-security"
     env:
-      CARGO_TARGET_DIR: /workspace/target-security
+      CARGO_HOME: /opt/ci/cargo/home-security
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-security
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -286,9 +294,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-udeps:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-udeps:/workspace/target-udeps"
+        - "/opt/ci/cargo/target-udeps:/opt/ci/cargo/target-udeps"
     env:
-      CARGO_TARGET_DIR: /workspace/target-udeps
+      CARGO_HOME: /opt/ci/cargo/home-udeps
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-udeps
     timeout-minutes: 20
     continue-on-error: true
     steps:
@@ -309,9 +318,10 @@ jobs:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
         - "/opt/ci/cargo/registry-build:/usr/local/cargo/registry"
-        - "/opt/ci/cargo/target-build:/workspace/target-build"
+        - "/opt/ci/cargo/target-build:/opt/ci/cargo/target-build"
     env:
-      CARGO_TARGET_DIR: /workspace/target-build
+      CARGO_HOME: /opt/ci/cargo/home-build
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-build
     timeout-minutes: 30
     needs: [lint, test]
     steps:
