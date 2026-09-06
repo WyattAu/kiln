@@ -2309,9 +2309,9 @@ pub async fn verify_pickup_code(
         return Err(CoreError::NotFound("No pickup code on file".into()));
     };
 
-    // Constant-time compare of the SHA-256s (hash_recovery_code uppercases
-    // and trims — mirror that normalization).
-    let supplied = ecom_auth::hash_recovery_code(body.code.trim());
+    // Constant-time compare of the salted SHA-256s (hash_pickup_code
+    // uppercases and trims — mirror that normalization).
+    let supplied = ecom_auth::hash_pickup_code(body.code.trim());
     if !ct_eq(&supplied, &code_hash) {
         PICKUP_ATTEMPTS
             .entry(token.to_string())

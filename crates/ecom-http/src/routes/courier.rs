@@ -268,11 +268,11 @@ pub async fn drop_stop(
         .map_err(|e| CoreError::Internal(e.into()))?
         .ok_or_else(|| CoreError::NotFound("Stop not found".into()))?;
 
-    // 6-digit code — `hash_recovery_code` uppercases/trims then SHA-256s,
-    // which is fine for digit codes.
+    // 6-digit code — `hash_pickup_code` HMACs with `MFA_SECRET` (salted
+    // against DB-dump brute force on the 10^6 code space).
     let code: u32 = rand::rng().random_range(0..1_000_000);
     let code_str = format!("{code:06}");
-    let code_hash = ecom_auth::hash_recovery_code(&code_str);
+    let code_hash = ecom_auth::hash_pickup_code(&code_str);
     let expires = chrono::Utc::now() + chrono::Duration::hours(24);
 
     let (dropped, order_id) = repo

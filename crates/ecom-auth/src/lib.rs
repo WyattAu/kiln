@@ -41,8 +41,8 @@ pub use tokens::{
     validate_password_reset_token, validate_refresh_token, validate_step_up_token,
 };
 pub use totp::{
-    TotpEnrollment, generate_recovery_codes, generate_totp_enrollment, hash_recovery_code,
-    verify_totp,
+    TotpEnrollment, generate_recovery_codes, generate_totp_enrollment, hash_pickup_code,
+    hash_recovery_code, verify_totp,
 };
 
 pub use webauthn::{

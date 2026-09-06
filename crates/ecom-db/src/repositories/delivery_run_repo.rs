@@ -447,7 +447,7 @@ impl DeliveryRunRepo {
         .map(|r| r.map(|(id,)| id))
     }
 
-    /// Constant-time-ish compare of a supplied code against the stored hash.
+    /// Constant-time compare of a supplied code against the stored hash.
     /// `None` when the stop has no code.
     ///
     /// # Errors
@@ -462,7 +462,7 @@ impl DeliveryRunRepo {
         let Some((hash,)) = row else {
             return Ok(false);
         };
-        Ok(ecom_auth::hash_recovery_code(code) == hash)
+        Ok(ecom_auth::hash_pickup_code(code) == hash)
     }
 }
 

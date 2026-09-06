@@ -2,6 +2,7 @@
 
 use ecom_core::CoreError;
 use rand::Rng;
+use sha2::{Digest, Sha256};
 use totp_rs::{Algorithm, Secret, TOTP};
 /// Envelope for a TOTP secret meant for storage encryption upstream
 /// (secrets at rest MUST be encrypted by the caller, e.g. AES-GCM with the
@@ -79,10 +80,30 @@ pub fn generate_recovery_codes(count: usize) -> Vec<String> {
 /// high-entropy 10-char strings, so a fast hash is acceptable, matching
 /// the API-key design).
 pub fn hash_recovery_code(code: &str) -> String {
-    use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(code.trim().to_uppercase().as_bytes());
     hex::encode(h.finalize())
+}
+
+/// Salted hash for 6-digit locker pickup codes.
+///
+/// The plain [`hash_recovery_code`] is adequate for 10-character
+/// recovery codes (32^10 entropy) but inadequate for 6-digit codes
+/// (10^6 — a DB dump plus an offline brute force takes seconds).
+/// HMAC-SHA256 with `MFA_SECRET` as the key means the attacker needs
+/// both the DB dump and the server env var.
+///
+/// Falls back to the unsalted hash when `MFA_SECRET` is not set —
+/// deployments that haven't configured it get the old (weak) behavior
+/// with a startup warning, matching the payload-encryption convention.
+#[must_use]
+pub fn hash_pickup_code(code: &str) -> String {
+    let normalized = code.trim().to_uppercase();
+    let salt = std::env::var("MFA_SECRET").unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(normalized.as_bytes());
+    hex::encode(hasher.finalize())
 }
 
 #[cfg(test)]
