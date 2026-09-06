@@ -61,10 +61,15 @@ impl QuantDeskWorker {
         // alive for the whole pass. Batching bounds the working set and cuts
         // the cycle from N round-trips to N/CHUNK.
         for chunk in features.chunks(QUANT_DESK_CHUNK) {
+            // NOTE: `push_values` emits the `VALUES` keyword itself (sqlx 0.8
+            // `QueryBuilder::push_values` → `self.push("VALUES ")`), so the
+            // seed string must NOT end with one — a trailing one produced
+            // `VALUES VALUES` and failed every cycle (silently: the result
+            // was discarded below).
             let mut qb = sqlx::QueryBuilder::new(
                 r"INSERT INTO customer_quant_scores
                        (user_id, churn_risk, next_purchase_days, segment, scored_at)
-                   VALUES ",
+                   ",
             );
             qb.push_values(chunk, |mut b, f| {
                 let churn_risk = compute_churn_risk(f);
@@ -83,7 +88,12 @@ impl QuantDeskWorker {
                      segment = EXCLUDED.segment,
                      scored_at = now()",
             );
-            let _ = qb.build().execute(&self.pool).await;
+            // A failed upsert means the whole cycle scored nothing; that
+            // must be loud (the discarded result hid the `VALUES VALUES` bug
+            // for its whole life).
+            if let Err(e) = qb.build().execute(&self.pool).await {
+                tracing::warn!(error = %e, "quant desk: customer_quant_scores upsert failed");
+            }
         }
 
         Ok(())
