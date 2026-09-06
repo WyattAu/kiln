@@ -37,8 +37,10 @@ pub struct VendorRow {
     /// Platform commission percent (0..=100).
     pub commission_percent: Decimal,
     /// Latitude for map pins (NULL until geocoded).
+    #[sqlx(default)]
     pub lat: Option<f64>,
     /// Longitude for map pins (NULL until geocoded).
+    #[sqlx(default)]
     pub lng: Option<f64>,
     /// Onboarding time.
     pub created_at: DateTime<Utc>,
