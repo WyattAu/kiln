@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 # Architecture
 ecom-core = { path = "../ecom-core", features = ["utoipa"] }
+http-body-util = { workspace = true }
 ecom-auth = { path = "../ecom-auth" }
 url = { workspace = true }
 ecom-db = { path = "../ecom-db", features = ["utoipa"] }
@@ -111,5 +112,4 @@ workspace = true
 insta = { version = "1.39", features = ["json", "redactions"] }
 rust_decimal = { workspace = true }
 wiremock = "0.6"
-http-body-util = { workspace = true }
 tower = { workspace = true, features = ["util"] }

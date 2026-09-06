@@ -37,6 +37,10 @@ jobs:
         run: cargo fmt --check --all
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace -- -D warnings
+      - name: QueryBuilder SQL seed lint (double-VALUES guard)
+        # Catches the 2026-09-06 quant_desk incident class: QueryBuilder::new
+        # seeded with a trailing "VALUES " before push_values.
+        run: ./scripts/check-querybuilder-seeds.sh crates
 
   test:
     name: Tests (nextest)
