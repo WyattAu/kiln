@@ -24,7 +24,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-lint:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-lint:/workspace/target-lint"
     env:
       CARGO_TARGET_DIR: /workspace/target-lint
@@ -44,7 +44,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-test:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-test:/workspace/target-test"
     env:
       CARGO_TARGET_DIR: /workspace/target-test
@@ -70,7 +70,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-integration:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-integration:/workspace/target-integration"
     timeout-minutes: 30
     services:
@@ -116,7 +116,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-fresh:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-fresh:/workspace/target-fresh"
     timeout-minutes: 15
     services:
@@ -163,7 +163,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-coverage:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-coverage:/workspace/target-coverage"
     env:
       CARGO_TARGET_DIR: /workspace/target-coverage
@@ -196,7 +196,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-miri:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-miri:/workspace/target-miri"
     env:
       CARGO_TARGET_DIR: /workspace/target-miri
@@ -232,7 +232,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-typos:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-typos:/workspace/target-typos"
     env:
       CARGO_TARGET_DIR: /workspace/target-typos
@@ -256,7 +256,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-security:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-security:/workspace/target-security"
     env:
       CARGO_TARGET_DIR: /workspace/target-security
@@ -281,7 +281,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-udeps:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-udeps:/workspace/target-udeps"
     env:
       CARGO_TARGET_DIR: /workspace/target-udeps
@@ -304,7 +304,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry:/usr/local/cargo/registry"
+        - "/opt/ci/cargo/registry-build:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-build:/workspace/target-build"
     env:
       CARGO_TARGET_DIR: /workspace/target-build
