@@ -728,6 +728,13 @@ pub trait ReviewPort: Send + Sync {
     ) -> Result<review_repo::ReviewRow, sqlx::Error>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<review_repo::ReviewRow>, sqlx::Error>;
     async fn approve(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    async fn vendor_rollup(&self, vendor_id: Uuid) -> Result<(i64, Decimal), sqlx::Error>;
+    async fn list_vendor_reviews(
+        &self,
+        vendor_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<review_repo::ReviewWithProduct>, sqlx::Error>;
     async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error>;
     async fn mark_verified_purchase(
         &self,

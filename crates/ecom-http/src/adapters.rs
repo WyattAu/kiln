@@ -1271,6 +1271,19 @@ impl ReviewPort for ReviewAdapter {
     async fn approve(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error> {
         self.repo.approve(id).await
     }
+    async fn vendor_rollup(&self, vendor_id: Uuid) -> Result<(i64, Decimal), sqlx::Error> {
+        self.repo.vendor_rollup(vendor_id).await
+    }
+    async fn list_vendor_reviews(
+        &self,
+        vendor_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<review_repo::ReviewWithProduct>, sqlx::Error> {
+        self.repo
+            .list_vendor_reviews(vendor_id, limit, offset)
+            .await
+    }
     async fn delete(&self, id: Uuid) -> Result<bool, sqlx::Error> {
         self.repo.delete(id).await
     }

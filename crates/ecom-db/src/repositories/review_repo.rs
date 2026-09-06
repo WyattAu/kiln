@@ -341,6 +341,52 @@ impl ReviewRepo {
     }
 
     /// Get overall review statistics across all products.
+    /// Vendor rollup: approved-review count + average rating across the
+    /// vendor's products. `(count, avg_or_zero)`.
+    ///
+    /// # Errors
+    /// Propagates `sqlx::Error`.
+    pub async fn vendor_rollup(&self, vendor_id: Uuid) -> Result<(i64, Decimal), sqlx::Error> {
+        sqlx::query_as::<_, (i64, Option<Decimal>)>(
+            "SELECT COUNT(r.id), AVG(r.rating)::numeric
+               FROM product_reviews r
+               JOIN products p ON p.id = r.product_id
+              WHERE p.vendor_id = $1
+                AND r.is_approved = true",
+        )
+        .bind(vendor_id)
+        .fetch_one(&self.pool)
+        .await
+        .map(|(c, avg)| (c, avg.unwrap_or(Decimal::ZERO)))
+    }
+
+    /// Recent approved reviews for a vendor's products (newest first).
+    ///
+    /// # Errors
+    /// Propagates `sqlx::Error`.
+    pub async fn list_vendor_reviews(
+        &self,
+        vendor_id: Uuid,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ReviewWithProduct>, sqlx::Error> {
+        sqlx::query_as::<_, ReviewWithProduct>(
+            "SELECT r.id, r.product_id, p.name AS product_name, p.slug AS product_slug,
+                    r.rating, r.title, r.body, r.is_verified, r.is_approved, r.created_at
+               FROM product_reviews r
+               JOIN products p ON p.id = r.product_id
+              WHERE p.vendor_id = $1
+                AND r.is_approved = true
+              ORDER BY r.created_at DESC
+              LIMIT $2 OFFSET $3",
+        )
+        .bind(vendor_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     pub async fn get_review_stats(&self) -> Result<GlobalReviewStats, sqlx::Error> {
         let totals: (i64, Option<Decimal>, i64, i64) = sqlx::query_as(
             r"SELECT

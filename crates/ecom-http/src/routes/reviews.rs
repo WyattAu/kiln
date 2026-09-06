@@ -122,7 +122,12 @@ pub async fn submit_review(
         ));
     }
 
-    let completed = order.1 == "delivered" || order.1 == "shipped" || order.1 == "paid";
+    // Food-ops orders terminate at collected/ready_for_collection, not at
+    // delivered/shipped — both count as completed experiences.
+    let completed = matches!(
+        order.1.as_str(),
+        "delivered" | "shipped" | "paid" | "collected" | "ready_for_collection"
+    );
     if !completed {
         return Err(CoreError::BadRequest(
             "Order must be completed before reviewing".into(),
@@ -174,6 +179,49 @@ pub async fn submit_review(
         .unwrap_or(review);
 
     Ok(Json(ApiResponse::ok(review)))
+}
+
+/// `GET /api/v1/vendors/{slug}/reviews` — approved reviews across a
+/// vendor's products (newest first), with the vendor rollup attached.
+pub async fn list_vendor_reviews(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(params): Query<ReviewListParams>,
+) -> Result<Json<ApiResponse<VendorReviewsResponse>>, CoreError> {
+    let page = i64::from(params.page.unwrap_or(1).max(1));
+    let per_page = i64::from(params.per_page.unwrap_or(10).clamp(1, 50));
+
+    let vendor = state
+        .vendor_repo()
+        .by_slug(&slug)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .filter(|v| v.status == "active")
+        .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+
+    let repo = state.review_repo();
+    let rows = repo
+        .list_vendor_reviews(vendor.id, per_page, (page - 1) * per_page)
+        .await?;
+    let (count, average) = repo.vendor_rollup(vendor.id).await?;
+
+    Ok(Json(ApiResponse::ok(VendorReviewsResponse {
+        count,
+        average_rating: average,
+        page,
+        per_page,
+        reviews: rows,
+    })))
+}
+
+/// Vendor review rollup + list envelope.
+#[derive(Debug, Serialize)]
+pub struct VendorReviewsResponse {
+    pub count: i64,
+    pub average_rating: rust_decimal::Decimal,
+    pub page: i64,
+    pub per_page: i64,
+    pub reviews: Vec<ecom_db::repositories::review_repo::ReviewWithProduct>,
 }
 
 /// POST /api/v1/reviews/:id/helpful - upvote a review as helpful.

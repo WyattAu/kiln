@@ -52,6 +52,10 @@ pub struct VendorSummary {
     pub product_count: i64,
     /// Order count (all time).
     pub order_count: i64,
+    /// Approved-review count across the vendor's products.
+    pub review_count: i64,
+    /// Average approved rating (0 when unrated).
+    pub average_rating: Decimal,
 }
 
 /// Input for creating a vendor.
@@ -120,7 +124,9 @@ impl VendorRepo {
                      v.phone, v.prep_minutes, v.status, v.commission_percent,
                      v.created_at, v.updated_at,
                      (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
-                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count
+                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count,
+                     (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true) AS review_count,
+                     COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true), 0) AS average_rating
                 FROM vendors v
                WHERE ($1::text IS NULL OR v.status = $1)
                ORDER BY v.name ASC",
@@ -143,7 +149,9 @@ impl VendorRepo {
                      v.phone, v.prep_minutes, v.status, v.commission_percent,
                      v.created_at, v.updated_at,
                      (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
-                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count
+                     (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count,
+                     (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true) AS review_count,
+                     COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true), 0) AS average_rating
                 FROM vendors v
                WHERE ($1::text IS NULL OR v.status = $1)
                ORDER BY v.name ASC

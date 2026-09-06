@@ -364,6 +364,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/products/{slug}/reviews",
             get(reviews::list_product_reviews),
         )
+        .route("/vendors/{slug}/reviews", get(reviews::list_vendor_reviews))
         .route("/products/{slug}/related", get(products::related_products))
         .route("/products/{slug}/similar", get(products::similar_products))
         .route("/config", get(products::get_config))
