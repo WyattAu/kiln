@@ -57,7 +57,7 @@ pub struct AppState {
     /// `Arc`-wrapped: `AppState` is deep-cloned per request by the axum
     /// middleware stack, and a plain `BrandInfo` copy (which owns an ~80 KB
     /// logo `Vec<u8>`) per clone was the root cause of the production OOMs
-    /// (jemalloc extent-growth ratchet — see kp_ecom docs/OOM_POSTMORTEM.md).
+    /// (jemalloc extent-growth ratchet — see `kp_ecom docs/OOM_POSTMORTEM.md`).
     invoice_brand: Option<Arc<BrandInfo>>,
     email_globals: Option<Arc<EmailGlobals>>,
     /// Distributed Redis worker lock, when Redis is available. Shared with
