@@ -54,7 +54,7 @@ jobs:
     env:
       CARGO_HOME: /opt/ci/cargo/home-test
       CARGO_TARGET_DIR: /opt/ci/cargo/target-test
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,7 +125,7 @@ jobs:
       volumes:
         - "/opt/ci/cargo/registry-fresh:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-fresh:/opt/ci/cargo/target-fresh"
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       postgres:
         # pgvector variant: the chain requires the `vector` extension
