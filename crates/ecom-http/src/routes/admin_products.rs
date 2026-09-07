@@ -474,6 +474,11 @@ pub async fn create_variant(
             body.stock,
             body.mass,
             body.compare_at_price,
+            body.image_url.as_deref(),
+            body.is_vegetarian,
+            body.is_vegan,
+            body.is_halal,
+            body.is_gluten_free,
         )
         .await?;
 
@@ -658,6 +663,18 @@ pub struct CreateVariantRequest {
     pub mass: Option<i16>,
     /// Original ("was") price shown struck-through when on sale.
     pub compare_at_price: Option<Decimal>,
+    /// Photo URL (shown on the menu card).
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Dietary flags for menu badges.
+    #[serde(default)]
+    pub is_vegetarian: Option<bool>,
+    #[serde(default)]
+    pub is_vegan: Option<bool>,
+    #[serde(default)]
+    pub is_halal: Option<bool>,
+    #[serde(default)]
+    pub is_gluten_free: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

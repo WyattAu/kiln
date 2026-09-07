@@ -169,3 +169,47 @@ pub async fn create_vendor_staff(
         "note": "Store this password now — it is not retrievable later. Staff must enroll TOTP at first login.",
     }))))
 }
+
+/// `POST /api/v1/admin/vendors/staff/{user_id}/reset-password` — rotate a
+/// staff password remotely (lost phone, forgotten temp password, suspected
+/// compromise). Admin-only. Generates a fresh 16-char temp password shown
+/// ONCE; the old password stops working immediately. The user's MFA
+/// factors are untouched.
+pub async fn reset_staff_password(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(user_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use rand::Rng;
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    let temp_password: String = {
+        let mut rng = rand::rng();
+        (0..16)
+            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+            .collect()
+    };
+    let user = state
+        .user_repo()
+        .find_by_id(user_id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::NotFound("User not found".into()))?;
+    if user.role != "vendor_staff" && user.role != "rider" {
+        return Err(CoreError::BadRequest(
+            "password reset is for vendor staff and rider accounts only".into(),
+        ));
+    }
+    let hash = ecom_auth::hash_password(&temp_password)?;
+    state
+        .user_repo()
+        .update_password(user_id, &hash)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    tracing::info!(user_id = %user_id, "staff password rotated by admin");
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "user_id": user_id.to_string(),
+        "email": user.email,
+        "temp_password": temp_password,
+        "note": "Store this password now — it is not retrievable later.",
+    }))))
+}

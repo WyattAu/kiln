@@ -856,6 +856,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(admin_vendors::create_vendor_staff),
         )
         .route(
+            "/admin/vendors/staff/{user_id}/reset-password",
+            post(admin_vendors::reset_staff_password),
+        )
+        .route(
             "/admin/dispatch/zones",
             get(dispatch::list_zones).post(dispatch::create_zone),
         )

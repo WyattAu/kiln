@@ -42,6 +42,10 @@ pub struct VendorRow {
     /// Longitude for map pins (NULL until geocoded).
     #[sqlx(default)]
     pub lng: Option<f64>,
+    /// Free-text cuisine (Italian, Sichuan, …) for discovery cards.
+    pub cuisine: Option<String>,
+    /// Curated badge tags (halal, family-friendly, …).
+    pub tags: Vec<String>,
     /// Onboarding time.
     pub created_at: DateTime<Utc>,
     /// Last update.
@@ -90,6 +94,12 @@ pub struct CreateVendor {
     pub phone: Option<String>,
     /// Default prep time in minutes.
     pub prep_minutes: Option<i32>,
+    /// Free-text cuisine.
+    #[serde(default)]
+    pub cuisine: Option<String>,
+    /// Curated badge tags.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
     /// Latitude for map pins.
     pub lat: Option<f64>,
     /// Longitude for map pins.
@@ -115,6 +125,12 @@ pub struct UpdateVendor {
     pub phone: Option<String>,
     /// Default prep time in minutes.
     pub prep_minutes: Option<i32>,
+    /// Free-text cuisine.
+    #[serde(default)]
+    pub cuisine: Option<String>,
+    /// Curated badge tags.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
     /// Latitude for map pins.
     pub lat: Option<f64>,
     /// Longitude for map pins.
@@ -143,7 +159,7 @@ impl VendorRepo {
         let rows: Vec<VendorSummary> = sqlx::query_as(
             r"SELECT v.id, v.name, v.slug, v.logo_url, v.hero_image_url, v.address, v.hours,
                      v.phone, v.prep_minutes, v.status, v.commission_percent,
-                     v.created_at, v.updated_at,
+                     v.created_at, v.updated_at, v.cuisine, v.tags,
                      (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
                      (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true) AS review_count,
@@ -168,7 +184,7 @@ impl VendorRepo {
         let rows: Vec<VendorSummary> = sqlx::query_as(
             r"SELECT v.id, v.name, v.slug, v.logo_url, v.hero_image_url, v.address, v.hours,
                      v.phone, v.prep_minutes, v.status, v.commission_percent,
-                     v.created_at, v.updated_at,
+                     v.created_at, v.updated_at, v.cuisine, v.tags,
                      (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.is_active) AS product_count,
                      (SELECT COUNT(*) FROM orders o WHERE o.vendor_id = v.id) AS order_count,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = v.id AND r.is_approved = true) AS review_count,
@@ -196,7 +212,7 @@ impl VendorRepo {
         sqlx::query_as(
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
-                     created_at, updated_at, lat, lng,
+                     created_at, updated_at, lat, lng, cuisine, tags,
                      COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE id = $1",
@@ -211,7 +227,7 @@ impl VendorRepo {
         sqlx::query_as(
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
-                     created_at, updated_at, lat, lng,
+                     created_at, updated_at, lat, lng, cuisine, tags,
                      COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE slug = $1",
@@ -225,13 +241,15 @@ impl VendorRepo {
     pub async fn create(&self, input: &CreateVendor) -> Result<VendorRow, sqlx::Error> {
         sqlx::query_as(
             r"INSERT INTO vendors (name, slug, logo_url, hero_image_url, address,
-                                  hours, phone, prep_minutes, commission_percent)
+                                  hours, phone, prep_minutes, commission_percent,
+                                  cuisine, tags)
                VALUES ($1, $2, $3, $4,
                        COALESCE($5, '{}'::jsonb), COALESCE($6, '[]'::jsonb),
-                       $7, COALESCE($8, 15), COALESCE($9, 0))
+                       $7, COALESCE($8, 15), COALESCE($9, 0),
+                       $10, COALESCE($11, '{}'))
                RETURNING id, name, slug, logo_url, hero_image_url, address, hours,
                          phone, prep_minutes, status, commission_percent,
-                         created_at, updated_at",
+                         created_at, updated_at, cuisine, tags",
         )
         .bind(&input.name)
         .bind(&input.slug)
@@ -242,6 +260,8 @@ impl VendorRepo {
         .bind(&input.phone)
         .bind(input.prep_minutes)
         .bind(input.commission_percent)
+        .bind(&input.cuisine)
+        .bind(input.tags.as_deref().unwrap_or(&[]))
         .fetch_one(&self.pool)
         .await
     }
@@ -261,11 +281,13 @@ impl VendorRepo {
                      commission_percent = COALESCE($10, commission_percent),
                      lat = COALESCE($11, lat),
                      lng = COALESCE($12, lng),
+                     cuisine = COALESCE($13, cuisine),
+                     tags = COALESCE($14, tags),
                      updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, logo_url, hero_image_url, address, hours,
                          phone, prep_minutes, status, commission_percent,
-                         created_at, updated_at, lat, lng",
+                         created_at, updated_at, lat, lng, cuisine, tags",
         )
         .bind(id)
         .bind(&input.name)
@@ -279,6 +301,8 @@ impl VendorRepo {
         .bind(input.commission_percent)
         .bind(input.lat)
         .bind(input.lng)
+        .bind(&input.cuisine)
+        .bind(input.tags.as_deref().unwrap_or(&[]))
         .fetch_one(&self.pool)
         .await
     }

@@ -212,9 +212,27 @@ impl CatalogPort for CatalogAdapter {
         stock: i32,
         mass: Option<i16>,
         compare_at_price: Option<Decimal>,
+        image_url: Option<&str>,
+        is_vegetarian: Option<bool>,
+        is_vegan: Option<bool>,
+        is_halal: Option<bool>,
+        is_gluten_free: Option<bool>,
     ) -> Result<product_repo::VariantRow, sqlx::Error> {
         self.repo
-            .create_variant(product_id, name, sku, price, stock, mass, compare_at_price)
+            .create_variant(
+                product_id,
+                name,
+                sku,
+                price,
+                stock,
+                mass,
+                compare_at_price,
+                image_url,
+                is_vegetarian,
+                is_vegan,
+                is_halal,
+                is_gluten_free,
+            )
             .await
     }
     #[allow(clippy::too_many_arguments)]

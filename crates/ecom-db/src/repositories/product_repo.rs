@@ -107,6 +107,8 @@ pub struct VariantSummary {
     pub is_halal: Option<bool>,
     pub is_gluten_free: Option<bool>,
     pub allergens: Option<Vec<String>>,
+    /// Live 86 state from `menu_item_ops` (missing row = available).
+    pub sold_out: bool,
 }
 
 /// A product search result with a relevance score.
@@ -304,17 +306,20 @@ impl ProductRepo {
             is_halal: Option<bool>,
             is_gluten_free: Option<bool>,
             allergens: Option<Vec<String>>,
+            sold_out: bool,
         }
         if rows.is_empty() {
             return Ok(());
         }
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let variants: Vec<VariantRow> = sqlx::query_as(
-            r"SELECT product_id, id, name, price,
-                      is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens
-                 FROM product_variants
-                WHERE is_active = true AND product_id = ANY($1)
-                ORDER BY price ASC",
+            r"SELECT pv.product_id, pv.id, pv.name, pv.price,
+                      pv.is_vegetarian, pv.is_vegan, pv.is_halal, pv.is_gluten_free, pv.allergens,
+                      COALESCE(mo.sold_out, false) AS sold_out
+                 FROM product_variants pv
+                 LEFT JOIN menu_item_ops mo ON mo.variant_id = pv.id
+                WHERE pv.is_active = true AND pv.product_id = ANY($1)
+                ORDER BY pv.price ASC",
         )
         .bind(&ids)
         .fetch_all(&self.pool)
@@ -331,6 +336,7 @@ impl ProductRepo {
                 is_halal: row.is_halal,
                 is_gluten_free: row.is_gluten_free,
                 allergens: row.allergens,
+                sold_out: row.sold_out,
             });
         }
         for row in rows.iter_mut() {
@@ -1151,10 +1157,16 @@ impl ProductRepo {
         stock: i32,
         mass: Option<i16>,
         compare_at_price: Option<Decimal>,
+        image_url: Option<&str>,
+        is_vegetarian: Option<bool>,
+        is_vegan: Option<bool>,
+        is_halal: Option<bool>,
+        is_gluten_free: Option<bool>,
     ) -> Result<VariantRow, sqlx::Error> {
         let row = sqlx::query_as::<_, VariantRow>(
-            r"INSERT INTO product_variants (product_id, name, sku, price, stock, mass, compare_at_price)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
+            r"INSERT INTO product_variants (product_id, name, sku, price, stock, mass, compare_at_price,
+                                            image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
         )
         .bind(product_id)
@@ -1164,6 +1176,11 @@ impl ProductRepo {
         .bind(stock)
         .bind(mass)
         .bind(compare_at_price)
+        .bind(image_url)
+        .bind(is_vegetarian)
+        .bind(is_vegan)
+        .bind(is_halal)
+        .bind(is_gluten_free)
         .fetch_one(&self.pool)
         .await?;
 
