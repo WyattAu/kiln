@@ -120,5 +120,6 @@ workspace = true
 [dev-dependencies]
 insta = { version = "1.39", features = ["json", "redactions"] }
 rust_decimal = { workspace = true }
+serde_urlencoded = "0.7"
 wiremock = "0.6"
 tower = { workspace = true, features = ["util"] }

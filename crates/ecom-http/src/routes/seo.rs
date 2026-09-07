@@ -89,10 +89,13 @@ pub async fn bulk_insert_redirects(
 
 // ── SEO Backlinks ────────────────────────────────────────────────
 
-#[derive(serde::Deserialize, Default)]
+/// Backlink-list filter params (everything except pagination).
+///
+/// Kept SEPARATE from [`PaginationParams`] (rather than `#[serde(flatten)]`)
+/// because flatten breaks `serde_urlencoded`'s numeric parsing — same bug
+/// and same fix as `routes/customers.rs` / `routes/products.rs`.
+#[derive(Debug, serde::Deserialize, Default)]
 pub struct BacklinkQuery {
-    #[serde(flatten)]
-    pub pagination: PaginationParams,
     pub status: Option<String>,
     pub source_domain: Option<String>,
     pub min_da: Option<i32>,
@@ -101,10 +104,11 @@ pub struct BacklinkQuery {
 pub async fn list_backlinks(
     _auth: RequireAdmin,
     State(state): State<AppState>,
+    Query(pagination): Query<PaginationParams>,
     Query(q): Query<BacklinkQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let limit = i64::from(q.pagination.per_page());
-    let offset = i64::try_from(q.pagination.offset()).unwrap_or(0);
+    let limit = i64::from(pagination.per_page());
+    let offset = i64::try_from(pagination.offset()).unwrap_or(0);
 
     let filter = seo_backlink_repo::BacklinkFilter {
         status: q.status,
@@ -121,8 +125,8 @@ pub async fn list_backlinks(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "data": items,
         "total": total,
-        "page": q.pagination.page(),
-        "per_page": q.pagination.per_page(),
+        "page": pagination.page(),
+        "per_page": pagination.per_page(),
     }))))
 }
 
@@ -334,4 +338,29 @@ pub async fn delete_glossary_term(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(true)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: `BacklinkQuery` flattened `PaginationParams`, which 400s
+    /// `?page=1` ("invalid type: string \"1\", expected u32"). The handler
+    /// now extracts pagination and filters independently — this asserts the
+    /// exact serde behavior axum's `Query` extractors get (`serde_urlencoded`).
+    #[test]
+    fn backlink_query_string_parses_into_both_extractors() {
+        const Q: &str = "page=2&per_page=50&min_da=40&status=live";
+
+        let pagination: PaginationParams =
+            serde_urlencoded::from_str(Q).expect("pagination extractor must accept the query");
+        assert_eq!(pagination.page, Some(2));
+        assert_eq!(pagination.per_page, Some(50));
+
+        let filter: BacklinkQuery =
+            serde_urlencoded::from_str(Q).expect("filter extractor must accept the query");
+        assert_eq!(filter.status.as_deref(), Some("live"));
+        assert_eq!(filter.min_da, Some(40));
+        assert!(filter.source_domain.is_none());
+    }
 }

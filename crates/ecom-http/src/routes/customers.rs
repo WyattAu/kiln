@@ -13,10 +13,14 @@ use ecom_db::repositories::customer_repo;
 pub async fn list_customers(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,
+    // Two independent `Query` extractors (see [`CustomerQuery`]) — the
+    // pagination params must NOT be `#[serde(flatten)]`-ed into the filter
+    // struct (that 400s `?page=1` with "invalid type: string, expected u32").
+    Query(pagination): Query<PaginationParams>,
     Query(q): Query<CustomerQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let limit = i64::from(q.pagination.per_page());
-    let offset = i64::try_from(q.pagination.offset()).unwrap_or(0);
+    let limit = i64::from(pagination.per_page());
+    let offset = i64::try_from(pagination.offset()).unwrap_or(0);
 
     let filter = customer_repo::CustomerFilter {
         search: q.search.clone(),
@@ -35,8 +39,8 @@ pub async fn list_customers(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "data": items,
         "total": total,
-        "page": q.pagination.page(),
-        "per_page": q.pagination.per_page(),
+        "page": pagination.page(),
+        "per_page": pagination.per_page(),
     }))))
 }
 
@@ -132,13 +136,60 @@ pub async fn create_stock_adjustment(
 
 // ── Query Types ──────────────────────────────────────────────────
 
-#[derive(serde::Deserialize, Default)]
+/// Customer-list filter params (everything except pagination).
+///
+/// Kept SEPARATE from [`PaginationParams`] (rather than `#[serde(flatten)]`
+/// into one struct) because flatten breaks `serde_urlencoded`'s numeric
+/// parsing — `?page=1` 400s with "invalid type: string \"1\", expected u32"
+/// under a flattened `Option<u32>` (serde buffers flattened values as
+/// `Content::Str`, defeating string→number coercion). Same fix as the
+/// products listing — see `routes/products.rs` `VendorFilter`.
+#[derive(Debug, serde::Deserialize, Default)]
 pub struct CustomerQuery {
-    #[serde(flatten)]
-    pub pagination: PaginationParams,
     pub search: Option<String>,
     pub tag: Option<String>,
     pub min_orders: Option<i32>,
     pub min_spend: Option<f64>,
     pub sort_by: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: `/admin/customers?page=1&per_page=20&sort_by=recent`
+    /// used to 400 ("invalid type: string \"1\", expected u32") when the
+    /// pagination params were `#[serde(flatten)]`-ed into `CustomerQuery`.
+    /// The handler now extracts [`PaginationParams`] and [`CustomerQuery`]
+    /// independently, exactly as axum does over the same query string.
+    #[test]
+    fn production_query_string_parses_into_both_extractors() {
+        const Q: &str = "page=1&per_page=20&sort_by=recent";
+
+        let pagination: PaginationParams =
+            serde_urlencoded::from_str(Q).expect("pagination extractor must accept the query");
+        assert_eq!(pagination.page, Some(1));
+        assert_eq!(pagination.per_page, Some(20));
+        assert_eq!(pagination.page(), 1);
+        assert_eq!(pagination.per_page(), 20);
+
+        let filter: CustomerQuery =
+            serde_urlencoded::from_str(Q).expect("filter extractor must accept the query");
+        assert_eq!(filter.sort_by.as_deref(), Some("recent"));
+        assert!(filter.search.is_none());
+    }
+
+    /// The admin UI's other combos (search + per-page + sort) must keep
+    /// parsing, including the numeric filter fields.
+    #[test]
+    fn search_and_numeric_filters_parse() {
+        let filter: CustomerQuery = serde_urlencoded::from_str(
+            "page=3&per_page=50&search=jane&min_orders=2&min_spend=129.99&sort_by=spend",
+        )
+        .expect("filter extractor must accept search + numeric filters");
+        assert_eq!(filter.search.as_deref(), Some("jane"));
+        assert_eq!(filter.min_orders, Some(2));
+        assert_eq!(filter.min_spend, Some(129.99));
+        assert_eq!(filter.sort_by.as_deref(), Some("spend"));
+    }
 }
