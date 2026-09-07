@@ -39,3 +39,20 @@ singleflight, per-route bulkheads, PgListener push, and pool tuning.
 - 2026-09-07: baseline above (engine v1.62.5, `ebb0224`). k6 script fixed
   in same commit: variant IDs (was sending product IDs → all orders
   rejected), `maxVUs` floor (broke `RPS_TARGET<50` runs).
+- 2026-09-07 (pool tuning recon, kp prod env): the real ceiling is the
+  **Supabase session pooler, not the app**. Session mode (`:5432`) is
+  capped at `pool_size: 15` client slots project-wide — observed live as
+  `(EMAXCONNSESSION)` when a second instance connected (prod pool 10 +
+  realtime LISTEN 1 + bench instance ≈ ceiling). Tx mode (`:6543`) is
+  **blocked**: Supavisor does not track/deallocate named prepared
+  statements across multiplexed clients in this project's config, and
+  sqlx names statements during prepare even with cache capacity 0 →
+  `prepared statement "sqlx_s_1" already exists` in after_connect on
+  every fresh connection. Unblocking tx mode requires Supavisor
+  `max_prepared_statements` enabled server-side (dashboard), or staying
+  on session mode with `pool_size` raised there. Shipped enablers:
+  `REALTIME_DATABASE_URL` (engine `d70ef214`) so the bridge can keep a
+  session connection if/when the pool moves to tx mode, and the kp
+  binary pool cap raised 10 → 30 (`min(10)` guard removed). KP prod
+  currently runs pool 10; next step after the dashboard change:
+  `DB_MAX_CONNECTIONS=30` env, restart, re-run the harness.
