@@ -102,6 +102,12 @@ pub struct Config {
     #[arg(long, env = "DB_MAX_LIFETIME_SECS", default_value_t = 1800)]
     pub db_max_lifetime_secs: u64,
 
+    /// Per-query statement timeout in milliseconds, applied on every
+    /// pooled connection. Bounds how long one pathological query can
+    /// hold its connection AND pool slot. `0` disables the guard.
+    #[arg(long, env = "DB_STATEMENT_TIMEOUT_MS", default_value_t = 15_000)]
+    pub db_statement_timeout_ms: u64,
+
     // ── Background workers ────────────────────────────────────────────
     /// Interval in hours for the data retention worker to run.
     #[arg(long, env = "DATA_RETENTION_INTERVAL_HOURS", default_value_t = 24)]
@@ -455,6 +461,25 @@ pub struct Config {
     pub refund_auto_approve_threshold: f64,
 }
 
+impl Config {
+    /// Map the `DB_*` tuning fields onto [`ecom_db::PoolConfig`] so brand
+    /// binaries build pools from one source of truth instead of
+    /// hand-rolling `PgPoolOptions` per binary.
+    #[must_use]
+    pub const fn pool_config(&self) -> ecom_db::PoolConfig {
+        ecom_db::PoolConfig {
+            max_connections: self.db_max_connections,
+            min_connections: self.db_min_connections,
+            acquire_timeout_secs: self.db_acquire_timeout_secs,
+            idle_timeout_secs: self.db_idle_timeout_secs,
+            max_lifetime_secs: self.db_max_lifetime_secs,
+            statement_timeout_ms: self.db_statement_timeout_ms,
+            // No dedicated env yet — engine default (30 s) stands.
+            idle_in_transaction_timeout_ms: 30_000,
+        }
+    }
+}
+
 /// Fields that contain secrets and must be redacted in Debug output.
 const SECRET_FIELDS: &[&str] = &[
     "database_url",
@@ -508,6 +533,7 @@ impl std::fmt::Debug for Config {
             .field("storage_backend", &self.storage_backend)
             .field("db_max_connections", &self.db_max_connections)
             .field("db_min_connections", &self.db_min_connections)
+            .field("db_statement_timeout_ms", &self.db_statement_timeout_ms)
             .field("gocardless_environment", &self.gocardless_environment)
             .field("wallid_api_base", &self.wallid_api_base)
             .field("fena_checkout_url", &self.fena_checkout_url)
@@ -520,5 +546,30 @@ impl std::fmt::Debug for Config {
             .field("registered_office", &self.registered_office)
             .field("_secrets_redacted", &SECRET_FIELDS.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod pool_config_tests {
+    use super::*;
+
+    #[test]
+    fn pool_config_maps_db_tuning_fields() {
+        let config = Config::try_parse_from([
+            "homebite-server",
+            "--database-url",
+            "postgres://localhost/test",
+            "--jwt-secret",
+            "test-secret-that-is-long-enough-for-validation",
+        ])
+        .unwrap();
+        let pool = config.pool_config();
+        assert_eq!(pool.max_connections, config.db_max_connections);
+        assert_eq!(pool.min_connections, config.db_min_connections);
+        assert_eq!(pool.acquire_timeout_secs, config.db_acquire_timeout_secs);
+        assert_eq!(pool.idle_timeout_secs, config.db_idle_timeout_secs);
+        assert_eq!(pool.max_lifetime_secs, config.db_max_lifetime_secs);
+        assert_eq!(pool.statement_timeout_ms, config.db_statement_timeout_ms);
+        assert_eq!(pool.statement_timeout_ms, 15_000);
     }
 }

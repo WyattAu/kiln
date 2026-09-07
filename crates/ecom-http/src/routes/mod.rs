@@ -153,9 +153,12 @@ pub fn routes(state: AppState) -> Router<AppState> {
         ))
         // Panic catcher (outermost of the fallible layers): a panicking
         // handler becomes a JSON 500, never a dropped connection.
+        // Panics are also forwarded to Sentry when a brand initialized
+        // it via `telemetry::init_sentry` (no-op otherwise).
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             |err: Box<dyn std::any::Any + Send + 'static>| {
                 tracing::error!("handler panicked (caught at edge)");
+                sentry::capture_message("handler panicked (caught at edge)", sentry::Level::Fatal);
                 let _ = err;
                 axum::response::Json(serde_json::json!({
                     "status": "error",

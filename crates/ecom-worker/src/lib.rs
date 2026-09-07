@@ -26,6 +26,7 @@ pub mod quant_desk;
 pub mod regulatory_scanner;
 pub mod reorder_reminder;
 pub mod reservation_timeout_worker;
+pub mod shutdown;
 pub mod stock_batch_refill;
 pub mod stock_release;
 pub mod subscription_worker;

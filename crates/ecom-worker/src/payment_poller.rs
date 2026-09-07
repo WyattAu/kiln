@@ -22,6 +22,7 @@ use tokio::time;
 use uuid::Uuid;
 
 use crate::notifications::NotificationService;
+use crate::shutdown::Shutdown;
 use crate::stock_release::release_order_reservations;
 use crate::worker_lock::WorkerLock;
 
@@ -313,13 +314,26 @@ impl PaymentPoller {
     }
 
     pub async fn run(&self) -> Result<()> {
+        self.run_until(&Shutdown::new()).await
+    }
+
+    /// Poll until `shutdown` is signalled. The signal is honored between
+    /// cycles, never mid-cycle, so a deploy can't interrupt a payment
+    /// confirmation halfway through its side-effect set.
+    pub async fn run_until(&self, shutdown: &Shutdown) -> Result<()> {
         let mut interval = time::interval(Duration::from_secs(self.config.interval_secs));
         tracing::info!(
             interval_secs = self.config.interval_secs,
             "Starting payment poller"
         );
         loop {
-            interval.tick().await;
+            tokio::select! {
+                _ = interval.tick() => {},
+                () = shutdown.cancelled() => {
+                    tracing::info!("payment poller draining on shutdown");
+                    return Ok(());
+                }
+            }
             // Distributed lock: skip cycle if another instance holds the lock
             if let Some(ref lock) = self.worker_lock
                 && !lock

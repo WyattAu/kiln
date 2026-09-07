@@ -11,6 +11,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::email_queue::EmailJob;
+use crate::shutdown::Shutdown;
 use ecom_email::EmailClient;
 
 /// Sweeps orphaned outbox rows (see module docs).
@@ -40,12 +41,23 @@ impl OutboxSweeper {
 
     /// Run forever, sweeping every 60s.
     pub async fn run(&self) {
+        self.run_until(&Shutdown::new()).await;
+    }
+
+    /// Sweep until `shutdown` is signalled (honored between sweeps).
+    pub async fn run_until(&self, shutdown: &Shutdown) {
         tracing::info!("Email outbox sweeper started (60s cycle)");
         loop {
             if let Err(e) = self.sweep().await {
                 tracing::warn!(error = %e, "Outbox sweep failed");
             }
-            tokio::time::sleep(Duration::from_mins(1)).await;
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_mins(1)) => {},
+                () = shutdown.cancelled() => {
+                    tracing::info!("outbox sweeper draining on shutdown");
+                    return;
+                }
+            }
         }
     }
 

@@ -90,3 +90,27 @@ pub fn shutdown_tracing(provider: Option<TracerProvider>) {
         }
     }
 }
+
+/// Initialize Sentry error reporting from a DSN.
+///
+/// Brand binaries call this once at startup and hold the returned guard
+/// for the process lifetime (dropping it flushes the event queue).
+/// Empty DSN → no-op returning `None`, so local/dev boots stay quiet.
+/// Previously the `sentry_dsn` config field was wired nowhere — panics
+/// and handler errors went to logs/OTel only.
+#[must_use]
+pub fn init_sentry(dsn: &str) -> Option<sentry::ClientInitGuard> {
+    if dsn.trim().is_empty() {
+        return None;
+    }
+    let guard = sentry::init((
+        dsn,
+        sentry::ClientOptions {
+            release: sentry::release_name!(),
+            traces_sample_rate: 0.0,
+            ..Default::default()
+        },
+    ));
+    tracing::info!("Sentry error reporting initialized");
+    Some(guard)
+}
