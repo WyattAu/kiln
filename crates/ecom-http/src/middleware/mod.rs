@@ -1,5 +1,6 @@
 pub mod admission;
 pub mod auth;
+pub mod bulkhead;
 pub mod correlation_id;
 pub mod csrf;
 pub mod idempotency;

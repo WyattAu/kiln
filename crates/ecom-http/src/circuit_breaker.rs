@@ -7,9 +7,9 @@
 //! Pattern: Netflix Hystrix
 //! States: Closed → Open → Half-Open → Closed
 
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU32, Ordering};
+use std::time::Duration;
 
 const CLOSED: u8 = 0;
 const OPEN: u8 = 1;
@@ -21,15 +21,29 @@ struct Inner {
     consecutive_failures: AtomicU32,
     failure_threshold: u32,
     reset_timeout: Duration,
-    last_failure_time: Mutex<Option<Instant>>,
+    /// Unix millis of the last recorded failure (0 = never). Atomic:
+    /// this is read on every `allow()` in async context — a std
+    /// `Mutex` here blocked executor threads (audit P1).
+    last_failure_millis: AtomicI64,
+}
+
+fn unix_millis_now() -> i64 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+    )
+    .unwrap_or(i64::MAX)
 }
 
 /// Circuit breaker for a single external service.
 ///
-/// Thread-safe via atomics. When the failure threshold is reached,
-/// the circuit opens and `allow()` returns false for `reset_timeout`
-/// duration. After the timeout, one trial request is allowed (half-open).
-/// If it succeeds, the circuit closes. If it fails, it re-opens.
+/// Thread-safe via atomics only (no locks on the allow path). When the
+/// failure threshold is reached, the circuit opens and `allow()` returns
+/// false for `reset_timeout` duration. After the timeout, one trial
+/// request is allowed (half-open). If it succeeds, the circuit closes.
+/// If it fails, it re-opens.
 ///
 /// Cheaply cloneable (Arc-backed).
 #[derive(Clone)]
@@ -51,7 +65,7 @@ impl CircuitBreaker {
                 consecutive_failures: AtomicU32::new(0),
                 failure_threshold,
                 reset_timeout,
-                last_failure_time: Mutex::new(None),
+                last_failure_millis: AtomicI64::new(0),
             }),
         }
     }
@@ -65,10 +79,10 @@ impl CircuitBreaker {
         let state = self.inner.state.load(Ordering::Acquire);
         match state {
             OPEN => {
-                if let Ok(guard) = self.inner.last_failure_time.lock()
-                    && let Some(time) = *guard
-                    && time.elapsed() >= self.inner.reset_timeout
-                {
+                let last = self.inner.last_failure_millis.load(Ordering::Acquire);
+                let elapsed = unix_millis_now().saturating_sub(last);
+                #[allow(clippy::cast_possible_truncation)]
+                if elapsed >= self.inner.reset_timeout.as_millis() as i64 {
                     self.inner.state.store(HALF_OPEN, Ordering::Release);
                     return true;
                 }
@@ -95,9 +109,9 @@ impl CircuitBreaker {
             + 1;
         if failures >= self.inner.failure_threshold {
             self.inner.state.store(OPEN, Ordering::Release);
-            if let Ok(mut guard) = self.inner.last_failure_time.lock() {
-                *guard = Some(Instant::now());
-            }
+            self.inner
+                .last_failure_millis
+                .store(unix_millis_now(), Ordering::Release);
             tracing::warn!(
                 failures,
                 threshold = self.inner.failure_threshold,

@@ -47,6 +47,72 @@ struct CachedAllRates {
 
 /// Primary source: Cloudflare Worker proxy (works from any network).
 /// Fallback: direct CoinGecko -> Binance -> Kraken -> hardcoded.
+///
+/// Each source sits behind its own circuit breaker: after 3 consecutive
+/// failures the source is skipped instantly for 60 s (one trial request
+/// after). Without this, one hung source stacks its full 8 s client
+/// timeout onto EVERY quote — four degraded sources meant ~32 s before
+/// the fail-closed fallback answered.
+mod source_breakers {
+    use crate::circuit_breaker::CircuitBreaker;
+    use std::sync::OnceLock;
+
+    struct Breakers {
+        worker: CircuitBreaker,
+        coingecko: CircuitBreaker,
+        binance: CircuitBreaker,
+        kraken: CircuitBreaker,
+    }
+
+    fn breakers() -> &'static Breakers {
+        static B: OnceLock<Breakers> = OnceLock::new();
+        B.get_or_init(|| {
+            // FX sources are many-and-interchangeable: trip fast (3),
+            // retry sooner than payment providers (60 s) — a source
+            // blip should cost seconds, not minutes of mispriced
+            // fallback quotes.
+            let mk = || CircuitBreaker::new(3, std::time::Duration::from_mins(1));
+            Breakers {
+                worker: mk(),
+                coingecko: mk(),
+                binance: mk(),
+                kraken: mk(),
+            }
+        })
+    }
+
+    /// Run `f` guarded by the named source's breaker: `None` when the
+    /// circuit is open (skip the source entirely), the mapped result
+    /// otherwise, recording the outcome.
+    pub(super) async fn guarded<T>(
+        source: &str,
+        f: impl std::future::Future<Output = Result<T, anyhow::Error>>,
+    ) -> Option<T> {
+        let b = match source {
+            "worker" => &breakers().worker,
+            "coingecko" => &breakers().coingecko,
+            "binance" => &breakers().binance,
+            "kraken" => &breakers().kraken,
+            _ => return None,
+        };
+        if !b.allow() {
+            tracing::debug!(source, "fx source circuit open — skipping");
+            return None;
+        }
+        match f.await {
+            Ok(v) => {
+                b.record_success();
+                Some(v)
+            }
+            Err(e) => {
+                b.record_failure();
+                tracing::warn!(source, error = %e, "fx source failed");
+                None
+            }
+        }
+    }
+}
+
 async fn fetch_rate_from_worker() -> Result<serde_json::Value, anyhow::Error> {
     let url = "https://exchange-rates.kentresearch.workers.dev";
     let resp = HTTP_CLIENT.get(url).send().await?;
@@ -78,7 +144,7 @@ async fn fetch_rate(
     // Source 1: CF Worker proxy (single Cloudflare endpoint, reachable from
     // every deployment — some networks/DNS stacks cannot reach the direct
     // crypto APIs at all).
-    if let Ok(worker_data) = fetch_rate_from_worker().await
+    if let Some(worker_data) = source_breakers::guarded("worker", fetch_rate_from_worker()).await
         && let Some(rate) = worker_data
             .get("data")
             .and_then(|d| d.get(worker_key))
@@ -92,72 +158,55 @@ async fn fetch_rate(
     let url = format!(
         "https://api.coingecko.com/api/v3/simple/price?ids={coingecko_id}&vs_currencies={vs}"
     );
-    match HTTP_CLIENT.get(&url).send().await {
-        Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(rate) = body
-                    .get(coingecko_id)
-                    .and_then(|v| v.get(vs))
-                    .and_then(serde_json::Value::as_f64)
-                {
-                    cache_rate(cache_key, rate);
-                    return Ok(rate);
-                }
-                tracing::debug!(
-                    cache_key,
-                    body = %body,
-                    "CoinGecko responded but no rate could be parsed"
-                );
-            } else {
-                tracing::warn!(cache_key, "CoinGecko returned non-JSON body");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "CoinGecko unreachable for {cache_key}");
-        }
+    let coingecko = source_breakers::guarded("coingecko", async move {
+        let resp = HTTP_CLIENT.get(&url).send().await?;
+        let body: serde_json::Value = resp.json().await?;
+        body.get(coingecko_id)
+            .and_then(|v| v.get(vs))
+            .and_then(serde_json::Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("CoinGecko body carried no rate"))
+    })
+    .await;
+    if let Some(rate) = coingecko {
+        cache_rate(cache_key, rate);
+        return Ok(rate);
     }
 
-    // Source 2: Binance (no auth required for public ticker)
+    // Source 3: Binance (no auth required for public ticker)
     let binance_url = format!("https://api.binance.com/api/v3/ticker/price?symbol={binance_pair}");
-    match HTTP_CLIENT.get(&binance_url).send().await {
-        Ok(resp) => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await
-                && let Some(rate) = body.get("price").and_then(serde_json::Value::as_f64)
-            {
-                tracing::info!(cache_key, rate, "Binance rate fetched");
-                cache_rate(cache_key, rate);
-                return Ok(rate);
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "Binance unreachable for {cache_key}");
-        }
+    let binance = source_breakers::guarded("binance", async move {
+        let resp = HTTP_CLIENT.get(&binance_url).send().await?;
+        let body: serde_json::Value = resp.json().await?;
+        body.get("price")
+            .and_then(serde_json::Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("Binance body carried no price"))
+    })
+    .await;
+    if let Some(rate) = binance {
+        tracing::info!(cache_key, rate, "Binance rate fetched");
+        cache_rate(cache_key, rate);
+        return Ok(rate);
     }
 
-    // Source 3: Kraken (public API, no auth required)
+    // Source 4: Kraken (public API, no auth required)
     if let Some(pair) = kraken_pair {
         let kraken_url = format!("https://api.kraken.com/0/public/Ticker?pair={pair}");
-        match HTTP_CLIENT.get(&kraken_url).send().await {
-            Ok(resp) => {
-                // Kraken returns result with the pair name as key
-                if let Ok(body) = resp.json::<serde_json::Value>().await
-                    && let Some((_, ticker)) = body
-                        .get("result")
-                        .and_then(serde_json::Value::as_object)
-                        .and_then(|m| m.iter().next())
-                    && let Some(price) = ticker
-                        .get("c")
-                        .and_then(|c| c.get(0))
-                        .and_then(serde_json::Value::as_f64)
-                {
-                    tracing::info!(cache_key, price, "Kraken rate fetched");
-                    cache_rate(cache_key, price);
-                    return Ok(price);
-                }
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "Kraken unreachable for {cache_key}");
-            }
+        let kraken = source_breakers::guarded("kraken", async move {
+            let resp = HTTP_CLIENT.get(&kraken_url).send().await?;
+            let body: serde_json::Value = resp.json().await?;
+            // Kraken returns result with the pair name as key
+            body.get("result")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|m| m.values().next())
+                .and_then(|ticker| ticker.get("c").and_then(|c| c.get(0)))
+                .and_then(serde_json::Value::as_f64)
+                .ok_or_else(|| anyhow::anyhow!("Kraken body carried no ticker"))
+        })
+        .await;
+        if let Some(price) = kraken {
+            tracing::info!(cache_key, price, "Kraken rate fetched");
+            cache_rate(cache_key, price);
+            return Ok(price);
         }
     }
 

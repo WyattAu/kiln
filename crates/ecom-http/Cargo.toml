@@ -93,12 +93,19 @@ opentelemetry-semantic-conventions = "0.27"
 
 # Optional Redis
 fred = { version = "9", features = ["i-all"], optional = true }
+tikv-jemallocator = { workspace = true, optional = true }
 deadpool-redis = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }
 web-push = "0.11.0"
 
 [features]
 default = []
+# jemalloc global allocator (brand binaries opt in). Measured wins for
+# long-running servers: lower RSS growth under churn, better tail
+# latency under concurrent allocation. NOT default: WASM and musl
+# targets don't support it, and the win is workload-dependent — brands
+# should A/B with scripts/bench-baseline.sh before adopting.
+jemalloc = ["dep:tikv-jemallocator"]
 redis-cache = ["fred"]
 redis-queue = ["deadpool-redis", "redis"]
 redis-rate-limit = ["deadpool-redis", "redis"]

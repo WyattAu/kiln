@@ -23,6 +23,22 @@
 pub mod adapters;
 pub mod admin_feed;
 pub mod cache;
+
+/// jemalloc global allocator (feature `jemalloc`).
+///
+/// Declared here so brand binaries opt in with a feature flag instead of
+/// duplicating allocator code: enabling `ecom-http/jemalloc` installs the
+/// allocator process-wide (a program may declare `#[global_allocator]`
+/// exactly once, and this module is only compiled when the feature is
+/// on). A/B against the system allocator with
+/// `scripts/bench-baseline.sh` + RSS before adopting — the win is
+/// workload-dependent (churn-heavy servers gain most).
+#[cfg(feature = "jemalloc")]
+pub mod allocator {
+    #[global_allocator]
+    static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+}
+
 pub mod circuit_breaker;
 pub mod composition;
 pub mod config;

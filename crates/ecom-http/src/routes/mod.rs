@@ -167,6 +167,13 @@ pub fn routes(state: AppState) -> Router<AppState> {
                 .into_response()
             },
         ))
+        // Bulkhead for slow lanes (analytics rollups, exports, GDPR
+        // dumps): capped at MAX_SLOW_REQUESTS (default 4) so dashboard
+        // widgets can never monopolize the DB pool and starve checkout.
+        // Inside admission (shed globally first, then per-lane).
+        .layer(axum::middleware::from_fn(
+            crate::middleware::bulkhead::bulkhead_guard,
+        ))
         // Admission control (see `middleware::admission`): shed excess
         // concurrency at the edge with 429 + Retry-After. Outermost —
         // shed before any buffering/fingerprinting work happens.

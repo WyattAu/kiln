@@ -167,7 +167,7 @@ pulldown-cmark = "0.9"
 
 # Concurrent data structures
 dashmap = "6"
-ws-kit = { git = "https://github.com/WyattAu/ws-kit.git", default-features = false }
+ws-kit = { git = "https://github.com/WyattAu/ws-kit.git", features = ["axum"] }
 
 # Channels
 flume = "0.11"
