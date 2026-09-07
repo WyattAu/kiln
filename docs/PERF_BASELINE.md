@@ -56,3 +56,39 @@ singleflight, per-route bulkheads, PgListener push, and pool tuning.
   binary pool cap raised 10 → 30 (`min(10)` guard removed). KP prod
   currently runs pool 10; next step after the dashboard change:
   `DB_MAX_CONNECTIONS=30` env, restart, re-run the harness.
+
+## Post-optimization: 2026-09-07 (engine v1.65.3, same harness)
+
+Local server (16-core, warm pool, `DB_MAX_CONNECTIONS=10`), prod Supabase DB:
+
+| Scenario | p50 | p95 | max |
+|----------|-----|-----|-----|
+| menu browse | 231 → **57.5 ms** (4.0×) | 10 255 → **2 204 ms** (4.7×) | 11 519 → 5 297 ms |
+| order placement | 159 → **43.1 ms** (3.7×) | 11 129 → **1 434 ms** (7.8×) | 11 628 → 3 957 ms |
+
+Single-request medians: browse 100 → 65 ms, order 159 → 44 ms.
+
+### Capacity finding (deployment constraint, not engine)
+
+Supabase **session pooler caps at 15 clients** (free tier). Config default
+pool of 20 + PgListener breached it under load (EMAXCONNSESSION → 500s).
+Render now runs `DB_MAX_CONNECTIONS=10` (+1 bridge listener = 11, headroom
+for ops psql). **Never bench locally against prod DB while prod is live** —
+the two instances share the 15-client budget. Transaction-pooler (:6543)
+would lift the cap but is blocked on prepared-statement semantics
+(see KP's pool-tuning recon doc).
+
+Prod (Render free tier, 0.1 CPU) at realistic pilot load (RPS 3, 40 VU):
+browse p95 762 ms, order p95 803 ms, errors 1%. The 70-VU bench scenario
+exceeds free-tier capacity by design — scale the plan before scaling
+traffic. k6 order checks also 400 on `Insufficient stock` once benches
+deplete seeded batches — reseed stock before bench runs.
+
+### Fixed along the way
+
+- notification_queue fossil shape (boot patch shadowed migration):
+  durable outbox INSERTs and sweeps failed since deploy one; healed by
+  converging both paths on the migration shape (v1.65.2/3).
+- healthkit add_check panics inside async runtime (v1.65.1, KP).
+- k6 script: variant IDs (was product IDs → all orders rejected), maxVUs
+  floor.
