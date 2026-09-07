@@ -6,7 +6,34 @@ on:
 jobs:
   drift:
     runs-on: ubuntu-latest
+    # Advisory digest, not a gate: vendor lag is a deliberate batched
+    # cadence (see sync notes in git log), so a red job every Monday
+    # would train everyone to ignore CI. Drift lands in ops Telegram.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: bash scripts/check_vendor_drift.sh
+      - name: Check vendor drift
+        id: drift
+        run: |
+          bash scripts/check_vendor_drift.sh > /tmp/drift-report.txt 2>&1 || echo "DRIFT_FOUND=1" >> /tmp/drift-report.txt
+          cat /tmp/drift-report.txt
+      - name: Telegram digest on drift
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if grep -q "DRIFT_FOUND=1" /tmp/drift-report.txt 2>/dev/null; then
+            REPORT=$(grep -E "DRIFT:" /tmp/drift-report.txt | head -10)
+            TEXT="📦 Vendor drift check: vendored crates lag crates.io — sync in batches when convenient. $REPORT"
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              curl -s --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                -d chat_id="$TELEGRAM_CHAT_ID" \
+                --data-urlencode "text=$TEXT" > /dev/null
+            else
+              echo "Telegram not configured — drift report above."
+            fi
+          else
+            echo "No drift — all vendored crates current."
+          fi
