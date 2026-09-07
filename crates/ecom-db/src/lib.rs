@@ -420,16 +420,37 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS blog_posts_published_idx ON public.blog_posts (published_at DESC) WHERE status = 'published'",
         "CREATE INDEX IF NOT EXISTS blog_posts_slug_idx ON public.blog_posts (slug)",
         "CREATE INDEX IF NOT EXISTS blog_posts_tags_idx ON public.blog_posts USING GIN (tags)",
-        // notification_queue table -- from 1700000009
+        // notification_queue table -- from 1700000009. Shape mirrors the
+        // migration exactly (type/recipient/subject/body/attempts): the
+        // historic fossil shape here (job_type/payload/retry_count) once
+        // created the table BEFORE the chain reached 1700000009, whose
+        // CREATE IF NOT EXISTS then no-op'd — leaving prod with a table
+        // the outbox writer/reader cannot use (every durable insert and
+        // every sweep failed with `column "type" does not exist`, emails
+        // limping along on the in-process channel only).
         "CREATE TABLE IF NOT EXISTS notification_queue (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            job_type TEXT NOT NULL,
-            payload JSONB NOT NULL,
+            type TEXT NOT NULL,
+            recipient TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
-            retry_count INTEGER NOT NULL DEFAULT 0,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_attempt_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
+        "CREATE INDEX IF NOT EXISTS idx_notifications_status ON notification_queue (status)",
+        // Healing for databases where the fossil shape already exists
+        // (patch-created table shadowed the migration): add the real
+        // columns. Fossil rows (job_type/payload) have no email payload
+        // to recover — they are swept by the 30-day retention job.
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS type TEXT",
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS recipient TEXT",
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS subject TEXT",
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS body TEXT",
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ",
+        "DELETE FROM notification_queue WHERE type IS NULL",
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
