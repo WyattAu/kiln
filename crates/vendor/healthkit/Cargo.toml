@@ -1,6 +1,6 @@
 [package]
 name = "healthkit"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Health check endpoints for Rust — liveness, readiness, and startup probes with dependency checking for Kubernetes and Docker"
@@ -24,3 +24,8 @@ optional = true
 default = ["axum"]
 axum = ["dep:axum"]
 
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+criterion = { version = "0.5", features = ["html_reports"] }
+proptest = "1"
+tower = { version = "0.5", features = ["util"] }
