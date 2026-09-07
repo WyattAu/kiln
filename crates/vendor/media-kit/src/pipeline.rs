@@ -48,6 +48,7 @@ impl std::fmt::Debug for Op {
 /// # Example
 ///
 /// ```
+/// # fn main() -> Result<(), media_kit::MediaError> {
 /// use media_kit::pipeline::Pipeline;
 /// use media_kit::resize::{Fit, Filter};
 /// use media_kit::encode::OutFormat;
@@ -55,9 +56,10 @@ impl std::fmt::Debug for Op {
 /// let bytes = media_kit::testutil::tiny_jpeg();
 /// let webp = Pipeline::new(OutFormat::WebP(None))
 ///     .resize(Fit::MaxSide(4), Filter::Lanczos3)
-///     .run(&bytes)
-///     .unwrap();
+///     .run(&bytes)?;
 /// assert!(!webp.is_empty());
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone)]
 pub struct Pipeline {

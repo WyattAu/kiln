@@ -26,7 +26,11 @@ pub fn tiny_jpeg() -> Vec<u8> {
             let rgb = img.to_rgb8();
             let mut out = Vec::new();
             let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(Cursor::new(&mut out), 90);
-            rgb.write_with_encoder(enc).expect("jpeg encode");
+            // INVARIANT: encoding a fully-constructed in-memory RGB8 buffer
+            // cannot fail — the only error sources are I/O (none: Vec cursor)
+            // and malformed image state (impossible here by construction).
+            rgb.write_with_encoder(enc)
+                .expect("INVARIANT: in-memory JPEG encode of a valid RGB8 image cannot fail");
             out
         })
         .clone()
@@ -44,8 +48,10 @@ pub fn tiny_png(w: u32, h: u32) -> Vec<u8> {
         ])
     }));
     let mut out = Vec::new();
+    // INVARIANT: same as above — Vec cursor + a validly-constructed image
+    // leaves the PNG encoder no failure path.
     img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
-        .expect("png encode");
+        .expect("INVARIANT: in-memory PNG encode of a valid RGBA8 image cannot fail");
     out
 }
 
