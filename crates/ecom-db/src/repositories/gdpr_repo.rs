@@ -167,8 +167,13 @@ impl GdprRepo {
     }
 
     /// Delete visitor↔customer identity links for a user (GDPR erasure).
+    ///
+    /// Attribution is user-attributable only through `customer_id` (the
+    /// table's other key, `email_key`, is a salted hash with no user join
+    /// by design); `user_id` never existed on this table — erasure has
+    /// been failing with 42703 since this method shipped.
     pub async fn delete_identity_links_by_user(&self, user_id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM analytics_identity_links WHERE user_id = $1")
+        sqlx::query("DELETE FROM analytics_identity_links WHERE customer_id = $1")
             .bind(user_id)
             .execute(&self.pool)
             .await?;
@@ -270,8 +275,8 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
-                 SELECT user_agent, ip_address, created_at, last_used_at, revoked_at
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+                 SELECT user_agent, ip AS ip_address, created_at, revoked_at
                    FROM auth_sessions WHERE user_id = $1
                  ORDER BY created_at DESC
                ) t",
@@ -287,7 +292,7 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
                  SELECT failed_count, locked_until, updated_at
                    FROM auth_login_attempts WHERE user_id = $1
                ) t",
@@ -303,10 +308,10 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
-                 SELECT new_email, requested_at, confirmed_at, expires_at
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+                 SELECT new_email, created_at AS requested_at, confirmed_at, expires_at
                    FROM auth_email_changes WHERE user_id = $1
-                 ORDER BY requested_at DESC
+                 ORDER BY created_at DESC
                ) t",
         )
         .bind(user_id)
@@ -320,7 +325,7 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
                  SELECT amount, balance_after, reason, order_id, refund_id, note, created_at
                    FROM store_credit_transactions WHERE user_id = $1
                  ORDER BY created_at DESC
@@ -337,7 +342,7 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
                  SELECT rating, title, body, verified_purchase, created_at
                    FROM product_reviews WHERE user_id = $1
                  ORDER BY created_at DESC
@@ -354,7 +359,7 @@ impl GdprRepo {
         user_id: Uuid,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
                  SELECT product_id, created_at
                    FROM wishlists WHERE user_id = $1
                  ORDER BY created_at DESC
@@ -372,10 +377,10 @@ impl GdprRepo {
         email: &str,
     ) -> Result<serde_json::Value, sqlx::Error> {
         sqlx::query_scalar::<_, serde_json::Value>(
-            r"SELECT COALESCE(json_agg(t), '[]'::jsonb) FROM (
-                 SELECT subject, template_name, status, created_at
+            r"SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+                 SELECT subject, template_name, status, sent_at AS created_at
                    FROM email_log WHERE recipient = $1
-                 ORDER BY created_at DESC LIMIT 500
+                 ORDER BY sent_at DESC LIMIT 500
                ) t",
         )
         .bind(email)
@@ -403,11 +408,13 @@ impl GdprRepo {
     /// Purge email-log bodies older than 12 months (retention job).
     /// Recipient metadata is kept (hashed by the anonymizer); the rendered
     /// HTML (full invoice PII) is the sensitive payload and is dropped.
+    /// Retention clock is `sent_at` — the only timestamp this table has;
+    /// the previous `created_at` predicate failed with 42703 every run.
     pub async fn purge_email_log_bodies(&self) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(
             r"UPDATE email_log
                   SET html_body = NULL
-                WHERE created_at < now() - INTERVAL '12 months'
+                WHERE sent_at < now() - INTERVAL '12 months'
                   AND html_body IS NOT NULL",
         )
         .execute(&self.pool)

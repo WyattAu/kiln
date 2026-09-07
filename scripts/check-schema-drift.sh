@@ -36,6 +36,7 @@ COLUMNS=(
   "product_variants is_vegetarian"
   "product_variants allergens"
   "store_credit_transactions order_id"
+  "subscriptions updated_at"
 )
 
 # Enum values the auth layer can encounter.

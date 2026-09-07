@@ -1020,6 +1020,19 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_delivery_run_stops_run ON public.delivery_run_stops (run_id, seq)",
         "CREATE INDEX IF NOT EXISTS idx_delivery_run_stops_order ON public.delivery_run_stops (order_id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_active_stop_per_order ON public.delivery_run_stops (order_id) WHERE kind = 'pickup' AND status IN ('pending', 'collected')",
+        // ── Gate repairs (from 1790000120_gate_repairs). Twins of the
+        // migration so boot-patch-only databases converge; all idempotent.
+        // (1) subscription_repo UPDATEs set updated_at on subscriptions —
+        // the column never existed (every mutation failed with 42703).
+        "ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+        // (2) identity_links ON CONFLICT (visitor_id, customer_id) had no
+        // matching unique constraint (every login/checkout stitch failed
+        // with 42P10). Dedupe first (keep newest confirmation per pair),
+        // then index — same guarantee for the email path.
+        "DELETE FROM public.analytics_identity_links a USING public.analytics_identity_links b WHERE a.customer_id IS NOT NULL AND b.customer_id IS NOT NULL AND a.visitor_id = b.visitor_id AND a.customer_id = b.customer_id AND (a.last_confirmed_at, a.id) < (b.last_confirmed_at, b.id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_customer ON public.analytics_identity_links (visitor_id, customer_id)",
+        "DELETE FROM public.analytics_identity_links a USING public.analytics_identity_links b WHERE a.email_key IS NOT NULL AND b.email_key IS NOT NULL AND a.visitor_id = b.visitor_id AND a.email_key = b.email_key AND (a.last_confirmed_at, a.id) < (b.last_confirmed_at, b.id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_email ON public.analytics_identity_links (visitor_id, email_key)",
     ];
 
     let mut failures = 0usize;

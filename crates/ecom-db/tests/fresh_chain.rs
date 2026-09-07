@@ -16,7 +16,7 @@
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::test]
-#[ignore]
+#[ignore = "needs a live DATABASE_URL; fresh-chain CI runs it via --ignored"]
 async fn fresh_chain_converges_with_boot_patches() {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = PgPoolOptions::new()
@@ -88,6 +88,7 @@ async fn fresh_chain_converges_with_boot_patches() {
         ("batches", "deleted_at"),
         ("product_variants", "is_vegetarian"),
         ("product_variants", "allergens"),
+        ("subscriptions", "updated_at"),
     ];
     for (table, column) in columns {
         let n: i64 = sqlx::query_scalar(
