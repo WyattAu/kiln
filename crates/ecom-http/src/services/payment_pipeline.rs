@@ -298,62 +298,6 @@ async fn confirm_payment_impl(
         tracing::warn!(error = %e, order_id = %order_id, "confirm_payment: failed to send invoice");
     }
 
-    // ── Loyalty: award points for account-holders (idempotent per order) ──
-    // 1 point per whole £ of the pre-shipping, post-promo subtotal; capped
-    // defensively. Guest orders (no user_id) earn nothing. Failures are
-    // warn-only — loyalty must never block payment confirmation.
-    if let Some(owner) = order.user_id {
-        let base = order.subtotal - order.discount_amount;
-        let whole_pounds = rust_decimal::prelude::ToPrimitive::to_i64(&base.floor())
-            .unwrap_or(0)
-            .clamp(0, 100_000);
-        if whole_pounds > 0
-            && let Err(e) = state
-                .loyalty_repo()
-                .award_for_order(owner, order.id, whole_pounds as i32)
-                .await
-        {
-            tracing::warn!(error = %e, order_id = %order_id, "loyalty award failed (non-fatal)");
-        }
-    }
-
-    // ── Creator commission (approved creators, referral-attributed) ──
-    // If this order used a promo code that belongs to an APPROVED creator's
-    // referral code, they earn commission_percent of the pre-discount
-    // subtotal as store credit (extra refund quota). Idempotent per order.
-    if let Some(promo) = &order.promo_code {
-        match ecom_db::repositories::creator_repo::CreatorRepo::new(state.pool().clone())
-            .find_creator_for_promo_code(promo, &state.config().referral_encryption_key)
-            .await
-        {
-            Ok(Some(creator_id)) => {
-                let base = order.subtotal;
-                let pct = rust_decimal::Decimal::from(state.config().creator_commission_percent);
-                match ecom_db::repositories::creator_repo::CreatorRepo::new(state.pool().clone())
-                    .issue_commission(creator_id, order.id, base, pct)
-                    .await
-                {
-                    Ok(earned) if earned > rust_decimal::Decimal::ZERO => {
-                        tracing::info!(
-                            order_id = %order.id,
-                            creator = %creator_id,
-                            earned = %earned,
-                            "Creator commission credited"
-                        );
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::error!(error = %e, order_id = %order.id, "Creator commission FAILED — manual correction required");
-                    }
-                }
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, order_id = %order.id, "Creator attribution lookup failed");
-            }
-        }
-    }
-
     // ── Brand post-confirmation hooks ──
     // Brand policy (e.g. Kingston's 10% crypto cashback) lives behind the
     // PaymentConfirmedHook registry, NOT here. The on-chain poller invokes
@@ -364,6 +308,8 @@ async fn confirm_payment_impl(
             order_number: order.order_number.clone(),
             user_id: order.user_id,
             email: order.email.clone(),
+            first_name: order.first_name.clone(),
+            promo_code: order.promo_code.clone(),
             total: order.total,
             subtotal: order.subtotal,
             discount_amount: order.discount_amount,
@@ -374,73 +320,6 @@ async fn confirm_payment_impl(
             confirmed_at: chrono::Utc::now(),
         })
         .await;
-
-    // Issue the customer's stable referral code only after payment is claimed
-    // successfully. The encrypted token is safe to share; the server can
-    // resolve its owner through the blind-indexed referral table.
-    if let Ok(Some(referral_code)) = ecom_db::referral::ensure_referral_code(
-        state.pool(),
-        &order.email,
-        &state.config().referral_encryption_key,
-        state.config().referral_discount_percent,
-        // Permanent referral code: never expires, never modified once minted.
-        None,
-    )
-    .await
-        && let Some(sender) = state.email_sender()
-    {
-        let referral_url = format!(
-            "{}/?ref={}",
-            state.config().public_base_url.trim_end_matches('/'),
-            referral_code.code
-        );
-        let discount_percent = state.config().referral_discount_percent.to_string();
-        // One-click unsubscribe (HMAC-signed, same secret the unsubscribe
-        // route verifies with) so recipients can opt out of these invites.
-        let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
-            &order.email,
-            &state.config().jwt_secret,
-            &state.config().public_base_url,
-        );
-        let data = ecom_email::templates::ReferralData {
-            first_name: order.first_name.clone(),
-            referral_url,
-            discount_percent,
-            unsubscribe_url,
-        };
-        let globals = state
-            .email_globals()
-            .cloned()
-            .map(|g| g.with_locale(order.locale.clone()));
-        match globals.as_ref().map(|g| {
-            ecom_email::templates::render(ecom_email::templates::template_names::REFERRAL, &data, g)
-        }) {
-            Some(Ok(html)) => {
-                let subject = globals.as_ref().map_or_else(
-                    || "Your referral link".to_string(),
-                    |g| {
-                        ecom_email::i18n::subject(
-                            &g.locale,
-                            "subject_referral",
-                            &[("percent", &data.discount_percent)],
-                        )
-                    },
-                );
-                if let Err(error) = sender.send(&order.email, &subject, &html).await {
-                    tracing::warn!(error = %error, order_id = %order_id, "failed to send referral email");
-                }
-            }
-            Some(Err(error)) => {
-                tracing::warn!(error = %error, order_id = %order_id, "failed to render referral template");
-            }
-            None => {
-                tracing::warn!(
-                    "confirm_payment: email globals not configured — skipping referral email"
-                );
-            }
-        }
-    }
-
     // ── Send Telegram notification ─────────────────────────────────
     let brand = state.brand_config();
     if !brand.server.telegram_bot_token.is_empty() && !brand.server.telegram_chat_id.is_empty() {

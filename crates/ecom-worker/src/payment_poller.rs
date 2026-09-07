@@ -220,10 +220,6 @@ pub struct PaymentPoller {
     telegram_creds: Option<(String, String)>,
     /// Cycle counter driving the periodic post-expiry recovery sweep.
     cycle_counter: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    /// `(encryption_key, discount_percent)` for referral-code minting.
-    referral_creds: Option<(String, u8)>,
-    /// Creator commission percent on referred-order subtotal.
-    creator_commission_percent: u8,
     /// Brand payment-confirmation hooks (invoked after the core side
     /// effects on every confirmed on-chain payment).
     payment_hooks: Vec<std::sync::Arc<dyn ecom_core::hooks::PaymentConfirmedHook>>,
@@ -248,8 +244,6 @@ impl PaymentPoller {
             worker_lock: None,
             telegram_creds: None,
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
-            referral_creds: None,
-            creator_commission_percent: 10,
             payment_hooks: Vec::new(),
             heartbeat: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
@@ -291,8 +285,6 @@ impl PaymentPoller {
             worker_lock: None,
             telegram_creds: None,
             cycle_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
-            referral_creds: None,
-            creator_commission_percent: 10,
             payment_hooks: Vec::new(),
             heartbeat: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
@@ -311,22 +303,6 @@ impl PaymentPoller {
     #[must_use]
     pub fn with_telegram(mut self, bot_token: String, chat_id: String) -> Self {
         self.telegram_creds = Some((bot_token, chat_id));
-        self
-    }
-
-    /// Attach referral-mint credentials so crypto-paid orders get the same
-    /// loyalty + referral benefits as bank-rail orders (historic gap: the
-    /// poller path silently skipped both).
-    #[must_use]
-    pub fn with_referral(mut self, encryption_key: String, discount_percent: u8) -> Self {
-        self.referral_creds = Some((encryption_key, discount_percent));
-        self
-    }
-
-    /// Set the creator commission percent (parity with the HTTP pipeline).
-    #[must_use]
-    pub const fn with_creator_commission(mut self, percent: u8) -> Self {
-        self.creator_commission_percent = percent;
         self
     }
 
@@ -852,92 +828,22 @@ impl PaymentPoller {
         }
     }
 
-    /// Award loyalty points and mint the referral code for a crypto-paid
-    /// order. The HTTP confirm pipeline does both; the historic poller path
-    /// skipped them, silently denying crypto customers their benefits.
-    /// Non-fatal by design.
-    async fn award_crypto_loyalty_and_referral(&self, payment_id: Uuid) {
-        let Ok(Some((order_id_here, owner, subtotal, discount_amount, email, promo_code))) =
-            sqlx::query_as::<_, (Uuid, Option<Uuid>, Decimal, Decimal, String, Option<String>)>(
-                r"SELECT o.id, o.user_id, o.subtotal, o.discount_amount, o.email, o.promo_code
-               FROM orders o JOIN payments p ON p.order_id = o.id
-               WHERE p.id = $1",
-            )
-            .bind(payment_id)
-            .fetch_optional(&self.pool)
-            .await
-        else {
-            return;
-        };
-        // Loyalty: 1pt per whole pound of the discounted base (parity with
-        // the bank-rail pipeline).
-        if let Some(owner) = owner {
-            let base = subtotal - discount_amount;
-            let whole_pounds = rust_decimal::prelude::ToPrimitive::to_i64(&base.floor())
-                .unwrap_or(0)
-                .clamp(0, 100_000);
-            if whole_pounds > 0
-                && let Err(e) =
-                    ecom_db::repositories::loyalty_repo::LoyaltyRepo::new(self.pool.clone())
-                        .award_for_order(owner, order_id_here, whole_pounds as i32)
-                        .await
-            {
-                tracing::warn!(error = %e, payment_id = %payment_id, "crypto loyalty award failed (non-fatal)");
-            }
-        }
-        // Referral mint (code also mints on-view in the account UI; the
-        // invite email is bank-rail-only — no email globals here).
-        if let Some((key, pct)) = &self.referral_creds
-            && let Err(e) =
-                ecom_db::referral::ensure_referral_code(&self.pool, &email, key, *pct, None).await
-        {
-            tracing::warn!(error = %e, payment_id = %payment_id, "crypto referral mint failed (non-fatal)");
-        }
-        // Creator commission: same referral-attribution hook as the
-        // bank-rail pipeline (approved creators only, idempotent per order).
-        if let (Some(promo), Some((key, _))) = (&promo_code, &self.referral_creds) {
-            let creators = ecom_db::repositories::creator_repo::CreatorRepo::new(self.pool.clone());
-            match creators.find_creator_for_promo_code(promo, key).await {
-                Ok(Some(creator_id)) => {
-                    let pct = rust_decimal::Decimal::from(self.creator_commission_percent);
-                    match creators
-                        .issue_commission(creator_id, order_id_here, subtotal, pct)
-                        .await
-                    {
-                        Ok(earned) if earned > rust_decimal::Decimal::ZERO => {
-                            tracing::info!(
-                                payment_id = %payment_id,
-                                creator = %creator_id,
-                                earned = %earned,
-                                "Creator commission credited (crypto)"
-                            );
-                        }
-                        Ok(_) => {}
-                        Err(e) => {
-                            tracing::error!(error = %e, payment_id = %payment_id, "Creator commission FAILED — manual correction required");
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, payment_id = %payment_id, "Creator attribution lookup failed");
-                }
-            }
-        }
-        // ── Brand post-confirmation hooks (cashback etc.) ──
-        // Parity with payment_pipeline is structural: both paths invoke the
-        // same PaymentConfirmedHook registry.
-        if let Some(owner) = owner
-            && let Some(ctx) = self.load_confirmation_ctx(payment_id, owner).await
-        {
-            for hook in &self.payment_hooks {
-                hook.on_payment_confirmed(&ctx).await;
-            }
-        }
-    }
-
     /// Load the brand-hook context for a confirmed payment (single query;
     /// `None` if the order vanished mid-flight).
+    /// Order owner for a payment (None for guest orders).
+    async fn load_payment_owner(&self, payment_id: Uuid) -> Option<Uuid> {
+        sqlx::query_scalar::<_, Option<Uuid>>(
+            r"SELECT o.user_id FROM orders o JOIN payments p ON p.order_id = o.id
+               WHERE p.id = $1",
+        )
+        .bind(payment_id)
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+    }
+
     async fn load_confirmation_ctx(
         &self,
         payment_id: Uuid,
@@ -957,11 +863,13 @@ impl PaymentPoller {
                 String,
                 Uuid,
                 chrono::DateTime<chrono::Utc>,
+                String,
+                Option<String>,
             ),
         >(
             r"SELECT o.id, o.order_number, o.user_id, o.total, o.subtotal,
                       o.discount_amount, o.payment_method, o.email, o.locale,
-                      o.secure_token, o.updated_at
+                      o.secure_token, o.updated_at, o.first_name, o.promo_code
                  FROM orders o JOIN payments p ON p.order_id = o.id
                 WHERE p.id = $1",
         )
@@ -982,6 +890,8 @@ impl PaymentPoller {
             locale,
             secure_token,
             updated_at,
+            first_name,
+            promo_code,
         ) = row;
         Some(ecom_core::hooks::PaymentConfirmation {
             order_id,
@@ -996,6 +906,8 @@ impl PaymentPoller {
             locale,
             secure_token,
             confirmed_at: updated_at,
+            first_name,
+            promo_code,
         })
     }
 
@@ -1020,8 +932,17 @@ impl PaymentPoller {
         if affected > 0 {
             tracing::info!(payment_id = %payment_id, "Order marked as paid");
 
-            // Loyalty + referral parity with the bank-rail pipeline.
-            self.award_crypto_loyalty_and_referral(payment_id).await;
+            // Brand post-confirmation hooks (cashback, loyalty, referral,
+            // commission — Kingston). Same registry the payment pipeline
+            // invokes: parity is structural, not copy-pasted.
+            if let Some(owner) = self.load_payment_owner(payment_id).await
+                && let Some(ctx) = self.load_confirmation_ctx(payment_id, owner).await
+            {
+                for hook in &self.payment_hooks {
+                    hook.on_payment_confirmed(&ctx).await;
+                }
+            }
+
             // Hoist the destructure once so both the `send_payment_received`
             // call and the invoice-spawn locale lookup share the same owned values.
             // Tuple shape from `find_brief_by_payment_id`:
