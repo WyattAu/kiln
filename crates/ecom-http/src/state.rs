@@ -331,9 +331,17 @@ impl AppState {
 
         if !self.config.redis_url.is_empty() {
             let cache = self.cache.clone();
+            let backend = cache.backend_name();
             self.health_registry.add_check("redis", move || {
                 let cache = cache.clone();
                 async move {
+                    // Honesty signal: a configured Redis URL with a live
+                    // memory backend means the replica is NOT sharing cache
+                    // (split-brain risk) — Degraded, not Healthy, so
+                    // dashboards and rollout gates notice.
+                    if backend == "memory" {
+                        return Ok(healthkit::HealthStatus::Degraded);
+                    }
                     if cache.ping().await {
                         Ok(healthkit::HealthStatus::Healthy)
                     } else {

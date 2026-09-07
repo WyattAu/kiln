@@ -8,6 +8,7 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
 };
+use tower_http::compression::predicate::Predicate as _;
 
 mod activity;
 mod admin_abandoned_carts;
@@ -111,6 +112,57 @@ pub fn routes(state: AppState) -> Router<AppState> {
         // request; zero wiring required by brand binaries.
         .layer(axum::middleware::from_fn(
             crate::middleware::idempotency::idempotency_guard,
+        ))
+        // Response compression (gzip + brotli via Accept-Encoding).
+        // Skips `text/event-stream`: compressing SSE buffers event
+        // delivery. Skips small bodies (<1 KB) where framing costs
+        // more than the bytes saved.
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .gzip(true)
+                .br(true)
+                .compress_when(
+                    tower_http::compression::predicate::SizeAbove::new(1024).and(
+                        tower_http::compression::predicate::NotForContentType::new(
+                            "text/event-stream",
+                        ),
+                    ),
+                ),
+        )
+        // Fail slow handlers at 60 s. Applies to response HEADERS, not
+        // body streams — SSE/WS handlers return headers in milliseconds
+        // and stream for minutes, so long-lived streams are unaffected.
+        // 503 (not 408): overloaded clients should back off and retry.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            std::time::Duration::from_mins(1),
+        ))
+        // Reject absurd bodies before buffering (matches the 5 MB
+        // fingerprint ceiling in the idempotency guard).
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(
+            5 * 1024 * 1024,
+        ))
+        // Request ID generation + echo. Downstream logging picks the
+        // header up for cross-service correlation.
+        .layer(tower_http::request_id::SetRequestIdLayer::new(
+            axum::http::HeaderName::from_static("x-request-id"),
+            tower_http::request_id::MakeRequestUuid,
+        ))
+        .layer(tower_http::request_id::PropagateRequestIdLayer::new(
+            axum::http::HeaderName::from_static("x-request-id"),
+        ))
+        // Panic catcher (outermost of the fallible layers): a panicking
+        // handler becomes a JSON 500, never a dropped connection.
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+            |err: Box<dyn std::any::Any + Send + 'static>| {
+                tracing::error!("handler panicked (caught at edge)");
+                let _ = err;
+                axum::response::Json(serde_json::json!({
+                    "status": "error",
+                    "error": {"code": "INTERNAL_ERROR", "message": "Internal server error"},
+                }))
+                .into_response()
+            },
         ))
         // Admission control (see `middleware::admission`): shed excess
         // concurrency at the edge with 429 + Retry-After. Outermost —
