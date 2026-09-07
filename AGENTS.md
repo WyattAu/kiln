@@ -215,3 +215,5 @@ Schema reaches databases via TWO paths and both must produce the same objects:
   across parallel jobs (`.cargo-ok File exists`).
 - rust-toolchain.toml pins 1.96; rustup inside jobs syncs the channel on
   first use (network needed once per prune).
+
+- Lint job runs clippy with `CARGO_HOME` on the per-job volume; first run after image prune re-syncs the 1.96 toolchain.
