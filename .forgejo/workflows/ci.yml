@@ -27,7 +27,7 @@ jobs:
         - "/opt/ci/cargo/registry-lint:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-lint:/opt/ci/cargo/target-lint"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-lint
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-lint
     timeout-minutes: 15
     steps:
@@ -52,7 +52,7 @@ jobs:
         - "/opt/ci/cargo/registry-test:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-test:/opt/ci/cargo/target-test"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-test
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-test
     timeout-minutes: 40
     steps:
@@ -94,7 +94,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_HOME: /opt/ci/cargo/home-integration
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-integration
       SQLX_OFFLINE: "true"
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/ecom_test
@@ -144,7 +144,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_HOME: /opt/ci/cargo/home-fresh
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-fresh
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/chain_test
       PGPASSWORD: ecom
@@ -174,7 +174,7 @@ jobs:
         - "/opt/ci/cargo/registry-coverage:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-coverage:/opt/ci/cargo/target-coverage"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-coverage
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-coverage
     timeout-minutes: 30
     continue-on-error: true
@@ -208,7 +208,7 @@ jobs:
         - "/opt/ci/cargo/registry-miri:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-miri:/opt/ci/cargo/target-miri"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-miri
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-miri
     timeout-minutes: 30
     continue-on-error: true
@@ -245,7 +245,7 @@ jobs:
         - "/opt/ci/cargo/registry-typos:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-typos:/opt/ci/cargo/target-typos"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-typos
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-typos
     timeout-minutes: 5
     continue-on-error: true
@@ -270,7 +270,7 @@ jobs:
         - "/opt/ci/cargo/registry-security:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-security:/opt/ci/cargo/target-security"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-security
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-security
     timeout-minutes: 10
     steps:
@@ -296,7 +296,7 @@ jobs:
         - "/opt/ci/cargo/registry-udeps:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-udeps:/opt/ci/cargo/target-udeps"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-udeps
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-udeps
     timeout-minutes: 20
     continue-on-error: true
@@ -320,7 +320,7 @@ jobs:
         - "/opt/ci/cargo/registry-build:/usr/local/cargo/registry"
         - "/opt/ci/cargo/target-build:/opt/ci/cargo/target-build"
     env:
-      CARGO_HOME: /opt/ci/cargo/home-build
+      CARGO_HOME: /opt/ci/cargo-home
       CARGO_TARGET_DIR: /opt/ci/cargo/target-build
     timeout-minutes: 30
     needs: [lint, test]
