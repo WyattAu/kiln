@@ -20,8 +20,11 @@
 //!   the client may retry the same key.
 //!
 //! The store is process-global (same pattern as the metrics registry):
-//! single-replica deployments get exact replay semantics; multi-replica
-//! deduplication is a Redis-backed store away (the trait is the seam).
+//! single-replica deployments get exact replay semantics out of the box.
+//! Brand binaries that run multiple replicas call
+//! [`set_redis_pool`] once at startup (feature `redis-idempotency`) to
+//! upgrade reservations to an atomic Redis Lua protocol; on Redis errors
+//! the store degrades to the in-memory backend rather than failing open.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -51,8 +54,59 @@ const MAX_CACHED_RESPONSE: usize = 64 * 1024;
 const MAX_KEY_LEN: usize = 128;
 
 /// Mutating endpoints that accept idempotent replay. Exact-path matches:
-/// sub-resources (`/orders/validate`, `/payments/{id}/...`) are excluded.
-const IDEMPOTENT_PATHS: &[&str] = &["/api/v1/orders", "/api/v1/payments"];
+/// sub-resources with path parameters (`/orders/{id}/review`,
+/// `/admin/products/{id}/variants`, courier stop actions) are excluded —
+/// extending the matcher to parameterized paths is future work.
+///
+/// Enrollment is safe by construction: requests WITHOUT an
+/// `Idempotency-Key` pass straight through, so adding a path only
+/// affects clients that explicitly opt in.
+const IDEMPOTENT_PATHS: &[&str] = &[
+    // Customer money paths.
+    "/api/v1/orders",
+    "/api/v1/payments",
+    "/api/v1/orders/po",
+    "/api/v1/subscriptions",
+    "/api/v1/fena/payment/create",
+    "/api/v1/revolut/payment/create",
+    "/api/v1/gocardless/create",
+    // Customer account + one-shot actions.
+    "/api/v1/auth/register",
+    "/api/v1/auth/register/rider",
+    "/api/v1/account/creator/apply",
+    "/api/v1/account/erasure",
+    "/api/v1/gdpr/erasure",
+    "/api/v1/push/subscribe",
+    "/api/v1/contact",
+    "/api/v1/consent/receipt",
+    // Courier + ops creation.
+    "/api/v1/courier/runs",
+    // Admin creation (double-click protection for terminal operators).
+    "/api/v1/admin/products",
+    "/api/v1/admin/vendors",
+    "/api/v1/admin/refunds",
+    "/api/v1/admin/store-credit/grant",
+    "/api/v1/admin/shipping/create",
+    "/api/v1/admin/claims",
+    "/api/v1/admin/views",
+    "/api/v1/admin/blog",
+    "/api/v1/admin/promo-codes",
+    "/api/v1/admin/groups",
+    "/api/v1/admin/api-keys",
+    "/api/v1/admin/batches",
+    "/api/v1/admin/dispatch/riders",
+    "/api/v1/admin/dispatch/zones",
+    "/api/v1/admin/locker-sites",
+];
+
+/// In-flight reservation TTL in Redis. A crashed holder blocks retries of
+/// the same key for at most this long; completions overwrite with the
+/// full 24 h replay TTL.
+#[cfg(feature = "redis-idempotency")]
+const INFLIGHT_TTL_SECS: u64 = 60;
+/// Redis key namespace for reservations.
+#[cfg(feature = "redis-idempotency")]
+const REDIS_PREFIX: &str = "idem:";
 
 /// Process-global store — every deployment gets replay protection with
 /// zero wiring, mirroring the metrics registry pattern.
@@ -74,6 +128,24 @@ fn store() -> &'static IdempotencyStore {
         }
         s
     })
+}
+
+/// Upgrade the process-global store to Redis-backed reservations.
+///
+/// Brand binaries call this once at startup (after building their
+/// `deadpool-redis` pool) when the `redis-idempotency` feature is enabled.
+/// If requests already initialized the memory store, the upgrade is refused
+/// with a warning — call before serving traffic.
+#[cfg(feature = "redis-idempotency")]
+pub fn set_redis_pool(pool: deadpool_redis::Pool) {
+    if STORE.get().is_some() {
+        tracing::warn!(
+            "idempotency store already initialized — Redis upgrade refused; call set_redis_pool before serving traffic"
+        );
+    } else {
+        let _ = STORE.set(IdempotencyStore::with_redis(pool));
+        tracing::info!("idempotency store: using Redis backend");
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -106,68 +178,171 @@ enum Reservation {
 }
 
 /// Marks the key in-flight until dropped; completed explicitly via
-/// [`IdempotencyStore::complete`].
+/// [`IdempotencyStore::complete`]. On drop without completion the
+/// reservation is released so the client can retry the same key.
 #[derive(Debug)]
 struct ReservationGuard {
     key: Arc<str>,
+    fingerprint: Arc<str>,
     store: &'static IdempotencyStore,
 }
 
 impl Drop for ReservationGuard {
     fn drop(&mut self) {
-        // Remove only if still in-flight (a competing `complete` wins).
-        self.store.entries.remove_if(self.key.as_ref(), |_, e| {
-            !e.completed && Instant::now() < e.expires_at
-        });
+        self.store.release(&self.key, &self.fingerprint);
     }
 }
 
-/// Process-global idempotency store (`DashMap` backend).
+/// Idempotency store with pluggable backend.
+///
+/// The in-memory `DashMap` backend is exact for single-replica
+/// deployments. The Redis backend (feature `redis-idempotency`) runs the
+/// same protocol through atomic Lua scripts so N replicas share one
+/// reservation namespace; on Redis errors it degrades to its embedded
+/// memory map rather than failing open.
 #[derive(Debug)]
 pub struct IdempotencyStore {
-    entries: DashMap<String, Entry>,
+    backend: StoreBackend,
+}
+
+#[derive(Debug)]
+enum StoreBackend {
+    Memory {
+        entries: DashMap<String, Entry>,
+    },
+    #[cfg(feature = "redis-idempotency")]
+    Redis {
+        pool: deadpool_redis::Pool,
+        fallback: DashMap<String, Entry>,
+    },
 }
 
 impl IdempotencyStore {
     #[must_use]
     fn new() -> Self {
         Self {
-            entries: DashMap::new(),
+            backend: StoreBackend::Memory {
+                entries: DashMap::new(),
+            },
+        }
+    }
+
+    #[cfg(feature = "redis-idempotency")]
+    #[must_use]
+    fn with_redis(pool: deadpool_redis::Pool) -> Self {
+        Self {
+            backend: StoreBackend::Redis {
+                pool,
+                fallback: DashMap::new(),
+            },
         }
     }
 
     /// Atomically reserve `key` for the request with `fingerprint`.
-    fn reserve(&'static self, key: &str, fingerprint: String) -> Reservation {
+    #[allow(clippy::unused_async)]
+    async fn reserve(&'static self, key: &str, fingerprint: String) -> Reservation {
+        match &self.backend {
+            StoreBackend::Memory { entries } => {
+                Self::reserve_memory(entries, key, &fingerprint, self)
+            }
+            #[cfg(feature = "redis-idempotency")]
+            StoreBackend::Redis { pool, fallback } => Self::reserve_redis(pool, key, &fingerprint)
+                .await
+                .map_or_else(
+                    || {
+                        tracing::warn!(
+                            "idempotency Redis reserve failed — degrading to memory backend"
+                        );
+                        Self::reserve_memory(fallback, key, &fingerprint, self)
+                    },
+                    |r| self.wrap_redis(r, key, &fingerprint),
+                ),
+        }
+    }
+
+    /// Store the executed response against a reserved key.
+    #[allow(clippy::unused_async)]
+    #[cfg_attr(not(feature = "redis-idempotency"), allow(unused_variables))]
+    async fn complete(&'static self, key: &str, fingerprint: &str, cached: Option<CachedResponse>) {
+        match &self.backend {
+            StoreBackend::Memory { entries } => {
+                if let Some(mut e) = entries.get_mut(key) {
+                    e.completed = true;
+                    e.cached = cached;
+                }
+            }
+            #[cfg(feature = "redis-idempotency")]
+            StoreBackend::Redis { pool, fallback } => {
+                if Self::complete_redis(pool, key, fingerprint, cached.clone()).await {
+                    return;
+                }
+                tracing::warn!("idempotency Redis complete failed — recording in memory fallback");
+                if let Some(mut e) = fallback.get_mut(key) {
+                    e.completed = true;
+                    e.cached = cached;
+                }
+            }
+        }
+    }
+
+    /// Release an un-completed reservation (guard drop path).
+    #[cfg_attr(not(feature = "redis-idempotency"), allow(unused_variables))]
+    fn release(&'static self, key: &str, fingerprint: &str) {
+        match &self.backend {
+            StoreBackend::Memory { entries } => {
+                entries.remove_if(key, |_, e| !e.completed && Instant::now() < e.expires_at);
+            }
+            #[cfg(feature = "redis-idempotency")]
+            StoreBackend::Redis { pool, fallback } => {
+                fallback.remove_if(key, |_, e| !e.completed && Instant::now() < e.expires_at);
+                let pool = pool.clone();
+                let key = key.to_string();
+                let fp = fingerprint.to_string();
+                tokio::spawn(async move {
+                    Self::release_redis(&pool, &key, &fp).await;
+                });
+            }
+        }
+    }
+
+    fn guard(&'static self, key: &str, fingerprint: &str) -> ReservationGuard {
+        ReservationGuard {
+            key: key.into(),
+            fingerprint: fingerprint.into(),
+            store: self,
+        }
+    }
+
+    fn reserve_memory(
+        entries: &DashMap<String, Entry>,
+        key: &str,
+        fingerprint: &str,
+        store: &'static Self,
+    ) -> Reservation {
         use dashmap::mapref::entry::Entry::{Occupied, Vacant};
         let now = Instant::now();
 
-        match self.entries.entry(key.to_string()) {
+        match entries.entry(key.to_string()) {
             Vacant(v) => {
                 v.insert(Entry {
-                    fingerprint,
+                    fingerprint: fingerprint.to_string(),
                     completed: false,
                     cached: None,
                     expires_at: now + TTL,
                 });
-                Reservation::Acquired(ReservationGuard {
-                    key: key.into(),
-                    store: self,
-                })
+                Reservation::Acquired(store.guard(key, fingerprint))
             }
             Occupied(mut o) => {
                 let e = o.get_mut();
                 if now >= e.expires_at {
                     // Expired — replace atomically under the entry lock.
                     *e = Entry {
-                        fingerprint,
+                        fingerprint: fingerprint.to_string(),
                         completed: false,
                         cached: None,
                         expires_at: now + TTL,
                     };
-                    return Reservation::Acquired(ReservationGuard {
-                        key: key.into(),
-                        store: self,
-                    });
+                    return Reservation::Acquired(store.guard(key, fingerprint));
                 }
                 if e.fingerprint != fingerprint {
                     return Reservation::FingerprintMismatch;
@@ -192,24 +367,231 @@ impl IdempotencyStore {
         }
     }
 
-    /// Store the executed response against a reserved key.
-    fn complete(&'static self, key: &str, cached: Option<CachedResponse>) {
-        if let Some(mut e) = self.entries.get_mut(key) {
-            e.completed = true;
-            e.cached = cached;
+    /// Purge expired entries (memory backends only — Redis entries carry
+    /// their own TTLs). Called opportunistically from the middleware and
+    /// hourly from the background task; amortized O(n) on the sweep.
+    fn sweep(&self) {
+        let now = Instant::now();
+        match &self.backend {
+            StoreBackend::Memory { entries } => {
+                entries.retain(|_, e| now < e.expires_at);
+            }
+            #[cfg(feature = "redis-idempotency")]
+            StoreBackend::Redis { fallback, .. } => {
+                fallback.retain(|_, e| now < e.expires_at);
+            }
+        }
+    }
+}
+
+/// Redis backend glue (feature `redis-idempotency`).
+#[cfg(feature = "redis-idempotency")]
+impl IdempotencyStore {
+    async fn reserve_redis(
+        pool: &deadpool_redis::Pool,
+        key: &str,
+        fingerprint: &str,
+    ) -> Option<redis_backend::RedisReserve> {
+        redis_backend::reserve(pool, key, fingerprint).await
+    }
+
+    fn wrap_redis(
+        &'static self,
+        outcome: redis_backend::RedisReserve,
+        key: &str,
+        fingerprint: &str,
+    ) -> Reservation {
+        match outcome {
+            redis_backend::RedisReserve::Acquired => {
+                Reservation::Acquired(self.guard(key, fingerprint))
+            }
+            redis_backend::RedisReserve::InFlight => Reservation::InFlight,
+            redis_backend::RedisReserve::FingerprintMismatch => Reservation::FingerprintMismatch,
+            redis_backend::RedisReserve::Replay(cached) => Reservation::Replay(cached),
         }
     }
 
-    /// Purge expired entries (called opportunistically from the
-    /// middleware — amortized O(n) on the sweep, no background task).
-    fn sweep(&self) {
-        let now = Instant::now();
-        self.entries.retain(|_, e| now < e.expires_at);
+    async fn complete_redis(
+        pool: &deadpool_redis::Pool,
+        key: &str,
+        fingerprint: &str,
+        cached: Option<CachedResponse>,
+    ) -> bool {
+        redis_backend::complete(pool, key, fingerprint, cached).await
+    }
+
+    async fn release_redis(pool: &deadpool_redis::Pool, key: &str, fingerprint: &str) {
+        redis_backend::release(pool, key, fingerprint).await;
     }
 }
 
 /// Hex alphabet for fingerprint rendering.
 const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// Redis Lua protocol for distributed reservations (feature
+/// `redis-idempotency`).
+///
+/// One key per idempotency key (`idem:{key}`), one JSON document:
+/// `{"fp","done","st","ct","body"}`. Reserve/complete/release are each a
+/// single atomic script, so N replicas share one namespace with the same
+/// Stripe-style semantics as the memory backend. In-flight markers carry
+/// a 60 s TTL (a crashed holder blocks retries for at most a minute);
+/// completions overwrite with the 24 h replay TTL.
+#[cfg(feature = "redis-idempotency")]
+mod redis_backend {
+    use super::{CachedResponse, INFLIGHT_TTL_SECS, REDIS_PREFIX, TTL};
+    use axum::http::{HeaderValue, StatusCode};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as B64;
+
+    /// Outcome of the Redis reserve script (guard attached by the caller).
+    pub(super) enum RedisReserve {
+        Acquired,
+        InFlight,
+        FingerprintMismatch,
+        Replay(CachedResponse),
+    }
+
+    const RESERVE_SCRIPT: &str = r"
+local e = redis.call('GET', KEYS[1])
+if not e then
+  redis.call('SET', KEYS[1], cjson.encode({fp=ARGV[1], done=0}), 'EX', ARGV[2])
+  return 'ACQUIRED'
+end
+local d = cjson.decode(e)
+if d.fp ~= ARGV[1] then return 'MISMATCH' end
+if d.done == 1 then return 'REPLAY:' .. e end
+return 'INFLIGHT'";
+
+    const COMPLETE_SCRIPT: &str = r"
+local e = redis.call('GET', KEYS[1])
+if not e then return 0 end
+local d = cjson.decode(e)
+if d.fp ~= ARGV[1] or d.done == 1 then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1";
+
+    const RELEASE_SCRIPT: &str = r"
+local e = redis.call('GET', KEYS[1])
+if not e then return 0 end
+local d = cjson.decode(e)
+if d.fp ~= ARGV[1] or d.done == 1 then return 0 end
+return redis.call('DEL', KEYS[1])";
+
+    fn redis_key(key: &str) -> String {
+        format!("{REDIS_PREFIX}{key}")
+    }
+
+    const fn completed_ttl_secs() -> u64 {
+        // `u64::max` is not const on the pinned toolchain — spell it out.
+        if TTL.as_secs() == 0 { 1 } else { TTL.as_secs() }
+    }
+
+    /// Decode a stored completion document into a replay response.
+    /// Documents without a status (uncacheable bodies) replay the generic
+    /// success marker, mirroring the memory backend.
+    fn decode_replay(doc: &str) -> Option<CachedResponse> {
+        let v: serde_json::Value = serde_json::from_str(doc).ok()?;
+        let body_b64 = v.get("body")?.as_str()?;
+        let body = B64.decode(body_b64).ok()?;
+        let status =
+            StatusCode::from_u16(u16::try_from(v.get("st")?.as_u64()?).unwrap_or(200)).ok()?;
+        let content_type = v
+            .get("ct")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| HeaderValue::from_str(s).ok());
+        Some(CachedResponse {
+            status,
+            content_type,
+            body: bytes::Bytes::from(body),
+        })
+    }
+
+    const fn generic_marker() -> CachedResponse {
+        CachedResponse {
+            status: StatusCode::OK,
+            content_type: None,
+            body: bytes::Bytes::from_static(
+                b"{\"status\":\"success\",\"data\":{\"idempotent_replay\":true}}",
+            ),
+        }
+    }
+
+    pub(super) async fn reserve(
+        pool: &deadpool_redis::Pool,
+        key: &str,
+        fingerprint: &str,
+    ) -> Option<RedisReserve> {
+        let mut conn = pool.get().await.ok()?;
+        let outcome: String = redis::Script::new(RESERVE_SCRIPT)
+            .key(redis_key(key))
+            .arg(fingerprint)
+            .arg(INFLIGHT_TTL_SECS)
+            .invoke_async(&mut conn)
+            .await
+            .ok()?;
+        match outcome.as_str() {
+            "ACQUIRED" => Some(RedisReserve::Acquired),
+            "INFLIGHT" => Some(RedisReserve::InFlight),
+            "MISMATCH" => Some(RedisReserve::FingerprintMismatch),
+            _ => {
+                let doc = outcome.strip_prefix("REPLAY:")?;
+                // A completion without a cached body replays the marker.
+                let cached = decode_replay(doc).unwrap_or_else(generic_marker);
+                Some(RedisReserve::Replay(cached))
+            }
+        }
+    }
+
+    pub(super) async fn complete(
+        pool: &deadpool_redis::Pool,
+        key: &str,
+        fingerprint: &str,
+        cached: Option<CachedResponse>,
+    ) -> bool {
+        let doc = match cached {
+            Some(c) => {
+                let status = c.status.as_u16();
+                let content_type = c
+                    .content_type
+                    .as_ref()
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                serde_json::json!({
+                    "fp": fingerprint,
+                    "done": 1,
+                    "st": status,
+                    "ct": content_type,
+                    "body": B64.encode(&c.body),
+                })
+                .to_string()
+            }
+            None => serde_json::json!({"fp": fingerprint, "done": 1}).to_string(),
+        };
+        let Ok(mut conn) = pool.get().await else {
+            return false;
+        };
+        redis::Script::new(COMPLETE_SCRIPT)
+            .key(redis_key(key))
+            .arg(fingerprint)
+            .arg(doc)
+            .arg(completed_ttl_secs())
+            .invoke_async::<i64>(&mut conn)
+            .await
+            .is_ok_and(|n| n == 1)
+    }
+
+    pub(super) async fn release(pool: &deadpool_redis::Pool, key: &str, fingerprint: &str) {
+        let Ok(mut conn) = pool.get().await else {
+            return;
+        };
+        let _: Result<i64, _> = redis::Script::new(RELEASE_SCRIPT)
+            .key(redis_key(key))
+            .arg(fingerprint)
+            .invoke_async(&mut conn)
+            .await;
+    }
+}
 
 /// Fingerprint a request: method + path + body hash.
 fn fingerprint(method: &axum::http::Method, path: &str, body: &[u8]) -> String {
@@ -275,7 +657,7 @@ pub async fn idempotency_guard(req: Request, next: Next) -> Response {
     };
     let fp = fingerprint(&parts.method, parts.uri.path(), &body_bytes);
 
-    match store().reserve(&key, fp) {
+    match store().reserve(&key, fp).await {
         Reservation::InFlight => {
             let mut resp = CoreError::Conflict(
                 "a request with this Idempotency-Key is currently being processed".into(),
@@ -335,7 +717,7 @@ async fn complete_and_rebuild(guard: ReservationGuard, response: Response) -> Re
         .get(axum::http::header::CONTENT_TYPE)
         .cloned();
     let Ok(bytes) = axum::body::to_bytes(rbody, MAX_CACHED_RESPONSE).await else {
-        store().complete(&guard.key, None);
+        store().complete(&guard.key, &guard.fingerprint, None).await;
         let mut resp = Response::new(Body::empty());
         *resp.status_mut() = status;
         resp.headers_mut().insert(
@@ -349,7 +731,9 @@ async fn complete_and_rebuild(guard: ReservationGuard, response: Response) -> Re
         content_type,
         body: bytes,
     };
-    store().complete(&guard.key, Some(cached.clone()));
+    store()
+        .complete(&guard.key, &guard.fingerprint, Some(cached.clone()))
+        .await;
     let mut resp = Response::new(Body::from(cached.body));
     *resp.status_mut() = cached.status;
     if let Some(ct) = cached.content_type {
@@ -357,6 +741,70 @@ async fn complete_and_rebuild(guard: ReservationGuard, response: Response) -> Re
             .insert(axum::http::header::CONTENT_TYPE, ct);
     }
     resp
+}
+
+#[cfg(all(test, feature = "redis-idempotency"))]
+mod redis_backend_tests {
+    use super::redis_backend;
+    use super::{CachedResponse, IdempotencyStore, Reservation, StoreBackend};
+
+    fn dead_pool() -> deadpool_redis::Pool {
+        // Port 1 on loopback refuses instantly — every Redis op fails and
+        // the store must degrade to its memory fallback instead of
+        // failing open or closed.
+        deadpool_redis::Config::from_url("redis://127.0.0.1:1")
+            .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+            .unwrap()
+    }
+
+    const fn cached() -> CachedResponse {
+        CachedResponse {
+            status: axum::http::StatusCode::CREATED,
+            content_type: None,
+            body: bytes::Bytes::from_static(b"{\"created\":true}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn redis_failure_degrades_to_memory_reserve_replay() {
+        let store: &'static IdempotencyStore =
+            Box::leak(Box::new(IdempotencyStore::with_redis(dead_pool())));
+        assert!(matches!(store.backend, StoreBackend::Redis { .. }));
+
+        let first = store.reserve("rk1", "fp1".to_string()).await;
+        assert!(matches!(first, Reservation::Acquired(_)));
+        drop(first);
+        // Dropped guard released the in-memory fallback entry; a new
+        // reservation with the same key succeeds instead of InFlight.
+        let second = store.reserve("rk1", "fp1".to_string()).await;
+        assert!(matches!(second, Reservation::Acquired(_)));
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn redis_failure_complete_records_in_fallback() {
+        let store: &'static IdempotencyStore =
+            Box::leak(Box::new(IdempotencyStore::with_redis(dead_pool())));
+        let guard = store.reserve("rk2", "fp2".to_string()).await;
+        assert!(matches!(guard, Reservation::Acquired(_)));
+        let Reservation::Acquired(g) = guard else {
+            unreachable!()
+        };
+        store.complete("rk2", "fp2", Some(cached())).await;
+        drop(g);
+        // Completed via fallback: same key+fingerprint replays.
+        let replay = store.reserve("rk2", "fp2".to_string()).await;
+        assert!(matches!(replay, Reservation::Replay(_)));
+    }
+
+    #[tokio::test]
+    async fn reserve_release_roundtrip_against_dead_redis() {
+        let pool = dead_pool();
+        assert!(redis_backend::reserve(&pool, "rk3", "fp3").await.is_none());
+        assert!(!redis_backend::complete(&pool, "rk3", "fp3", Some(cached())).await);
+        // Release must not panic when Redis is down.
+        redis_backend::release(&pool, "rk3", "fp3").await;
+    }
 }
 
 #[cfg(test)]

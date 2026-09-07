@@ -102,6 +102,8 @@ default = []
 redis-cache = ["fred"]
 redis-queue = ["deadpool-redis", "redis"]
 redis-rate-limit = ["deadpool-redis", "redis"]
+# Distributed idempotency reservations (multi-replica replay protection).
+redis-idempotency = ["deadpool-redis", "redis"]
 # WebSocket realtime fan-out (hub + /api/v1/realtime/ws).
 realtime = ["dep:ecom-realtime", "axum/ws"]
 

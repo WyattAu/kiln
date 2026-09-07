@@ -2,6 +2,7 @@ use axum::http::{Request, Response, StatusCode};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tower::{Layer, Service};
@@ -120,7 +121,16 @@ pub struct DashMapRateLimiter {
     windows: dashmap::DashMap<String, Vec<std::time::Instant>>,
     max_requests: usize,
     window_duration: Duration,
+    /// Last opportunistic sweep (epoch seconds, lock-free). Bounds the
+    /// map: without this, one entry per distinct IP+path accumulates
+    /// until restart (unbounded memory on a public API).
+    last_sweep_secs: Arc<std::sync::atomic::AtomicU64>,
 }
+
+/// Hard cap on in-memory limiter entries (~100k × ~100 B ≈ 10 MB).
+/// Past the cap, each check first reaps expired windows (amortized: at
+/// most one sweep per window period via the atomic timestamp).
+const MAX_LIMITER_ENTRIES: usize = 100_000;
 
 impl DashMapRateLimiter {
     pub fn new(max_requests: usize, window_duration: Duration) -> Self {
@@ -128,10 +138,52 @@ impl DashMapRateLimiter {
             windows: dashmap::DashMap::new(),
             max_requests,
             window_duration,
+            last_sweep_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
+    /// Opportunistic expired-window reap. Runs at most once per window
+    /// period and only while past the entry cap, so the steady-state
+    /// cost is one atomic load per check.
+    fn maybe_sweep(&self) {
+        if self.windows.len() <= MAX_LIMITER_ENTRIES {
+            return;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let last = self
+            .last_sweep_secs
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if now_secs.saturating_sub(last) < self.window_duration.as_secs().max(1) {
+            return;
+        }
+        if self
+            .last_sweep_secs
+            .compare_exchange_weak(
+                last,
+                now_secs,
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            return;
+        }
+        self.cleanup_entries();
+    }
+
+    fn cleanup_entries(&self) {
+        let now = std::time::Instant::now();
+        self.windows.retain(|_, timestamps| {
+            timestamps.retain(|t| now.duration_since(*t) < self.window_duration);
+            !timestamps.is_empty()
+        });
+    }
+
     pub(crate) fn check_rate_limit(&self, key: &str) -> Result<(), RateLimitResponse> {
+        self.maybe_sweep();
         let now = std::time::Instant::now();
         let mut timestamps = self.windows.entry(key.to_string()).or_default();
         timestamps.retain(|t| now.duration_since(*t) < self.window_duration);
@@ -276,6 +328,13 @@ pub struct RateLimitLayer {
     /// 100/min tier. When set, admin paths are checked against this limiter
     /// instead; unset falls back to the shared [`RateLimitLayer::limiter`].
     admin_limiter: Option<RateLimiter>,
+    /// Number of trusted reverse proxies between the internet and this
+    /// service that append to `X-Forwarded-For` (Render edge = 1 hop is
+    /// already accounted for by reading the last entry; set higher when
+    /// behind an additional CDN/WAF). The client IP is read that many
+    /// entries left of the rightmost one; unparseable headers fall back
+    /// to the peer socket address.
+    trusted_hops: usize,
 }
 
 impl RateLimitLayer {
@@ -283,6 +342,7 @@ impl RateLimitLayer {
         Self {
             limiter,
             admin_limiter: None,
+            trusted_hops: 0,
         }
     }
 
@@ -292,6 +352,34 @@ impl RateLimitLayer {
         self.admin_limiter = Some(limiter);
         self
     }
+
+    /// Trust `n` additional proxy hops when resolving the client IP from
+    /// `X-Forwarded-For`. `0` (default) keeps the current behavior of
+    /// reading the rightmost entry (correct when Render's edge is the
+    /// only appender). Raise only for proxies you operate — every extra
+    /// hop is attacker-controlled input you choose to believe.
+    #[must_use]
+    pub const fn with_trusted_hops(mut self, hops: usize) -> Self {
+        self.trusted_hops = hops;
+        self
+    }
+}
+
+/// Resolve the client IP: walk `X-Forwarded-For` right-to-left past
+/// `trusted_hops` provider-appended entries, else the peer socket.
+fn client_ip(
+    headers: &axum::http::HeaderMap,
+    peer: Option<&SocketAddr>,
+    trusted_hops: usize,
+) -> String {
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let entries: Vec<&str> = forwarded.split(',').map(str::trim).collect();
+        let idx = entries.len().saturating_sub(1 + trusted_hops);
+        if let Some(ip) = entries.get(idx).and_then(|v| v.parse::<IpAddr>().ok()) {
+            return ip.to_string();
+        }
+    }
+    peer.map_or_else(|| "unknown".to_string(), |a| a.ip().to_string())
 }
 
 impl<S> Layer<S> for RateLimitLayer {
@@ -302,6 +390,7 @@ impl<S> Layer<S> for RateLimitLayer {
             inner,
             limiter: self.limiter.clone(),
             admin_limiter: self.admin_limiter.clone(),
+            trusted_hops: self.trusted_hops,
         }
     }
 }
@@ -311,6 +400,7 @@ pub struct RateLimitService<S> {
     inner: S,
     limiter: RateLimiter,
     admin_limiter: Option<RateLimiter>,
+    trusted_hops: usize,
 }
 
 impl<S, ReqBody> Service<Request<ReqBody>> for RateLimitService<S>
@@ -331,6 +421,7 @@ where
         let mut inner = self.inner.clone();
         let limiter = self.limiter.clone();
         let admin_limiter = self.admin_limiter.clone();
+        let trusted_hops = self.trusted_hops;
 
         Box::pin(async move {
             let path = req.uri().path().to_string();
@@ -342,25 +433,16 @@ where
                 return inner.call(req).await;
             }
 
-            // Client IP: take the LAST hop of X-Forwarded-For. Proxies
-            // (Render's edge) APPEND the real connecting IP to the header,
-            // so the rightmost entry is provider-set and trustworthy. The
+            // Client IP: walk X-Forwarded-For right-to-left past the
+            // trusted provider hops (see `with_trusted_hops`). The
             // historic first-value read let any client rotate a spoofed
             // XFF header for a fresh rate-limit bucket per request,
             // defeating the auth limiter entirely.
-            let client_ip = req
-                .headers()
-                .get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next_back())
-                .and_then(|v| v.trim().parse::<IpAddr>().ok())
-                .map(|ip| ip.to_string())
-                .or_else(|| {
-                    req.extensions()
-                        .get::<SocketAddr>()
-                        .map(|a| a.ip().to_string())
-                })
-                .unwrap_or_else(|| "unknown".to_string());
+            let client_ip = client_ip(
+                req.headers(),
+                req.extensions().get::<SocketAddr>(),
+                trusted_hops,
+            );
 
             let path = req.uri().path().to_string();
 
@@ -447,6 +529,78 @@ fn is_scraper_bot(user_agent: &str) -> bool {
     ];
     let ua_lower = user_agent.to_lowercase();
     SCRAPER_PATTERNS.iter().any(|p| ua_lower.contains(p))
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::client_ip;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    fn headers_with(xff: &str) -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-forwarded-for", xff.parse().unwrap());
+        h
+    }
+
+    fn peer() -> SocketAddr {
+        "10.0.0.9:1234".parse().unwrap()
+    }
+
+    #[test]
+    fn default_reads_rightmost_entry() {
+        let h = headers_with("1.1.1.1, 2.2.2.2");
+        assert_eq!(client_ip(&h, Some(&peer()), 0), "2.2.2.2");
+    }
+
+    #[test]
+    fn trusted_hops_walk_left() {
+        let h = headers_with("1.1.1.1, 2.2.2.2, 3.3.3.3");
+        assert_eq!(client_ip(&h, Some(&peer()), 0), "3.3.3.3");
+        assert_eq!(client_ip(&h, Some(&peer()), 1), "2.2.2.2");
+        assert_eq!(client_ip(&h, Some(&peer()), 2), "1.1.1.1");
+        // More hops than entries saturates at the leftmost.
+        assert_eq!(client_ip(&h, Some(&peer()), 9), "1.1.1.1");
+    }
+
+    #[test]
+    fn unparseable_falls_back_to_peer() {
+        let h = headers_with("not-an-ip");
+        assert_eq!(client_ip(&h, Some(&peer()), 0), "10.0.0.9");
+        assert_eq!(
+            client_ip(&axum::http::HeaderMap::new(), Some(&peer()), 0),
+            "10.0.0.9"
+        );
+        assert_eq!(client_ip(&axum::http::HeaderMap::new(), None, 0), "unknown");
+    }
+
+    #[test]
+    fn limiter_map_is_bounded_by_sweep() {
+        let limiter = super::RateLimiter::new(1, Duration::from_millis(50));
+        // Flood past the 100k entry cap with distinct keys, let the
+        // windows expire, then keep checking: the amortized sweep reaps
+        // expired windows so the map stays bounded instead of growing
+        // without limit.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for i in 0..105_000 {
+            let _ = rt.block_on(limiter.check(&format!("k{i}")));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        for i in 105_000..110_000 {
+            let _ = rt.block_on(limiter.check(&format!("k{i}")));
+        }
+        // Without the sweep the map would hold all 110k keys; leftovers
+        // are keys still inside their 50 ms window plus post-sweep
+        // inserts the 1 s sweep period has not reaped yet.
+        #[allow(irrefutable_let_patterns)]
+        if let super::RateLimiter::DashMap(d) = &limiter {
+            assert!(
+                d.windows.len() < 20_000,
+                "expired windows must be reaped, len={}",
+                d.windows.len()
+            );
+        }
+    }
 }
 
 #[cfg(test)]
