@@ -3163,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "decimal-money"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -4329,7 +4329,7 @@ dependencies = [
 
 [[package]]
 name = "geo-kit"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -4636,13 +4636,16 @@ dependencies = [
 
 [[package]]
 name = "healthkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum 0.8.9",
+ "criterion",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
  "tokio",
+ "tower 0.5.3",
 ]
 
 [[package]]
@@ -5844,7 +5847,7 @@ checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
 name = "media-kit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "fast_image_resize",
@@ -10483,7 +10486,7 @@ dependencies = [
 
 [[package]]
 name = "webhookkit"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "hmac 0.12.1",
