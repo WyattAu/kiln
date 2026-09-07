@@ -98,6 +98,16 @@ pub struct Config {
     #[arg(long, env = "DB_IDLE_TIMEOUT_SECS", default_value_t = 600)]
     pub db_idle_timeout_secs: u64,
 
+    /// Dedicated database URL for the realtime bridge (`LISTEN`/`NOTIFY`).
+    ///
+    /// Postgres `LISTEN` requires a session-pinned connection, which
+    /// transaction-mode poolers (Supabase Supavisor `:6543`) do not
+    /// provide. When the main `DATABASE_URL` points at a transaction
+    /// pooler, set this to a session-mode URL (`:5432`) so the bridge
+    /// gets its own dedicated connection; defaults to `DATABASE_URL`.
+    #[arg(long, env = "REALTIME_DATABASE_URL")]
+    pub realtime_database_url: Option<String>,
+
     /// Maximum lifetime in seconds for any connection in the pool.
     #[arg(long, env = "DB_MAX_LIFETIME_SECS", default_value_t = 1800)]
     pub db_max_lifetime_secs: u64,

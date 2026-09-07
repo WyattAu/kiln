@@ -311,7 +311,14 @@ impl AppState {
         if cfg!(test) {
             return;
         }
-        let url = self.config.database_url.clone();
+        // `LISTEN` needs a session-pinned connection; when the main URL is
+        // a transaction pooler, `REALTIME_DATABASE_URL` points at a
+        // session-mode endpoint instead. Falls back to the main URL.
+        let url = self
+            .config
+            .realtime_database_url
+            .clone()
+            .unwrap_or_else(|| self.config.database_url.clone());
         tokio::spawn(crate::realtime_bridge::run_listener(url));
     }
     /// Register readiness probes against the health registry.
