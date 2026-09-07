@@ -23,6 +23,10 @@ pub struct PaymentConfirmation {
     pub user_id: Option<Uuid>,
     /// Order contact email.
     pub email: String,
+    /// Customer given name (may be empty).
+    pub first_name: String,
+    /// Promo code attached to the order, if any.
+    pub promo_code: Option<String>,
     /// Order total in GBP base currency.
     pub total: Decimal,
     /// Pre-discount subtotal.

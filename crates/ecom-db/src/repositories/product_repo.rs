@@ -1167,7 +1167,8 @@ impl ProductRepo {
             r"INSERT INTO product_variants (product_id, name, sku, price, stock, mass, compare_at_price,
                                             image_url, is_vegetarian, is_vegan, is_halal, is_gluten_free)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url",
+               RETURNING id, product_id, name, sku, price, compare_at_price, stock, is_active, created_at, updated_at, mass, image_url,
+                         is_vegetarian, is_vegan, is_halal, is_gluten_free, allergens",
         )
         .bind(product_id)
         .bind(name)
