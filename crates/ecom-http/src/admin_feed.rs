@@ -97,8 +97,12 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
         tokio::select! {
             _ = tick.tick() => {
                 // ── Orders ─────────────────────────────────────────
-                if let Ok(rows) = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String)>(
-                    r"SELECT updated_at, id, id::text, order_number, status::text, total::text
+                // Cast outputs MUST be aliased: Postgres names an unaliased
+                // cast output after its source column, so `id, id::text`
+                // yields two outputs named `id` and any `ORDER BY id` is
+                // ambiguous at parse time (42702, silent feed death 2026-09).
+                match sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String)>(
+                    r"SELECT updated_at, id, id::text AS id_text, order_number, status::text, total::text
                          FROM orders
                         WHERE (updated_at, id) > ($1, $2)
                         ORDER BY updated_at ASC, id ASC
@@ -109,18 +113,23 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                 .fetch_all(&pool)
                 .await
                 {
-                    for (ts, id, id_str, order_number, status, total) in rows {
-                        order_cursor = (ts, id);
-                        hub.broadcast(AdminFeedEvent {
-                            event: "order",
-                            data: serde_json::json!({"id": id_str, "order_number": order_number, "status": status, "total": total, "ts": ts.to_rfc3339()}).to_string(),
-                        });
+                    Ok(rows) => {
+                        for (ts, id, id_str, order_number, status, total) in rows {
+                            order_cursor = (ts, id);
+                            hub.broadcast(AdminFeedEvent {
+                                event: "order",
+                                data: serde_json::json!({"id": id_str, "order_number": order_number, "status": status, "total": total, "ts": ts.to_rfc3339()}).to_string(),
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, feed = "orders", "admin feed: diff query failed; live feed degraded");
                     }
                 }
 
                 // ── Crypto payments ────────────────────────────────
-                if let Ok(rows) = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String, Option<String>)>(
-                    r"SELECT updated_at, id, id::text, order_id::text, coin::text, status::text, tx_hash
+                match sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String, Option<String>)>(
+                    r"SELECT updated_at, id, id::text AS id_text, order_id::text AS order_id_text, coin::text, status::text, tx_hash
                          FROM payments
                         WHERE (updated_at, id) > ($1, $2)
                         ORDER BY updated_at ASC, id ASC
@@ -131,18 +140,23 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                 .fetch_all(&pool)
                 .await
                 {
-                    for (ts, id, id_str, order_id, coin, status, tx_hash) in rows {
-                        payment_cursor = (ts, id);
-                        hub.broadcast(AdminFeedEvent {
-                            event: "payment",
-                            data: serde_json::json!({"id": id_str, "order_id": order_id, "coin": coin, "status": status, "tx_hash": tx_hash, "ts": ts.to_rfc3339()}).to_string(),
-                        });
+                    Ok(rows) => {
+                        for (ts, id, id_str, order_id, coin, status, tx_hash) in rows {
+                            payment_cursor = (ts, id);
+                            hub.broadcast(AdminFeedEvent {
+                                event: "payment",
+                                data: serde_json::json!({"id": id_str, "order_id": order_id, "coin": coin, "status": status, "tx_hash": tx_hash, "ts": ts.to_rfc3339()}).to_string(),
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, feed = "payments", "admin feed: diff query failed; live feed degraded");
                     }
                 }
 
                 // ── Refunds ────────────────────────────────────────
-                if let Ok(rows) = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String)>(
-                    r"SELECT updated_at, id, id::text, order_id::text, status::text, amount::text
+                match sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String, String, String)>(
+                    r"SELECT updated_at, id, id::text AS id_text, order_id::text AS order_id_text, status::text, amount::text
                          FROM refunds
                         WHERE (updated_at, id) > ($1, $2)
                         ORDER BY updated_at ASC, id ASC
@@ -153,17 +167,22 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                 .fetch_all(&pool)
                 .await
                 {
-                    for (ts, id, id_str, order_id, status, amount) in rows {
-                        refund_cursor = (ts, id);
-                        hub.broadcast(AdminFeedEvent {
-                            event: "refund",
-                            data: serde_json::json!({"id": id_str, "order_id": order_id, "status": status, "amount": amount, "ts": ts.to_rfc3339()}).to_string(),
-                        });
+                    Ok(rows) => {
+                        for (ts, id, id_str, order_id, status, amount) in rows {
+                            refund_cursor = (ts, id);
+                            hub.broadcast(AdminFeedEvent {
+                                event: "refund",
+                                data: serde_json::json!({"id": id_str, "order_id": order_id, "status": status, "amount": amount, "ts": ts.to_rfc3339()}).to_string(),
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, feed = "refunds", "admin feed: diff query failed; live feed degraded");
                     }
                 }
 
                 // ── Alerts ─────────────────────────────────────────
-                if let Ok(rows) = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String)>(
+                match sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Uuid, String, String)>(
                     r"SELECT sent_at, id, rule_id::text, rule_name
                          FROM alert_history
                         WHERE (sent_at, id) > ($1, $2)
@@ -175,12 +194,17 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                 .fetch_all(&pool)
                 .await
                 {
-                    for (ts, id, rule_id, rule_name) in rows {
-                        alert_cursor = (ts, id);
-                        hub.broadcast(AdminFeedEvent {
-                            event: "alert",
-                            data: serde_json::json!({"rule_id": rule_id, "rule_name": rule_name, "ts": ts.to_rfc3339()}).to_string(),
-                        });
+                    Ok(rows) => {
+                        for (ts, id, rule_id, rule_name) in rows {
+                            alert_cursor = (ts, id);
+                            hub.broadcast(AdminFeedEvent {
+                                event: "alert",
+                                data: serde_json::json!({"rule_id": rule_id, "rule_name": rule_name, "ts": ts.to_rfc3339()}).to_string(),
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, feed = "alerts", "admin feed: diff query failed; live feed degraded");
                     }
                 }
             }
@@ -189,9 +213,8 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                 // Revenue basis mirrors AnalyticsRepo::PAID_STATUSES_SQL
                 // (realized revenue, `created_at` basis) so the ticker and
                 // the dashboard summary cannot disagree.
-                if let Ok((revenue_today, orders_today, pending_payments, unacked_alerts, failed_emails_1h, open_refunds)) =
-                    sqlx::query_as::<_, (rust_decimal::Decimal, i64, i64, i64, i64, i64)>(
-                        format!(r"SELECT
+                match sqlx::query_as::<_, (rust_decimal::Decimal, i64, i64, i64, i64, i64)>(
+                    format!(r"SELECT
                              COALESCE((SELECT SUM(total) FROM orders WHERE status IN {} AND created_at >= date_trunc('day', now())), 0),
                              (SELECT COUNT(*) FROM orders WHERE created_at >= date_trunc('day', now())),
                              (SELECT COUNT(*) FROM orders WHERE status = 'pending_payment'),
@@ -200,23 +223,28 @@ pub async fn run_feed_poller(pool: PgPool, hub: AdminFeedHub) -> Result<(), sqlx
                              (SELECT COUNT(*) FROM refunds WHERE status IN ('pending','approved'))",
                              ecom_db::repositories::analytics_repo::PAID_STATUSES_SQL,
                          ).as_str(),
-                    )
-                    .fetch_one(&pool)
-                    .await
+                )
+                .fetch_one(&pool)
+                .await
                 {
-                    hub.broadcast(AdminFeedEvent {
-                        event: "ticker",
-                        data: serde_json::json!({
-                            "revenue_today": revenue_today,
-                            "orders_today": orders_today,
-                            "pending_payments": pending_payments,
-                            "alerts_1h": unacked_alerts,
-                            "failed_emails_1h": failed_emails_1h,
-                            "open_refunds": open_refunds,
-                            "ts": chrono::Utc::now().to_rfc3339(),
-                        })
-                        .to_string(),
-                    });
+                    Ok((revenue_today, orders_today, pending_payments, unacked_alerts, failed_emails_1h, open_refunds)) => {
+                        hub.broadcast(AdminFeedEvent {
+                            event: "ticker",
+                            data: serde_json::json!({
+                                "revenue_today": revenue_today,
+                                "orders_today": orders_today,
+                                "pending_payments": pending_payments,
+                                "alerts_1h": unacked_alerts,
+                                "failed_emails_1h": failed_emails_1h,
+                                "open_refunds": open_refunds,
+                                "ts": chrono::Utc::now().to_rfc3339(),
+                            })
+                            .to_string(),
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, feed = "ticker", "admin feed: ticker snapshot query failed");
+                    }
                 }
             }
         }
@@ -230,8 +258,8 @@ pub async fn warm_start_events(pool: &PgPool) -> Vec<AdminFeedEvent> {
     let boot = chrono::Utc::now() - chrono::Duration::seconds(60);
     let mut out = Vec::new();
 
-    if let Ok(rows) = sqlx::query_as::<_, (Uuid, String, String, String, String)>(
-        r"SELECT id, id::text, order_number, status::text, total::text
+    match sqlx::query_as::<_, (Uuid, String, String, String, String)>(
+        r"SELECT id, id::text AS id_text, order_number, status::text, total::text
              FROM orders
             WHERE updated_at > $1
             ORDER BY updated_at ASC
@@ -241,11 +269,16 @@ pub async fn warm_start_events(pool: &PgPool) -> Vec<AdminFeedEvent> {
     .fetch_all(pool)
     .await
     {
-        for (_id, id_str, order_number, status, total) in rows {
-            out.push(AdminFeedEvent {
-                event: "order",
-                data: serde_json::json!({"id": id_str, "order_number": order_number, "status": status, "total": total, "ts": chrono::Utc::now().to_rfc3339()}).to_string(),
-            });
+        Ok(rows) => {
+            for (_id, id_str, order_number, status, total) in rows {
+                out.push(AdminFeedEvent {
+                    event: "order",
+                    data: serde_json::json!({"id": id_str, "order_number": order_number, "status": status, "total": total, "ts": chrono::Utc::now().to_rfc3339()}).to_string(),
+                });
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, feed = "warm_start", "admin feed: warm-start replay query failed");
         }
     }
     out
