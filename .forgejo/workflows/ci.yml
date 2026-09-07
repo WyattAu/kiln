@@ -24,7 +24,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-lint:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-lint:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-lint:/opt/ci/cargo/target-lint"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -49,7 +49,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-test:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-test:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-test:/opt/ci/cargo/target-test"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -76,7 +76,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-integration:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-integration:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-integration:/opt/ci/cargo/target-integration"
     timeout-minutes: 30
     services:
@@ -123,7 +123,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-fresh:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-fresh:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-fresh:/opt/ci/cargo/target-fresh"
     timeout-minutes: 30
     services:
@@ -171,7 +171,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-coverage:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-coverage:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-coverage:/opt/ci/cargo/target-coverage"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -205,7 +205,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-miri:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-miri:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-miri:/opt/ci/cargo/target-miri"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -242,7 +242,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-typos:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-typos:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-typos:/opt/ci/cargo/target-typos"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -267,7 +267,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-security:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-security:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-security:/opt/ci/cargo/target-security"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -293,7 +293,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-udeps:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-udeps:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-udeps:/opt/ci/cargo/target-udeps"
     env:
       CARGO_HOME: /opt/ci/cargo-home
@@ -317,7 +317,7 @@ jobs:
     container:
       image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
       volumes:
-        - "/opt/ci/cargo/registry-build:/opt/ci/cargo-home/registry"
+        - "/opt/ci/cargo/home-build:/opt/ci/cargo-home"
         - "/opt/ci/cargo/target-build:/opt/ci/cargo/target-build"
     env:
       CARGO_HOME: /opt/ci/cargo-home
