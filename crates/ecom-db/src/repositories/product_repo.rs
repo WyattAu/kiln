@@ -780,7 +780,7 @@ impl ProductRepo {
             r"INSERT INTO products (name, slug, description, images, long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id",
         )
         .bind(input.name)
         .bind(input.slug)
@@ -831,7 +831,7 @@ impl ProductRepo {
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
-                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses",
+                         long_description, category, other_names, hidden_names, properties, min_price, purity_label, assay_constituents, hs_code, country_of_origin, display_image, display_price, compare_at_price, masses, vendor_id",
         )
         .bind(id)
         .bind(input.name)
