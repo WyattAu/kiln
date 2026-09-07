@@ -442,8 +442,11 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_notifications_status ON notification_queue (status)",
         // Healing for databases where the fossil shape already exists
         // (patch-created table shadowed the migration): add the real
-        // columns. Fossil rows (job_type/payload) have no email payload
-        // to recover — they are swept by the 30-day retention job.
+        // columns AND drop the fossil ones — fossil `job_type` is NOT
+        // NULL, so keeping it breaks every writer INSERT that omits it
+        // (found live: 484 outbox insert failures in one bench run).
+        // Fossil rows (job_type/payload) have no email payload to
+        // recover — they are removed with their columns.
         "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS type TEXT",
         "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS recipient TEXT",
         "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS subject TEXT",
@@ -451,6 +454,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE notification_queue ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ",
         "DELETE FROM notification_queue WHERE type IS NULL",
+        "ALTER TABLE notification_queue DROP COLUMN IF EXISTS job_type",
+        "ALTER TABLE notification_queue DROP COLUMN IF EXISTS payload",
+        "ALTER TABLE notification_queue DROP COLUMN IF EXISTS retry_count",
+        "ALTER TABLE notification_queue DROP COLUMN IF EXISTS updated_at",
         // domain_events table (transactional outbox) -- from 1790000019.
         // Order/payment claims write events atomically with the state
         // change; the event publisher relays them to the realtime hub.
