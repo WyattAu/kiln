@@ -1047,6 +1047,22 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_customer ON public.analytics_identity_links (visitor_id, customer_id)",
         "DELETE FROM public.analytics_identity_links a USING public.analytics_identity_links b WHERE a.email_key IS NOT NULL AND b.email_key IS NOT NULL AND a.visitor_id = b.visitor_id AND a.email_key = b.email_key AND (a.last_confirmed_at, a.id) < (b.last_confirmed_at, b.id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_email ON public.analytics_identity_links (visitor_id, email_key)",
+        // ── Realtime push bridge (from 1790000121_realtime_notify).
+        // pg_notify triggers wake SSE watchers on status flips; the poll
+        // remains as backstop. DROP-then-CREATE: Postgres has no
+        // CREATE TRIGGER IF NOT EXISTS; functions use OR REPLACE.
+        "CREATE OR REPLACE FUNCTION public.notify_payment_status() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_notify('payments', json_build_object('payment_id', NEW.id, 'status', NEW.status)::text); RETURN NEW; END; $$",
+        "DROP TRIGGER IF EXISTS payments_status_notify ON public.payments",
+        "CREATE TRIGGER payments_status_notify AFTER UPDATE OF status ON public.payments FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION public.notify_payment_status()",
+        "CREATE OR REPLACE FUNCTION public.notify_order_status() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_notify('orders', json_build_object('order_id', NEW.id, 'status', NEW.status)::text); RETURN NEW; END; $$",
+        "DROP TRIGGER IF EXISTS orders_status_notify ON public.orders",
+        "CREATE TRIGGER orders_status_notify AFTER UPDATE OF status ON public.orders FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION public.notify_order_status()",
+        // ── GDPR email-lookup indexes (from 1700000004_create_orders and
+        // 1700000013_fix_schema_gaps). The erasure enumeration queries
+        // MUST stay uncapped (completeness = compliance), so their latency
+        // is fixed with indexes, not LIMITs.
+        "CREATE INDEX IF NOT EXISTS idx_orders_email ON public.orders (email)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_email_status ON public.orders (email, status)",
     ];
 
     let mut failures = 0usize;

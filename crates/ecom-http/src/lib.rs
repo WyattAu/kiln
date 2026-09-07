@@ -35,6 +35,7 @@ pub mod middleware;
 pub mod openapi;
 pub mod payment_guard;
 pub mod ports;
+pub mod realtime_bridge;
 pub mod retry;
 pub mod routes;
 pub mod services;

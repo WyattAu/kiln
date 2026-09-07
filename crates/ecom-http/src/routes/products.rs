@@ -103,13 +103,16 @@ pub async fn list_products(
         ));
     }
 
-    let repo = state.product_repo();
-    let (products, total) = match repo
-        .list_active_summary_filtered(
-            i64::from(params.page()),
-            i64::from(params.per_page()),
-            vendor,
-        )
+    let repo = state.product_repo().clone();
+    // Thundering-herd guard: concurrent misses on the same page share
+    // one database query (see `CacheLayer::dedup`).
+    let page = i64::from(params.page());
+    let per_page = i64::from(params.per_page());
+    let (products, total) = match cache
+        .dedup(&cache_key, async move {
+            repo.list_active_summary_filtered(page, per_page, vendor)
+                .await
+        })
         .await
     {
         Ok(result) => result,
@@ -217,18 +220,26 @@ pub async fn search_products(
         ));
     }
 
-    let repo = state.product_repo();
-    let (products, total) = match repo
-        .search_with_filters_summary(
-            params.q.as_deref(),
-            params.category.as_deref(),
-            params.min_price,
-            params.max_price,
-            params.sort.as_deref(),
-            page,
-            per_page,
-            params.vendor,
-        )
+    let repo = state.product_repo().clone();
+    // Thundering-herd guard (see `CacheLayer::dedup`). Borrowed filter
+    // params are cloned so the coalesced future owns its inputs.
+    let q = params.q.clone();
+    let category = params.category.clone();
+    let sort = params.sort.clone();
+    let (products, total) = match cache
+        .dedup(&cache_key, async move {
+            repo.search_with_filters_summary(
+                q.as_deref(),
+                category.as_deref(),
+                params.min_price,
+                params.max_price,
+                sort.as_deref(),
+                page,
+                per_page,
+                params.vendor,
+            )
+            .await
+        })
         .await
     {
         Ok(result) => result,
@@ -321,8 +332,12 @@ pub async fn popular_products(
         return Ok(Json(ApiResponse::ok(products)));
     }
 
-    let repo = state.product_repo();
-    let products = match repo.list_popular(20).await {
+    let repo = state.product_repo().clone();
+    // Thundering-herd guard (see `CacheLayer::dedup`).
+    let products = match cache
+        .dedup(cache_key, async move { repo.list_popular(20).await })
+        .await
+    {
         Ok(products) => products,
         Err(e) => {
             tracing::warn!(error = ?e, "popular_products: DB query failed — trying stale cache");

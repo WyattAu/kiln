@@ -298,9 +298,22 @@ impl AppState {
             health_registry: HealthRegistry::new(),
         };
         state.register_health_checks();
+        state.spawn_realtime_bridge();
         state
     }
 
+    /// Spawn the realtime push bridge (`LISTEN`/`NOTIFY` → broadcast).
+    ///
+    /// One dedicated connection per process; reconnects with backoff and
+    /// never fails boot — watchers degrade to their poll backstop while
+    /// the bridge is down. Skipped in tests (no live database listeners).
+    fn spawn_realtime_bridge(&self) {
+        if cfg!(test) {
+            return;
+        }
+        let url = self.config.database_url.clone();
+        tokio::spawn(crate::realtime_bridge::run_listener(url));
+    }
     /// Register readiness probes against the health registry.
     ///
     /// - `database`: `SELECT 1` plus pool-pressure signal — `Degraded` past

@@ -320,13 +320,31 @@ pub async fn payment_stream(
     Path(id): Path<Uuid>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let repo = state.payment_repo().clone();
+    // Push-primary: wake the instant the bridge reports a status flip
+    // for THIS payment; the 30 s poll is the backstop for missed
+    // notifies, reconnect windows, and pre-trigger rows. Steady-state
+    // DB cost drops from 0.2 QPS per watcher to ~1 query per change.
+    let mut notify_rx = crate::realtime_bridge::subscribe();
 
     let stream = stream! {
-        let mut interval = interval(Duration::from_secs(5));
+        let mut backstop = interval(Duration::from_secs(30));
         let mut last_status = String::new();
 
         loop {
-            interval.tick().await;
+            tokio::select! {
+                _ = backstop.tick() => {},
+                msg = notify_rx.recv() => {
+                    match msg {
+                        Ok(crate::realtime_bridge::BridgeEvent::Payment { payment_id, .. })
+                            if payment_id == id => {},
+                        // Other payments' flips are irrelevant here.
+                        Ok(_) => continue,
+                        // Lagged (burst evicted our slot) or sender gone:
+                        // fall through to the backstop query below.
+                        Err(_) => {},
+                    }
+                }
+            }
 
             let result = repo.find_stream_by_id(id).await;
 

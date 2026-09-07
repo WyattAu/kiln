@@ -19,6 +19,14 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
+/// Process-global Stripe webhook replay guard: Stripe retries unacked
+/// events with the same payload, and a duplicate
+/// `payment_intent.succeeded` must ack 200 WITHOUT re-running the
+/// confirmation side-effect set. Mirrors the idempotency store pattern;
+/// multi-replica dedup also holds at the DB layer via the
+/// payment-status transition guard in `confirm_payment`.
+static STRIPE_REPLAY: std::sync::OnceLock<webhookkit::ReplayGuard> = std::sync::OnceLock::new();
+
 const STRIPE_API_BASE: &str = "https://api.stripe.com/v1/payment_intents";
 
 // ── Create PaymentIntent ───────────────────────────────────────────
@@ -189,6 +197,18 @@ pub async fn webhook(
     let event = stripe_event.payload;
     let event_type = &stripe_event.event_type;
     tracing::info!(event_type = %event_type, "Stripe webhook received");
+
+    let replay = STRIPE_REPLAY
+        .get_or_init(|| webhookkit::ReplayGuard::new(std::time::Duration::from_hours(24)));
+    if let Some(event_id) = event.get("id").and_then(serde_json::Value::as_str)
+        && replay.check(event_id).is_err()
+    {
+        tracing::warn!(
+            event_id,
+            "duplicate Stripe webhook — acking without reprocessing"
+        );
+        return Ok(StatusCode::OK);
+    }
 
     match event_type.as_str() {
         "payment_intent.succeeded" => {

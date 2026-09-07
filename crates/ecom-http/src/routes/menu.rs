@@ -314,7 +314,8 @@ pub async fn kitchen_stock(
            WHERE p.vendor_id = $1
              AND p.is_active = true
              AND v.is_active = true
-           ORDER BY 5 ASC, p.name ASC, v.name ASC",
+           ORDER BY 5 ASC, p.name ASC, v.name ASC
+           LIMIT 2000",
     )
     .bind(vendor)
     .fetch_all(state.pool())

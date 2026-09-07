@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
@@ -13,6 +15,38 @@ use futures::StreamExt as _;
 #[derive(Clone)]
 pub struct CacheLayer {
     inner: CacheInner,
+    /// In-flight fill coalescing (see [`CacheLayer::dedup`]). Always
+    /// process-local: cross-replica herds are bounded by the replica
+    /// count, and the entry cache absorbs the rest.
+    singleflight: Arc<DashMap<String, Arc<SingleflightSlot>>>,
+}
+
+/// One in-flight fill shared by concurrent waiters on the same key.
+struct SingleflightSlot {
+    notify: tokio::sync::Notify,
+    result: tokio::sync::Mutex<SlotResult>,
+}
+
+/// Owner outcome, shared with waiters as serialized bytes.
+#[derive(Clone, Default)]
+enum SlotResult {
+    /// Owner hasn't finished yet.
+    #[default]
+    Pending,
+    /// Owner failed (or its success didn't serialize): waiters run the
+    /// fill themselves.
+    Failed,
+    /// Owner succeeded — waiters deserialize and share.
+    Ready(Vec<u8>),
+}
+
+impl SingleflightSlot {
+    fn new() -> Self {
+        Self {
+            notify: tokio::sync::Notify::new(),
+            result: tokio::sync::Mutex::new(SlotResult::Pending),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -51,6 +85,7 @@ impl CacheLayer {
                 Some(client) => {
                     return Self {
                         inner: CacheInner::Redis(client),
+                        singleflight: Arc::new(DashMap::new()),
                     };
                 }
                 None => {
@@ -78,6 +113,7 @@ impl CacheLayer {
         }
         Self {
             inner: CacheInner::Memory { store },
+            singleflight: Arc::new(DashMap::new()),
         }
     }
 
@@ -195,6 +231,70 @@ impl CacheLayer {
                 }
             }
         }
+    }
+
+    /// Deduplicate an in-flight fill: concurrent callers with the same
+    /// key share the owner's result instead of stampeding the database.
+    ///
+    /// Results cross the waiter boundary as serialized bytes (one slot
+    /// type serves every cached shape); the serde round-trip is noise
+    /// next to the database query it replaces.
+    ///
+    /// - Owner runs `fill`; success is shared with all waiters.
+    /// - Waiters receive the shared success, or run `fill` themselves if
+    ///   the owner failed or took longer than 10 s (degraded herd, never
+    ///   a hang — owner panics/hangs can't wedge waiters forever).
+    /// - The slot is removed before returning, so a later miss re-fills
+    ///   (this is request coalescing, not caching — pair with `set`).
+    pub async fn dedup<T, E, F>(&self, key: &str, fill: F) -> Result<T, E>
+    where
+        T: Serialize + DeserializeOwned + Send + 'static,
+        E: Send + 'static,
+        F: Future<Output = Result<T, E>> + Send + 'static,
+    {
+        let slot = Arc::new(SingleflightSlot::new());
+        // The entry guard is held across the insert: exactly one caller
+        // per key becomes the owner, the rest wait on its slot.
+        match self.singleflight.entry(key.to_string()) {
+            dashmap::mapref::entry::Entry::Occupied(o) => {
+                let existing = o.get().clone();
+                drop(o);
+                return Self::await_slot(&existing, fill).await;
+            }
+            dashmap::mapref::entry::Entry::Vacant(v) => {
+                v.insert(slot.clone());
+            }
+        }
+        // Owner path (no map borrow held past the insert).
+        let output = fill.await;
+        let shared = output.as_ref().map_or(SlotResult::Failed, |v| {
+            serde_json::to_vec(v).map_or(SlotResult::Failed, SlotResult::Ready)
+        });
+        *slot.result.lock().await = shared;
+        slot.notify.notify_waiters();
+        self.singleflight.remove(key);
+        output
+    }
+
+    /// Wait for the owner's result, falling back to running `fill`
+    /// directly after 10 s (owner failed, panicked, or hung) or when the
+    /// shared bytes don't deserialize.
+    async fn await_slot<T, E, F>(slot: &SingleflightSlot, fill: F) -> Result<T, E>
+    where
+        T: Serialize + DeserializeOwned + Send + 'static,
+        E: Send + 'static,
+        F: Future<Output = Result<T, E>> + Send + 'static,
+    {
+        let notified = tokio::time::timeout(Duration::from_secs(10), slot.notify.notified());
+        if notified.await.is_ok() {
+            let guard = slot.result.lock().await;
+            if let SlotResult::Ready(bytes) = guard.clone()
+                && let Ok(value) = serde_json::from_slice(bytes.as_slice())
+            {
+                return Ok(value);
+            }
+        }
+        fill.await
     }
 
     /// Remove all entries whose key matches the glob pattern.
@@ -410,5 +510,120 @@ mod tests {
         let cache = CacheLayer::new(None).await;
         let stale: Option<String> = cache.get_stale("never_set").await;
         assert!(stale.is_none());
+    }
+}
+
+#[cfg(test)]
+mod singleflight_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn test_cache() -> CacheLayer {
+        CacheLayer::new(None).await
+    }
+
+    #[tokio::test]
+    async fn concurrent_waiters_share_one_fill() {
+        let cache = test_cache().await;
+        let fills = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let cache = cache.clone();
+            let fills = fills.clone();
+            handles.push(tokio::spawn(async move {
+                cache
+                    .dedup("hot-key", async move {
+                        fills.fetch_add(1, Ordering::SeqCst);
+                        // Hold the slot so waiters pile up behind the owner.
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok::<_, String>("shared-value".to_string())
+                    })
+                    .await
+            }));
+        }
+        let mut values = Vec::new();
+        for h in handles {
+            values.push(h.await.unwrap().unwrap());
+        }
+        assert!(
+            values.iter().all(|v| v == "shared-value"),
+            "every waiter must share the owner's result"
+        );
+        assert_eq!(
+            fills.load(Ordering::SeqCst),
+            1,
+            "exactly one fill may execute for coalesced waiters"
+        );
+    }
+
+    #[tokio::test]
+    async fn owner_failure_falls_back_to_direct_fill() {
+        let cache = test_cache().await;
+        let fills = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let cache = cache.clone();
+            let fills = fills.clone();
+            handles.push(tokio::spawn(async move {
+                cache
+                    .dedup("flaky-key", async move {
+                        let n = fills.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        // Whoever fills first fails; waiters must not hang
+                        // or inherit the error — they run the fill
+                        // themselves and succeed.
+                        if n == 0 {
+                            Err("boom".to_string())
+                        } else {
+                            Ok("recovered".to_string())
+                        }
+                    })
+                    .await
+            }));
+        }
+        let mut oks = 0;
+        let mut errs = 0;
+        for h in handles {
+            match h.await.unwrap() {
+                Ok(v) => {
+                    assert_eq!(v, "recovered");
+                    oks += 1;
+                }
+                // Only the owner itself may observe its own failure;
+                // every waiter must have fallen back to a direct fill.
+                Err(e) => {
+                    assert_eq!(e, "boom");
+                    errs += 1;
+                }
+            }
+        }
+        assert_eq!(errs, 1, "exactly the owner observes its own failure");
+        assert_eq!(oks, 3, "all waiters recover via direct fill");
+        assert!(fills.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[tokio::test]
+    async fn different_keys_do_not_coalesce() {
+        let cache = test_cache().await;
+        let fills = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for i in 0..8 {
+            let cache = cache.clone();
+            let fills = fills.clone();
+            handles.push(tokio::spawn(async move {
+                cache
+                    .dedup(&format!("key-{i}"), async move {
+                        fills.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        Ok::<_, String>(format!("v{i}"))
+                    })
+                    .await
+            }));
+        }
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+        assert_eq!(fills.load(Ordering::SeqCst), 8);
     }
 }
