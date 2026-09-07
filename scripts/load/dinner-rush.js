@@ -31,7 +31,7 @@ export const options = {
       timeUnit: '1s',
       duration: DURATION,
       preAllocatedVUs: 50,
-      maxVUs: RPS_TARGET,
+      maxVUs: Math.max(RPS_TARGET, 50),
     },
   },
   thresholds: {
@@ -51,7 +51,8 @@ function getProductIds() {
   if (res.status !== 200) return [];
   try {
     const body = JSON.parse(res.body);
-    productIdCache = (body.data || []).map(p => p.id);
+    // Orders take variant_id — flatten the embedded variants.
+    productIdCache = (body.data || []).flatMap(p => (p.variants || []).map(v => v.id));
   } catch { productIdCache = []; }
   return productIdCache;
 }

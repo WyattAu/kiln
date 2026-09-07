@@ -87,6 +87,7 @@ pub async fn diagnostics(State(state): State<AppState>) -> Json<Value> {
         "email_configured": !config.admin_email.is_empty(),
         "cors_origins": config.cors_origins,
         "redis_url_set": !config.redis_url.is_empty(),
+        "cache_backend": state.cache().backend_name(),
         "sentry_dsn_set": !config.sentry_dsn.is_empty(),
     }))
 }

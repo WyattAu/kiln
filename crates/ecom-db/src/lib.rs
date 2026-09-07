@@ -99,10 +99,24 @@ pub async fn create_pool_with_config(
 }
 
 /// Get pool statistics as JSON for health checks and monitoring.
+///
+/// Reports live values (not just configured maxima) so pool exhaustion and
+/// connection pressure are visible to readiness probes and dashboards.
 pub fn pool_stats(pool: &PgPool) -> serde_json::Value {
-    let size = pool.options().get_max_connections();
+    let size = pool.size();
+    let idle = u32::try_from(pool.num_idle()).unwrap_or(u32::MAX).min(size);
+    let active = size - idle;
+    let max = pool.options().get_max_connections();
     serde_json::json!({
-        "max_connections": size,
+        "max_connections": max,
+        "size": size,
+        "idle": idle,
+        "active": active,
+        "utilization": if max == 0 {
+            0.0
+        } else {
+            f64::from(size) / f64::from(max)
+        },
     })
 }
 

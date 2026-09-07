@@ -198,7 +198,7 @@ impl AppState {
                 weak.join(", ")
             );
         }
-        Self {
+        let state = Self {
             auth_sessions: Arc::new(ecom_db::repositories::auth_repo::AuthSessionRepo::new(
                 pool.clone(),
             )),
@@ -296,6 +296,51 @@ impl AppState {
             product_storage,
             push: Arc::new(ecom_notify::LogPushAdapter),
             health_registry: HealthRegistry::new(),
+        };
+        state.register_health_checks();
+        state
+    }
+
+    /// Register readiness probes against the health registry.
+    ///
+    /// - `database`: `SELECT 1` plus pool-pressure signal — `Degraded` past
+    ///   85% utilization so load-shedding can act before exhaustion, and
+    ///   `Unhealthy` when the database is unreachable.
+    /// - `redis`: registered only when a Redis URL is configured; pings the
+    ///   live cache backend.
+    fn register_health_checks(&self) {
+        let pool = self.pool.clone();
+        self.health_registry.add_check("database", move || {
+            let pool = pool.clone();
+            async move {
+                if sqlx::query("SELECT 1").execute(&pool).await.is_err() {
+                    return Ok(healthkit::HealthStatus::Unhealthy);
+                }
+                let stats = ecom_db::pool_stats(&pool);
+                let utilization = stats
+                    .get("utilization")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(0.0);
+                if utilization > 0.85 {
+                    Ok(healthkit::HealthStatus::Degraded)
+                } else {
+                    Ok(healthkit::HealthStatus::Healthy)
+                }
+            }
+        });
+
+        if !self.config.redis_url.is_empty() {
+            let cache = self.cache.clone();
+            self.health_registry.add_check("redis", move || {
+                let cache = cache.clone();
+                async move {
+                    if cache.ping().await {
+                        Ok(healthkit::HealthStatus::Healthy)
+                    } else {
+                        Ok(healthkit::HealthStatus::Unhealthy)
+                    }
+                }
+            });
         }
     }
 

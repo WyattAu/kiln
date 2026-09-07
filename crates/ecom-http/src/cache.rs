@@ -90,6 +90,28 @@ impl CacheLayer {
         Some(client)
     }
 
+    /// Liveness probe for the cache backend: `PING` on Redis, always
+    /// healthy for the in-memory store. Used by the readiness registry.
+    #[allow(clippy::unused_async)]
+    pub async fn ping(&self) -> bool {
+        match &self.inner {
+            #[cfg(feature = "redis-cache")]
+            CacheInner::Redis(client) => client.ping::<String>().await.is_ok(),
+            CacheInner::Memory { .. } => true,
+        }
+    }
+
+    /// Backend name for diagnostics (`redis` or `memory`). Surfaces cache
+    /// honesty: operators can see at a glance which backend is live.
+    #[must_use]
+    pub const fn backend_name(&self) -> &'static str {
+        match &self.inner {
+            #[cfg(feature = "redis-cache")]
+            CacheInner::Redis(_) => "redis",
+            CacheInner::Memory { .. } => "memory",
+        }
+    }
+
     /// Retrieve a cached value, ignoring TTL expiry.
     ///
     /// Returns stale data if the entry exists but has expired. This is
