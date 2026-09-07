@@ -163,6 +163,16 @@ jobs:
       # environment (prod, standby, staging).
       - name: Schema drift script sanity
         run: bash -n scripts/check-schema-drift.sh
+      # SQL parse/plan gate: every static SQL string in the Rust sources
+      # must be accepted by Postgres against the fully-migrated schema
+      # (migrations + boot patches, built by the step above). Catches the
+      # 2026-08/09 incident classes (42702 ambiguous ORDER BY, MySQL
+      # backticks, QueryBuilder VALUES VALUES, phantom columns) at PR time,
+      # where clippy/tests/pg_stat_statements never look.
+      - name: SQL parse gate (EXPLAIN all static SQL)
+        run: |
+          apt-get update -qq && apt-get install -y -qq postgresql-client > /dev/null
+          SCRATCH_DATABASE_URL="-h postgres -U ecom -d chain_test" bash scripts/check-sql-parse.sh
 
 
   coverage:

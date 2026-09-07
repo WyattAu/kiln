@@ -471,13 +471,13 @@ mod tests {
 
     #[test]
     fn fingerprint_is_stable_and_discriminating() {
-        let m = axum::http::Method::POST;
-        let a = fingerprint(&m, "/api/v1/orders", b"{}");
-        let b = fingerprint(&m, "/api/v1/orders", b"{}");
-        let c = fingerprint(&m, "/api/v1/orders", b"{\"x\":1}");
-        let d = fingerprint(&axum::http::Method::PUT, "/api/v1/orders", b"{}");
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_ne!(a, d);
+        let method = axum::http::Method::POST;
+        let same_body_1 = fingerprint(&method, "/api/v1/orders", b"{}");
+        let same_body_2 = fingerprint(&method, "/api/v1/orders", b"{}");
+        let diff_body = fingerprint(&method, "/api/v1/orders", b"{\"x\":1}");
+        let diff_method = fingerprint(&axum::http::Method::PUT, "/api/v1/orders", b"{}");
+        assert_eq!(same_body_1, same_body_2);
+        assert_ne!(same_body_1, diff_body);
+        assert_ne!(same_body_1, diff_method);
     }
 }

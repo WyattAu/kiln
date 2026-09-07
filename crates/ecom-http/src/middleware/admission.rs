@@ -162,7 +162,7 @@ mod tests {
     use tower::ServiceExt;
 
     /// Builds a router with both admission lanes injected. Each request
-    /// clones the lane Arcs into the from_fn closure, mirroring production.
+    /// clones the lane Arcs into the `from_fn` closure, mirroring production.
     fn app_with_lanes(
         regular: Arc<tokio::sync::Semaphore>,
         streaming: Arc<tokio::sync::Semaphore>,

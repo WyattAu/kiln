@@ -91,7 +91,7 @@ mod tests {
 /// Contract goldens (H2): the served spec's path list is snapshotted so a
 /// removed/renamed public route fails CI loudly, and the storefront-consumed
 /// auth response shapes are pinned — KP and brand frontends assert these
-/// exact JSON shapes (data.user.role, mfa_required.pending_token, ...).
+/// exact JSON shapes (data.user.role, `mfa_required.pending_token`, ...).
 /// Changing them is a versioned, coordinated event, never an accident.
 #[cfg(test)]
 mod contract {
