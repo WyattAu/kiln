@@ -92,3 +92,21 @@ deplete seeded batches — reseed stock before bench runs.
 - healthkit add_check panics inside async runtime (v1.65.1, KP).
 - k6 script: variant IDs (was product IDs → all orders rejected), maxVUs
   floor.
+
+## Allocator A/B: 2026-09-08 (v1.66.0, jemalloc vs system)
+
+`scripts/ab-allocator.sh` — identical harness (70 VUs, 1m, local instance
+on render-env, `DB_MAX_CONNECTIONS=6`, prod DB shared with live deploy):
+
+| metric | system allocator | jemalloc |
+|--------|-----------------|----------|
+| peak RSS | 1661.0 MB | **1487.9 MB (−10.4%)** |
+| browse p50 | 141.0 ms | 61.6 ms |
+| order p50 | 42.9 ms | 39.5 ms |
+| browse/order p95 | 244 / 6993 ms | 2117 / 159 ms |
+| server errors | 0 | 0 |
+
+p95s are shared-pooler contention noise (both directions); medians and
+RSS are the signal. Verdict: jemalloc feature **adopted for homebite**
+(Render free tier = 512 MB cap — a 10% peak-RSS cut is material there;
+latency-neutral). Other brands: run the same A/B before enabling.
