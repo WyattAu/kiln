@@ -1,0 +1,52 @@
+name: Backup verify (weekly)
+
+# A backup that has never been restored is a hypothesis. Weekly job:
+# dump the production schema (public only), restore into a throwaway
+# Postgres service container, gate on table-manifest parity via
+# scripts/backup-verify.sh.
+#
+# Secrets required (repo → Settings → Secrets → Actions):
+#   BACKUP_VERIFY_DATABASE_URL — Supabase session-pooler URL (:5432).
+# The scratch database is the job's own service container; the source
+# is never written to.
+
+concurrency:
+  group: backup-verify
+  cancel-in-progress: false
+
+on:
+  schedule:
+    - cron: '0 4 * * 1' # Mondays 04:00 UTC
+  workflow_dispatch: {}
+
+jobs:
+  verify:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    services:
+      scratch:
+        # Matches the production extension surface (vector + postgis +
+        # pg_trgm) so the restore reproduces every public table.
+        image: homebite/backup-scratch-pg:16
+        env:
+          POSTGRES_PASSWORD: scratchverify
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_VERIFY_DATABASE_URL }}
+      RESTORE_URL: postgres://postgres:scratchverify@localhost:54329/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install postgres client (if missing)
+        run: command -v pg_dump >/dev/null || (apt-get update && apt-get install -y postgresql-client)
+      - name: Schema-restore verification
+        run: ./scripts/backup-verify.sh
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "::error::Backup verification FAILED — a restore from the current dump does not reproduce the schema. See job log."
