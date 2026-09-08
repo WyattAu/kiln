@@ -83,27 +83,25 @@ pub async fn create_pool_with_config(
         .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
         .after_connect(move |conn, _meta| {
             Box::pin(async move {
-                if let Some((st_ms, it_ms)) = session_guards {
-                    // ONE multi-statement execute: raw_sql runs the
-                    // whole string over the simple protocol, so the
-                    // connection is borrowed exactly once (the two-
-                    // borrow variant trips sqlx's boxed-future HRTB).
-                    let mut sql = format!("SET statement_timeout = {st_ms}");
-                    if it_ms > 0 {
-                        // format! push (lint prefers write!, single call site)
-                        #[allow(clippy::format_push_string)]
-                        sql.push_str(&format!(
-                            "; SET idle_in_transaction_session_timeout = {it_ms}"
-                        ));
-                    }
-                    // Named `sqlx::query()` would use the prepared-
-                    // statement path (collides on pooled sessions);
-                    // raw_sql trips the boxed-future HRTB here. sqlx
-                    // caches nothing when capacity is 0 — an UNNAMED
-                    // prepared statement executes and is freed within
-                    // the same call, so there is nothing to collide
-                    // across clients.
-                    sqlx::query(&sql).execute(conn).await?;
+                // Two SEPARATE prepared SETs: multi-command strings are
+                // rejected by the prepared path entirely ("cannot insert
+                // multiple commands into a prepared statement"). On
+                // session mode each pooled connection owns its server
+                // session, so named statements never collide; tx-mode
+                // (:6543) never reaches this (guards skipped above).
+                if let Some((st_ms, _)) = session_guards {
+                    sqlx::query(&format!("SET statement_timeout = {st_ms}"))
+                        .execute(&mut *conn)
+                        .await?;
+                }
+                if let Some((_, it_ms)) = session_guards
+                    && it_ms > 0
+                {
+                    sqlx::query(&format!(
+                        "SET idle_in_transaction_session_timeout = {it_ms}"
+                    ))
+                    .execute(&mut *conn)
+                    .await?;
                 }
                 Ok(())
             })
