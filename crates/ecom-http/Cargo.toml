@@ -12,6 +12,7 @@ http-body-util = { workspace = true }
 ecom-auth = { path = "../ecom-auth" }
 url = { workspace = true }
 ecom-db = { path = "../ecom-db", features = ["utoipa"] }
+ops-devices = { path = "../ops-devices" }
 ecom-wallet = { path = "../ecom-wallet" }
 ecom-email = { path = "../ecom-email" }
 ecom-fulfilment = { path = "../ecom-fulfilment" }

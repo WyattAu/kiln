@@ -68,6 +68,11 @@ pub struct AppState {
     /// domain events. `None` when the brand binary has not installed one.
     #[cfg(feature = "realtime")]
     realtime_hub: Option<std::sync::Arc<ecom_realtime::Hub>>,
+    /// Optional locker-hardware driver (see `ops_devices::driver`).
+    /// `None` = simulated driver (door-open service acks instantly);
+    /// `Some` = real/mocked hardware, consulted by door-open before the
+    /// sim. Set via [`Self::with_tcn_driver`] behind `food_vending`.
+    tcn_driver: Option<std::sync::Arc<dyn ops_devices::driver::TcnDriver>>,
     /// Fulfilment strategies by method (see `ecom-fulfilment`). Empty by
     /// default: commerce brands keep today's admin-manual shipment flow
     /// untouched; food brands register strategies via
@@ -290,6 +295,7 @@ impl AppState {
             #[cfg(feature = "realtime")]
             realtime_hub: None,
             fulfilment_strategies: std::sync::Arc::new(std::collections::HashMap::new()),
+            tcn_driver: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
             stock_service,
@@ -476,6 +482,23 @@ impl AppState {
             .expect("strategies map is uniquely held during boot")
             .insert(strategy.method(), strategy);
         self
+    }
+
+    /// Install a locker-hardware driver (boot-only, before the state is
+    /// shared). Without one, door-open uses the simulated driver.
+    #[must_use]
+    pub fn with_tcn_driver(
+        mut self,
+        driver: std::sync::Arc<dyn ops_devices::driver::TcnDriver>,
+    ) -> Self {
+        self.tcn_driver = Some(driver);
+        self
+    }
+
+    /// The installed locker-hardware driver, if any.
+    #[must_use]
+    pub fn tcn_driver(&self) -> Option<std::sync::Arc<dyn ops_devices::driver::TcnDriver>> {
+        self.tcn_driver.clone()
     }
 
     /// The registered strategy for `method`, if any.

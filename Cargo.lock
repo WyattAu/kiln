@@ -3597,6 +3597,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
+ "ops-devices",
  "ops-dispatch",
  "ops-vendor",
  "prometheus",
@@ -6554,12 +6555,14 @@ dependencies = [
 name = "ops-devices"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "constant_time_eq 0.3.1",
  "hex",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "tokio",
  "tracing",
  "uuid",
 ]

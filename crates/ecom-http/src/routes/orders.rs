@@ -2456,6 +2456,32 @@ pub async fn door_open(
     attempts.push(now);
     drop(attempts);
 
+    // Actuation: hardware driver when installed (jammed/unknown doors
+    // surface as 400s), simulated driver otherwise.
+    if let Some(driver) = state.tcn_driver() {
+        let door_id = format!(
+            "{}:{door_label}",
+            order
+                .locker_site_id
+                .map_or_else(String::new, |id| id.to_string())
+        );
+        match driver.open_door(&door_id).await {
+            Ok(_) => {}
+            Err(
+                ops_devices::driver::DriverError::UnknownDoor(_)
+                | ops_devices::driver::DriverError::DoorJammed(_),
+            ) => {
+                return Err(CoreError::BadRequest(format!(
+                    "Locker door {door_label} is not available — contact support"
+                )));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "TCN driver door-open failed");
+                return Err(CoreError::Internal(anyhow::anyhow!("locker unavailable")));
+            }
+        }
+    }
+
     match crate::services::locker_door::request_open(
         order.id,
         order.locker_site_id,

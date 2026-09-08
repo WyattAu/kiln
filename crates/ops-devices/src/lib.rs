@@ -16,6 +16,7 @@
 //! - [`schema`] — gated DDL; food-ops binaries only.
 
 pub mod commands;
+pub mod driver;
 pub mod identity;
 pub mod schema;
 pub mod telemetry;
