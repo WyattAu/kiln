@@ -1105,6 +1105,24 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // physical compartment the order went into; buyer receiving
         // screen shows it.
         "ALTER TABLE public.delivery_run_stops ADD COLUMN IF NOT EXISTS door_label TEXT",
+        // ── FSMS-05 exception log (from 1790000123_fsms_exceptions).
+        // Food-safety evidence: door faults, temperature excursions,
+        // allocation blocks. Immutable after insert.
+        "CREATE TABLE IF NOT EXISTS public.fsms_exceptions (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'door_fault', 'temp_excursion', 'allocation_blocked', 'other'
+            )),
+            locker_site_id UUID REFERENCES public.locker_sites(id) ON DELETE SET NULL,
+            door_label TEXT,
+            zone TEXT,
+            observed_celsius NUMERIC(5, 1),
+            detail TEXT NOT NULL,
+            order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_created ON public.fsms_exceptions (created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_kind ON public.fsms_exceptions (kind, created_at DESC)",
         // ── Realtime push bridge (from 1790000121_realtime_notify).
         // pg_notify triggers wake SSE watchers on status flips; the poll
         // remains as backstop. DROP-then-CREATE: Postgres has no

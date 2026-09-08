@@ -44,6 +44,9 @@
           <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; vertical-align: middle;">
           {% endif %}
           {{ item.product_name }} ({{ item.variant_name }})
+          {% if item.allergens %}
+          <div style="font-size: 11px; color: #6b5d52; margin-top: 2px;">Allergens: {{ item.allergens | join(sep=", ") }}</div>
+          {% endif %}
         </td>
         <td>{{ item.quantity }}</td>
         <td>{{ item.price }} {{ currency }}</td>

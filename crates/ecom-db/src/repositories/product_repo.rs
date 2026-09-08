@@ -1378,7 +1378,7 @@ impl ProductRepo {
     ) -> Result<Vec<VariantForOrder>, sqlx::Error> {
         sqlx::query_as::<_, VariantForOrder>(
             r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name,
-                      p.vendor_id
+                      p.vendor_id, pv.allergens
                FROM product_variants pv
                JOIN products p ON p.id = pv.product_id
                WHERE pv.id = ANY($1) AND pv.is_active = true AND p.is_active = true",
@@ -1843,6 +1843,9 @@ pub struct VariantForOrder {
     /// Owning vendor (NULL = first-party / operator-owned).
     #[sqlx(default)]
     pub vendor_id: Option<Uuid>,
+    /// UK-regulated allergen disclosure for the confirmation email.
+    #[sqlx(default)]
+    pub allergens: Option<Vec<String>>,
 }
 
 /// A variant's price and active flags, for price validation.

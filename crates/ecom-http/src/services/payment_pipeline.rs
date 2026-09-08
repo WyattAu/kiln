@@ -197,6 +197,30 @@ async fn confirm_payment_impl(
 
     // ── Send payment received email ────────────────────────────────
     // Fetch order items once — used by both email and Telegram.
+    // Allergens are joined from the live variant rows (the order_items
+    // snapshot predates the disclosure column).
+    let items_snapshot = state
+        .order_repo()
+        .get_items(order_id)
+        .await
+        .unwrap_or_default();
+    let variant_ids: Vec<uuid::Uuid> = items_snapshot
+        .iter()
+        .map(|i| i.product_variant_id)
+        .collect();
+    let allergen_map: std::collections::HashMap<uuid::Uuid, Vec<String>> =
+        sqlx::query_as::<_, (uuid::Uuid, Option<Vec<String>>)>(
+            "SELECT id, allergens FROM product_variants WHERE id = ANY($1)",
+        )
+        .bind(&variant_ids)
+        .fetch_all(state.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .filter_map(|(id, a)| a.map(|a| (id, a)))
+                .collect()
+        })
+        .unwrap_or_default();
     let order_items: Vec<ecom_email::templates::OrderItemData> =
         match state.order_repo().get_items(order_id).await {
             Ok(rows) => rows
@@ -210,6 +234,10 @@ async fn confirm_payment_impl(
                         quantity: i.quantity,
                         line_total: format!("{line_total:.2}"),
                         image_url: i.image_url,
+                        allergens: allergen_map
+                            .get(&i.product_variant_id)
+                            .cloned()
+                            .unwrap_or_default(),
                     }
                 })
                 .collect(),

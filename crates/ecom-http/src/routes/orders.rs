@@ -1119,6 +1119,7 @@ async fn send_order_confirmation_email(
             quantity: *qty,
             line_total: format_amount(v.price * Decimal::from(*qty)),
             image_url: image_map.get(&v.id).cloned().flatten(),
+            allergens: v.allergens.clone().unwrap_or_default(),
         })
         .collect();
 
@@ -2459,27 +2460,14 @@ pub async fn door_open(
     // Actuation: hardware driver when installed (jammed/unknown doors
     // surface as 400s), simulated driver otherwise.
     if let Some(driver) = state.tcn_driver() {
-        let door_id = format!(
-            "{}:{door_label}",
-            order
-                .locker_site_id
-                .map_or_else(String::new, |id| id.to_string())
-        );
-        match driver.open_door(&door_id).await {
-            Ok(_) => {}
-            Err(
-                ops_devices::driver::DriverError::UnknownDoor(_)
-                | ops_devices::driver::DriverError::DoorJammed(_),
-            ) => {
-                return Err(CoreError::BadRequest(format!(
-                    "Locker door {door_label} is not available — contact support"
-                )));
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "TCN driver door-open failed");
-                return Err(CoreError::Internal(anyhow::anyhow!("locker unavailable")));
-            }
-        }
+        actuate_driver(
+            &state,
+            driver.as_ref(),
+            order.locker_site_id,
+            order.id,
+            &door_label,
+        )
+        .await?;
     }
 
     match crate::services::locker_door::request_open(
@@ -2499,5 +2487,66 @@ pub async fn door_open(
         crate::services::locker_door::OpenOutcome::NoDoor => Err(CoreError::BadRequest(
             "No locker door was assigned to this order — contact support".into(),
         )),
+    }
+}
+
+/// Actuate a locker door via the installed hardware driver, mapping
+/// hardware faults to customer-safe errors and FSMS-05 evidence rows.
+///
+/// # Errors
+///
+/// 400 when the door is unavailable (unknown/jammed); 500 on driver
+/// failure.
+async fn actuate_driver(
+    state: &AppState,
+    driver: &dyn ops_devices::driver::TcnDriver,
+    locker_site_id: Option<Uuid>,
+    order_id: Uuid,
+    door_label: &str,
+) -> Result<(), CoreError> {
+    let door_id = format!(
+        "{}:{door_label}",
+        locker_site_id.map_or_else(String::new, |id| id.to_string())
+    );
+    match driver.open_door(&door_id).await {
+        Ok(_) => Ok(()),
+        Err(
+            ops_devices::driver::DriverError::UnknownDoor(_)
+            | ops_devices::driver::DriverError::DoorJammed(_),
+        ) => {
+            // FSMS-05: a door that refuses actuation is a
+            // food-safety-relevant fault — evidence pack row.
+            crate::services::fsms::record(
+                state.pool(),
+                crate::services::fsms::FsmsKind::DoorFault,
+                crate::services::fsms::FsmsEvent {
+                    locker_site_id,
+                    door_label: Some(door_label),
+                    detail: "door refused actuation during customer collection",
+                    order_id: Some(order_id),
+                    ..Default::default()
+                },
+            )
+            .await;
+            Err(CoreError::BadRequest(format!(
+                "Locker door {door_label} is not available — contact support"
+            )))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "TCN driver door-open failed");
+            crate::services::fsms::record(
+                state.pool(),
+                crate::services::fsms::FsmsKind::DoorFault,
+                crate::services::fsms::FsmsEvent {
+                    locker_site_id,
+                    door_label: Some(door_label),
+                    detail: "driver error during customer collection",
+                    order_id: Some(order_id),
+                    ..Default::default()
+                },
+            )
+            .await;
+            Err(CoreError::Internal(anyhow::anyhow!("locker unavailable")))
+        }
     }
 }

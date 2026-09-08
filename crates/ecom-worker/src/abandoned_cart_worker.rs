@@ -345,6 +345,7 @@ impl AbandonedCartWorker {
                         &candidate.locale,
                     ),
                     image_url: item.image_url.clone(),
+                    allergens: Vec::new(),
                 })
                 .collect();
 

@@ -448,6 +448,11 @@ pub struct OrderItemData {
     /// Absolute product image URL (empty = the template omits the image).
     #[serde(default)]
     pub image_url: Option<String>,
+    /// UK-regulated allergen disclosure for this item (empty = none
+    /// recorded). Restated on the confirmation email per FSMS/legal
+    /// requirements.
+    #[serde(default)]
+    pub allergens: Vec<String>,
 }
 
 /// Data for the payment failed email (sent to the customer).
