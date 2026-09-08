@@ -110,3 +110,15 @@ p95s are shared-pooler contention noise (both directions); medians and
 RSS are the signal. Verdict: jemalloc feature **adopted for homebite**
 (Render free tier = 512 MB cap — a 10% peak-RSS cut is material there;
 latency-neutral). Other brands: run the same A/B before enabling.
+
+## Capacity verify: 2026-09-08 — tx-pooler BLOCKED (engine fix needed)
+
+Local server (v1.68.1) against Supabase transaction pooler (:6543):
+- after_connect prepared SETs collide (`sqlx_s_1 already exists`) — fixed by
+  skipping session-guard SETs when port == 6543 (engine v1.68.1).
+- Migrations/schema patches then collide the same way (`sqlx_s_100+`):
+  sqlx prepares NAMED statements despite statement_cache_capacity(0) on
+  pooled tx-mode sessions. Full fix = engine-wide simple-protocol
+  execution or explicit DEALLOCATE handling — deferred.
+Decision: stay on session pooler (:5432), DB_MAX_CONNECTIONS=10. The
+:6543 path ships disabled; revisit when the statement-handling fix lands.
