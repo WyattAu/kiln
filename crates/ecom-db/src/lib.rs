@@ -66,6 +66,15 @@ pub async fn create_pool_with_config(
     let statement_timeout_ms = config.statement_timeout_ms;
     let idle_in_tx_ms = config.idle_in_transaction_timeout_ms;
 
+    // Session-level SET guards are skipped on transaction-mode poolers
+    // (port 6543 — Supavisor): SETs in after_connect collide with pooled
+    // server sessions there ("prepared statement sqlx_s_1 already
+    // exists", failing every connection), and they are advisory anyway
+    // (the server connection outlives the session). Set
+    // statement_timeout at the Supabase project level instead.
+    let is_tx_pooler = connect_options.get_port() == 6543;
+    let session_guards = (!is_tx_pooler).then_some((statement_timeout_ms, idle_in_tx_ms));
+
     PgPoolOptions::new()
         .max_connections(config.max_connections)
         .min_connections(config.min_connections)
@@ -74,22 +83,27 @@ pub async fn create_pool_with_config(
         .max_lifetime(Duration::from_secs(config.max_lifetime_secs))
         .after_connect(move |conn, _meta| {
             Box::pin(async move {
-                let conn = conn;
-                // Session-level guards (see PoolConfig docs). No-ops when 0.
-                // NOTE: behind a transaction-mode pooler these are advisory
-                // (the server connection outlives the session), which is
-                // still strictly better than no guard on direct pools.
-                if statement_timeout_ms > 0 {
-                    sqlx::query(&format!("SET statement_timeout = {statement_timeout_ms}"))
-                        .execute(&mut *conn)
-                        .await?;
-                }
-                if idle_in_tx_ms > 0 {
-                    sqlx::query(&format!(
-                        "SET idle_in_transaction_session_timeout = {idle_in_tx_ms}"
-                    ))
-                    .execute(&mut *conn)
-                    .await?;
+                if let Some((st_ms, it_ms)) = session_guards {
+                    // ONE multi-statement execute: raw_sql runs the
+                    // whole string over the simple protocol, so the
+                    // connection is borrowed exactly once (the two-
+                    // borrow variant trips sqlx's boxed-future HRTB).
+                    let mut sql = format!("SET statement_timeout = {st_ms}");
+                    if it_ms > 0 {
+                        // format! push (lint prefers write!, single call site)
+                        #[allow(clippy::format_push_string)]
+                        sql.push_str(&format!(
+                            "; SET idle_in_transaction_session_timeout = {it_ms}"
+                        ));
+                    }
+                    // Named `sqlx::query()` would use the prepared-
+                    // statement path (collides on pooled sessions);
+                    // raw_sql trips the boxed-future HRTB here. sqlx
+                    // caches nothing when capacity is 0 — an UNNAMED
+                    // prepared statement executes and is freed within
+                    // the same call, so there is nothing to collide
+                    // across clients.
+                    sqlx::query(&sql).execute(conn).await?;
                 }
                 Ok(())
             })
