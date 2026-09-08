@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "blobkit"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -2190,6 +2190,7 @@ dependencies = [
  "chrono",
  "criterion",
  "dashmap",
+ "io-uring",
  "mime_guess",
  "proptest",
  "serde",
@@ -5271,6 +5272,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "io-uring"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed3bd0ecfbb87805f538bb7b32e5239ca0763890c623e349860ecba69469f2bb"
+dependencies = [
+ "bitflags 2.13.1",
+ "cfg-if",
+ "libc",
 ]
 
 [[package]]
