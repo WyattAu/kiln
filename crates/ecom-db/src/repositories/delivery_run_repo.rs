@@ -50,6 +50,9 @@ pub struct RunStop {
     pub note: Option<String>,
     pub collected_at: Option<DateTime<Utc>>,
     pub dropped_at: Option<DateTime<Utc>>,
+    /// Physical compartment the order was placed in at drop time
+    /// ("A3", "12", …). None = pre-door_label stop or unassigned.
+    pub door_label: Option<String>,
     /// Pickup: vendor name; dropoff: locker site name.
     pub site_name: Option<String>,
     /// Pickup: vendor address jsonb; dropoff: locker site address jsonb.
@@ -79,7 +82,7 @@ pub struct LockerSite {
 }
 
 const STOP_SELECT: &str = r"SELECT s.id, s.run_id, s.seq, s.kind, s.order_id, s.locker_site_id,
-       s.status, s.note, s.collected_at, s.dropped_at,
+       s.status, s.note, s.collected_at, s.dropped_at, s.door_label,
        COALESCE(v.name, ls.name) AS site_name,
        CASE WHEN s.kind = 'pickup' THEN v.address ELSE ls.address END AS site_address,
        CASE WHEN s.kind = 'pickup' THEN v.lat ELSE ls.lat END AS lat,
@@ -309,13 +312,15 @@ impl DeliveryRunRepo {
         rider_profile_id: Uuid,
         code_hash: &str,
         code_expires_at: DateTime<Utc>,
+        door_label: Option<&str>,
     ) -> Result<(bool, Option<Uuid>), sqlx::Error> {
         let event_id = Uuid::now_v7();
         let row: Option<(Uuid,)> = sqlx::query_as(
             r"WITH owned AS (
                    UPDATE delivery_run_stops s
                       SET status = 'dropped', dropped_at = now(), updated_at = now(),
-                          access_code_hash = $3, access_code_expires_at = $4
+                          access_code_hash = $3, access_code_expires_at = $4,
+                          door_label = $6
                      FROM delivery_runs r
                     WHERE s.run_id = r.id AND s.id = $1 AND s.kind = 'dropoff'
                       AND s.status = 'pending'
@@ -339,6 +344,7 @@ impl DeliveryRunRepo {
         .bind(code_hash)
         .bind(code_expires_at)
         .bind(event_id)
+        .bind(door_label)
         .fetch_optional(&self.pool)
         .await?;
         Ok((row.is_some(), row.map(|(o,)| o)))

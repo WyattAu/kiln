@@ -255,12 +255,27 @@ pub async fn collect_stop(
 /// Generates a 6-digit pickup access code (hashed at rest), flips the order
 /// to `ready_for_collection`, emits `order.locker_ready`, and emails the
 /// code to the buyer.
+/// Optional body for `POST /courier/stops/{id}/drop`.
+#[derive(Debug, Deserialize)]
+pub struct DropStopBody {
+    /// Physical compartment the order was placed in ("A3", "12", …).
+    /// Shown on the buyer's receiving screen; None = unassigned.
+    #[serde(default)]
+    pub door_label: Option<String>,
+}
+
 pub async fn drop_stop(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    body: Option<Json<DropStopBody>>,
 ) -> Result<Json<ApiResponse<RunStop>>, CoreError> {
     let rider_id = rider_profile_id(&state, &auth).await?;
+    let door_label = body
+        .as_ref()
+        .and_then(|Json(b)| b.door_label.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let repo = state.delivery_run_repo().clone();
     let stop = repo
         .get_stop(id)
@@ -276,7 +291,7 @@ pub async fn drop_stop(
     let expires = chrono::Utc::now() + chrono::Duration::hours(24);
 
     let (dropped, order_id) = repo
-        .drop_order(id, rider_id, &code_hash, expires)
+        .drop_order(id, rider_id, &code_hash, expires, door_label)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if !dropped {
@@ -291,10 +306,16 @@ pub async fn drop_stop(
             repo.stop_email_context(id).await
     {
         if let Some(sender) = state.email_sender() {
+            let door_html = door_label.map_or_else(String::new, |d| {
+                format!(
+                    "<p>Collect from locker <strong style=\"font-size:1.3em\">{d}</strong>.</p>"
+                )
+            });
             let html = format!(
                 "<html><body><h2>Your order is ready for pickup</h2>\
                  <p>Order <strong>{order_number}</strong> is now available at:</p>\
                  <p><strong>{site_name}</strong></p>\
+                 {door_html}\
                  <p>Your pickup code: <strong style=\"font-size:1.6em;letter-spacing:0.2em\">{code_str}</strong></p>\
                  <p>Show this code to collect. It expires in 24 hours.</p>\
                  {instructions_html}</body></html>",

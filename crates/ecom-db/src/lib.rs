@@ -1088,6 +1088,11 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_customer ON public.analytics_identity_links (visitor_id, customer_id)",
         "DELETE FROM public.analytics_identity_links a USING public.analytics_identity_links b WHERE a.email_key IS NOT NULL AND b.email_key IS NOT NULL AND a.visitor_id = b.visitor_id AND a.email_key = b.email_key AND (a.last_confirmed_at, a.id) < (b.last_confirmed_at, b.id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_visitor_email ON public.analytics_identity_links (visitor_id, email_key)",
+        // ── Door assignment for locker dropoffs (from
+        // 1790000122_delivery_run_door_label). Courier records which
+        // physical compartment the order went into; buyer receiving
+        // screen shows it.
+        "ALTER TABLE public.delivery_run_stops ADD COLUMN IF NOT EXISTS door_label TEXT",
         // ── Realtime push bridge (from 1790000121_realtime_notify).
         // pg_notify triggers wake SSE watchers on status flips; the poll
         // remains as backstop. DROP-then-CREATE: Postgres has no

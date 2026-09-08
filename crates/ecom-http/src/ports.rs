@@ -1926,6 +1926,7 @@ pub trait DeliveryRunPort: Send + Sync {
         rider_profile_id: Uuid,
         code_hash: &str,
         code_expires_at: chrono::DateTime<chrono::Utc>,
+        door_label: Option<&str>,
     ) -> Result<(bool, Option<Uuid>), sqlx::Error>;
     async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error>;
     async fn complete_run(&self, run_id: Uuid, rider_profile_id: Uuid)

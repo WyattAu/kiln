@@ -450,6 +450,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/orders/{token}/pickup-code",
             post(orders::verify_pickup_code),
         )
+        .route("/orders/{token}/door-open", post(orders::door_open))
         .route("/orders/preview", post(fx::preview_order))
         .route(
             "/checkout-sessions",

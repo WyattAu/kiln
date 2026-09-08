@@ -1319,8 +1319,8 @@ pub async fn get_order_by_token(
             Some(fut) => fut.await.map_err(|e| CoreError::Internal(e.into()))?,
             None => None,
         };
-        let code_state: Option<(chrono::DateTime<chrono::Utc>,)> = sqlx::query_as(
-            "SELECT access_code_expires_at FROM delivery_run_stops
+        let code_state: Option<(chrono::DateTime<chrono::Utc>, Option<String>)> = sqlx::query_as(
+            "SELECT access_code_expires_at, door_label FROM delivery_run_stops
                   WHERE order_id = $1 AND kind = 'dropoff' AND status = 'dropped'
                   ORDER BY dropped_at DESC LIMIT 1",
         )
@@ -1328,12 +1328,17 @@ pub async fn get_order_by_token(
         .fetch_optional(state.pool())
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
+        let (code_expires_at, door_label) = match &code_state {
+            Some((t, d)) => (Some(t.to_rfc3339()), d.clone()),
+            None => (None, None),
+        };
         Some(serde_json::json!({
             "site": site.as_ref().map(|(n, a, h, i)| serde_json::json!({
                 "name": n, "address": a, "hours": h, "instructions": i,
             })),
+            "door_label": door_label,
             "ready": code_state.is_some(),
-            "code_expires_at": code_state.as_ref().map(|(t,)| t.to_rfc3339()),
+            "code_expires_at": code_expires_at,
             "code_sent_to": if code_state.is_some() { Some(order.email.clone()) } else { None },
         }))
     } else {
@@ -2353,4 +2358,89 @@ pub async fn verify_pickup_code(
         collected: true,
         order_number: order.order_number,
     })))
+}
+
+/// Response for `POST /orders/{token}/door-open`.
+#[derive(Debug, Serialize)]
+pub struct DoorOpenResponse {
+    pub command_id: Uuid,
+    /// `queued | delivered | acked | failed` — sim driver acks instantly.
+    pub status: String,
+    pub door_label: String,
+}
+
+/// Door-open attempt limiter: 6/hour per token (stricter than the code
+/// gate — each attempt actuates hardware in production).
+static DOOR_ATTEMPTS: std::sync::LazyLock<dashmap::DashMap<String, Vec<std::time::Instant>>> =
+    std::sync::LazyLock::new(dashmap::DashMap::new);
+const DOOR_ATTEMPT_WINDOW: std::time::Duration = std::time::Duration::from_hours(1);
+const DOOR_MAX_ATTEMPTS: usize = 6;
+
+/// `POST /api/v1/orders/{token}/door-open` — actuate the buyer's locker
+/// door. Guards: order exists, locker fulfilment, status
+/// `ready_for_collection`, a door was assigned at drop, and a per-token
+/// rate limit. Idempotent per order: re-requests return the same
+/// command (one live unlock, no double-actuation).
+///
+/// # Errors
+///
+/// 400 when the order isn't awaiting pickup or has no assigned door;
+/// 404 when the token is unknown; 429 past the attempt limit.
+pub async fn door_open(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+) -> Result<Json<ApiResponse<DoorOpenResponse>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    if order.fulfilment_method != "locker" || order.status != "ready_for_collection" {
+        return Err(CoreError::BadRequest(
+            "Door open is only available while the order is awaiting pickup".into(),
+        ));
+    }
+
+    // Brute-force / hammering gate (each attempt actuates hardware in
+    // production — stricter than the code-verify limit).
+    let now = std::time::Instant::now();
+    let mut attempts = DOOR_ATTEMPTS.entry(token.to_string()).or_default();
+    attempts.retain(|t| now.duration_since(*t) < DOOR_ATTEMPT_WINDOW);
+    if attempts.len() >= DOOR_MAX_ATTEMPTS {
+        return Err(CoreError::BadRequest(
+            "Too many door-open attempts — try again in an hour".into(),
+        ));
+    }
+    attempts.push(now);
+    drop(attempts);
+
+    // The assigned door from the drop (courier-scoped knowledge).
+    let door: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT door_label, locker_site_id FROM delivery_run_stops
+              WHERE order_id = $1 AND kind = 'dropoff' AND status = 'dropped'
+              ORDER BY dropped_at DESC LIMIT 1",
+    )
+    .bind(order.id)
+    .fetch_optional(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let Some((Some(door_label), site_id)) = door else {
+        return Err(CoreError::BadRequest(
+            "No locker door was assigned to this order — contact support".into(),
+        ));
+    };
+
+    match crate::services::locker_door::request_open(order.id, site_id, door_label.clone()).await {
+        crate::services::locker_door::OpenOutcome::Ok { command_id, status } => {
+            Ok(Json(ApiResponse::ok(DoorOpenResponse {
+                command_id,
+                status: status.as_str().to_string(),
+                door_label,
+            })))
+        }
+        crate::services::locker_door::OpenOutcome::NoDoor => Err(CoreError::BadRequest(
+            "No locker door was assigned to this order — contact support".into(),
+        )),
+    }
 }

@@ -3489,9 +3489,16 @@ impl DeliveryRunPort for DeliveryRunAdapter {
         rider_profile_id: Uuid,
         code_hash: &str,
         code_expires_at: chrono::DateTime<chrono::Utc>,
+        door_label: Option<&str>,
     ) -> Result<(bool, Option<Uuid>), sqlx::Error> {
         self.repo
-            .drop_order(stop_id, rider_profile_id, code_hash, code_expires_at)
+            .drop_order(
+                stop_id,
+                rider_profile_id,
+                code_hash,
+                code_expires_at,
+                door_label,
+            )
             .await
     }
     async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error> {
