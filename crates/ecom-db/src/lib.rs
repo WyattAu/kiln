@@ -1008,8 +1008,9 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // chain stalls at the 1700000020 checksum mismatch on long-lived
         // databases — without these, /api/v1/products 500s on
         // products.vendor_id / product_variants.is_vegetarian. Food-ops-only
-        // tables (rider_profiles, dispatch_zones) are deliberately NOT
-        // patched: commerce binaries never query them.
+        // tables (rider_profiles, dispatch_zones) are patched further down
+        // (dispatch dependency chain) solely as delivery_runs dependencies;
+        // commerce binaries never query them.
         "CREATE TABLE IF NOT EXISTS vendors (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            name TEXT NOT NULL,            slug TEXT NOT NULL UNIQUE,            logo_url TEXT,            hero_image_url TEXT,            address JSONB NOT NULL DEFAULT '{}'::jsonb,            hours JSONB NOT NULL DEFAULT '[]'::jsonb,            phone TEXT,            prep_minutes INTEGER NOT NULL DEFAULT 15,            status TEXT NOT NULL DEFAULT 'onboarding',            commission_percent NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (commission_percent >= 0 AND commission_percent <= 100),            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
         "CREATE INDEX IF NOT EXISTS idx_vendors_slug ON vendors(slug)",
         "CREATE INDEX IF NOT EXISTS idx_vendors_status ON vendors(status)",
@@ -1048,6 +1049,18 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // statement runs standalone) on PG 12+.
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'vendor_staff' AFTER 'customer'",
         "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'rider' AFTER 'vendor_staff'",
+        // ── Dispatch dependency chain (dispatch_zones → rider_profiles →
+        // delivery_runs). The 1004 comment above declared rider_profiles
+        // deliberately unpatched, but delivery_runs' NOT NULL FK to it made
+        // the whole delivery_runs block fail on long-lived databases that
+        // lack the food-ops migrations (5 boot WARNs per boot). These are
+        // migration-exact (1749999999 + 1790000112) idempotent shapes;
+        // commerce binaries never query them, but creating empty tables is
+        // inert and converges the patch chain with the migration chain.
+        "CREATE TABLE IF NOT EXISTS public.dispatch_zones (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            name TEXT NOT NULL,            area TEXT,            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "CREATE TABLE IF NOT EXISTS public.rider_profiles (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            user_id UUID NOT NULL UNIQUE REFERENCES public.users(id) ON DELETE CASCADE,            name TEXT NOT NULL,            phone TEXT,            vehicle_type TEXT,            is_active BOOLEAN NOT NULL DEFAULT true,            zone_id UUID REFERENCES public.dispatch_zones(id),            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+        "CREATE INDEX IF NOT EXISTS idx_rider_profiles_user ON public.rider_profiles (user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_rider_profiles_zone ON public.rider_profiles (zone_id, is_active)",
         // ── Locker sites (from 17900000181_delivery_runs). NOT food-ops-only:
         // the core order INSERT (order_repo::create) references
         // orders.locker_site_id, so order creation 500s without it.
