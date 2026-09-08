@@ -1123,6 +1123,13 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         )",
         "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_created ON public.fsms_exceptions (created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_kind ON public.fsms_exceptions (kind, created_at DESC)",
+        // ── Default low-stock alert rule (alert evaluator metric
+        // 'low_stock'). Seeded ONLY when no rules exist — operator-edited
+        // configurations are never clobbered. Channel 'both' = history +
+        // Telegram (Telegram no-ops without credentials).
+        "INSERT INTO public.alert_rules (name, metric, threshold, operator, channel, is_enabled)\
+         SELECT 'Low stock warning', 'low_stock', 5, 'gte', 'both', true\
+         WHERE NOT EXISTS (SELECT 1 FROM public.alert_rules)",
         // ── Realtime push bridge (from 1790000121_realtime_notify).
         // pg_notify triggers wake SSE watchers on status flips; the poll
         // remains as backstop. DROP-then-CREATE: Postgres has no

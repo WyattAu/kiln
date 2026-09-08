@@ -301,41 +301,9 @@ pub async fn drop_stop(
     }
 
     // Email the code (non-fatal — the order page also shows it).
-    if order_id.is_some()
-        && let Ok(Some((email, order_number, site_name, _addr, instructions))) =
-            repo.stop_email_context(id).await
-    {
-        if let Some(sender) = state.email_sender() {
-            let door_html = door_label.map_or_else(String::new, |d| {
-                format!(
-                    "<p>Collect from locker <strong style=\"font-size:1.3em\">{d}</strong>.</p>"
-                )
-            });
-            let html = format!(
-                "<html><body><h2>Your order is ready for pickup</h2>\
-                 <p>Order <strong>{order_number}</strong> is now available at:</p>\
-                 <p><strong>{site_name}</strong></p>\
-                 {door_html}\
-                 <p>Your pickup code: <strong style=\"font-size:1.6em;letter-spacing:0.2em\">{code_str}</strong></p>\
-                 <p>Show this code to collect. It expires in 24 hours.</p>\
-                 {instructions_html}</body></html>",
-                instructions_html = if instructions.is_empty() {
-                    String::new()
-                } else {
-                    format!("<p><em>{instructions}</em></p>")
-                }
-            );
-            if let Err(e) = sender
-                .send(
-                    &email,
-                    &format!("Pickup code for order {order_number}"),
-                    &html,
-                )
-                .await
-            {
-                tracing::warn!(error = %e, "locker-ready email failed (non-fatal)");
-            }
-        }
+    if order_id.is_some() {
+        let context = email_context(repo.as_ref(), id).await;
+        send_locker_ready_email(&state, order_id, context.as_ref(), &code_str, door_label).await;
         repo.maybe_advance_to_in_transit(stop.run_id)
             .await
             .map_err(|e| CoreError::Internal(e.into()))?;
@@ -561,4 +529,108 @@ pub async fn available_orders(
         })
         .collect();
     Ok(Json(ApiResponse::ok(serde_json::Value::Array(out))))
+}
+
+/// Fetch the locker-ready email context for a stop (email, order
+/// number, site name, address, instructions).
+async fn email_context(
+    repo: &dyn crate::ports::DeliveryRunPort,
+    stop_id: Uuid,
+) -> Option<(String, String, String, serde_json::Value, String)> {
+    repo.stop_email_context(stop_id).await.unwrap_or(None)
+}
+
+/// Build and send the locker-ready email: pickup code, door label,
+/// per-item allergen restatement (FSMS/legal gate), site instructions.
+/// Every failure inside is non-fatal — the order page also shows the
+/// code, and the drop itself has already been committed.
+async fn send_locker_ready_email(
+    state: &AppState,
+    order_id: Option<Uuid>,
+    context: Option<&(String, String, String, serde_json::Value, String)>,
+    code_str: &str,
+    door_label: Option<&str>,
+) {
+    let Some(order_id) = order_id else {
+        return;
+    };
+    let Some((email, order_number, site_name, _addr, instructions)) = context else {
+        return;
+    };
+    let Some(sender) = state.email_sender() else {
+        return;
+    };
+    let door_html = door_label.map_or_else(String::new, |d| {
+        format!("<p>Collect from locker <strong style=\"font-size:1.3em\">{d}</strong>.</p>")
+    });
+    // Allergen restatement per item: joined from the live variant rows
+    // (the order_items snapshot predates the disclosure column).
+    let order_items = state
+        .order_repo()
+        .get_items(order_id)
+        .await
+        .unwrap_or_default();
+    let variant_ids: Vec<Uuid> = order_items.iter().map(|i| i.product_variant_id).collect();
+    let allergen_map: std::collections::HashMap<Uuid, Vec<String>> =
+        sqlx::query_as::<_, (Uuid, Option<Vec<String>>)>(
+            "SELECT id, allergens FROM product_variants WHERE id = ANY($1)",
+        )
+        .bind(&variant_ids)
+        .fetch_all(state.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .filter_map(|(id, a)| a.map(|a| (id, a)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let items_html = order_items
+        .iter()
+        .filter_map(|i| {
+            allergen_map
+                .get(&i.product_variant_id)
+                .filter(|a| !a.is_empty())
+                .map(|a| {
+                    format!(
+                        "<li>{} ({}): {}</li>",
+                        i.product_name,
+                        i.variant_name,
+                        a.join(", ")
+                    )
+                })
+        })
+        .collect::<Vec<_>>();
+    let allergens_html = if items_html.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p style=\"font-size:12px;color:#6b5d52\">Allergens in this order:<ul>{}</ul></p>",
+            items_html.join("")
+        )
+    };
+    let instructions_html = if instructions.is_empty() {
+        String::new()
+    } else {
+        format!("<p><em>{instructions}</em></p>")
+    };
+    let html = format!(
+        "<html><body><h2>Your order is ready for pickup</h2>\
+         <p>Order <strong>{order_number}</strong> is now available at:</p>\
+         <p><strong>{site_name}</strong></p>\
+         {door_html}\
+         <p>Your pickup code: <strong style=\"font-size:1.6em;letter-spacing:0.2em\">{code_str}</strong></p>\
+         <p>Show this code to collect. It expires in 24 hours.</p>\
+         {allergens_html}\
+         {instructions_html}</body></html>"
+    );
+    if let Err(e) = sender
+        .send(
+            email,
+            &format!("Pickup code for order {order_number}"),
+            &html,
+        )
+        .await
+    {
+        tracing::warn!(error = %e, "locker-ready email failed (non-fatal)");
+    }
 }
