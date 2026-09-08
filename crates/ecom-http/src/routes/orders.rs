@@ -2375,20 +2375,31 @@ static DOOR_ATTEMPTS: std::sync::LazyLock<dashmap::DashMap<String, Vec<std::time
     std::sync::LazyLock::new(dashmap::DashMap::new);
 const DOOR_ATTEMPT_WINDOW: std::time::Duration = std::time::Duration::from_hours(1);
 const DOOR_MAX_ATTEMPTS: usize = 6;
+/// Body for `POST /orders/{token}/door-open`.
+#[derive(Debug, Deserialize)]
+pub struct DoorOpenBody {
+    /// The 6-digit pickup code — the single credential: it verifies
+    /// before actuation but does NOT mark the order collected (the
+    /// separate pickup-code verify does that).
+    pub code: String,
+}
 
 /// `POST /api/v1/orders/{token}/door-open` — actuate the buyer's locker
-/// door. Guards: order exists, locker fulfilment, status
-/// `ready_for_collection`, a door was assigned at drop, and a per-token
-/// rate limit. Idempotent per order: re-requests return the same
-/// command (one live unlock, no double-actuation).
+/// door. The pickup code is the single credential: verified here
+/// against the same salted hash as pickup-code (without flipping the
+/// order to collected). Guards: token, locker fulfilment, status
+/// `ready_for_collection`, a door assigned at drop, per-token rate
+/// limit. Idempotent per order: re-requests return the same command
+/// (one live unlock, no double-actuation).
 ///
 /// # Errors
 ///
 /// 400 when the order isn't awaiting pickup or has no assigned door;
-/// 404 when the token is unknown; 429 past the attempt limit.
+/// 401 on a wrong code; 404 unknown token/stop; 429 past the limits.
 pub async fn door_open(
     State(state): State<AppState>,
     Path(token): Path<Uuid>,
+    Json(body): Json<DoorOpenBody>,
 ) -> Result<Json<ApiResponse<DoorOpenResponse>>, CoreError> {
     let order = state
         .order_repo()
@@ -2402,8 +2413,38 @@ pub async fn door_open(
         ));
     }
 
-    // Brute-force / hammering gate (each attempt actuates hardware in
-    // production — stricter than the code-verify limit).
+    // The assigned drop with an unexpired code — same lookup semantics
+    // as pickup-code verify (hash compare, expiry, attempt accounting).
+    let stop: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT s.door_label, s.access_code_hash FROM delivery_run_stops s
+          WHERE s.order_id = $1 AND s.kind = 'dropoff' AND s.status = 'dropped'
+            AND s.access_code_hash IS NOT NULL
+            AND (s.access_code_expires_at IS NULL OR s.access_code_expires_at > now())
+          ORDER BY s.dropped_at DESC LIMIT 1",
+    )
+    .bind(order.id)
+    .fetch_optional(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let Some((door_label, code_hash)) = stop else {
+        return Err(CoreError::NotFound(
+            "No locker drop found for this order".into(),
+        ));
+    };
+    let Some(door_label) = door_label else {
+        return Err(CoreError::BadRequest(
+            "No locker door was assigned to this order — contact support".into(),
+        ));
+    };
+
+    // Constant-time compare (mirror pickup-code normalization).
+    let supplied = ecom_auth::hash_pickup_code(body.code.trim());
+    if !ct_eq(&supplied, &code_hash) {
+        return Err(CoreError::Unauthorized);
+    }
+
+    // Hammering gate (each attempt actuates hardware in production —
+    // stricter than the code-verify limit).
     let now = std::time::Instant::now();
     let mut attempts = DOOR_ATTEMPTS.entry(token.to_string()).or_default();
     attempts.retain(|t| now.duration_since(*t) < DOOR_ATTEMPT_WINDOW);
@@ -2415,23 +2456,13 @@ pub async fn door_open(
     attempts.push(now);
     drop(attempts);
 
-    // The assigned door from the drop (courier-scoped knowledge).
-    let door: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT door_label, locker_site_id FROM delivery_run_stops
-              WHERE order_id = $1 AND kind = 'dropoff' AND status = 'dropped'
-              ORDER BY dropped_at DESC LIMIT 1",
+    match crate::services::locker_door::request_open(
+        order.id,
+        order.locker_site_id,
+        door_label.clone(),
     )
-    .bind(order.id)
-    .fetch_optional(state.pool())
     .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
-    let Some((Some(door_label), site_id)) = door else {
-        return Err(CoreError::BadRequest(
-            "No locker door was assigned to this order — contact support".into(),
-        ));
-    };
-
-    match crate::services::locker_door::request_open(order.id, site_id, door_label.clone()).await {
+    {
         crate::services::locker_door::OpenOutcome::Ok { command_id, status } => {
             Ok(Json(ApiResponse::ok(DoorOpenResponse {
                 command_id,
