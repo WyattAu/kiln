@@ -3737,6 +3737,7 @@ dependencies = [
  "ecom-realtime",
  "flume",
  "hex",
+ "ops-devices",
  "ops-dispatch",
  "printpdf",
  "redis",

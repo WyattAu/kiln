@@ -206,12 +206,55 @@ pub async fn create_order(
     }
 }
 
+/// Orderable-hours gate: when the brand configures `order_hours`
+/// ("HH:MM-HH:MM", deployment-local time — licensing regimes that cap
+/// trading hours), orders outside the window are rejected with a clear
+/// message instead of succeeded-then-cancelled. Empty = 24/7.
+fn within_order_hours(window: &str, now: chrono::DateTime<chrono::Utc>, offset_hours: i64) -> bool {
+    let Some((start, end)) = window.split_once('-') else {
+        return true; // unparseable/empty — fail open (24/7)
+    };
+    let parse_hm = |s: &str| -> Option<(u8, u8)> {
+        let (h, m) = s.trim().split_once(':')?;
+        Some((h.trim().parse().ok()?, m.trim().parse().ok()?))
+    };
+    let (Some((sh, sm)), Some((eh, em))) = (parse_hm(start), parse_hm(end)) else {
+        return true;
+    };
+    let local_minutes = {
+        use chrono::Timelike as _;
+        let local = now + chrono::Duration::hours(offset_hours);
+        i64::from(local.hour()) * 60 + i64::from(local.minute())
+    };
+    let start_minutes = i64::from(sh) * 60 + i64::from(sm);
+    let end_minutes = i64::from(eh) * 60 + i64::from(em);
+    if start_minutes <= end_minutes {
+        local_minutes >= start_minutes && local_minutes < end_minutes
+    } else {
+        // Window wraps midnight (e.g. 22:00-02:00 late-night service).
+        local_minutes >= start_minutes || local_minutes < end_minutes
+    }
+}
+
 #[allow(clippy::too_many_lines, clippy::collapsible_if)]
 async fn create_order_inner(
     state: &AppState,
     headers: &HeaderMap,
     body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
+    let hours = &state.brand_config().features.order_hours;
+    if !hours.is_empty()
+        && !within_order_hours(
+            hours,
+            chrono::Utc::now(),
+            i64::from(ecom_core::tenancy::local_utc_offset_hours()),
+        )
+    {
+        return Err(CoreError::BadRequest(format!(
+            "Orders are currently closed — ordering opens at {} (local time).              Hours may differ during licence-restricted periods.",
+            hours.split('-').next().unwrap_or("").trim()
+        )));
+    }
     // ── Phase 0: durable idempotency (memory fast-path + DB claim) ──
     // A frontend retry can straddle a process restart/deploy; the in-memory
     // cache alone allowed DUPLICATE orders (double stock reservation,
@@ -2548,5 +2591,48 @@ async fn actuate_driver(
             .await;
             Err(CoreError::Internal(anyhow::anyhow!("locker unavailable")))
         }
+    }
+}
+
+#[cfg(test)]
+mod order_hours_tests {
+    use super::within_order_hours;
+
+    fn utc_at(h: u32, m: u32) -> chrono::DateTime<chrono::Utc> {
+        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 9, 9, h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn empty_window_is_24_7() {
+        assert!(within_order_hours("", utc_at(3, 0), 0));
+        assert!(within_order_hours("garbage", utc_at(3, 0), 0));
+    }
+
+    #[test]
+    fn normal_window_enforced_in_local_time() {
+        // 11:00-23:00 window, deployment at UTC+1: local 12:00 = 11:00 UTC.
+        assert!(within_order_hours("11:00-23:00", utc_at(11, 0), 1));
+        // Local 23:30 (22:30 UTC) — after close.
+        assert!(!within_order_hours("11:00-23:00", utc_at(22, 30), 1));
+        // Local 09:30 (08:30 UTC) — before open.
+        assert!(!within_order_hours("11:00-23:00", utc_at(8, 30), 1));
+    }
+
+    #[test]
+    fn midnight_wrapping_window() {
+        // 22:00-02:00 late-night: local 23:00 (22:00 UTC) inside.
+        assert!(within_order_hours("22:00-02:00", utc_at(22, 0), 0));
+        // Local 01:00 inside (wrap side).
+        assert!(within_order_hours("22:00-02:00", utc_at(1, 0), 0));
+        // Local 03:00 outside.
+        assert!(!within_order_hours("22:00-02:00", utc_at(3, 0), 0));
+    }
+
+    #[test]
+    fn window_boundaries() {
+        // Open boundary inclusive, close boundary exclusive.
+        assert!(within_order_hours("11:00-23:00", utc_at(10, 0), 1)); // local 11:00
+        assert!(!within_order_hours("11:00-23:00", utc_at(22, 0), 1)); // local 23:00 = exclusive close
+        assert!(within_order_hours("11:00-23:00", utc_at(10, 59), 1)); // local 11:59 in
     }
 }

@@ -605,6 +605,13 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub food_lockers: bool,
 
+    /// Optional orderable-hours window for licensing regimes that cap
+    /// trading hours (e.g. an interim "11:00–23:00" food licence).
+    /// Format `"HH:MM-HH:MM"` in the deployment's local time; empty =
+    /// 24/7 ordering (current behavior). Enforced in `create_order`.
+    #[serde(default)]
+    pub order_hours: String,
+
     /// Multi-vendor marketplace mode (third-party sellers onboard onto
     /// this deployment with commission splits).
     #[serde(default)]
@@ -678,6 +685,7 @@ impl Default for FeatureFlags {
             food_delivery: false,
             food_vending: false,
             food_lockers: false,
+            order_hours: String::new(),
             vendor_marketplace: false,
             // Deprecated
             fena: false,

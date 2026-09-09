@@ -30,6 +30,7 @@ pub mod shutdown;
 pub mod stock_batch_refill;
 pub mod stock_release;
 pub mod subscription_worker;
+pub mod temp_monitor;
 
 pub mod worker_lock;
 

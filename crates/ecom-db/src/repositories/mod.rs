@@ -21,6 +21,7 @@ pub mod event_outbox_repo;
 pub mod feature_flag_repo;
 pub mod fena_repo;
 pub mod fraud_repo;
+pub mod fsms_repo;
 pub mod fx_rates_repo;
 pub mod gdpr_repo;
 pub mod identity_links;
