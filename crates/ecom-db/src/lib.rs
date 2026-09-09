@@ -1123,6 +1123,27 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         )",
         "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_created ON public.fsms_exceptions (created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_fsms_exceptions_kind ON public.fsms_exceptions (kind, created_at DESC)",
+        // ── FSMS routine logs (from 1790000124_fsms_logs). Operational
+        // attestations (handover/probe/cleaning/complaint) — append-only
+        // evidence like the exceptions table.
+        "CREATE TABLE IF NOT EXISTS public.fsms_logs (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'handover', 'transport', 'probe_temp', 'cleaning', 'complaint'
+            )),
+            locker_site_id UUID REFERENCES public.locker_sites(id) ON DELETE SET NULL,
+            vendor_id UUID REFERENCES public.vendors(id) ON DELETE SET NULL,
+            order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+            door_label TEXT,
+            zone TEXT,
+            observed_celsius NUMERIC(5, 1),
+            detail TEXT NOT NULL,
+            recorded_by TEXT NOT NULL DEFAULT 'system',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_fsms_logs_created ON public.fsms_logs (created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_fsms_logs_kind ON public.fsms_logs (kind, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_fsms_logs_site ON public.fsms_logs (locker_site_id, created_at DESC) WHERE locker_site_id IS NOT NULL",
         // ── Default low-stock alert rule (alert evaluator metric
         // 'low_stock'). Seeded ONLY when no rules exist — operator-edited
         // configurations are never clobbered. Channel 'both' = history +

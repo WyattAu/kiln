@@ -32,6 +32,8 @@ pub async fn record(pool: &PgPool, kind: FsmsKind, ev: FsmsEvent<'_>) {
         observed_celsius: observed,
         detail: ev.detail.to_string(),
         order_id: ev.order_id,
+        vendor_id: None,
+        recorded_by: None,
     };
     let result = ecom_db::repositories::fsms_repo::record(pool, kind, event).await;
     if let Err(e) = result {

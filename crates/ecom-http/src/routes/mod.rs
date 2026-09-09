@@ -20,6 +20,7 @@ mod admin_claims;
 mod admin_emails;
 mod admin_features;
 mod admin_fraud;
+mod admin_fsms;
 mod admin_orders;
 mod admin_payments;
 mod admin_pricing;
@@ -689,6 +690,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(admin_batches::list_batches).post(admin_batches::create_batch),
         )
         .route("/admin/batches/expiring", get(admin_batches::list_expiring))
+        .route(
+            "/admin/fsms/logs",
+            get(admin_fsms::list_logs).post(admin_fsms::create_log),
+        )
         .route(
             "/admin/batches/expiry",
             get(admin_batches::batch_expiry_dashboard),
