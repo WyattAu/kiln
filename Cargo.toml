@@ -188,7 +188,7 @@ media-kit = { path = "crates/vendor/media-kit", features = ["webp-lossy"] }
 # Default features = std + memory: LocalStore for on-disk uploads, MemoryStore
 # for tests. For prod object storage, add features = ["s3"] — the S3Store stub
 # compiles unchanged without aws-sdk-s3, so that is a one-line change.
-blobkit = { path = "crates/vendor/blobkit" }
+blobkit = { path = "crates/vendor/blobkit", features = ["s3"] }
 geo-kit = { path = "crates/vendor/geo-kit", features = ["regex"] }
 
 [workspace.lints.clippy]

@@ -120,16 +120,48 @@ impl ProductStorage for BlobKitStorage {
     }
 }
 
-/// Construct the configured backend. `disk` (default) keeps today's layout;
-/// `blobkit-memory` is for tests. Unknown values fail fast at boot.
-pub fn from_config(storage_backend: &str) -> Result<Arc<dyn ProductStorage>, String> {
+/// Construct the configured backend. Unknown values fail fast at boot.
+///
+/// - `disk` (default): keeps today's local layout.
+/// - `blobkit-memory`: tests.
+/// - `r2`: product media in a Cloudflare R2 bucket (S3-compatible with
+///   endpoint + path-style addressing, per blobkit's R2 guide).
+///
+/// # Errors
+///
+/// Returns a message when `STORAGE_BACKEND` names an unknown backend,
+/// or when `r2` is selected without the `R2_*` env configuration.
+pub async fn from_config(storage_backend: &str) -> Result<Arc<dyn ProductStorage>, String> {
     match storage_backend {
         "disk" => Ok(Arc::new(LocalDiskStorage::new("."))),
         "blobkit-memory" => Ok(Arc::new(BlobKitStorage::new(Arc::new(
             blobkit::memory::MemoryStore::new(),
         )))),
+        "r2" => {
+            let bucket = std::env::var("R2_BUCKET")
+                .map_err(|_| "r2 backend requires R2_BUCKET (e.g. homebite-media)".to_string())?;
+            let account_id = std::env::var("R2_ACCOUNT_ID").map_err(|_| {
+                "r2 backend requires R2_ACCOUNT_ID (Cloudflare account id)".to_string()
+            })?;
+            // Credentials resolve FromEnv: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+            let config = blobkit::s3::S3Config::new(
+                blobkit::types::BucketName::new(&bucket)
+                    .map_err(|e| format!("invalid R2_BUCKET: {e}"))?,
+                "auto",
+            )
+            .with_endpoint(
+                url::Url::parse(&format!("https://{account_id}.r2.cloudflarestorage.com"))
+                    .map_err(|e| format!("invalid R2_ACCOUNT_ID endpoint: {e}"))?,
+            )
+            .with_path_style(true);
+            // S3Store::new is async (credential chain resolution).
+            let store = blobkit::s3::S3Store::new(config)
+                .await
+                .map_err(|e| format!("r2 backend init failed: {e}"))?;
+            Ok(Arc::new(BlobKitStorage::new(Arc::new(store))))
+        }
         other => Err(format!(
-            "unsupported STORAGE_BACKEND '{other}' (expected \"disk\" or \"blobkit-memory\")"
+            "unsupported STORAGE_BACKEND '{other}' (expected \"disk\", \"blobkit-memory\", or \"r2\")"
         )),
     }
 }

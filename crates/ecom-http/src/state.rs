@@ -166,7 +166,7 @@ impl AppState {
     /// falls back to env-var-based config.
     pub async fn new(pool: PgPool, config: Config) -> Self {
         let brand_config = config_to_brand_config(&config);
-        Self::build_state(pool, config, brand_config).await
+        Box::pin(Self::build_state(pool, config, brand_config)).await
     }
 
     /// Create application state with an explicitly-provided `BrandConfig`.
@@ -178,7 +178,7 @@ impl AppState {
         config: Config,
         brand_config: BrandConfig,
     ) -> Self {
-        Self::build_state(pool, config, brand_config).await
+        Box::pin(Self::build_state(pool, config, brand_config)).await
     }
 
     /// Build the full `AppState` from a pool, `config`, and `brand_config`.
@@ -192,6 +192,7 @@ impl AppState {
         let cache = CacheLayer::new(redis).await;
         let stock_service = StockService::new(pool.clone());
         let product_storage = crate::storage::from_config(&config.storage_backend)
+            .await
             .unwrap_or_else(|msg| panic!("FATAL: {msg}"));
         let token_secrets = ecom_auth::TokenSecrets::from_env();
         // Fail boot on weak token secrets: a short HS256 secret silently
