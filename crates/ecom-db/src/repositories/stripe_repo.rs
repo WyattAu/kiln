@@ -19,6 +19,9 @@ pub struct StripePaymentRow {
     pub card_brand: Option<String>,
     pub card_last4: Option<String>,
     pub receipt_url: Option<String>,
+    /// Which method settled (card, wallets, APMs — per Stripe's method
+    /// list; NULL = legacy row).
+    pub payment_method_type: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub confirmed_at: Option<DateTime<Utc>>,
@@ -35,7 +38,7 @@ pub struct CreateStripePayment {
 }
 
 const COLUMNS: &str = r"id, order_id, payment_intent_id, client_secret, amount, currency,
-       status, payment_method_id, card_brand, card_last4, receipt_url,
+       status, payment_method_id, card_brand, card_last4, receipt_url, payment_method_type,
        created_at, updated_at, confirmed_at";
 
 /// Repository for Stripe payment database operations.
@@ -91,6 +94,7 @@ impl StripeRepo {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn mark_confirmed(
         &self,
         payment_intent_id: &str,
@@ -98,6 +102,7 @@ impl StripeRepo {
         card_brand: Option<&str>,
         card_last4: Option<&str>,
         receipt_url: Option<&str>,
+        payment_method_type: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             r"UPDATE stripe_payments SET
@@ -106,6 +111,7 @@ impl StripeRepo {
                 card_brand = COALESCE($3, card_brand),
                 card_last4 = COALESCE($4, card_last4),
                 receipt_url = COALESCE($5, receipt_url),
+                payment_method_type = COALESCE($6, payment_method_type),
                 confirmed_at = NOW(),
                 updated_at = NOW()
               WHERE payment_intent_id = $1 AND status != 'succeeded'",
@@ -115,6 +121,7 @@ impl StripeRepo {
         .bind(card_brand)
         .bind(card_last4)
         .bind(receipt_url)
+        .bind(payment_method_type)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)

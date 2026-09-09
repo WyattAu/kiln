@@ -2442,6 +2442,7 @@ impl StripePort for StripeAdapter {
         card_brand: Option<&str>,
         card_last4: Option<&str>,
         receipt_url: Option<&str>,
+        payment_method_type: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
         self.repo
             .mark_confirmed(
@@ -2450,6 +2451,7 @@ impl StripePort for StripeAdapter {
                 card_brand,
                 card_last4,
                 receipt_url,
+                payment_method_type,
             )
             .await
     }

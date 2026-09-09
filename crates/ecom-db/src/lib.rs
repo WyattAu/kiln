@@ -1144,6 +1144,15 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_fsms_logs_created ON public.fsms_logs (created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_fsms_logs_kind ON public.fsms_logs (kind, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_fsms_logs_site ON public.fsms_logs (locker_site_id, created_at DESC) WHERE locker_site_id IS NOT NULL",
+        // ── Per-item special instructions (from
+        // 1790000125_order_item_notes). Customer notes ride the order
+        // snapshot and surface on the kitchen board + emails.
+        "ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS notes TEXT",
+        // ── Payment-method type on Stripe payments (from
+        // 1790000126_stripe_payment_method_type). Which method settled —
+        // card, apple_pay, google_pay, link, alipay, wechat_pay, paypal,
+        // pay-by-bank — so the admin list is honest across rails.
+        "ALTER TABLE public.stripe_payments ADD COLUMN IF NOT EXISTS payment_method_type TEXT",
         // ── Default low-stock alert rule (alert evaluator metric
         // 'low_stock'). Seeded ONLY when no rules exist — operator-edited
         // configurations are never clobbered. Channel 'both' = history +

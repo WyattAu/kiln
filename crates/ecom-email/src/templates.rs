@@ -453,6 +453,9 @@ pub struct OrderItemData {
     /// requirements.
     #[serde(default)]
     pub allergens: Vec<String>,
+    /// Customer special instructions for this line (None/empty = none).
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 /// Data for the payment failed email (sent to the customer).

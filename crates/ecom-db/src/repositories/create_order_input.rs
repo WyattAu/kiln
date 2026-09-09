@@ -48,6 +48,9 @@ pub struct OrderAttribution<'a> {
     pub landing_path: Option<&'a str>,
 }
 
+/// One order line as persisted: variant id, denormalized names, price,
+/// quantity, and optional customer notes.
+pub type ItemLine<'a> = (Uuid, &'a str, &'a str, Decimal, i32, Option<&'a str>);
 /// All data needed to create an order with items, optional promo, and
 /// optional affiliate referral in a single transaction.
 #[derive(Debug, Clone)]
@@ -135,7 +138,7 @@ pub struct CreateOrderInput<'a> {
 
     // ── Line items ──────────────────────────────────────────────────
     /// Order line items: `(variant_id, product_name, variant_name, price, quantity)`.
-    pub items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
+    pub items: &'a [ItemLine<'a>],
 
     // ── Promo (optional) ────────────────────────────────────────────
     /// Validated promo to apply. When set, a `promo_code_usages` row is
@@ -174,7 +177,7 @@ impl<'a> CreateOrderInput<'a> {
         billing_address: Option<&'a serde_json::Value>,
         user_id: Option<Uuid>,
         payment_method: &'a str,
-        items: &'a [(Uuid, &'a str, &'a str, Decimal, i32)],
+        items: &'a [ItemLine<'a>],
     ) -> Self {
         // Legacy/minimal constructor: fulfilment defaults to shipment.
         let fulfilment_method = "shipment";

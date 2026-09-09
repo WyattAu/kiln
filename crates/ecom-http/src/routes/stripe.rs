@@ -218,13 +218,18 @@ pub async fn webhook(
                 return Ok(StatusCode::OK);
             }
 
-            // Update payment record
+            // Update payment record. The PM type covers every rail the
+            // Element can settle (card, wallets, alipay, paypal, ...);
+            // card brand/last4 only exist on the card path.
             let card_brand =
                 pi["charges"]["data"][0]["payment_method_details"]["card"]["brand"].as_str();
             let card_last4 =
                 pi["charges"]["data"][0]["payment_method_details"]["card"]["last4"].as_str();
             let receipt_url = pi["charges"]["data"][0]["receipt_url"].as_str();
             let payment_method_id = pi["payment_method"].as_str();
+            let payment_method_type = pi["payment_method_types"][0]
+                .as_str()
+                .or_else(|| pi["payment_method"].as_str().map(|_| "card"));
 
             let _ = state
                 .stripe_repo()
@@ -234,6 +239,7 @@ pub async fn webhook(
                     card_brand,
                     card_last4,
                     receipt_url,
+                    payment_method_type,
                 )
                 .await
                 .map_err(|e| {
@@ -342,6 +348,7 @@ pub async fn payment_status(
         "status": payment.status,
         "card_brand": payment.card_brand,
         "card_last4": payment.card_last4,
+        "payment_method_type": payment.payment_method_type,
         "confirmed_at": payment.confirmed_at,
     }))))
 }

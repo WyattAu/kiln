@@ -546,18 +546,34 @@ async fn create_order_uncached(
             )
         };
 
-    let items_for_repo: Vec<(Uuid, &str, &str, Decimal, i32)> = order_items_data
+    // Per-line notes come from the request (keyed by variant id); the
+    // validated tuple carries the DB-facing fields.
+    let notes_map: std::collections::HashMap<Uuid, Option<String>> = body
+        .items
         .iter()
-        .map(|(v, qty)| {
-            (
-                v.id,
-                v.product_name.as_str(),
-                v.name.as_str(),
-                v.price,
-                *qty,
-            )
-        })
+        .map(|i| (i.variant_id, i.notes.clone()))
         .collect();
+    // Owned notes storage so the borrowed tuples can reference them.
+    let notes_storage: Vec<Option<String>> = order_items_data
+        .iter()
+        .map(|(v, _)| notes_map.get(&v.id).cloned().flatten())
+        .collect();
+    #[allow(clippy::type_complexity)] // mirrors ItemLine in ecom-db
+    let items_for_repo: Vec<ecom_db::repositories::create_order_input::ItemLine<'_>> =
+        order_items_data
+            .iter()
+            .zip(notes_storage.iter())
+            .map(|((v, qty), notes)| {
+                (
+                    v.id,
+                    v.product_name.as_str(),
+                    v.name.as_str(),
+                    v.price,
+                    *qty,
+                    notes.as_deref(),
+                )
+            })
+            .collect();
 
     let input = CreateOrderInput {
         order_number: &order_number,
@@ -590,7 +606,7 @@ async fn create_order_uncached(
         fx_rate_locked_at,
         fx_rate_source: &fx_rate_source,
         fx_rate_lock_expires_at,
-        items: &items_for_repo,
+        items: items_for_repo.as_slice(),
         // Refund quota applies automatically for signed-in customers.
         apply_credit: user_id.is_some(),
         applied_promo: applied_promo.map(|p| AppliedPromo {
@@ -1163,6 +1179,11 @@ async fn send_order_confirmation_email(
             line_total: format_amount(v.price * Decimal::from(*qty)),
             image_url: image_map.get(&v.id).cloned().flatten(),
             allergens: v.allergens.clone().unwrap_or_default(),
+            notes: body
+                .items
+                .iter()
+                .find(|i| i.variant_id == v.id)
+                .and_then(|i| i.notes.clone()),
         })
         .collect();
 
@@ -1536,6 +1557,9 @@ pub struct ValidateCartRequest {
 pub struct CartItem {
     pub variant_id: Uuid,
     pub quantity: i32,
+    /// Customer special instructions for this line ("no onions").
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1919,6 +1943,7 @@ mod tests {
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
                 quantity: 1,
+                notes: None,
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -1968,6 +1993,7 @@ mod tests {
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
                 quantity: 1,
+                notes: None,
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2058,6 +2084,7 @@ mod tests {
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
                 quantity: 1,
+                notes: None,
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2157,6 +2184,7 @@ mod tests {
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
                 quantity: 1,
+                notes: None,
             }],
             shipping_address: None,
             billing_address: None,
@@ -2197,6 +2225,7 @@ mod tests {
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
                 quantity: 1,
+                notes: None,
             }],
             shipping_address: Some(serde_json::json!({"country": "DE"})),
             billing_address: None,

@@ -109,6 +109,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "34.99".into(),
             image_url: None,
             allergens: Vec::new(),
+            notes: None,
         },
         OrderItemData {
             product_name: "BPC-157".into(),
@@ -118,6 +119,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "59.98".into(),
             image_url: None,
             allergens: Vec::new(),
+            notes: None,
         },
         OrderItemData {
             product_name: "Bacteriostatic Water".into(),
@@ -127,6 +129,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "3.00".into(),
             image_url: None,
             allergens: Vec::new(),
+            notes: None,
         },
     ]
 }

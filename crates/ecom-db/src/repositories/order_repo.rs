@@ -90,6 +90,8 @@ pub struct OrderItemRow {
     /// when the variant has no image or the join misses). Used by email
     /// templates to render item thumbnails.
     pub image_url: Option<String>,
+    /// Customer special instructions for this line ("no onions").
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,7 +243,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderItemRow>(
             "SELECT oi.id, oi.order_id, oi.product_variant_id, oi.product_name, \
                     oi.variant_name, oi.price, oi.quantity, oi.batch_id, \
-                    oi.created_at, pv.image_url \
+                    oi.created_at, pv.image_url, oi.notes \
              FROM order_items oi \
              LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id \
              WHERE oi.order_id = $1",
@@ -588,11 +590,11 @@ impl OrderRepo {
         .await?;
 
         // Line items.
-        for (vid, pn, vn, price, qty) in input.items {
+        for (vid, pn, vn, price, qty, notes) in input.items {
             sqlx::query(
                 r"INSERT INTO order_items
-                       (order_id, product_variant_id, product_name, variant_name, price, quantity)
-                   VALUES ($1, $2, $3, $4, $5, $6)",
+                       (order_id, product_variant_id, product_name, variant_name, price, quantity, notes)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(order_id)
             .bind(vid)
@@ -600,6 +602,7 @@ impl OrderRepo {
             .bind(*vn)
             .bind(*price)
             .bind(*qty)
+            .bind(notes)
             .execute(&mut *tx)
             .await?;
         }

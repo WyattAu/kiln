@@ -187,6 +187,9 @@ impl PaymentRepo {
                 SELECT id, order_id, coin::text AS method, amount, status::text AS status, created_at FROM payments
                 UNION ALL
                 SELECT id, order_id, 'gocardless' AS method, amount, status, created_at FROM gocardless_payments
+                UNION ALL
+                SELECT id, order_id, COALESCE(payment_method_type, 'stripe') AS method,
+                       amount, status::text AS status, created_at FROM stripe_payments
             ) combined
             {test_exclusion}
             ORDER BY created_at DESC LIMIT $1 OFFSET $2"
@@ -213,6 +216,8 @@ impl PaymentRepo {
                 SELECT id, order_id FROM payments
                 UNION ALL
                 SELECT id, order_id FROM gocardless_payments
+                UNION ALL
+                SELECT id, order_id FROM stripe_payments
             ) combined
             {test_exclusion}"
         ))

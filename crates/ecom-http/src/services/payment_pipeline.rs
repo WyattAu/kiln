@@ -238,6 +238,7 @@ async fn confirm_payment_impl(
                             .get(&i.product_variant_id)
                             .cloned()
                             .unwrap_or_default(),
+                        notes: i.notes,
                     }
                 })
                 .collect(),
