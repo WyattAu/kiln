@@ -1,3 +1,5 @@
+#![cfg(feature = "delivery")]
+
 //! Courier delivery-run endpoints (marketplace locker fulfilment).
 //!
 //! A courier groups paid locker orders into a RUN: pickup stops (one per

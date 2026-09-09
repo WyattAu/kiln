@@ -72,6 +72,7 @@ pub struct AppState {
     /// `None` = simulated driver (door-open service acks instantly);
     /// `Some` = real/mocked hardware, consulted by door-open before the
     /// sim. Set via [`Self::with_tcn_driver`] behind `food_vending`.
+    #[cfg(feature = "delivery")]
     tcn_driver: Option<std::sync::Arc<dyn ops_devices::driver::TcnDriver>>,
     /// Fulfilment strategies by method (see `ecom-fulfilment`). Empty by
     /// default: commerce brands keep today's admin-manual shipment flow
@@ -295,6 +296,7 @@ impl AppState {
             #[cfg(feature = "realtime")]
             realtime_hub: None,
             fulfilment_strategies: std::sync::Arc::new(std::collections::HashMap::new()),
+            #[cfg(feature = "delivery")]
             tcn_driver: None,
             cache,
             circuit_breakers: CircuitBreakerRegistry::new(),
@@ -486,6 +488,7 @@ impl AppState {
 
     /// Install a locker-hardware driver (boot-only, before the state is
     /// shared). Without one, door-open uses the simulated driver.
+    #[cfg(feature = "delivery")]
     #[must_use]
     pub fn with_tcn_driver(
         mut self,
@@ -496,6 +499,7 @@ impl AppState {
     }
 
     /// The installed locker-hardware driver, if any.
+    #[cfg(feature = "delivery")]
     #[must_use]
     pub fn tcn_driver(&self) -> Option<std::sync::Arc<dyn ops_devices::driver::TcnDriver>> {
         self.tcn_driver.clone()

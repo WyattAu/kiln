@@ -1,3 +1,5 @@
+#![cfg(feature = "delivery")]
+
 //! Rider-facing dispatch endpoints.
 //!
 //! - `GET  /api/v1/rider/me` — own profile (drives the courier app's

@@ -1,3 +1,5 @@
+#![cfg(feature = "delivery")]
+
 //! Dispatch routes — admin zone management, assignment operations.
 //!
 //! - `GET  /api/v1/admin/dispatch/zones` — list delivery zones

@@ -21,8 +21,8 @@ flume.workspace = true
 async-trait = { workspace = true }
 ecom-fulfilment = { path = "../ecom-fulfilment" }
 ecom-realtime = { path = "../ecom-realtime" }
-ops-devices = { path = "../ops-devices" }
-ops-dispatch = { path = "../ops-dispatch" }
+ops-devices = { path = "../ops-devices", optional = true }
+ops-dispatch = { path = "../ops-dispatch", optional = true }
 deadpool-redis = { workspace = true }
 redis = { workspace = true }
 rust_decimal = { workspace = true }
@@ -35,3 +35,11 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
+
+[features]
+default = ["delivery", "marketplace"]
+# Delivery vertical: dispatch strategy, temp monitor (ops-devices +
+# ops-dispatch). Commerce-only deployments may turn this off.
+delivery = ["dep:ops-devices", "dep:ops-dispatch"]
+# Marketplace: reserved for vendor-surface worker items.
+marketplace = []

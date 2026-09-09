@@ -1,0 +1,40 @@
+name: Feature boundary proof
+
+# Proves the crate-boundary contract (docs/CRATE_BOUNDARIES.md): the
+# food-ops verticals compile out. Any new ops-* reference in ecom-http
+# or ecom-worker that is not feature-gated fails this job.
+#
+# The default-feature workspace build in ci.yml proves the compat path
+# (KP-safe: existing brand binaries keep compiling unchanged).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  boundary:
+    name: No-default-features boundary
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+      volumes:
+        - "/opt/ci/cargo/home-boundary:/opt/ci/cargo-home"
+        - "/opt/ci/cargo/target-boundary:/opt/ci/cargo/target-boundary"
+    env:
+      CARGO_HOME: /opt/ci/cargo-home
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-boundary
+    steps:
+      - uses: actions/checkout@v4
+      - name: ecom-http compiles without verticals
+        # --lib only: ecom-worker has pre-existing --all-targets lints
+        # in examples/integration fixtures (tracked, not gating).
+        run: cargo clippy -p ecom-http --no-default-features --lib -- -D warnings
+      - name: ecom-worker compiles without verticals
+        run: cargo clippy -p ecom-worker --no-default-features --lib -- -D warnings
+      - name: unit tests pass without verticals
+        run: |
+          curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          chmod +x "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-nextest"
+          cargo nextest run -p ecom-http -p ecom-worker --lib --no-default-features

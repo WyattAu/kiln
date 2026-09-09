@@ -221,14 +221,18 @@ impl FulfilmentStrategy for CollectionStrategy {
     }
 }
 
-/// Last-mile delivery fulfilment: `paid` → `dispatched` → `en_route` →
-/// `delivered`. Uses the `ops-dispatch` schema (PostGIS-backed) for
-/// rider assignment, location tracking, and CAS state transitions.
+/// Last-mile delivery fulfilment.
+///
+/// Uses the `ops-dispatch` schema (PostGIS-backed) for rider
+/// assignment, location tracking, and CAS state transitions. Feature
+/// `delivery` only: commerce builds compile this out entirely.
+#[cfg(feature = "delivery")]
 #[derive(Debug, Clone)]
 pub struct DispatchStrategy {
     pool: PgPool,
 }
 
+#[cfg(feature = "delivery")]
 impl DispatchStrategy {
     /// Create the strategy over the shared pool.
     #[must_use]
@@ -298,6 +302,7 @@ impl DispatchStrategy {
 }
 
 #[async_trait]
+#[cfg(feature = "delivery")]
 impl FulfilmentStrategy for DispatchStrategy {
     fn method(&self) -> FulfilmentMethod {
         FulfilmentMethod::Dispatch

@@ -2501,7 +2501,9 @@ pub async fn door_open(
     drop(attempts);
 
     // Actuation: hardware driver when installed (jammed/unknown doors
-    // surface as 400s), simulated driver otherwise.
+    // surface as 400s), simulated driver otherwise. Without the
+    // `delivery` feature there is no hardware path at all.
+    #[cfg(feature = "delivery")]
     if let Some(driver) = state.tcn_driver() {
         actuate_driver(
             &state,
@@ -2540,6 +2542,7 @@ pub async fn door_open(
 ///
 /// 400 when the door is unavailable (unknown/jammed); 500 on driver
 /// failure.
+#[cfg(feature = "delivery")]
 async fn actuate_driver(
     state: &AppState,
     driver: &dyn ops_devices::driver::TcnDriver,

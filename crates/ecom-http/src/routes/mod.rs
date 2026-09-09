@@ -41,9 +41,11 @@ mod blog_posts;
 mod checkout_sessions;
 mod consent;
 mod contact;
+#[cfg(feature = "delivery")]
 pub(crate) mod courier;
 mod creator;
 mod customers;
+#[cfg(feature = "delivery")]
 pub(crate) mod dispatch;
 mod email_previews;
 mod email_tracking;
@@ -73,6 +75,7 @@ mod refunds;
 mod resend_webhook;
 mod reviews;
 mod revolut;
+#[cfg(feature = "delivery")]
 pub(crate) mod rider;
 mod seo;
 mod shipping;
@@ -336,6 +339,9 @@ async fn metrics_handler(_auth: crate::middleware::auth::RequireAdmin) -> impl I
 #[allow(clippy::too_many_lines)]
 fn api_v1(state: AppState) -> Router<AppState> {
     Router::new()
+        // Delivery vertical (courier runs, dispatch, riders, lockers)
+        // — empty unless the `delivery` feature is enabled.
+        .merge(delivery_routes())
         // Metrics (Prometheus exposition format) — admin only
         .route("/metrics", get(metrics_handler))
         // Health
@@ -901,19 +907,6 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/refunds/{id}/process",
             post(refunds::process_refund).patch(refunds::process_refund_admin),
         )
-        // Admin Dispatch (food-ops: riders, zones, assignments)
-        .route(
-            "/admin/dispatch/riders",
-            get(dispatch::list_riders).post(dispatch::create_rider),
-        )
-        .route(
-            "/admin/dispatch/riders/{id}",
-            get(dispatch::get_rider).patch(dispatch::toggle_rider_active),
-        )
-        .route(
-            "/admin/dispatch/riders/{id}/status",
-            patch(dispatch::set_rider_status),
-        )
         .route(
             "/admin/vendors/{id}/staff",
             post(admin_vendors::create_vendor_staff),
@@ -922,54 +915,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/vendors/staff/{user_id}/reset-password",
             post(admin_vendors::reset_staff_password),
         )
-        .route(
-            "/admin/dispatch/zones",
-            get(dispatch::list_zones).post(dispatch::create_zone),
-        )
-        .route("/admin/dispatch/zones/{id}", delete(dispatch::delete_zone))
-        .route(
-            "/admin/dispatch/assignments",
-            get(dispatch::list_assignments),
-        )
-        .route(
-            "/admin/dispatch/assignments/{id}",
-            get(dispatch::get_assignment).patch(dispatch::advance_assignment),
-        )
-        // Courier delivery runs (marketplace locker fulfilment)
-        .route(
-            "/courier/runs",
-            post(courier::create_run).get(courier::list_runs),
-        )
-        .route("/courier/available", get(courier::available_orders))
-        .route("/courier/runs/{id}", get(courier::get_run))
-        .route("/courier/runs/{id}/start", post(courier::start_run))
-        .route("/courier/runs/{id}/complete", post(courier::complete_run))
-        .route("/courier/stops/{id}/collect", post(courier::collect_stop))
-        .route("/courier/stops/{id}/drop", post(courier::drop_stop))
-        .route("/admin/courier/runs", get(courier::admin_active_runs))
-        .route(
-            "/admin/locker-sites",
-            get(courier::admin_locker_sites).post(courier::admin_create_locker_site),
-        )
-        // Public: active locker sites for the checkout dropdown
-        .route("/locker-sites", get(courier::public_locker_sites))
-        // Rider endpoints
         .route("/kitchen/stock", get(menu::kitchen_stock))
-        .route("/rider/me", get(rider::me))
-        .route("/rider/location", post(rider::update_location))
-        .route("/rider/assignments", get(rider::list_my_assignments))
-        .route(
-            "/rider/assignments/{id}/accept",
-            post(rider::accept_assignment),
-        )
-        .route(
-            "/rider/assignments/{id}/pickup",
-            post(rider::pickup_assignment),
-        )
-        .route(
-            "/rider/assignments/{id}/deliver",
-            post(rider::deliver_assignment),
-        )
         // Admin Shipping Claims (insurance guarantee)
         .route(
             "/admin/claims",
@@ -1299,6 +1245,80 @@ fn api_v1(state: AppState) -> Router<AppState> {
             state,
             admin_zone_guard,
         ))
+}
+
+/// Delivery vertical routes: courier runs, locker sites, dispatch
+/// (riders/zones/assignments), rider self-service. Empty unless the
+/// `delivery` feature is enabled — commerce-only deployments compile
+/// none of this and none of the `ops-*` machinery behind it.
+#[cfg(feature = "delivery")]
+fn delivery_routes() -> Router<AppState> {
+    Router::new()
+        // Admin Dispatch (food-ops: riders, zones, assignments)
+        .route(
+            "/admin/dispatch/riders",
+            get(dispatch::list_riders).post(dispatch::create_rider),
+        )
+        .route(
+            "/admin/dispatch/riders/{id}",
+            get(dispatch::get_rider).patch(dispatch::toggle_rider_active),
+        )
+        .route(
+            "/admin/dispatch/riders/{id}/status",
+            patch(dispatch::set_rider_status),
+        )
+        .route(
+            "/admin/dispatch/zones",
+            get(dispatch::list_zones).post(dispatch::create_zone),
+        )
+        .route("/admin/dispatch/zones/{id}", delete(dispatch::delete_zone))
+        .route(
+            "/admin/dispatch/assignments",
+            get(dispatch::list_assignments),
+        )
+        .route(
+            "/admin/dispatch/assignments/{id}",
+            get(dispatch::get_assignment).patch(dispatch::advance_assignment),
+        )
+        // Courier delivery runs (marketplace locker fulfilment)
+        .route(
+            "/courier/runs",
+            post(courier::create_run).get(courier::list_runs),
+        )
+        .route("/courier/available", get(courier::available_orders))
+        .route("/courier/runs/{id}", get(courier::get_run))
+        .route("/courier/runs/{id}/start", post(courier::start_run))
+        .route("/courier/runs/{id}/complete", post(courier::complete_run))
+        .route("/courier/stops/{id}/collect", post(courier::collect_stop))
+        .route("/courier/stops/{id}/drop", post(courier::drop_stop))
+        .route("/admin/courier/runs", get(courier::admin_active_runs))
+        .route(
+            "/admin/locker-sites",
+            get(courier::admin_locker_sites).post(courier::admin_create_locker_site),
+        )
+        // Public: active locker sites for the checkout dropdown
+        .route("/locker-sites", get(courier::public_locker_sites))
+        // Rider endpoints
+        .route("/rider/me", get(rider::me))
+        .route("/rider/location", post(rider::update_location))
+        .route("/rider/assignments", get(rider::list_my_assignments))
+        .route(
+            "/rider/assignments/{id}/accept",
+            post(rider::accept_assignment),
+        )
+        .route(
+            "/rider/assignments/{id}/pickup",
+            post(rider::pickup_assignment),
+        )
+        .route(
+            "/rider/assignments/{id}/deliver",
+            post(rider::deliver_assignment),
+        )
+}
+
+#[cfg(not(feature = "delivery"))]
+fn delivery_routes() -> Router<AppState> {
+    Router::new()
 }
 
 /// Method router for `/realtime/ws`: the WebSocket upgrade when the

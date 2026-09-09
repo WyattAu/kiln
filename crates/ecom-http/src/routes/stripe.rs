@@ -259,38 +259,14 @@ pub async fn webhook(
             // Marketplace commission ledger (non-fatal): compute the
             // ops-vendor split for vendor orders and record it once.
             // Operator-direct orders (no vendor) skip silently.
+            // `marketplace` feature: commerce builds compile this to a
+            // no-op (no vendors, no ops-vendor dependency).
             if let Ok(Some(payment)) = state
                 .stripe_repo()
                 .find_by_intent_id(payment_intent_id)
                 .await
-                && let Ok(Some((vendor_id, subtotal, commission_percent))) = state
-                    .vendor_repo()
-                    .commission_context(payment.order_id)
-                    .await
             {
-                let money = ecom_core::Money::from_decimal(subtotal);
-                match ops_vendor::commission::split(money, commission_percent) {
-                    Ok(split) => {
-                        if let Err(e) = ecom_db::repositories::vendor_repo::VendorRepo::new(
-                            state.pool().clone(),
-                        )
-                        .record_commission(
-                            payment.order_id,
-                            vendor_id,
-                            subtotal,
-                            commission_percent,
-                            split.platform_amount.as_decimal(),
-                            split.vendor_amount.as_decimal(),
-                        )
-                        .await
-                        {
-                            tracing::error!(error = %e, order_id = %payment.order_id, "commission ledger insert failed");
-                        }
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, order_id = %payment.order_id, "commission split failed");
-                    }
-                }
+                record_marketplace_commission(&state, payment.order_id).await;
             }
         }
         "payment_intent.payment_failed" => {
@@ -380,4 +356,43 @@ fn require_stripe_key(state: &AppState) -> Result<String, CoreError> {
         ));
     }
     Ok(key)
+}
+
+/// Record the marketplace commission split for a paid vendor order
+/// (`marketplace` feature). No-op without the feature — commerce-only
+/// builds have no vendor orders and carry no `ops-vendor` dependency.
+#[allow(clippy::unused_async)]
+async fn record_marketplace_commission(state: &AppState, order_id: Uuid) {
+    #[cfg(feature = "marketplace")]
+    if let Ok(Some((vendor_id, subtotal, commission_percent))) =
+        state.vendor_repo().commission_context(order_id).await
+    {
+        let money = ecom_core::Money::from_decimal(subtotal);
+        match ops_vendor::commission::split(money, commission_percent) {
+            Ok(split) => {
+                if let Err(e) =
+                    ecom_db::repositories::vendor_repo::VendorRepo::new(state.pool().clone())
+                        .record_commission(
+                            order_id,
+                            vendor_id,
+                            subtotal,
+                            commission_percent,
+                            split.platform_amount.as_decimal(),
+                            split.vendor_amount.as_decimal(),
+                        )
+                        .await
+                {
+                    tracing::error!(error = %e, order_id = %order_id, "commission ledger insert failed");
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = %e, order_id = %order_id, "commission split failed");
+            }
+        }
+    }
+
+    #[cfg(not(feature = "marketplace"))]
+    {
+        let _ = (state, order_id);
+    }
 }
