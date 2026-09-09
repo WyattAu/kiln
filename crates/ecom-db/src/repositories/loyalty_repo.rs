@@ -54,12 +54,16 @@ impl LoyaltyRepo {
         {
             return Ok(row);
         }
-        // Create new
+        // Create new (single statement: prepared queries cannot contain
+        // multiple commands — the old INSERT;SELECT form 500'd on every
+        // fresh user). The no-op DO UPDATE makes concurrent first-touches
+        // race-safe and RETURNING hands back the row either way.
         sqlx::query_as::<_, LoyaltyAccountRow>(
             r"INSERT INTO loyalty_accounts (user_id)
              VALUES ($1)
-             ON CONFLICT (user_id) DO NOTHING;
-             SELECT * FROM loyalty_accounts WHERE user_id = $1",
+             ON CONFLICT (user_id) DO UPDATE
+               SET updated_at = loyalty_accounts.updated_at
+             RETURNING *",
         )
         .bind(user_id)
         .fetch_one(&self.pool)
@@ -92,7 +96,20 @@ impl LoyaltyRepo {
             .await;
         }
 
-        // Get account
+        // Ensure the account exists first: the payment pipeline calls award
+        // directly, and a first purchase must not silently lose points just
+        // because no account row exists yet. Same race-safe single-statement
+        // upsert as get_or_create, then lock the row for the balance math.
+        sqlx::query_as::<_, LoyaltyAccountRow>(
+            r"INSERT INTO loyalty_accounts (user_id)
+             VALUES ($1)
+             ON CONFLICT (user_id) DO UPDATE
+               SET updated_at = loyalty_accounts.updated_at
+             RETURNING *",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
         let account = sqlx::query_as::<_, LoyaltyAccountRow>(
             "SELECT * FROM loyalty_accounts WHERE user_id = $1 FOR UPDATE",
         )
