@@ -227,9 +227,14 @@ pub async fn webhook(
                 pi["charges"]["data"][0]["payment_method_details"]["card"]["last4"].as_str();
             let receipt_url = pi["charges"]["data"][0]["receipt_url"].as_str();
             let payment_method_id = pi["payment_method"].as_str();
-            let payment_method_type = pi["payment_method_types"][0]
-                .as_str()
-                .or_else(|| pi["payment_method"].as_str().map(|_| "card"));
+            // The settled method is the single key of the charge's
+            // payment_method_details object ({"card":{…}}, {"paypal":{…}},
+            // {"alipay":{…}}, …) — payment_method_types on the PI is the
+            // list of ENABLED types, not the one used.
+            let payment_method_type = pi["charges"]["data"][0]["payment_method_details"]
+                .as_object()
+                .and_then(|m| m.keys().next())
+                .map(String::as_str);
 
             let _ = state
                 .stripe_repo()
