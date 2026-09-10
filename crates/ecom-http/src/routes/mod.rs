@@ -39,6 +39,7 @@ pub(crate) mod auth;
 mod bacs_dd;
 mod batch_lookup;
 mod blog_posts;
+mod chat;
 mod checkout_sessions;
 mod consent;
 mod contact;
@@ -458,6 +459,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(orders::verify_pickup_code),
         )
         .route("/orders/{token}/door-open", post(orders::door_open))
+        .route(
+            "/orders/{token}/chat",
+            get(chat::get_customer_chat).post(chat::post_customer_chat),
+        )
         .route("/orders/preview", post(fx::preview_order))
         .route(
             "/checkout-sessions",
@@ -752,6 +757,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/admin/orders/{id}",
             get(admin_orders::get_order).patch(admin_orders::update_order_status),
+        )
+        .route(
+            "/admin/orders/{id}/chat",
+            get(chat::get_admin_chat).post(chat::post_admin_chat),
         )
         .route(
             "/admin/orders/{id}/invoice",

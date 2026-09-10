@@ -8,6 +8,7 @@ pub mod auth_repo;
 pub mod bacs_dd_repo;
 pub mod batch_repo;
 pub mod blog_repo;
+pub mod chat_repo;
 pub mod checkout_session_repo;
 pub mod claim_repo;
 pub mod create_order_input;
