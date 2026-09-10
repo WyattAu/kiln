@@ -92,6 +92,8 @@ pub struct OrderItemRow {
     pub image_url: Option<String>,
     /// Customer special instructions for this line ("no onions").
     pub notes: Option<String>,
+    /// Paid extras snapshot at order time ([{"name","price"},...]).
+    pub extras: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,7 +245,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderItemRow>(
             "SELECT oi.id, oi.order_id, oi.product_variant_id, oi.product_name, \
                     oi.variant_name, oi.price, oi.quantity, oi.batch_id, \
-                    oi.created_at, pv.image_url, oi.notes \
+                    oi.created_at, pv.image_url, oi.notes, oi.extras \
              FROM order_items oi \
              LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id \
              WHERE oi.order_id = $1",
@@ -590,11 +592,11 @@ impl OrderRepo {
         .await?;
 
         // Line items.
-        for (vid, pn, vn, price, qty, notes) in input.items {
+        for (vid, pn, vn, price, qty, notes, extras) in input.items {
             sqlx::query(
                 r"INSERT INTO order_items
-                       (order_id, product_variant_id, product_name, variant_name, price, quantity, notes)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                       (order_id, product_variant_id, product_name, variant_name, price, quantity, notes, extras)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(order_id)
             .bind(vid)
@@ -603,6 +605,7 @@ impl OrderRepo {
             .bind(*price)
             .bind(*qty)
             .bind(notes)
+            .bind(extras)
             .execute(&mut *tx)
             .await?;
         }

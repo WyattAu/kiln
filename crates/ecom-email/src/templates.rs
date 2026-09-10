@@ -456,6 +456,9 @@ pub struct OrderItemData {
     /// Customer special instructions for this line (None/empty = none).
     #[serde(default)]
     pub notes: Option<String>,
+    /// Paid extras chosen for this line, pre-formatted ("Extra sauce (£1.00)").
+    #[serde(default)]
+    pub extras: Vec<String>,
 }
 
 /// Data for the payment failed email (sent to the customer).

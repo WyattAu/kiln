@@ -50,7 +50,15 @@ pub struct OrderAttribution<'a> {
 
 /// One order line as persisted: variant id, denormalized names, price,
 /// quantity, and optional customer notes.
-pub type ItemLine<'a> = (Uuid, &'a str, &'a str, Decimal, i32, Option<&'a str>);
+pub type ItemLine<'a> = (
+    Uuid,
+    &'a str,
+    &'a str,
+    Decimal,
+    i32,
+    Option<&'a str>,
+    serde_json::Value,
+);
 /// All data needed to create an order with items, optional promo, and
 /// optional affiliate referral in a single transaction.
 #[derive(Debug, Clone)]
@@ -157,67 +165,4 @@ pub struct CreateOrderInput<'a> {
     pub attribution: Option<OrderAttribution<'a>>,
 }
 
-impl<'a> CreateOrderInput<'a> {
-    /// Build a [`CreateOrderInput`] from a legacy 15-arg call site,
-    /// defaulting promo and referral to `None`. Useful while migrating
-    /// older call sites incrementally.
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_legacy(
-        order_number: &'a str,
-        email: &'a str,
-        first_name: &'a str,
-        last_name: &'a str,
-        phone: Option<&'a str>,
-        notes: Option<&'a str>,
-        subtotal: Decimal,
-        shipping_cost: Decimal,
-        total: Decimal,
-        secure_token: Uuid,
-        shipping_address: Option<&'a serde_json::Value>,
-        billing_address: Option<&'a serde_json::Value>,
-        user_id: Option<Uuid>,
-        payment_method: &'a str,
-        items: &'a [ItemLine<'a>],
-    ) -> Self {
-        // Legacy/minimal constructor: fulfilment defaults to shipment.
-        let fulfilment_method = "shipment";
-        Self {
-            order_number,
-            email,
-            first_name,
-            last_name,
-            phone,
-            notes,
-            subtotal,
-            shipping_cost,
-            total,
-            shipping_insurance: false,
-            // Legacy callers had no consent evidence recorded.
-            consent_age: false,
-            consent_research: false,
-            consent_terms: false,
-            consent_ads: false,
-            insurance_fee: Decimal::ZERO,
-            secure_token,
-            shipping_address,
-            billing_address,
-            user_id,
-            apply_credit: false,
-            payment_method,
-            vendor_id: None,
-            fulfilment_method,
-            locker_site_id: None,
-            locale: "en",
-            display_currency: "GBP",
-            display_total: total,
-            fx_rate_locked: Decimal::ONE,
-            fx_rate_locked_at: Utc::now(),
-            fx_rate_source: "ecb_14:15+boe_16:00",
-            fx_rate_lock_expires_at: Utc::now() + chrono::Duration::minutes(30),
-            items,
-            applied_promo: None,
-            referral_code: None,
-            attribution: None,
-        }
-    }
-}
+impl CreateOrderInput<'_> {}

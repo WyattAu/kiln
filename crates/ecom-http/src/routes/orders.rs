@@ -384,7 +384,7 @@ async fn create_order_uncached(
     // the validated lines. Mixed-vendor baskets are rejected with a 400
     // (the GUI binds the cart to a restaurant and confirms on switch).
     let mut vendor_ids: Vec<uuid::Uuid> = Vec::new();
-    for (variant, _) in &order_items_data {
+    for (variant, _, _) in &order_items_data {
         if let Some(vid) = variant.vendor_id
             && !vendor_ids.contains(&vid)
         {
@@ -556,14 +556,24 @@ async fn create_order_uncached(
     // Owned notes storage so the borrowed tuples can reference them.
     let notes_storage: Vec<Option<String>> = order_items_data
         .iter()
-        .map(|(v, _)| notes_map.get(&v.id).cloned().flatten())
+        .map(|(v, _, line_extras)| {
+            let _ = line_extras;
+            notes_map.get(&v.id).cloned().flatten()
+        })
         .collect();
     #[allow(clippy::type_complexity)] // mirrors ItemLine in ecom-db
     let items_for_repo: Vec<ecom_db::repositories::create_order_input::ItemLine<'_>> =
         order_items_data
             .iter()
             .zip(notes_storage.iter())
-            .map(|((v, qty), notes)| {
+            .map(|((v, qty, line_extras), notes)| {
+                let extras_json = serde_json::to_value(
+                    line_extras
+                        .iter()
+                        .map(|e| serde_json::json!({ "name": e.name, "price": e.price }))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_else(|_| serde_json::json!([]));
                 (
                     v.id,
                     v.product_name.as_str(),
@@ -571,6 +581,7 @@ async fn create_order_uncached(
                     v.price,
                     *qty,
                     notes.as_deref(),
+                    extras_json,
                 )
             })
             .collect();
@@ -732,7 +743,7 @@ async fn create_order_uncached(
     // The admin can manually resolve or the reservation timeout worker will handle it.
     let reserve_items: Vec<crate::services::stock_service::ReserveItem> = order_items_data
         .iter()
-        .map(|(v, qty)| crate::services::stock_service::ReserveItem {
+        .map(|(v, qty, _)| crate::services::stock_service::ReserveItem {
             variant_id: v.id,
             quantity: *qty,
         })
@@ -895,10 +906,18 @@ fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(
 }
 
 /// Fetch variants from DB, validate stock, compute subtotal.
+/// A validated paid extra attached to an order line.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SelectedExtra {
+    pub id: Uuid,
+    pub name: String,
+    pub price: Decimal,
+}
+
 async fn fetch_and_validate_variants(
     state: &AppState,
     body: &CreateOrderRequest,
-) -> Result<(Vec<(VariantForOrder, i32)>, Decimal), CoreError> {
+) -> Result<(Vec<(VariantForOrder, i32, Vec<SelectedExtra>)>, Decimal), CoreError> {
     let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
 
     let db_variants = state
@@ -912,6 +931,25 @@ async fn fetch_and_validate_variants(
 
     let variant_map: std::collections::HashMap<Uuid, VariantForOrder> =
         db_variants.into_iter().map(|v| (v.id, v)).collect();
+
+    // Extras catalog for every product referenced by the basket.
+    let product_ids: Vec<Uuid> = variant_map.values().filter_map(|v| v.product_id).collect();
+    let extras_catalog: std::collections::HashMap<Uuid, (Uuid, String, Decimal)> =
+        if product_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            state
+                .product_repo()
+                .fetch_extras_for_products(&product_ids)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "create_order: failed to query extras");
+                    CoreError::Internal(e.into())
+                })?
+                .into_iter()
+                .map(|(id, product_id, name, price)| (id, (product_id, name, price)))
+                .collect()
+        };
 
     let mut subtotal = Decimal::ZERO;
     let mut order_items_data = Vec::with_capacity(body.items.len());
@@ -929,8 +967,36 @@ async fn fetch_and_validate_variants(
                 variant_label(&variant.product_name, &variant.name)
             )));
         }
-        subtotal += variant.price * Decimal::from(item.quantity);
-        order_items_data.push((variant.clone(), item.quantity));
+
+        // Validate the line's extras: each must exist, be active, and
+        // belong to the variant's product.
+        let mut selected: Vec<SelectedExtra> = Vec::with_capacity(item.extras.len());
+        for extra_id in &item.extras {
+            let (product_id, name, price) = extras_catalog.get(extra_id).ok_or_else(|| {
+                CoreError::BadRequest(format!(
+                    "Extra {extra_id} is not available for {}",
+                    variant_label(&variant.product_name, &variant.name)
+                ))
+            })?;
+            if variant.product_id != Some(*product_id) {
+                return Err(CoreError::BadRequest(format!(
+                    "Extra {name} does not belong to {}",
+                    variant_label(&variant.product_name, &variant.name)
+                )));
+            }
+            selected.push(SelectedExtra {
+                id: *extra_id,
+                name: name.clone(),
+                price: *price,
+            });
+        }
+
+        let line_extra = selected
+            .iter()
+            .map(|e| e.price)
+            .fold(Decimal::ZERO, |a, b| a + b);
+        subtotal += (variant.price + line_extra) * Decimal::from(item.quantity);
+        order_items_data.push((variant.clone(), item.quantity, selected));
     }
 
     Ok((order_items_data, subtotal))
@@ -995,7 +1061,7 @@ async fn validate_and_apply_promo(
     body: &CreateOrderRequest,
     subtotal: Decimal,
     country: &str,
-    order_items_data: &[(VariantForOrder, i32)],
+    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
 ) -> Result<Option<PromoApplication>, CoreError> {
     let Some(code) = body
         .promo_code
@@ -1086,13 +1152,13 @@ struct PromoApplication {
 /// the unit price for error messages / CTAs.
 fn resolve_free_gift_target_for_order(
     code: &PromoCodeRow,
-    order_items_data: &[(VariantForOrder, i32)],
+    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
 ) -> Result<FreeGiftResolution, CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
 
-    for (v, _) in order_items_data {
+    for (v, _, _) in order_items_data {
         if v.sku == target_sku {
             return Ok((
                 Some(v.price),
@@ -1140,7 +1206,7 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
-    order_items_data: &[(VariantForOrder, i32)],
+    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
     order_id: Uuid,
     order_number: &str,
     token: Uuid,
@@ -1171,19 +1237,26 @@ async fn send_order_confirmation_email(
 
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
-        .map(|(v, qty)| OrderItemData {
-            product_name: v.product_name.clone(),
-            variant_name: v.name.clone(),
-            price: format_amount(v.price),
-            quantity: *qty,
-            line_total: format_amount(v.price * Decimal::from(*qty)),
-            image_url: image_map.get(&v.id).cloned().flatten(),
-            allergens: v.allergens.clone().unwrap_or_default(),
-            notes: body
-                .items
-                .iter()
-                .find(|i| i.variant_id == v.id)
-                .and_then(|i| i.notes.clone()),
+        .map(|(v, qty, line_extras)| {
+            let extras_total: Decimal = line_extras.iter().map(|e| e.price).sum();
+            OrderItemData {
+                product_name: v.product_name.clone(),
+                variant_name: v.name.clone(),
+                price: format_amount(v.price + extras_total),
+                quantity: *qty,
+                line_total: format_amount((v.price + extras_total) * Decimal::from(*qty)),
+                image_url: image_map.get(&v.id).cloned().flatten(),
+                allergens: v.allergens.clone().unwrap_or_default(),
+                extras: line_extras
+                    .iter()
+                    .map(|e| format!("{} (£{})", e.name, e.price))
+                    .collect(),
+                notes: body
+                    .items
+                    .iter()
+                    .find(|i| i.variant_id == v.id)
+                    .and_then(|i| i.notes.clone()),
+            }
         })
         .collect();
 
@@ -1560,6 +1633,9 @@ pub struct CartItem {
     /// Customer special instructions for this line ("no onions").
     #[serde(default)]
     pub notes: Option<String>,
+    /// Paid extra ids selected for this line (`product_extras.id`).
+    #[serde(default)]
+    pub extras: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1944,6 +2020,7 @@ mod tests {
                 variant_id: Uuid::nil(),
                 quantity: 1,
                 notes: None,
+                extras: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -1994,6 +2071,7 @@ mod tests {
                 variant_id: Uuid::nil(),
                 quantity: 1,
                 notes: None,
+                extras: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2085,6 +2163,7 @@ mod tests {
                 variant_id: Uuid::nil(),
                 quantity: 1,
                 notes: None,
+                extras: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2185,6 +2264,7 @@ mod tests {
                 variant_id: Uuid::nil(),
                 quantity: 1,
                 notes: None,
+                extras: Vec::new(),
             }],
             shipping_address: None,
             billing_address: None,
@@ -2226,6 +2306,7 @@ mod tests {
                 variant_id: Uuid::nil(),
                 quantity: 1,
                 notes: None,
+                extras: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": "DE"})),
             billing_address: None,

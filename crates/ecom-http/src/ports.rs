@@ -172,6 +172,27 @@ pub trait CatalogPort: Send + Sync {
         &self,
         ids: &[Uuid],
     ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error>;
+    /// Extras catalog for a set of products (validation + pricing).
+    async fn fetch_extras_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, String, Decimal)>, sqlx::Error>;
+    /// Admin: all extras for one product.
+    async fn list_extras_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal, i32, bool)>, sqlx::Error>;
+    /// Admin: create an extra; returns the new id.
+    async fn create_extra(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        price: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error>;
+    /// Admin: deactivate an extra. Returns false when already inactive.
+    async fn deactivate_extra(&self, extra_id: Uuid) -> Result<bool, sqlx::Error>;
+
     async fn find_variant_by_sku(
         &self,
         sku: &str,

@@ -91,6 +91,11 @@ pub struct ProductListItem {
     #[sqlx(skip)]
     #[serde(default)]
     pub variants: Vec<VariantSummary>,
+    /// Paid extras offered for this product (active only, sorted).
+    /// Populated post-query by `attach_extras` (like variants).
+    #[sqlx(skip)]
+    #[serde(default)]
+    pub extras: Vec<ExtraSummary>,
 }
 
 /// Slim variant projection for listing payloads — everything a cart
@@ -109,6 +114,15 @@ pub struct VariantSummary {
     pub allergens: Option<Vec<String>>,
     /// Live 86 state from `menu_item_ops` (missing row = available).
     pub sold_out: bool,
+}
+
+/// Paid extra offered alongside a product's variants.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ExtraSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub price: Decimal,
 }
 
 /// A product search result with a relevance score.
@@ -347,6 +361,96 @@ impl ProductRepo {
         Ok(())
     }
 
+    /// Attach active extras to each product (public menu surface).
+    pub async fn attach_extras(&self, rows: &mut [ProductListItem]) -> Result<(), sqlx::Error> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+        let extras: Vec<(Uuid, Uuid, String, Decimal)> = sqlx::query_as(
+            r"SELECT id, product_id, name, price FROM product_extras
+              WHERE is_active = true AND product_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut map: std::collections::HashMap<Uuid, Vec<ExtraSummary>> =
+            std::collections::HashMap::new();
+        for (id, product_id, name, price) in extras {
+            map.entry(product_id)
+                .or_default()
+                .push(ExtraSummary { id, name, price });
+        }
+        for row in rows.iter_mut() {
+            if let Some(list) = map.get(&row.id) {
+                row.extras = list.clone();
+            }
+        }
+        Ok(())
+    }
+
+    /// Extras catalog for a set of products (order validation + pricing).
+    /// Only active rows are returned.
+    pub async fn fetch_extras_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, String, Decimal)>, sqlx::Error> {
+        sqlx::query_as(
+            r"SELECT id, product_id, name, price FROM product_extras
+              WHERE is_active = true AND product_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(product_ids)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Admin: all extras for one product (active first, then inactive).
+    pub async fn list_extras_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal, i32, bool)>, sqlx::Error> {
+        sqlx::query_as(
+            r"SELECT id, name, price, sort, is_active FROM product_extras
+              WHERE product_id = $1 ORDER BY is_active DESC, sort ASC, name ASC",
+        )
+        .bind(product_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Admin: create an extra.
+    pub async fn create_extra(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        price: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        sqlx::query_scalar(
+            r"INSERT INTO product_extras (product_id, name, price, sort)
+              VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(product_id)
+        .bind(name)
+        .bind(price)
+        .bind(sort)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Admin: deactivate an extra (rows are never deleted — history).
+    pub async fn deactivate_extra(&self, extra_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE product_extras SET is_active = false WHERE id = $1 AND is_active = true",
+        )
+        .bind(extra_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     pub async fn list_active_summary(
         &self,
         page: i64,
@@ -385,6 +489,7 @@ impl ProductRepo {
         let mut rows = rows;
         self.attach_ratings(&mut rows).await?;
         self.attach_variants(&mut rows).await?;
+        self.attach_extras(&mut rows).await?;
 
         let count: (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM products WHERE is_active = true
@@ -500,6 +605,7 @@ impl ProductRepo {
         let mut rows = query_builder.fetch_all(&self.pool).await?;
         self.attach_ratings(&mut rows).await?;
         self.attach_variants(&mut rows).await?;
+        self.attach_extras(&mut rows).await?;
 
         let count_sql = format!(r"SELECT COUNT(*) FROM products WHERE {where_clause}");
         let mut count_query = sqlx::query_as::<_, (i64,)>(&count_sql);
@@ -1378,7 +1484,7 @@ impl ProductRepo {
     ) -> Result<Vec<VariantForOrder>, sqlx::Error> {
         sqlx::query_as::<_, VariantForOrder>(
             r"SELECT pv.id, pv.name, pv.sku, pv.price, pv.stock, p.name as product_name,
-                      p.vendor_id, pv.allergens
+                      p.vendor_id, pv.allergens, pv.product_id
                FROM product_variants pv
                JOIN products p ON p.id = pv.product_id
                WHERE pv.id = ANY($1) AND pv.is_active = true AND p.is_active = true",
@@ -1840,6 +1946,9 @@ pub struct VariantForOrder {
     pub price: Decimal,
     pub stock: i32,
     pub product_name: String,
+    /// Owning product (extras validation keys off this).
+    #[sqlx(default)]
+    pub product_id: Option<Uuid>,
     /// Owning vendor (NULL = first-party / operator-owned).
     #[sqlx(default)]
     pub vendor_id: Option<Uuid>,

@@ -838,3 +838,80 @@ pub async fn delete_variant_image(
 
     Ok(Json(ApiResponse::ok(row)))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CreateExtra {
+    pub name: String,
+    pub price: Decimal,
+    #[serde(default)]
+    pub sort: i32,
+}
+
+/// `GET /admin/products/{id}/extras` — extras catalog for a product.
+pub async fn list_extras(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let rows = state
+        .product_repo()
+        .list_extras_for_product(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let extras: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(id, name, price, sort, is_active)| {
+            serde_json::json!({"id": id, "name": name, "price": price, "sort": sort, "is_active": is_active})
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "extras": extras }),
+    )))
+}
+
+/// `POST /admin/products/{id}/extras` — add an extra to the product.
+pub async fn create_extra(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CreateExtra>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.name.trim().is_empty() {
+        return Err(CoreError::BadRequest("name is required".into()));
+    }
+    if body.price < Decimal::ZERO {
+        return Err(CoreError::BadRequest("price must be >= 0".into()));
+    }
+    let extra_id = state
+        .product_repo()
+        .create_extra(id, body.name.trim(), body.price, body.sort)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "id": extra_id,
+        "name": body.name.trim(),
+        "price": body.price,
+        "sort": body.sort,
+    }))))
+}
+
+/// `DELETE /admin/extras/{id}` — deactivate an extra (history preserved).
+pub async fn deactivate_extra(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let deactivated = state
+        .product_repo()
+        .deactivate_extra(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !deactivated {
+        return Err(CoreError::NotFound(
+            "Extra not found or already inactive".into(),
+        ));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "deactivated": true }),
+    )))
+}

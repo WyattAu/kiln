@@ -1020,6 +1020,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/products/{id}/tiers",
             get(admin_pricing::list_tiers).post(admin_pricing::create_tier),
         )
+        .route(
+            "/admin/products/{id}/extras",
+            get(admin_products::list_extras).post(admin_products::create_extra),
+        )
+        .route(
+            "/admin/extras/{id}",
+            delete(admin_products::deactivate_extra),
+        )
         .route("/admin/tiers/{id}", delete(admin_pricing::delete_tier))
         // Admin Tax Rates
         .route("/admin/tax-rates", get(tax::list_tax_rates))

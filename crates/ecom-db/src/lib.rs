@@ -1148,6 +1148,20 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // 1790000125_order_item_notes). Customer notes ride the order
         // snapshot and surface on the kitchen board + emails.
         "ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS notes TEXT",
+        // ── Paid extras per dish (from 1790000127_product_extras).
+        // Catalog + JSONB snapshot on order lines; prices frozen at
+        // order time.
+        "CREATE TABLE IF NOT EXISTS public.product_extras (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            price NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (price >= 0),
+            sort INTEGER NOT NULL DEFAULT 0,
+            is_active BOOLEAN NOT NULL DEFAULT true,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_product_extras_product ON public.product_extras (product_id, sort) WHERE is_active = true",
+        "ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS extras JSONB NOT NULL DEFAULT '[]'::jsonb",
         // ── Payment-method type on Stripe payments (from
         // 1790000126_stripe_payment_method_type). Which method settled —
         // card, apple_pay, google_pay, link, alipay, wechat_pay, paypal,

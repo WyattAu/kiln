@@ -47,6 +47,9 @@
           {% if item.allergens %}
           <div style="font-size: 11px; color: #6b5d52; margin-top: 2px;">Allergens: {{ item.allergens | join(sep=", ") }}</div>
           {% endif %}
+          {% if item.extras %}
+          <div style="font-size: 11px; color: #6b5d52; margin-top: 2px;">Extras: {{ item.extras | join(sep=", ") }}</div>
+          {% endif %}
           {% if item.notes %}
           <div style="font-size: 11px; color: #6b5d52; margin-top: 2px; font-style: italic;">Note: {{ item.notes }}</div>
           {% endif %}

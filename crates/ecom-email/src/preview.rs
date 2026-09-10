@@ -109,6 +109,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "34.99".into(),
             image_url: None,
             allergens: Vec::new(),
+            extras: Vec::new(),
             notes: None,
         },
         OrderItemData {
@@ -119,6 +120,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "59.98".into(),
             image_url: None,
             allergens: Vec::new(),
+            extras: Vec::new(),
             notes: None,
         },
         OrderItemData {
@@ -129,6 +131,7 @@ fn sample_items() -> Vec<OrderItemData> {
             line_total: "3.00".into(),
             image_url: None,
             allergens: Vec::new(),
+            extras: Vec::new(),
             notes: None,
         },
     ]

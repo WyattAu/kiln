@@ -290,6 +290,31 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<Vec<product_repo::VariantForOrder>, sqlx::Error> {
         self.repo.fetch_variants_active_by_ids(ids).await
     }
+    async fn fetch_extras_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, String, Decimal)>, sqlx::Error> {
+        self.repo.fetch_extras_for_products(product_ids).await
+    }
+    async fn list_extras_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<(Uuid, String, Decimal, i32, bool)>, sqlx::Error> {
+        self.repo.list_extras_for_product(product_id).await
+    }
+    async fn create_extra(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        price: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo.create_extra(product_id, name, price, sort).await
+    }
+    async fn deactivate_extra(&self, extra_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.deactivate_extra(extra_id).await
+    }
+
     async fn find_variant_by_sku(
         &self,
         sku: &str,

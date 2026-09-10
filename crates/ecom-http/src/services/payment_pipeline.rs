@@ -239,6 +239,17 @@ async fn confirm_payment_impl(
                             .cloned()
                             .unwrap_or_default(),
                         notes: i.notes,
+                        extras: i
+                            .extras
+                            .as_ref()
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.get("name").and_then(|n| n.as_str()))
+                                    .map(std::string::ToString::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     }
                 })
                 .collect(),
