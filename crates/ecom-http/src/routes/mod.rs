@@ -89,6 +89,7 @@ mod tax;
 mod tenant_config;
 mod tier_pricing_calc;
 mod trust;
+mod vendor_portal;
 mod wallid;
 mod wishlist;
 mod workflows;
@@ -1062,6 +1063,45 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/modifier-options/{id}",
             patch(admin_products::update_modifier_option)
                 .delete(admin_products::deactivate_modifier_option),
+        )
+        // Vendor portal (Wave E5) — vendor-staff self-service, scoped
+        // by the token's vendor_id; admins must address explicitly.
+        .route(
+            "/admin/vendor/mine",
+            get(vendor_portal::my_vendor).patch(vendor_portal::update_my_vendor),
+        )
+        .route("/admin/vendor/products", get(vendor_portal::my_products))
+        .route(
+            "/admin/vendor/products/{id}",
+            patch(vendor_portal::update_my_product),
+        )
+        .route(
+            "/admin/vendor/variants/{id}",
+            patch(vendor_portal::update_my_variant),
+        )
+        .route(
+            "/admin/vendor/products/{id}/extras",
+            get(vendor_portal::my_extras).post(vendor_portal::create_my_extra),
+        )
+        .route(
+            "/admin/vendor/extras/{id}",
+            delete(vendor_portal::deactivate_my_extra),
+        )
+        .route(
+            "/admin/vendor/products/{id}/modifier-groups",
+            get(vendor_portal::my_modifier_groups).post(vendor_portal::create_my_modifier_group),
+        )
+        .route(
+            "/admin/vendor/modifier-groups/{id}/options",
+            post(vendor_portal::create_my_modifier_option),
+        )
+        .route(
+            "/admin/vendor/modifier-groups/{id}",
+            delete(vendor_portal::deactivate_my_modifier_group),
+        )
+        .route(
+            "/admin/vendor/modifier-options/{id}",
+            delete(vendor_portal::deactivate_my_modifier_option),
         )
         .route("/admin/tiers/{id}", delete(admin_pricing::delete_tier))
         // Admin Tax Rates
