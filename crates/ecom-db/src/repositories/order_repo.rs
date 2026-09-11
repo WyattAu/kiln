@@ -555,10 +555,10 @@ impl OrderRepo {
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
                                   consent_age, consent_research, consent_terms, consent_ads,
-                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, scheduled_for)
+                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, tip_amount)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32, $33, $34, $35, $36)
+                       $29, $30, $31, $32, $33, $34, $35, $36, $37)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -594,7 +594,7 @@ impl OrderRepo {
         .bind(input.consent_terms)
         .bind(input.consent_ads)
         // fulfilment_method is column $34, vendor_id $35, locker_site_id $36,
-        // scheduled_for $37, tip_amount $38.
+        // scheduled_for $36, tip_amount $37.
         .bind(input.fulfilment_method)
         .bind(input.vendor_id)
         .bind(input.locker_site_id)

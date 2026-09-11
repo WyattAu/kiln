@@ -101,7 +101,7 @@ mod tests {
         unsafe { std::env::set_var("TEST_EMAIL_DOMAINS", "@one.test") };
         let bare = sql_test_email_conditions("email");
         assert!(bare.starts_with("email NOT ILIKE"));
-        assert!(!bare.contains(" AND email".repeat(1).as_str()) || bare.contains(" AND email"));
+        assert!(!bare.contains(" AND email"));
         unsafe { std::env::remove_var("TEST_EMAIL_DOMAINS") };
     }
 

@@ -117,7 +117,9 @@ mod tests {
 
     #[test]
     fn config_defaults_are_sane() {
-        assert!(MAX_EVENT_PAYLOAD_BYTES > 0);
+        const {
+            assert!(MAX_EVENT_PAYLOAD_BYTES > 0);
+        }
         let c = Config::default();
         assert!(c.interval_secs >= 1);
         assert!(c.batch_size > 0 && c.batch_size <= 500);
