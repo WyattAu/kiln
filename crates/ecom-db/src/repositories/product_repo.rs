@@ -96,6 +96,12 @@ pub struct ProductListItem {
     #[sqlx(skip)]
     #[serde(default)]
     pub extras: Vec<ExtraSummary>,
+    /// Structured modifier groups offered for this product (active
+    /// only, sorted; each carries its active options). Populated
+    /// post-query by `attach_modifier_groups`.
+    #[sqlx(skip)]
+    #[serde(default)]
+    pub modifier_groups: Vec<ModifierGroupSummary>,
 }
 
 /// Slim variant projection for listing payloads — everything a cart
@@ -123,6 +129,65 @@ pub struct ExtraSummary {
     pub id: Uuid,
     pub name: String,
     pub price: Decimal,
+}
+
+/// A selectable option inside a modifier group ("Chips +£2.50").
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ModifierOptionSummary {
+    pub id: Uuid,
+    pub name: String,
+    /// Added to the line unit price when selected.
+    pub price_delta: Decimal,
+}
+
+/// A modifier group ("Choose a side", required, pick 1) with its
+/// options. `max_select = 0` means unlimited.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifierGroupSummary {
+    pub id: Uuid,
+    /// Owning product — lets order validation scope selections to the
+    /// line's product.
+    pub product_id: Uuid,
+    pub name: String,
+    pub required: bool,
+    pub min_select: i32,
+    pub max_select: i32,
+    pub options: Vec<ModifierOptionSummary>,
+}
+
+/// Raw group row for batched queries (options stitched in memory).
+#[derive(Debug, sqlx::FromRow)]
+struct ModifierGroupRow {
+    id: Uuid,
+    product_id: Uuid,
+    name: String,
+    required: bool,
+    min_select: i32,
+    max_select: i32,
+}
+
+/// Raw option row for batched queries.
+#[derive(Debug, sqlx::FromRow)]
+struct ModifierOptionRow {
+    id: Uuid,
+    group_id: Uuid,
+    name: String,
+    price_delta: Decimal,
+}
+
+/// Admin payload for updating a modifier group.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModifierGroupUpdate {
+    pub name: String,
+    pub required: bool,
+    pub min_select: i32,
+    /// 0 = unlimited.
+    pub max_select: i32,
+    pub sort: i32,
+    pub is_active: bool,
 }
 
 /// A product search result with a relevance score.
@@ -406,6 +471,128 @@ impl ProductRepo {
         .await
     }
 
+    /// Attach active modifier groups (with their options) to each
+    /// product (public menu surface). Two batched queries — groups,
+    /// then options — stitched in memory.
+    pub async fn attach_modifier_groups(
+        &self,
+        rows: &mut [ProductListItem],
+    ) -> Result<(), sqlx::Error> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+        let groups: Vec<ModifierGroupRow> = sqlx::query_as(
+            r"SELECT id, product_id, name, required, min_select, max_select
+              FROM product_modifier_groups
+              WHERE is_active = true AND product_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        if groups.is_empty() {
+            return Ok(());
+        }
+        let group_ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
+        let options: Vec<ModifierOptionRow> = sqlx::query_as(
+            r"SELECT id, group_id, name, price_delta
+              FROM product_modifier_options
+              WHERE is_active = true AND group_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(&group_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut options_map: std::collections::HashMap<Uuid, Vec<ModifierOptionSummary>> =
+            std::collections::HashMap::new();
+        for o in options {
+            options_map
+                .entry(o.group_id)
+                .or_default()
+                .push(ModifierOptionSummary {
+                    id: o.id,
+                    name: o.name,
+                    price_delta: o.price_delta,
+                });
+        }
+        let mut map: std::collections::HashMap<Uuid, Vec<ModifierGroupSummary>> =
+            std::collections::HashMap::new();
+        for g in groups {
+            map.entry(g.product_id)
+                .or_default()
+                .push(ModifierGroupSummary {
+                    id: g.id,
+                    product_id: g.product_id,
+                    name: g.name,
+                    required: g.required,
+                    min_select: g.min_select,
+                    max_select: g.max_select,
+                    options: options_map.remove(&g.id).unwrap_or_default(),
+                });
+        }
+        for row in rows.iter_mut() {
+            if let Some(list) = map.get(&row.id) {
+                row.modifier_groups = list.clone();
+            }
+        }
+        Ok(())
+    }
+
+    /// Active modifier groups + options for a set of products (order
+    /// validation + pricing). Only active rows are returned.
+    pub async fn fetch_modifier_groups_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<ModifierGroupSummary>, sqlx::Error> {
+        let groups: Vec<ModifierGroupRow> = sqlx::query_as(
+            r"SELECT id, product_id, name, required, min_select, max_select
+              FROM product_modifier_groups
+              WHERE is_active = true AND product_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(product_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let group_ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
+        let options: Vec<ModifierOptionRow> = sqlx::query_as(
+            r"SELECT id, group_id, name, price_delta
+              FROM product_modifier_options
+              WHERE is_active = true AND group_id = ANY($1)
+              ORDER BY sort ASC, name ASC",
+        )
+        .bind(&group_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut options_map: std::collections::HashMap<Uuid, Vec<ModifierOptionSummary>> =
+            std::collections::HashMap::new();
+        for o in options {
+            options_map
+                .entry(o.group_id)
+                .or_default()
+                .push(ModifierOptionSummary {
+                    id: o.id,
+                    name: o.name,
+                    price_delta: o.price_delta,
+                });
+        }
+        Ok(groups
+            .into_iter()
+            .map(|g| ModifierGroupSummary {
+                options: options_map.remove(&g.id).unwrap_or_default(),
+                id: g.id,
+                product_id: g.product_id,
+                name: g.name,
+                required: g.required,
+                min_select: g.min_select,
+                max_select: g.max_select,
+            })
+            .collect())
+    }
+
     /// Admin: all extras for one product (active first, then inactive).
     pub async fn list_extras_for_product(
         &self,
@@ -440,12 +627,181 @@ impl ProductRepo {
         .await
     }
 
+    /// Admin: all modifier groups (with options) for one product —
+    /// active first, then inactive, both sorted.
+    pub async fn list_modifier_groups_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<ModifierGroupSummary>, sqlx::Error> {
+        let groups: Vec<ModifierGroupRow> = sqlx::query_as(
+            r"SELECT id, product_id, name, required, min_select, max_select
+              FROM product_modifier_groups
+              WHERE product_id = $1
+              ORDER BY is_active DESC, sort ASC, name ASC",
+        )
+        .bind(product_id)
+        .fetch_all(&self.pool)
+        .await?;
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let group_ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
+        let options: Vec<ModifierOptionRow> = sqlx::query_as(
+            r"SELECT id, group_id, name, price_delta
+              FROM product_modifier_options
+              WHERE group_id = ANY($1)
+              ORDER BY is_active DESC, sort ASC, name ASC",
+        )
+        .bind(&group_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut options_map: std::collections::HashMap<Uuid, Vec<ModifierOptionSummary>> =
+            std::collections::HashMap::new();
+        for o in options {
+            options_map
+                .entry(o.group_id)
+                .or_default()
+                .push(ModifierOptionSummary {
+                    id: o.id,
+                    name: o.name,
+                    price_delta: o.price_delta,
+                });
+        }
+        Ok(groups
+            .into_iter()
+            .map(|g| ModifierGroupSummary {
+                options: options_map.remove(&g.id).unwrap_or_default(),
+                id: g.id,
+                product_id: g.product_id,
+                name: g.name,
+                required: g.required,
+                min_select: g.min_select,
+                max_select: g.max_select,
+            })
+            .collect())
+    }
+
+    /// Admin: create a modifier group.
+    pub async fn create_modifier_group(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        required: bool,
+        min_select: i32,
+        max_select: i32,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        sqlx::query_scalar(
+            r"INSERT INTO product_modifier_groups
+                (product_id, name, required, min_select, max_select, sort)
+              VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        )
+        .bind(product_id)
+        .bind(name)
+        .bind(required)
+        .bind(min_select)
+        .bind(max_select)
+        .bind(sort)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Admin: update a modifier group's mutable fields.
+    pub async fn update_modifier_group(
+        &self,
+        group_id: Uuid,
+        update: &ModifierGroupUpdate,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE product_modifier_groups
+              SET name = $2, required = $3, min_select = $4, max_select = $5,
+                  sort = $6, is_active = $7
+              WHERE id = $1",
+        )
+        .bind(group_id)
+        .bind(&update.name)
+        .bind(update.required)
+        .bind(update.min_select)
+        .bind(update.max_select)
+        .bind(update.sort)
+        .bind(update.is_active)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Admin: create a modifier option inside a group.
+    pub async fn create_modifier_option(
+        &self,
+        group_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        sqlx::query_scalar(
+            r"INSERT INTO product_modifier_options (group_id, name, price_delta, sort)
+              VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(group_id)
+        .bind(name)
+        .bind(price_delta)
+        .bind(sort)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Admin: update a modifier option.
+    pub async fn update_modifier_option(
+        &self,
+        option_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+        is_active: bool,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE product_modifier_options
+              SET name = $2, price_delta = $3, sort = $4, is_active = $5
+              WHERE id = $1",
+        )
+        .bind(option_id)
+        .bind(name)
+        .bind(price_delta)
+        .bind(sort)
+        .bind(is_active)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Admin: deactivate an extra (rows are never deleted — history).
     pub async fn deactivate_extra(&self, extra_id: Uuid) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             "UPDATE product_extras SET is_active = false WHERE id = $1 AND is_active = true",
         )
         .bind(extra_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Admin: deactivate a modifier group (rows are never deleted).
+    pub async fn deactivate_modifier_group(&self, group_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE product_modifier_groups SET is_active = false WHERE id = $1 AND is_active = true",
+        )
+        .bind(group_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Admin: deactivate a modifier option (rows are never deleted).
+    pub async fn deactivate_modifier_option(&self, option_id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE product_modifier_options SET is_active = false WHERE id = $1 AND is_active = true",
+        )
+        .bind(option_id)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)
@@ -490,6 +846,7 @@ impl ProductRepo {
         self.attach_ratings(&mut rows).await?;
         self.attach_variants(&mut rows).await?;
         self.attach_extras(&mut rows).await?;
+        self.attach_modifier_groups(&mut rows).await?;
 
         let count: (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM products WHERE is_active = true
@@ -606,6 +963,7 @@ impl ProductRepo {
         self.attach_ratings(&mut rows).await?;
         self.attach_variants(&mut rows).await?;
         self.attach_extras(&mut rows).await?;
+        self.attach_modifier_groups(&mut rows).await?;
 
         let count_sql = format!(r"SELECT COUNT(*) FROM products WHERE {where_clause}");
         let mut count_query = sqlx::query_as::<_, (i64,)>(&count_sql);

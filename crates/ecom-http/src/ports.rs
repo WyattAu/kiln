@@ -193,6 +193,61 @@ pub trait CatalogPort: Send + Sync {
     /// Admin: deactivate an extra. Returns false when already inactive.
     async fn deactivate_extra(&self, extra_id: Uuid) -> Result<bool, sqlx::Error>;
 
+    /// Modifier groups (with options) for a set of products (order
+    /// validation + pricing).
+    async fn fetch_modifier_groups_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<product_repo::ModifierGroupSummary>, sqlx::Error>;
+    /// Attach active modifier groups to each product (menu surface).
+    async fn attach_modifier_groups(
+        &self,
+        rows: &mut [product_repo::ProductListItem],
+    ) -> Result<(), sqlx::Error>;
+    /// Admin: all groups (with options) for one product.
+    async fn list_modifier_groups_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<product_repo::ModifierGroupSummary>, sqlx::Error>;
+    /// Admin: create a group; returns the new id.
+    async fn create_modifier_group(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        required: bool,
+        min_select: i32,
+        max_select: i32,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error>;
+    /// Admin: update a group's mutable fields. Returns false when the
+    /// id does not exist.
+    async fn update_modifier_group(
+        &self,
+        group_id: Uuid,
+        update: &product_repo::ModifierGroupUpdate,
+    ) -> Result<bool, sqlx::Error>;
+    /// Admin: create an option in a group; returns the new id.
+    async fn create_modifier_option(
+        &self,
+        group_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error>;
+    /// Admin: update an option. Returns false when the id does not exist.
+    async fn update_modifier_option(
+        &self,
+        option_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+        is_active: bool,
+    ) -> Result<bool, sqlx::Error>;
+    /// Admin: deactivate a group. Returns false when already inactive.
+    async fn deactivate_modifier_group(&self, group_id: Uuid) -> Result<bool, sqlx::Error>;
+    /// Admin: deactivate an option. Returns false when already inactive.
+    async fn deactivate_modifier_option(&self, option_id: Uuid) -> Result<bool, sqlx::Error>;
+
     async fn find_variant_by_sku(
         &self,
         sku: &str,

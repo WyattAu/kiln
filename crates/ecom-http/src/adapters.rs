@@ -296,6 +296,75 @@ impl CatalogPort for CatalogAdapter {
     ) -> Result<Vec<(Uuid, Uuid, String, Decimal)>, sqlx::Error> {
         self.repo.fetch_extras_for_products(product_ids).await
     }
+    async fn fetch_modifier_groups_for_products(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<Vec<product_repo::ModifierGroupSummary>, sqlx::Error> {
+        self.repo
+            .fetch_modifier_groups_for_products(product_ids)
+            .await
+    }
+    async fn attach_modifier_groups(
+        &self,
+        rows: &mut [product_repo::ProductListItem],
+    ) -> Result<(), sqlx::Error> {
+        self.repo.attach_modifier_groups(rows).await
+    }
+    async fn list_modifier_groups_for_product(
+        &self,
+        product_id: Uuid,
+    ) -> Result<Vec<product_repo::ModifierGroupSummary>, sqlx::Error> {
+        self.repo.list_modifier_groups_for_product(product_id).await
+    }
+    async fn create_modifier_group(
+        &self,
+        product_id: Uuid,
+        name: &str,
+        required: bool,
+        min_select: i32,
+        max_select: i32,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create_modifier_group(product_id, name, required, min_select, max_select, sort)
+            .await
+    }
+    async fn update_modifier_group(
+        &self,
+        group_id: Uuid,
+        update: &product_repo::ModifierGroupUpdate,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.update_modifier_group(group_id, update).await
+    }
+    async fn create_modifier_option(
+        &self,
+        group_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+    ) -> Result<Uuid, sqlx::Error> {
+        self.repo
+            .create_modifier_option(group_id, name, price_delta, sort)
+            .await
+    }
+    async fn update_modifier_option(
+        &self,
+        option_id: Uuid,
+        name: &str,
+        price_delta: Decimal,
+        sort: i32,
+        is_active: bool,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo
+            .update_modifier_option(option_id, name, price_delta, sort, is_active)
+            .await
+    }
+    async fn deactivate_modifier_group(&self, group_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.deactivate_modifier_group(group_id).await
+    }
+    async fn deactivate_modifier_option(&self, option_id: Uuid) -> Result<bool, sqlx::Error> {
+        self.repo.deactivate_modifier_option(option_id).await
+    }
     async fn list_extras_for_product(
         &self,
         product_id: Uuid,

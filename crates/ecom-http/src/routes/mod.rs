@@ -1037,6 +1037,25 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/extras/{id}",
             delete(admin_products::deactivate_extra),
         )
+        // Admin modifier groups (Wave E1)
+        .route(
+            "/admin/products/{id}/modifier-groups",
+            get(admin_products::list_modifier_groups).post(admin_products::create_modifier_group),
+        )
+        .route(
+            "/admin/modifier-groups/{id}",
+            patch(admin_products::update_modifier_group)
+                .delete(admin_products::deactivate_modifier_group),
+        )
+        .route(
+            "/admin/modifier-groups/{id}/options",
+            post(admin_products::create_modifier_option),
+        )
+        .route(
+            "/admin/modifier-options/{id}",
+            patch(admin_products::update_modifier_option)
+                .delete(admin_products::deactivate_modifier_option),
+        )
         .route("/admin/tiers/{id}", delete(admin_pricing::delete_tier))
         // Admin Tax Rates
         .route("/admin/tax-rates", get(tax::list_tax_rates))

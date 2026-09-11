@@ -915,3 +915,232 @@ pub async fn deactivate_extra(
         serde_json::json!({ "deactivated": true }),
     )))
 }
+
+// ── Modifier groups (Wave E1: structured customize groups) ──────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateModifierGroup {
+    pub name: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub min_select: i32,
+    /// 0 = unlimited.
+    #[serde(default)]
+    pub max_select: i32,
+    #[serde(default)]
+    pub sort: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateModifierGroup {
+    pub name: String,
+    pub required: bool,
+    pub min_select: i32,
+    pub max_select: i32,
+    pub sort: i32,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateModifierOption {
+    pub name: String,
+    #[serde(default)]
+    pub price_delta: Decimal,
+    #[serde(default)]
+    pub sort: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateModifierOption {
+    pub name: String,
+    pub price_delta: Decimal,
+    pub sort: i32,
+    pub is_active: bool,
+}
+
+/// `GET /admin/products/{id}/modifier-groups` — groups (with options)
+/// for a product, active first.
+pub async fn list_modifier_groups(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let groups = state
+        .product_repo()
+        .list_modifier_groups_for_product(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "modifier_groups": groups }),
+    )))
+}
+
+/// `POST /admin/products/{id}/modifier-groups` — create a group.
+pub async fn create_modifier_group(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CreateModifierGroup>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.name.trim().is_empty() {
+        return Err(CoreError::BadRequest("name is required".into()));
+    }
+    if body.min_select < 0 || body.max_select < 0 {
+        return Err(CoreError::BadRequest(
+            "min_select and max_select must be >= 0".into(),
+        ));
+    }
+    let group_id = state
+        .product_repo()
+        .create_modifier_group(
+            id,
+            body.name.trim(),
+            body.required,
+            body.min_select,
+            body.max_select,
+            body.sort,
+        )
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "id": group_id,
+        "name": body.name.trim(),
+        "required": body.required,
+        "min_select": body.min_select,
+        "max_select": body.max_select,
+        "sort": body.sort,
+    }))))
+}
+
+/// `PATCH /admin/modifier-groups/{id}` — update a group.
+pub async fn update_modifier_group(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateModifierGroup>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.name.trim().is_empty() {
+        return Err(CoreError::BadRequest("name is required".into()));
+    }
+    let update = ecom_db::repositories::product_repo::ModifierGroupUpdate {
+        name: body.name.trim().to_string(),
+        required: body.required,
+        min_select: body.min_select,
+        max_select: body.max_select,
+        sort: body.sort,
+        is_active: body.is_active,
+    };
+    let updated = state
+        .product_repo()
+        .update_modifier_group(id, &update)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !updated {
+        return Err(CoreError::NotFound("Modifier group not found".into()));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "updated": true }),
+    )))
+}
+
+/// `POST /admin/modifier-groups/{id}/options` — create an option.
+pub async fn create_modifier_option(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CreateModifierOption>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.name.trim().is_empty() {
+        return Err(CoreError::BadRequest("name is required".into()));
+    }
+    if body.price_delta < Decimal::ZERO {
+        return Err(CoreError::BadRequest("price_delta must be >= 0".into()));
+    }
+    let option_id = state
+        .product_repo()
+        .create_modifier_option(id, body.name.trim(), body.price_delta, body.sort)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "id": option_id,
+        "name": body.name.trim(),
+        "price_delta": body.price_delta,
+        "sort": body.sort,
+    }))))
+}
+
+/// `PATCH /admin/modifier-options/{id}` — update an option.
+pub async fn update_modifier_option(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateModifierOption>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.name.trim().is_empty() {
+        return Err(CoreError::BadRequest("name is required".into()));
+    }
+    if body.price_delta < Decimal::ZERO {
+        return Err(CoreError::BadRequest("price_delta must be >= 0".into()));
+    }
+    let updated = state
+        .product_repo()
+        .update_modifier_option(
+            id,
+            body.name.trim(),
+            body.price_delta,
+            body.sort,
+            body.is_active,
+        )
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !updated {
+        return Err(CoreError::NotFound("Modifier option not found".into()));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "updated": true }),
+    )))
+}
+
+/// `DELETE /admin/modifier-groups/{id}` — deactivate a group (history
+/// preserved; options stay but the group leaves the menu surface).
+pub async fn deactivate_modifier_group(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let result = state
+        .product_repo()
+        .deactivate_modifier_group(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !result {
+        return Err(CoreError::NotFound(
+            "Modifier group not found or already inactive".into(),
+        ));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "deactivated": true }),
+    )))
+}
+
+/// `DELETE /admin/modifier-options/{id}` — deactivate an option.
+pub async fn deactivate_modifier_option(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let result = state
+        .product_repo()
+        .deactivate_modifier_option(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !result {
+        return Err(CoreError::NotFound(
+            "Modifier option not found or already inactive".into(),
+        ));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "deactivated": true }),
+    )))
+}

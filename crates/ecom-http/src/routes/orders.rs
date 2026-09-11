@@ -7,7 +7,9 @@ use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::{AppliedPromo, OrderAttribution};
 use ecom_db::repositories::order_repo::RecoveryRedeemOutcome;
-use ecom_db::repositories::product_repo::VariantForOrder;
+use ecom_db::repositories::product_repo::{
+    ModifierGroupSummary, ModifierOptionSummary, VariantForOrder,
+};
 use ecom_db::repositories::promo_repo::{
     PromoCodeRow, recovery_credit_amount, validate_promo, validate_recovery_promo,
 };
@@ -384,7 +386,7 @@ async fn create_order_uncached(
     // the validated lines. Mixed-vendor baskets are rejected with a 400
     // (the GUI binds the cart to a restaurant and confirms on switch).
     let mut vendor_ids: Vec<uuid::Uuid> = Vec::new();
-    for (variant, _, _) in &order_items_data {
+    for (variant, ..) in &order_items_data {
         if let Some(vid) = variant.vendor_id
             && !vendor_ids.contains(&vid)
         {
@@ -556,24 +558,37 @@ async fn create_order_uncached(
     // Owned notes storage so the borrowed tuples can reference them.
     let notes_storage: Vec<Option<String>> = order_items_data
         .iter()
-        .map(|(v, _, line_extras)| {
-            let _ = line_extras;
-            notes_map.get(&v.id).cloned().flatten()
-        })
+        .map(|(v, ..)| notes_map.get(&v.id).cloned().flatten())
         .collect();
     #[allow(clippy::type_complexity)] // mirrors ItemLine in ecom-db
     let items_for_repo: Vec<ecom_db::repositories::create_order_input::ItemLine<'_>> =
         order_items_data
             .iter()
             .zip(notes_storage.iter())
-            .map(|((v, qty, line_extras), notes)| {
-                let extras_json = serde_json::to_value(
-                    line_extras
-                        .iter()
-                        .map(|e| serde_json::json!({ "name": e.name, "price": e.price }))
-                        .collect::<Vec<_>>(),
-                )
-                .unwrap_or_else(|_| serde_json::json!([]));
+            .map(|((v, qty, line_extras, line_groups), notes)| {
+                // Snapshot shape v2: flat extras stay `{name, price}`;
+                // modifier groups append `{group, options:[{name,
+                // price}]}`. Both freeze names + prices at order time
+                // so catalog edits never rewrite history.
+                let mut snapshot: Vec<serde_json::Value> = line_extras
+                    .iter()
+                    .map(|e| serde_json::json!({ "name": e.name, "price": e.price }))
+                    .collect();
+                for group in line_groups {
+                    snapshot.push(serde_json::json!({
+                        "group": group.name,
+                        "options": group
+                            .options
+                            .iter()
+                            .map(|o| serde_json::json!({
+                                "name": o.name,
+                                "price": o.price_delta
+                            }))
+                            .collect::<Vec<_>>(),
+                    }));
+                }
+                let extras_json =
+                    serde_json::to_value(snapshot).unwrap_or_else(|_| serde_json::json!([]));
                 (
                     v.id,
                     v.product_name.as_str(),
@@ -743,7 +758,7 @@ async fn create_order_uncached(
     // The admin can manually resolve or the reservation timeout worker will handle it.
     let reserve_items: Vec<crate::services::stock_service::ReserveItem> = order_items_data
         .iter()
-        .map(|(v, qty, _)| crate::services::stock_service::ReserveItem {
+        .map(|(v, qty, ..)| crate::services::stock_service::ReserveItem {
             variant_id: v.id,
             quantity: *qty,
         })
@@ -917,7 +932,18 @@ pub struct SelectedExtra {
 async fn fetch_and_validate_variants(
     state: &AppState,
     body: &CreateOrderRequest,
-) -> Result<(Vec<(VariantForOrder, i32, Vec<SelectedExtra>)>, Decimal), CoreError> {
+) -> Result<
+    (
+        Vec<(
+            VariantForOrder,
+            i32,
+            Vec<SelectedExtra>,
+            Vec<SelectedModifierGroup>,
+        )>,
+        Decimal,
+    ),
+    CoreError,
+> {
     let variant_ids: Vec<Uuid> = body.items.iter().map(|i| i.variant_id).collect();
 
     let db_variants = state
@@ -951,6 +977,29 @@ async fn fetch_and_validate_variants(
                 .collect()
         };
 
+    // Modifier groups for every product referenced by the basket,
+    // keyed by owning product for per-line scoping.
+    let groups_catalog = if product_ids.is_empty() {
+        Vec::new()
+    } else {
+        state
+            .product_repo()
+            .fetch_modifier_groups_for_products(&product_ids)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "create_order: failed to query modifier groups");
+                CoreError::Internal(e.into())
+            })?
+    };
+    let mut groups_by_product: std::collections::HashMap<Uuid, Vec<ModifierGroupSummary>> =
+        std::collections::HashMap::new();
+    for group in groups_catalog {
+        groups_by_product
+            .entry(group.product_id)
+            .or_default()
+            .push(group);
+    }
+
     let mut subtotal = Decimal::ZERO;
     let mut order_items_data = Vec::with_capacity(body.items.len());
 
@@ -970,36 +1019,148 @@ async fn fetch_and_validate_variants(
 
         // Validate the line's extras: each must exist, be active, and
         // belong to the variant's product.
-        let mut selected: Vec<SelectedExtra> = Vec::with_capacity(item.extras.len());
-        for extra_id in &item.extras {
-            let (product_id, name, price) = extras_catalog.get(extra_id).ok_or_else(|| {
-                CoreError::BadRequest(format!(
-                    "Extra {extra_id} is not available for {}",
-                    variant_label(&variant.product_name, &variant.name)
-                ))
-            })?;
-            if variant.product_id != Some(*product_id) {
-                return Err(CoreError::BadRequest(format!(
-                    "Extra {name} does not belong to {}",
-                    variant_label(&variant.product_name, &variant.name)
-                )));
-            }
-            selected.push(SelectedExtra {
-                id: *extra_id,
-                name: name.clone(),
-                price: *price,
-            });
-        }
+        let selected = resolve_line_extras(
+            &extras_catalog,
+            &item.extras,
+            variant.product_id,
+            &variant_label(&variant.product_name, &variant.name),
+        )?;
+
+        // Validate the line's modifier-group selections: groups must
+        // belong to the variant's product; option ids must exist in
+        // their group; required groups must meet min_select; every
+        // group must respect max_select (0 = unlimited).
+        let product_groups = variant
+            .product_id
+            .and_then(|pid| groups_by_product.get(&pid))
+            .cloned()
+            .unwrap_or_default();
+        let selected_groups = validate_modifier_groups(
+            &product_groups,
+            &item.modifier_groups,
+            &variant_label(&variant.product_name, &variant.name),
+        )?;
 
         let line_extra = selected
             .iter()
             .map(|e| e.price)
             .fold(Decimal::ZERO, |a, b| a + b);
-        subtotal += (variant.price + line_extra) * Decimal::from(item.quantity);
-        order_items_data.push((variant.clone(), item.quantity, selected));
+        let line_modifier_delta = selected_groups
+            .iter()
+            .flat_map(|g| g.options.iter())
+            .map(|o| o.price_delta)
+            .fold(Decimal::ZERO, |a, b| a + b);
+        subtotal +=
+            (variant.price + line_extra + line_modifier_delta) * Decimal::from(item.quantity);
+        order_items_data.push((variant.clone(), item.quantity, selected, selected_groups));
     }
 
     Ok((order_items_data, subtotal))
+}
+
+/// Validate one line's flat extras: each must exist in the catalog,
+/// be active, and belong to the variant's product. Returns validated
+/// selections with frozen names + prices.
+fn resolve_line_extras(
+    extras_catalog: &std::collections::HashMap<Uuid, (Uuid, String, Decimal)>,
+    extra_ids: &[Uuid],
+    product_id: Option<Uuid>,
+    line_label: &str,
+) -> Result<Vec<SelectedExtra>, CoreError> {
+    let mut selected = Vec::with_capacity(extra_ids.len());
+    for extra_id in extra_ids {
+        let (extra_product_id, name, price) = extras_catalog.get(extra_id).ok_or_else(|| {
+            CoreError::BadRequest(format!(
+                "Extra {extra_id} is not available for {line_label}"
+            ))
+        })?;
+        if product_id != Some(*extra_product_id) {
+            return Err(CoreError::BadRequest(format!(
+                "Extra {name} does not belong to {line_label}"
+            )));
+        }
+        selected.push(SelectedExtra {
+            id: *extra_id,
+            name: name.clone(),
+            price: *price,
+        });
+    }
+    Ok(selected)
+}
+
+/// Enforce group ownership, option membership, and min/max selection
+/// counts for one cart line. Returns the validated selections with
+/// frozen names + deltas.
+fn validate_modifier_groups(
+    product_groups: &[ModifierGroupSummary],
+    selections: &[CartModifierSelection],
+    line_label: &str,
+) -> Result<Vec<SelectedModifierGroup>, CoreError> {
+    let groups_by_id: std::collections::HashMap<Uuid, &ModifierGroupSummary> =
+        product_groups.iter().map(|g| (g.id, g)).collect();
+
+    let mut validated = Vec::with_capacity(selections.len());
+    for selection in selections {
+        let group = groups_by_id.get(&selection.group_id).ok_or_else(|| {
+            CoreError::BadRequest(format!(
+                "Modifier group {} is not available for {line_label}",
+                selection.group_id
+            ))
+        })?;
+        let options_by_id: std::collections::HashMap<Uuid, &ModifierOptionSummary> =
+            group.options.iter().map(|o| (o.id, o)).collect();
+        let mut options = Vec::with_capacity(selection.option_ids.len());
+        for option_id in &selection.option_ids {
+            let option = options_by_id.get(option_id).ok_or_else(|| {
+                CoreError::BadRequest(format!(
+                    "Option {option_id} is not available in {} for {line_label}",
+                    group.name
+                ))
+            })?;
+            options.push(SelectedModifierOption {
+                name: option.name.clone(),
+                price_delta: option.price_delta,
+            });
+        }
+        let max = if group.max_select == 0 {
+            usize::MAX
+        } else {
+            usize::try_from(group.max_select).unwrap_or(usize::MAX)
+        };
+        if options.len() > max {
+            return Err(CoreError::BadRequest(format!(
+                "Choose at most {} options for {} on {line_label}",
+                group.max_select, group.name
+            )));
+        }
+        validated.push(SelectedModifierGroup {
+            id: group.id,
+            name: group.name.clone(),
+            options,
+        });
+    }
+
+    for group in product_groups {
+        let count = validated
+            .iter()
+            .find(|s| s.id == group.id)
+            .map_or(0, |s| s.options.len());
+        let min = usize::try_from(group.min_select).unwrap_or(0);
+        if group.required && count < min.max(1) {
+            return Err(CoreError::BadRequest(format!(
+                "{} requires a selection on {line_label}",
+                group.name
+            )));
+        }
+        if count < min {
+            return Err(CoreError::BadRequest(format!(
+                "Choose at least {} options for {} on {line_label}",
+                group.min_select, group.name
+            )));
+        }
+    }
+
+    Ok(validated)
 }
 
 /// Human-readable label for a cart line: `Product (Variant)` when the
@@ -1061,7 +1222,12 @@ async fn validate_and_apply_promo(
     body: &CreateOrderRequest,
     subtotal: Decimal,
     country: &str,
-    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
+    order_items_data: &[(
+        VariantForOrder,
+        i32,
+        Vec<SelectedExtra>,
+        Vec<SelectedModifierGroup>,
+    )],
 ) -> Result<Option<PromoApplication>, CoreError> {
     let Some(code) = body
         .promo_code
@@ -1152,13 +1318,18 @@ struct PromoApplication {
 /// the unit price for error messages / CTAs.
 fn resolve_free_gift_target_for_order(
     code: &PromoCodeRow,
-    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
+    order_items_data: &[(
+        VariantForOrder,
+        i32,
+        Vec<SelectedExtra>,
+        Vec<SelectedModifierGroup>,
+    )],
 ) -> Result<FreeGiftResolution, CoreError> {
     let target_sku = code.target_sku.as_deref().ok_or_else(|| {
         CoreError::Internal(anyhow::anyhow!("free_gift promo is missing target_sku"))
     })?;
 
-    for (v, _, _) in order_items_data {
+    for (v, ..) in order_items_data {
         if v.sku == target_sku {
             return Ok((
                 Some(v.price),
@@ -1206,7 +1377,12 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
-    order_items_data: &[(VariantForOrder, i32, Vec<SelectedExtra>)],
+    order_items_data: &[(
+        VariantForOrder,
+        i32,
+        Vec<SelectedExtra>,
+        Vec<SelectedModifierGroup>,
+    )],
     order_id: Uuid,
     order_number: &str,
     token: Uuid,
@@ -1237,8 +1413,29 @@ async fn send_order_confirmation_email(
 
     let items_email: Vec<OrderItemData> = order_items_data
         .iter()
-        .map(|(v, qty, line_extras)| {
-            let extras_total: Decimal = line_extras.iter().map(|e| e.price).sum();
+        .map(|(v, qty, line_extras, line_groups)| {
+            let extras_total: Decimal = line_extras
+                .iter()
+                .map(|e| e.price)
+                .chain(
+                    line_groups
+                        .iter()
+                        .flat_map(|g| g.options.iter())
+                        .map(|o| o.price_delta),
+                )
+                .fold(Decimal::ZERO, |a, b| a + b);
+            let mut extras_display: Vec<String> = line_extras
+                .iter()
+                .map(|e| format!("{} (£{})", e.name, e.price))
+                .collect();
+            for group in line_groups {
+                for option in &group.options {
+                    extras_display.push(format!(
+                        "{} — {} (£{})",
+                        group.name, option.name, option.price_delta
+                    ));
+                }
+            }
             OrderItemData {
                 product_name: v.product_name.clone(),
                 variant_name: v.name.clone(),
@@ -1247,10 +1444,7 @@ async fn send_order_confirmation_email(
                 line_total: format_amount((v.price + extras_total) * Decimal::from(*qty)),
                 image_url: image_map.get(&v.id).cloned().flatten(),
                 allergens: v.allergens.clone().unwrap_or_default(),
-                extras: line_extras
-                    .iter()
-                    .map(|e| format!("{} (£{})", e.name, e.price))
-                    .collect(),
+                extras: extras_display,
                 notes: body
                     .items
                     .iter()
@@ -1636,6 +1830,33 @@ pub struct CartItem {
     /// Paid extra ids selected for this line (`product_extras.id`).
     #[serde(default)]
     pub extras: Vec<Uuid>,
+    /// Modifier-group selections for this line (Wave E1). Each entry
+    /// names a group and the option ids chosen within it.
+    #[serde(default)]
+    pub modifier_groups: Vec<CartModifierSelection>,
+}
+
+/// One group's selections on a cart line.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CartModifierSelection {
+    pub group_id: Uuid,
+    pub option_ids: Vec<Uuid>,
+}
+
+/// A validated modifier selection, snapshotted with frozen names and
+/// price deltas (like [`SelectedExtra`]).
+#[derive(Debug, Clone)]
+pub struct SelectedModifierOption {
+    pub name: String,
+    pub price_delta: Decimal,
+}
+
+/// A validated group + its selected options.
+#[derive(Debug, Clone)]
+pub struct SelectedModifierGroup {
+    pub id: Uuid,
+    pub name: String,
+    pub options: Vec<SelectedModifierOption>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2021,6 +2242,7 @@ mod tests {
                 quantity: 1,
                 notes: None,
                 extras: Vec::new(),
+                modifier_groups: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2072,6 +2294,7 @@ mod tests {
                 quantity: 1,
                 notes: None,
                 extras: Vec::new(),
+                modifier_groups: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2164,6 +2387,7 @@ mod tests {
                 quantity: 1,
                 notes: None,
                 extras: Vec::new(),
+                modifier_groups: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": country})),
             billing_address: None,
@@ -2265,6 +2489,7 @@ mod tests {
                 quantity: 1,
                 notes: None,
                 extras: Vec::new(),
+                modifier_groups: Vec::new(),
             }],
             shipping_address: None,
             billing_address: None,
@@ -2307,6 +2532,7 @@ mod tests {
                 quantity: 1,
                 notes: None,
                 extras: Vec::new(),
+                modifier_groups: Vec::new(),
             }],
             shipping_address: Some(serde_json::json!({"country": "DE"})),
             billing_address: None,
@@ -2747,5 +2973,149 @@ mod order_hours_tests {
         assert!(within_order_hours("11:00-23:00", utc_at(10, 0), 1)); // local 11:00
         assert!(!within_order_hours("11:00-23:00", utc_at(22, 0), 1)); // local 23:00 = exclusive close
         assert!(within_order_hours("11:00-23:00", utc_at(10, 59), 1)); // local 11:59 in
+    }
+}
+
+#[cfg(test)]
+mod modifier_group_tests {
+    use super::*;
+    use ecom_db::repositories::product_repo::{ModifierGroupSummary, ModifierOptionSummary};
+
+    fn group(
+        id: Uuid,
+        required: bool,
+        min: i32,
+        max: i32,
+        options: Vec<(Uuid, &str, &str)>,
+    ) -> ModifierGroupSummary {
+        ModifierGroupSummary {
+            id,
+            product_id: Uuid::nil(),
+            name: "Choose a side".into(),
+            required,
+            min_select: min,
+            max_select: max,
+            options: options
+                .into_iter()
+                .map(|(oid, name, delta)| ModifierOptionSummary {
+                    id: oid,
+                    name: name.into(),
+                    price_delta: Decimal::from_str_exact(delta).unwrap(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn required_group_satisfied() {
+        let g = group(
+            Uuid::nil(),
+            true,
+            1,
+            1,
+            vec![(Uuid::now_v7(), "Chips", "2.50")],
+        );
+        let sel = CartModifierSelection {
+            group_id: Uuid::nil(),
+            option_ids: vec![g.options[0].id],
+        };
+        let out = validate_modifier_groups(std::slice::from_ref(&g), &[sel], "Adana").unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].options[0].name, "Chips");
+        assert_eq!(
+            out[0].options[0].price_delta,
+            Decimal::from_str_exact("2.50").unwrap()
+        );
+    }
+
+    #[test]
+    fn required_group_missing_rejected() {
+        let g = group(
+            Uuid::nil(),
+            true,
+            1,
+            1,
+            vec![(Uuid::now_v7(), "Chips", "2.50")],
+        );
+        let err = validate_modifier_groups(std::slice::from_ref(&g), &[], "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+
+    #[test]
+    fn max_select_exceeded_rejected() {
+        let g = group(
+            Uuid::nil(),
+            false,
+            0,
+            1,
+            vec![
+                (Uuid::now_v7(), "Chips", "2.50"),
+                (Uuid::now_v7(), "Rice", "3.00"),
+            ],
+        );
+        let sel = CartModifierSelection {
+            group_id: Uuid::nil(),
+            option_ids: vec![g.options[0].id, g.options[1].id],
+        };
+        let err = validate_modifier_groups(std::slice::from_ref(&g), &[sel], "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+
+    #[test]
+    fn foreign_option_rejected() {
+        let g = group(
+            Uuid::nil(),
+            false,
+            0,
+            0,
+            vec![(Uuid::now_v7(), "Chips", "2.50")],
+        );
+        let sel = CartModifierSelection {
+            group_id: Uuid::nil(),
+            option_ids: vec![Uuid::now_v7()],
+        };
+        let err = validate_modifier_groups(std::slice::from_ref(&g), &[sel], "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+
+    #[test]
+    fn foreign_group_rejected() {
+        let sel = CartModifierSelection {
+            group_id: Uuid::now_v7(),
+            option_ids: vec![],
+        };
+        let err = validate_modifier_groups(&[], &[sel], "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+
+    #[test]
+    fn min_select_enforced_when_below() {
+        // min_select 2, not required: fewer than 2 selections rejected.
+        let g = group(
+            Uuid::nil(),
+            false,
+            2,
+            3,
+            vec![
+                (Uuid::now_v7(), "Chips", "2.50"),
+                (Uuid::now_v7(), "Rice", "3.00"),
+            ],
+        );
+        let sel = CartModifierSelection {
+            group_id: Uuid::nil(),
+            option_ids: vec![g.options[0].id],
+        };
+        let err = validate_modifier_groups(std::slice::from_ref(&g), &[sel], "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+
+    #[test]
+    fn resolve_line_extras_rejects_foreign_product() {
+        let pid = Uuid::now_v7();
+        let eid = Uuid::now_v7();
+        let mut catalog = std::collections::HashMap::new();
+        catalog.insert(eid, (pid, "Extra sauce".to_string(), Decimal::ONE));
+        let err = resolve_line_extras(&catalog, &[eid], Some(Uuid::now_v7()), "Adana").unwrap_err();
+        assert!(matches!(err, CoreError::BadRequest(_)));
     }
 }
