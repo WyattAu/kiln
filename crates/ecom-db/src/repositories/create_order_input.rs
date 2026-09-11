@@ -153,6 +153,11 @@ pub struct CreateOrderInput<'a> {
     /// start prep at `scheduled_for − vendor prep_minutes`.
     pub scheduled_for: Option<DateTime<Utc>>,
 
+    // ── Tipping (Wave E3) ───────────────────────────────────────────
+    /// Customer tip for the courier. Server-clamped; already included
+    /// in `total`. Never commissionable.
+    pub tip_amount: Decimal,
+
     // ── Promo (optional) ────────────────────────────────────────────
     /// Validated promo to apply. When set, a `promo_code_usages` row is
     /// inserted in the same transaction as the order.

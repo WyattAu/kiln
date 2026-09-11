@@ -1208,6 +1208,10 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ",
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS scheduled_release_notified_at TIMESTAMPTZ",
         "CREATE INDEX IF NOT EXISTS idx_orders_scheduled_release ON public.orders (status, scheduled_for) WHERE scheduled_for IS NOT NULL AND scheduled_release_notified_at IS NULL",
+        // ── Courier tipping (from 1790000131_order_tip). Collected
+        // inside the order total; never commissionable (commission
+        // splits subtotal only).
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS tip_amount NUMERIC(10,2) NOT NULL DEFAULT 0",
         // ── Payment-method type on Stripe payments (from
         // 1790000126_stripe_payment_method_type). Which method settled —
         // card, apple_pay, google_pay, link, alipay, wechat_pay, paypal,

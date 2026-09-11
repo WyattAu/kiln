@@ -504,6 +504,19 @@ async fn create_order_uncached(
     };
     let total = total + insurance_fee;
 
+    // ── Phase 4b: Clamp the courier tip (Wave E3) ─────────────────
+    // Client signals intent; the server decides the amount. Tip is
+    // folded into `total` (collected on every rail) but never into
+    // `subtotal` (never commissionable).
+    const MAX_TIP: Decimal = Decimal::from_parts(2000, 0, 0, false, 2); // £20.00
+    let tip_amount = body.tip_amount.unwrap_or(Decimal::ZERO);
+    if tip_amount < Decimal::ZERO || tip_amount > MAX_TIP {
+        return Err(CoreError::BadRequest(
+            "Tip must be between £0.00 and £20.00".into(),
+        ));
+    }
+    let total = total + tip_amount;
+
     // ── Phase 5: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
@@ -653,6 +666,7 @@ async fn create_order_uncached(
         fulfilment_method,
         locker_site_id,
         scheduled_for: body.scheduled_for,
+        tip_amount,
         locale: &body.locale,
         display_currency: &display_currency,
         display_total,
@@ -1941,6 +1955,10 @@ pub struct CreateOrderRequest {
     /// (the historical path). Validated against vendor hours + horizon.
     #[serde(default)]
     pub scheduled_for: Option<chrono::DateTime<chrono::Utc>>,
+    /// Courier tip (Wave E3). The client only signals intent — the
+    /// server clamps to `0 ≤ tip ≤ MAX_TIP` and folds it into `total`.
+    #[serde(default)]
+    pub tip_amount: Option<Decimal>,
     /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
     /// Validated against the DB; on success the discount is applied and a
     /// usage row recorded in the same transaction as the order.
@@ -2283,6 +2301,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -2336,6 +2355,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -2386,6 +2406,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -2431,6 +2452,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -2534,6 +2556,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -2578,6 +2601,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
@@ -3156,5 +3180,160 @@ mod modifier_group_tests {
         catalog.insert(eid, (pid, "Extra sauce".to_string(), Decimal::ONE));
         let err = resolve_line_extras(&catalog, &[eid], Some(Uuid::now_v7()), "Adana").unwrap_err();
         assert!(matches!(err, CoreError::BadRequest(_)));
+    }
+}
+
+// ── Wave E6: customer self-cancel ──────────────────────────────────
+
+/// `POST /orders/{token}/cancel` — customer cancels their own order
+/// (secure-token scope, no login required). `pending_payment` cancels
+/// freely; `paid` cancels only before the kitchen release ping and
+/// flags a refund owed (admin settles via the existing refund flows).
+#[utoipa::path(post, path = "/api/v1/orders/{token}/cancel",
+    responses(
+        (status = 200, description = "Order cancelled"),
+        (status = 400, description = "Order not cancellable (kitchen started or already finished)"),
+        (status = 404, description = "Order not found"),
+    )
+)]
+pub async fn cancel_by_token(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    match order.status.as_str() {
+        "pending_payment" => {}
+        "paid" => {
+            // Pre-kitchen only: the releaser's ping marks the handover.
+            if order.scheduled_release_notified_at.is_some() {
+                return Err(CoreError::BadRequest(
+                    "The kitchen has started your order — it can no longer be cancelled online"
+                        .into(),
+                ));
+            }
+        }
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "Order cannot be cancelled: status is {other}"
+            )));
+        }
+    }
+    let needs_refund = order.status == "paid";
+
+    let updated = state.order_repo().cancel(order.id).await?;
+    let _ = state.store_credit().restore_order_credit(order.id).await;
+    if let Err(e) = state.stock_service().restore_stock(order.id).await {
+        tracing::warn!(error = %e, order_id = %order.id, "self-cancel: stock restore failed");
+    }
+    // Same-family cancellation email as the admin path.
+    if let Some(sender) = state.email_sender() {
+        let subject = format!("Order Cancelled - {}", updated.order_number);
+        let html = format!(
+            "<p>Hi {},</p><p>You've cancelled your order <strong>{}</strong>.{}</p>",
+            updated.first_name,
+            updated.order_number,
+            if needs_refund {
+                " Any payment already made will be refunded — our team will confirm within 1–2 working days."
+            } else {
+                ""
+            }
+        );
+        if let Err(e) = sender.send(&updated.email, &subject, &html).await {
+            tracing::warn!(error = %e, order_id = %order.id, "self-cancel email failed");
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "order_id": updated.id,
+        "status": updated.status,
+        "needs_refund": needs_refund,
+    }))))
+}
+
+// ── Wave E4: customer live courier map ─────────────────────────────
+
+/// `GET /orders/{token}/rider-location` — the assigned courier's live
+/// position for the tracking page (secure-token scope). 404 until a
+/// rider is assigned; the client treats that as "no courier yet".
+#[utoipa::path(get, path = "/api/v1/orders/{token}/rider-location",
+    responses(
+        (status = 200, description = "Courier position (or courier_assigned=false)"),
+        (status = 404, description = "Order not found"),
+    )
+)]
+pub async fn rider_location_by_token(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    // Latest non-terminal assignment for the order (unique per order,
+    // but cancelled/reassigned rows can exist beside a live one).
+    let row: Option<(Option<Uuid>, Option<String>, Option<String>)> = sqlx::query_as(
+        r"SELECT da.rider_id, da.status, rl.location::text
+           FROM dispatch_assignments da
+           LEFT JOIN rider_locations rl ON rl.rider_id = da.rider_id
+          WHERE da.order_id = $1
+            AND da.status NOT IN ('delivered', 'cancelled', 'failed')
+          ORDER BY da.offered_at DESC
+          LIMIT 1",
+    )
+    .bind(order.id)
+    .fetch_optional(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let Some((rider_id, assignment_status, location)) = row else {
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "courier_assigned": false,
+        }))));
+    };
+
+    // `location` is a PostGIS point text like "POINT(lng lat)".
+    let (lng, lat) = location
+        .as_deref()
+        .and_then(parse_point_text)
+        .unwrap_or((None, None));
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "courier_assigned": true,
+        "rider_id": rider_id,
+        "assignment_status": assignment_status,
+        "lat": lat,
+        "lng": lng,
+    }))))
+}
+
+/// Parse PostGIS `POINT(lng lat)` text into `(lng, lat)` floats.
+fn parse_point_text(s: &str) -> Option<(Option<f64>, Option<f64>)> {
+    let inner = s.trim().strip_prefix("POINT(")?.strip_suffix(')')?;
+    let (lng, lat) = inner.split_once(' ')?;
+    Some((lng.trim().parse().ok(), lat.trim().parse().ok()))
+}
+
+#[cfg(test)]
+mod rider_point_tests {
+    use super::parse_point_text;
+
+    #[test]
+    fn parses_postgis_point_text() {
+        let (lng, lat) = parse_point_text("POINT(-4.2518 55.8642)").unwrap();
+        assert_eq!(lng, Some(-4.2518));
+        assert_eq!(lat, Some(55.8642));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(parse_point_text("nope").is_none());
+        assert!(parse_point_text("POINT(oops)").is_none());
     }
 }
