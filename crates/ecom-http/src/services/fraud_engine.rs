@@ -173,6 +173,7 @@ mod tests {
             locker_site_id: None,
             scheduled_for: None,
             scheduled_release_notified_at: None,
+            tip_amount: Decimal::ZERO,
         }
     }
 

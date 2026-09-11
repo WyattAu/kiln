@@ -470,6 +470,12 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route("/orders/{token}", get(orders::get_order_by_token))
         .route("/orders/{token}/redeem-promo", post(orders::redeem_promo))
+        // Customer self-service (Waves E4/E6)
+        .route("/orders/{token}/cancel", post(orders::cancel_by_token))
+        .route(
+            "/orders/{token}/rider-location",
+            get(orders::rider_location_by_token),
+        )
         // Customer Order History (requires auth)
         .route("/orders/history", get(orders::order_history))
         .route(
