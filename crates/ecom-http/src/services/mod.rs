@@ -6,6 +6,7 @@ pub mod fsms;
 pub mod locker_door;
 pub mod payment_pipeline;
 pub mod payment_reconciler;
+pub mod scheduling;
 pub mod status_push;
 pub mod stock_service;
 pub mod telegram;

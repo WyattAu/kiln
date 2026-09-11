@@ -754,6 +754,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/admin/vendors/{id}", patch(admin_vendors::admin_update))
         .route("/vendors", get(admin_vendors::list_public))
         .route("/vendors/{slug}", get(admin_vendors::get_by_slug))
+        .route("/vendors/{id}/slots", get(admin_vendors::vendor_slots))
         .route(
             "/admin/orders/{id}",
             get(admin_orders::get_order).patch(admin_orders::update_order_status),

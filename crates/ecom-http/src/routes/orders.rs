@@ -403,6 +403,33 @@ async fn create_order_uncached(
         }
     };
 
+    // ── Phase 2c: Validate the scheduled fire-at time (Wave E2) ───
+    // `scheduled_for` must be ahead of the vendor's prep lead, inside
+    // opening hours that day, and within the order-ahead horizon.
+    // ASAP orders (None) skip this entirely.
+    if let Some(fire_at) = body.scheduled_for {
+        let Some(vendor_id) = order_vendor else {
+            return Err(CoreError::BadRequest(
+                "Scheduled orders need a restaurant basket".into(),
+            ));
+        };
+        let vendor = state
+            .vendor_repo()
+            .get(vendor_id)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+        let offset = i64::from(ecom_core::tenancy::local_utc_offset_hours());
+        crate::services::scheduling::validate_scheduled_for(
+            &vendor.hours,
+            i64::from(vendor.prep_minutes),
+            fire_at,
+            chrono::Utc::now(),
+            offset,
+        )
+        .map_err(CoreError::BadRequest)?;
+    }
+
     // ── Phase 3: Validate promo code (if supplied) ───────────────
     // We re-run validation against current DB usage counts so a promo
     // exhausted by another customer mid-checkout cannot be applied.
@@ -625,6 +652,7 @@ async fn create_order_uncached(
         vendor_id: order_vendor,
         fulfilment_method,
         locker_site_id,
+        scheduled_for: body.scheduled_for,
         locale: &body.locale,
         display_currency: &display_currency,
         display_total,
@@ -1908,6 +1936,11 @@ pub struct CreateOrderRequest {
     /// Locker site for `fulfilment_method = "locker"` checkout.
     #[serde(default)]
     pub locker_site_id: Option<Uuid>,
+    /// Scheduled fire-at time (Wave E2, RFC3339). The kitchen should
+    /// start prep at `scheduled_for − prep_minutes`. `None` = ASAP
+    /// (the historical path). Validated against vendor hours + horizon.
+    #[serde(default)]
+    pub scheduled_for: Option<chrono::DateTime<chrono::Utc>>,
     /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
     /// Validated against the DB; on success the discount is applied and a
     /// usage row recorded in the same transaction as the order.
@@ -2250,6 +2283,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,
@@ -2302,6 +2336,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,
@@ -2351,6 +2386,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,
@@ -2395,6 +2431,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,
@@ -2497,6 +2534,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,
@@ -2540,6 +2578,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            scheduled_for: None,
             chosen_display_currency: None,
             shipping_insurance: false,
             visitor_id: None,

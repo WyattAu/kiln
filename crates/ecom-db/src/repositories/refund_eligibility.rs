@@ -218,6 +218,8 @@ mod tests {
             fulfilment_method: "shipment".to_string(),
             vendor_id: None,
             locker_site_id: None,
+            scheduled_for: None,
+            scheduled_release_notified_at: None,
         }
     }
 

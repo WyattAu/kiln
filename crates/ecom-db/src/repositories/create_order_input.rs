@@ -148,6 +148,11 @@ pub struct CreateOrderInput<'a> {
     /// Order line items: `(variant_id, product_name, variant_name, price, quantity)`.
     pub items: &'a [ItemLine<'a>],
 
+    // ── Scheduling (Wave E2) ────────────────────────────────────────
+    /// Customer-chosen fire-at time (`None` = ASAP). The kitchen should
+    /// start prep at `scheduled_for − vendor prep_minutes`.
+    pub scheduled_for: Option<DateTime<Utc>>,
+
     // ── Promo (optional) ────────────────────────────────────────────
     /// Validated promo to apply. When set, a `promo_code_usages` row is
     /// inserted in the same transaction as the order.

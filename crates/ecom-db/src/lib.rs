@@ -1200,6 +1200,14 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )",
         "CREATE INDEX IF NOT EXISTS idx_product_modifier_options_group ON public.product_modifier_options (group_id, sort) WHERE is_active = true",
+        // ── Scheduled orders (from 1790000130_order_scheduling).
+        // `scheduled_for` = customer-chosen fire-at time (NULL = ASAP).
+        // `scheduled_release_notified_at` = the releaser worker's
+        // exactly-once release ping. No status-enum change — boards
+        // read `scheduled_for` for the Scheduled display stage.
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS scheduled_release_notified_at TIMESTAMPTZ",
+        "CREATE INDEX IF NOT EXISTS idx_orders_scheduled_release ON public.orders (status, scheduled_for) WHERE scheduled_for IS NOT NULL AND scheduled_release_notified_at IS NULL",
         // ── Payment-method type on Stripe payments (from
         // 1790000126_stripe_payment_method_type). Which method settled —
         // card, apple_pay, google_pay, link, alipay, wechat_pay, paypal,

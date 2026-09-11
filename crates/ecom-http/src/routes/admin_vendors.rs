@@ -213,3 +213,44 @@ pub async fn reset_staff_password(
         "note": "Store this password now — it is not retrievable later.",
     }))))
 }
+
+/// `GET /api/v1/vendors/{id}/slots?date=YYYY-MM-DD` — bookable
+/// fulfilment windows for one local date (Wave E2). Public; the
+/// checkout slot picker reads this. Empty list = closed that day.
+pub async fn vendor_slots(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let date_str = params.get("date").cloned().unwrap_or_default();
+    let date_local: chrono::NaiveDate = date_str
+        .parse()
+        .map_err(|_| CoreError::BadRequest("date must be YYYY-MM-DD".into()))?;
+    let vendor = state
+        .vendor_repo()
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .filter(|v| v.status == "active")
+        .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+    let offset = i64::from(ecom_core::tenancy::local_utc_offset_hours());
+    let slots = crate::services::scheduling::generate_slots(
+        &vendor.hours,
+        i64::from(vendor.prep_minutes),
+        date_local,
+        chrono::Utc::now(),
+        offset,
+    );
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "vendor_id": vendor.id,
+        "date": date_str,
+        "prep_minutes": vendor.prep_minutes,
+        "slots": slots
+            .iter()
+            .map(|s| serde_json::json!({
+                "start": s.start.to_rfc3339(),
+                "end": s.end.to_rfc3339(),
+            }))
+            .collect::<Vec<_>>(),
+    }))))
+}
