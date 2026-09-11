@@ -965,7 +965,7 @@ fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(
 /// Fetch variants from DB, validate stock, compute subtotal.
 /// A validated paid extra attached to an order line.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct SelectedExtra {
+pub(crate) struct SelectedExtra {
     pub id: Uuid,
     pub name: String,
     pub price: Decimal,
@@ -1103,7 +1103,7 @@ async fn fetch_and_validate_variants(
 /// Validate one line's flat extras: each must exist in the catalog,
 /// be active, and belong to the variant's product. Returns validated
 /// selections with frozen names + prices.
-fn resolve_line_extras(
+pub(crate) fn resolve_line_extras(
     extras_catalog: &std::collections::HashMap<Uuid, (Uuid, String, Decimal)>,
     extra_ids: &[Uuid],
     product_id: Option<Uuid>,
@@ -1133,7 +1133,7 @@ fn resolve_line_extras(
 /// Enforce group ownership, option membership, and min/max selection
 /// counts for one cart line. Returns the validated selections with
 /// frozen names + deltas.
-fn validate_modifier_groups(
+pub(crate) fn validate_modifier_groups(
     product_groups: &[ModifierGroupSummary],
     selections: &[CartModifierSelection],
     line_label: &str,

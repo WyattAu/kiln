@@ -25,6 +25,7 @@ pub mod fraud_repo;
 pub mod fsms_repo;
 pub mod fx_rates_repo;
 pub mod gdpr_repo;
+pub mod group_order_repo;
 pub mod identity_links;
 pub mod loyalty_repo;
 pub mod menu_item_ops_repo;

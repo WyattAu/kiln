@@ -605,6 +605,12 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub food_lockers: bool,
 
+    /// Group ordering: shared baskets with per-participant items and a
+    /// single placed order per session (Wave F1). Marketplace food
+    /// feature — off for commerce-only brands.
+    #[serde(default)]
+    pub group_order: bool,
+
     /// Optional orderable-hours window for licensing regimes that cap
     /// trading hours (e.g. an interim "11:00–23:00" food licence).
     /// Format `"HH:MM-HH:MM"` in the deployment's local time; empty =
@@ -685,6 +691,7 @@ impl Default for FeatureFlags {
             food_delivery: false,
             food_vending: false,
             food_lockers: false,
+            group_order: false,
             order_hours: String::new(),
             vendor_marketplace: false,
             // Deprecated

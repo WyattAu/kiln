@@ -57,6 +57,7 @@ pub mod fena;
 mod fx;
 mod gdpr;
 mod gocardless;
+mod group_sessions;
 pub(crate) mod health;
 mod loyalty;
 mod loyalty_redeem;
@@ -473,6 +474,35 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/orders/{token}/redeem-promo", post(orders::redeem_promo))
         // Customer self-service (Waves E4/E6)
         .route("/orders/{token}/cancel", post(orders::cancel_by_token))
+        // Group ordering (Wave F1, `group_order` feature-gated)
+        .route(
+            "/orders/group-sessions",
+            post(group_sessions::create_session),
+        )
+        .route(
+            "/orders/group-sessions/{code}",
+            get(group_sessions::get_session),
+        )
+        .route(
+            "/orders/group-sessions/{code}/join",
+            post(group_sessions::join),
+        )
+        .route(
+            "/orders/group-sessions/{code}/items",
+            post(group_sessions::add_item),
+        )
+        .route(
+            "/orders/group-sessions/{code}/pay",
+            post(group_sessions::pay_share),
+        )
+        .route(
+            "/orders/group-sessions/{code}/place",
+            post(group_sessions::place),
+        )
+        .route(
+            "/orders/group-sessions/{code}/cancel",
+            post(group_sessions::cancel),
+        )
         .route(
             "/orders/{token}/rider-location",
             get(orders::rider_location_by_token),
