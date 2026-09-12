@@ -558,13 +558,20 @@ async fn create_order_uncached(
     };
 
     // ── Phase 5: Generate order number + token ───────────────────
+    // 6 random base32 chars: the old 4-decimal-digit space collided
+    // under concurrent creation (observed as 500s on the fast local
+    // stack at ~13 orders/s — birthday bound ~118 orders/day).
     let now = chrono::Utc::now();
-    let order_number = format!(
-        "{}-{}-{:04}",
-        state.brand_config().brand.order_prefix,
-        now.format("%Y%m%d"),
-        rand::random::<u16>() % 10000
-    );
+    fn fresh_order_number(prefix: String, now: chrono::DateTime<chrono::Utc>) -> String {
+        use rand::Rng;
+        const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let mut rng = rand::rng();
+        let suffix: String = (0..6)
+            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+            .collect();
+        format!("{}-{}-{suffix}", prefix, now.format("%Y%m%d"))
+    }
+    let mut order_number = fresh_order_number(state.brand_config().brand.order_prefix.clone(), now);
     let token = Uuid::new_v4();
 
     // ── Phase 6: user_id was extracted at Phase 4c (voucher scope) ─
@@ -680,81 +687,100 @@ async fn create_order_uncached(
             })
             .collect();
 
-    let input = CreateOrderInput {
-        order_number: &order_number,
-        email: &body.email,
-        first_name: &body.first_name,
-        last_name: &body.last_name,
-        phone: body.phone.as_deref(),
-        notes: body.notes.as_deref(),
-        subtotal,
-        shipping_cost: shipping,
-        total,
-        shipping_insurance: body.shipping_insurance,
-        consent_age: body.consent_age,
-        consent_research: body.consent_research,
-        consent_terms: body.consent_terms,
-        consent_ads: body.consent_ads,
-        insurance_fee,
-        secure_token: token,
-        shipping_address: body.shipping_address.as_ref(),
-        billing_address: body.billing_address.as_ref(),
-        user_id,
-        payment_method: &body.payment_method,
-        vendor_id: order_vendor,
-        fulfilment_method,
-        locker_site_id,
-        scheduled_for: body.scheduled_for,
-        tip_amount,
-        locale: &body.locale,
-        display_currency: &display_currency,
-        display_total,
-        fx_rate_locked,
-        fx_rate_locked_at,
-        fx_rate_source: &fx_rate_source,
-        fx_rate_lock_expires_at,
-        items: items_for_repo.as_slice(),
-        // Refund quota applies automatically for signed-in customers.
-        apply_credit: user_id.is_some(),
-        applied_promo: applied_promo.map(|p| AppliedPromo {
-            promo_code_id: p.promo_code_id,
-            code: p.code,
-            discount_amount: p.discount_amount,
-            free_shipping: p.free_shipping,
-        }),
-        referral_code: body.ref_code.as_deref(),
-        attribution: if body.visitor_id.is_some()
-            || body.client_session_id.is_some()
-            || body.attribution_channel.is_some()
-            || body.utm_source.is_some()
-            || body.referrer.is_some()
-            || body.landing_path.is_some()
-        {
-            Some(OrderAttribution {
-                visitor_id: body.visitor_id.as_deref(),
-                client_session_id: body.client_session_id.as_deref(),
-                channel: body.attribution_channel.as_deref(),
-                utm_source: body.utm_source.as_deref(),
-                utm_medium: body.utm_medium.as_deref(),
-                utm_campaign: body.utm_campaign.as_deref(),
-                utm_content: body.utm_content.as_deref(),
-                utm_term: body.utm_term.as_deref(),
-                referrer: body.referrer.as_deref(),
-                landing_path: body.landing_path.as_deref(),
-            })
-        } else {
-            None
-        },
+    // Order insertion, retried once on an order-number collision
+    // (astronomically rare with the 6-char suffix, but a 500 is worse
+    // than a retry). The input is rebuilt per attempt because it
+    // borrows the order number.
+    let mut attempt: u32 = 0;
+    let mut attempt: u32 = 0;
+    let created: Result<(Uuid, String, Uuid), CoreError> = loop {
+        attempt += 1;
+        let input = CreateOrderInput {
+            order_number: &order_number,
+            email: &body.email,
+            first_name: &body.first_name,
+            last_name: &body.last_name,
+            phone: body.phone.as_deref(),
+            notes: body.notes.as_deref(),
+            subtotal,
+            shipping_cost: shipping,
+            total,
+            shipping_insurance: body.shipping_insurance,
+            consent_age: body.consent_age,
+            consent_research: body.consent_research,
+            consent_terms: body.consent_terms,
+            consent_ads: body.consent_ads,
+            insurance_fee,
+            secure_token: token,
+            shipping_address: body.shipping_address.as_ref(),
+            billing_address: body.billing_address.as_ref(),
+            user_id,
+            payment_method: &body.payment_method,
+            vendor_id: order_vendor,
+            fulfilment_method,
+            locker_site_id,
+            scheduled_for: body.scheduled_for,
+            tip_amount,
+            locale: &body.locale,
+            display_currency: &display_currency,
+            display_total,
+            fx_rate_locked,
+            fx_rate_locked_at,
+            fx_rate_source: &fx_rate_source,
+            fx_rate_lock_expires_at,
+            items: items_for_repo.as_slice(),
+            // Refund quota applies automatically for signed-in customers.
+            apply_credit: user_id.is_some(),
+            applied_promo: applied_promo.clone().map(|p| AppliedPromo {
+                promo_code_id: p.promo_code_id,
+                code: p.code,
+                discount_amount: p.discount_amount,
+                free_shipping: p.free_shipping,
+            }),
+            referral_code: body.ref_code.as_deref(),
+            attribution: if body.visitor_id.is_some()
+                || body.client_session_id.is_some()
+                || body.attribution_channel.is_some()
+                || body.utm_source.is_some()
+                || body.referrer.is_some()
+                || body.landing_path.is_some()
+            {
+                Some(OrderAttribution {
+                    visitor_id: body.visitor_id.as_deref(),
+                    client_session_id: body.client_session_id.as_deref(),
+                    channel: body.attribution_channel.as_deref(),
+                    utm_source: body.utm_source.as_deref(),
+                    utm_medium: body.utm_medium.as_deref(),
+                    utm_campaign: body.utm_campaign.as_deref(),
+                    utm_content: body.utm_content.as_deref(),
+                    utm_term: body.utm_term.as_deref(),
+                    referrer: body.referrer.as_deref(),
+                    landing_path: body.landing_path.as_deref(),
+                })
+            } else {
+                None
+            },
+        };
+        match state.order_repo().create_order_with_items(&input).await {
+            Ok(created) => break Ok(created),
+            Err(e)
+                if e.as_database_error()
+                    .map(|d| d.is_unique_violation())
+                    .unwrap_or(false)
+                    && attempt < 2 =>
+            {
+                drop(input);
+                tracing::warn!("order number collision — retrying with a fresh suffix");
+                order_number =
+                    fresh_order_number(state.brand_config().brand.order_prefix.clone(), now);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "create_order: FAILED to insert order with items");
+                break Err(CoreError::from(e));
+            }
+        }
     };
-
-    let (order_id, _, _) = state
-        .order_repo()
-        .create_order_with_items(&input)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "create_order: FAILED to insert order with items");
-            CoreError::Internal(e.into())
-        })?;
+    let (order_id, order_number, _) = created?;
 
     tracing::info!(order_id = %order_id, "create_order: order committed");
 
