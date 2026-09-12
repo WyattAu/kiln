@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use ecom_core::{ApiResponse, CoreError};
 
-use crate::middleware::auth::{AuthUser, RequireAdminOrManager};
+use crate::middleware::auth::{AuthUser, VendorScope};
 use crate::state::AppState;
 
 static CHAT_ATTEMPTS: std::sync::LazyLock<dashmap::DashMap<String, Vec<Instant>>> =
@@ -118,32 +118,96 @@ pub async fn post_customer_chat(
     }))))
 }
 
-/// `GET /admin/orders/{id}/chat` — staff thread view.
+/// `GET /admin/orders/{id}/chat` — staff thread view (vendor-scoped:
+/// vendor staff only see their own orders' threads; marks the thread
+/// read, driving the unread counters).
 ///
 /// # Errors
 ///
-/// 404 unknown order; 500 on DB failure.
+/// 404 unknown order; 403 foreign vendor order; 500 on DB failure.
 pub async fn get_admin_chat(
-    _auth: RequireAdminOrManager,
+    _auth: VendorScope,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    ensure_chat_visible(&state, _auth.0, id).await?;
     let messages = ecom_db::repositories::chat_repo::list_for_order(state.pool(), id, 200)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
+    let _ = ecom_db::repositories::chat_repo::mark_staff_read(state.pool(), id).await;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "messages": messages,
         "open": true,
     }))))
 }
 
-/// `POST /admin/orders/{id}/chat` — staff reply.
+/// Vendor-staff may only touch their own vendor's threads; admins
+/// (scope `None`) see everything.
+async fn ensure_chat_visible(
+    state: &AppState,
+    vendor_scope: Option<Uuid>,
+    order_id: Uuid,
+) -> Result<(), CoreError> {
+    let Some(vid) = vendor_scope else {
+        return Ok(());
+    };
+    let owner: Option<(Option<Uuid>,)> =
+        sqlx::query_as("SELECT vendor_id FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+    match owner {
+        Some((Some(v),)) if v == vid => Ok(()),
+        _ => Err(CoreError::Forbidden("Not your order".into())),
+    }
+}
+
+/// `GET /admin/chat/unread` — per-order unread customer-message counts
+/// for the board badges (vendor-scoped).
+pub async fn unread_counts(
+    _auth: VendorScope,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let counts: Vec<(uuid::Uuid, i64)> = match _auth.0 {
+        Some(vid) => {
+            sqlx::query_as(
+                r"SELECT m.order_id, COUNT(*)::bigint
+                     FROM order_chat_messages m
+                     JOIN orders o ON o.id = m.order_id
+                    WHERE m.sender_role = 'customer'
+                      AND m.hidden = false
+                      AND o.vendor_id = $1
+                      AND o.status IN ('paid', 'processing', 'ready_for_collection', 'pending_payment')
+                      AND (o.chat_staff_read_at IS NULL OR m.created_at > o.chat_staff_read_at)
+                    GROUP BY m.order_id",
+            )
+            .bind(vid)
+            .fetch_all(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+        }
+        None => {
+            ecom_db::repositories::chat_repo::unread_counts(state.pool())
+                .await
+                .map_err(|e| CoreError::Internal(e.into()))?
+        }
+    };
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "unread": counts.into_iter().map(|(id, n)| {
+            serde_json::json!({ "order_id": id, "count": n })
+        }).collect::<Vec<_>>(),
+    }))))
+}
+
+/// `POST /admin/orders/{id}/chat` — staff reply (vendor-scoped).
 ///
 /// # Errors
 ///
-/// 400 closed/empty; 500 on DB failure.
+/// 400 closed/empty; 403 foreign vendor order; 500 on DB failure.
 pub async fn post_admin_chat(
     auth: AuthUser,
+    scope: VendorScope,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<ChatPost>,
@@ -157,14 +221,17 @@ pub async fn post_admin_chat(
             "Message too long (2000 characters max)".into(),
         ));
     }
+    ensure_chat_visible(&state, scope.0, id).await?;
     let user_id = uuid::Uuid::parse_str(&auth.user_id).ok();
-    let id = ecom_db::repositories::chat_repo::insert_staff(state.pool(), id, user_id, text)
-        .await
-        .map_err(|e| CoreError::Internal(e.into()))?;
+    let message_id =
+        ecom_db::repositories::chat_repo::insert_staff(state.pool(), id, user_id, text)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+    let _ = ecom_db::repositories::chat_repo::mark_staff_read(state.pool(), id).await;
     #[cfg(feature = "realtime")]
-    publish(state.realtime_hub(), id, id, "vendor", text).await;
+    publish(state.realtime_hub(), id, message_id, "vendor", text).await;
     Ok(Json(ApiResponse::ok(serde_json::json!({
-        "id": id, "role": "vendor",
+        "id": message_id, "role": "vendor",
     }))))
 }
 

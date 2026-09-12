@@ -1212,6 +1212,8 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // inside the order total; never commissionable (commission
         // splits subtotal only).
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS tip_amount NUMERIC(10,2) NOT NULL DEFAULT 0",
+        // ── Chat unread tracking (from 1790000133_chat_unread).
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS chat_staff_read_at TIMESTAMPTZ",
         // ── Group ordering (from 1790000132_group_orders). Shared
         // baskets: host opens a session, participants join by code,
         // host places one combined order. `group_order` feature-gated.

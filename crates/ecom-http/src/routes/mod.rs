@@ -800,6 +800,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/orders/{id}/chat",
             get(chat::get_admin_chat).post(chat::post_admin_chat),
         )
+        .route("/admin/chat/unread", get(chat::unread_counts))
         .route(
             "/admin/orders/{id}/invoice",
             get(admin_orders::order_invoice),

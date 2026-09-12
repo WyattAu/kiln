@@ -88,3 +88,37 @@ pub async fn hide(pool: &PgPool, message_id: uuid::Uuid) -> sqlx::Result<bool> {
         .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// Mark staff as having read the thread now (drives unread counts).
+///
+/// # Errors
+///
+/// Propagates sqlx errors.
+pub async fn mark_staff_read(pool: &PgPool, order_id: uuid::Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE orders SET chat_staff_read_at = now() WHERE id = $1")
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Unread customer-message counts per order for a set of orders.
+/// Returns only orders with at least one unread message.
+///
+/// # Errors
+///
+/// Propagates sqlx errors.
+pub async fn unread_counts(pool: &PgPool) -> sqlx::Result<Vec<(uuid::Uuid, i64)>> {
+    sqlx::query_as(
+        r"SELECT m.order_id, COUNT(*)::bigint
+             FROM order_chat_messages m
+             JOIN orders o ON o.id = m.order_id
+            WHERE m.sender_role = 'customer'
+              AND m.hidden = false
+              AND o.status IN ('paid', 'processing', 'ready_for_collection', 'pending_payment')
+              AND (o.chat_staff_read_at IS NULL OR m.created_at > o.chat_staff_read_at)
+            GROUP BY m.order_id",
+    )
+    .fetch_all(pool)
+    .await
+}
