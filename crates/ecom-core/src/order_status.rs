@@ -77,7 +77,10 @@ impl OrderStatus {
                 | (Self::Delivered, Self::Refunded)
                 | (
                     Self::ReadyForCollection,
-                    Self::Collected | Self::Cancelled | Self::Refunded
+                    Self::Collected
+                        | Self::Delivered
+                        | Self::Cancelled
+                        | Self::Refunded
                 )
                 | (Self::Collected, Self::Refunded)
         );
@@ -168,6 +171,17 @@ impl std::str::FromStr for OrderStatus {
 #[cfg(test)]
 mod tests {
     use super::OrderStatus;
+
+    #[test]
+    fn ready_for_collection_can_transition_to_delivered() {
+        // Dispatch orders: the rider's delivery closes the order
+        // without passing through a collection step.
+        assert!(
+            OrderStatus::ReadyForCollection
+                .transition_to(OrderStatus::Delivered)
+                .is_ok()
+        );
+    }
 
     #[test]
     fn valid_transitions() {

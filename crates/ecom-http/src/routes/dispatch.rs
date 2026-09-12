@@ -453,6 +453,20 @@ pub async fn advance_assignment(
     .fetch_one(state.pool())
     .await?;
 
+    // Delivered assignment closes the order (Wave M2): the dispatch
+    // lifecycle owns the final transition for rider-delivered orders.
+    if body.status == "delivered"
+        && let Err(e) = sqlx::query(
+            "UPDATE orders SET status = 'delivered', updated_at = now()
+              WHERE id = $1 AND status = 'ready_for_collection'",
+        )
+        .bind(row.order_id)
+        .execute(state.pool())
+        .await
+    {
+        tracing::error!(error = %e, order_id = %row.order_id, "delivered assignment: order close failed");
+    }
+
     tracing::info!(
         assignment_id = %id,
         order_id = %row.order_id,
