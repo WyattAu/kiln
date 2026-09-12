@@ -21,6 +21,19 @@ pub async fn send_to_subs(
     body: &str,
     url: &str,
 ) -> (usize, Vec<String>) {
+    send_to_subs_rich(subs, title, body, url, None).await
+}
+
+/// Rich variant (Wave F7): `extra` fields are merged into the payload —
+/// `tag` (dedup/renotify), `actions`, `requireInteraction`.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_to_subs_rich(
+    subs: &[(String, String, String)],
+    title: &str,
+    body: &str,
+    url: &str,
+    extra: Option<serde_json::Value>,
+) -> (usize, Vec<String>) {
     let Ok(private_key) = std::env::var("VAPID_PRIVATE_KEY") else {
         tracing::warn!("VAPID_PRIVATE_KEY not set — push disabled, dropping notification");
         return (0, Vec::new());
@@ -28,12 +41,19 @@ pub async fn send_to_subs(
     let subject =
         std::env::var("VAPID_SUBJECT").unwrap_or_else(|_| "mailto:devops@homebite.org.uk".into());
 
-    let payload = serde_json::json!({
+    let mut payload_value = serde_json::json!({
         "title": title,
         "body": body,
         "url": url,
-    })
-    .to_string();
+    });
+    if let Some(extra) = extra
+        && let (Some(obj), Some(extra_obj)) = (payload_value.as_object_mut(), extra.as_object())
+    {
+        for (k, v) in extra_obj {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    let payload = payload_value.to_string();
 
     let Ok(client) = IsahcWebPushClient::new() else {
         tracing::warn!("push client init failed — dropping notification");
@@ -133,7 +153,14 @@ pub async fn queue_status_push(
                 .into_iter()
                 .map(|s| (s.endpoint, s.p256dh, s.auth))
                 .collect();
-            let (sent, pruned) = send_to_subs(&triples, &title, &body_text, &url).await;
+            let extra = serde_json::json!({
+                "tag": format!("order-{order_id}"),
+                "renotify": true,
+                "actions": [{ "action": "track", "title": "Track order" }],
+                "requireInteraction": new_status == "ready_for_collection",
+            });
+            let (sent, pruned) =
+                send_to_subs_rich(&triples, &title, &body_text, &url, Some(extra)).await;
             for endpoint in pruned {
                 let _ = repo.unsubscribe(&endpoint).await;
             }
