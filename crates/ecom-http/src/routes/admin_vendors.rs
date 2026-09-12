@@ -9,6 +9,7 @@ use axum::{
 };
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, pagination::PaginationParams};
 use ecom_db::repositories::vendor_repo::{CreateVendor, UpdateVendor};
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -252,5 +253,108 @@ pub async fn vendor_slots(
                 "end": s.end.to_rfc3339(),
             }))
             .collect::<Vec<_>>(),
+    }))))
+}
+
+// ── Fulfilment options (Wave M2): all delivery forms for an address ──
+
+/// `GET /api/v1/vendors/{id}/fulfilment-options?postcode=` — every
+/// available fulfilment form for this vendor at that address, with
+/// fees and ETAs. The checkout renders exactly what this returns.
+#[utoipa::path(get, path = "/api/v1/vendors/{id}/fulfilment-options",
+    responses((status = 200, description = "Available fulfilment forms"),
+              (status = 404, description = "Vendor not found"))
+)]
+pub async fn vendor_fulfilment_options(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use crate::services::geocode::geocode_postcode;
+    let vendor = state
+        .vendor_repo()
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .filter(|v| v.status == "active")
+        .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+
+    let postcode = params.get("postcode").map(String::as_str).unwrap_or("");
+    let geo = if postcode.is_empty() {
+        None
+    } else {
+        let client = crate::http_client::build_http_client();
+        geocode_postcode(&client, postcode).await
+    };
+
+    let prep = i64::from(vendor.prep_minutes);
+    let collection = serde_json::json!({
+        "available": true,
+        "eta_minutes": prep + 5,
+        "fee": 0,
+    });
+
+    // Pickup points: any active site counts as available; report the
+    // nearest when the address resolved.
+    let sites: Vec<(Uuid, String, Option<f64>, Option<f64>)> =
+        sqlx::query_as("SELECT id, name, lat, lng FROM locker_sites WHERE status = 'active'")
+            .fetch_all(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+    let nearest = geo.and_then(|(glat, glng)| {
+        sites
+            .iter()
+            .filter_map(|(sid, name, lat, lng)| {
+                lat.zip(*lng).map(|(la, lo)| {
+                    (
+                        (sid, name, la, lo),
+                        crate::routes::orders::haversine_km(glat, glng, la, lo),
+                    )
+                })
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    });
+    let pickup = serde_json::json!({
+        "available": !sites.is_empty(),
+        "fee": 0,
+        "eta_minutes": prep + 35,
+        "sites": sites.len(),
+        "nearest": nearest.as_ref().map(|((_, name, _, _), km)| {
+            serde_json::json!({"name": name, "distance_km": (km * 10.0).round() / 10.0})
+        }),
+    });
+
+    // Dispatch: the geocode must fall inside an active rider zone.
+    let dispatch = match geo {
+        Some((lat, lng)) => {
+            let zone: Option<(Uuid, String, Decimal)> = sqlx::query_as(
+                r"SELECT id, name, delivery_fee FROM dispatch_zones
+                  WHERE ST_Contains(area, ST_SetSRID(ST_MakePoint($1, $2), 4326))
+                  ORDER BY created_at ASC LIMIT 1",
+            )
+            .bind(lng)
+            .bind(lat)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+            match zone {
+                Some((_, name, fee)) => serde_json::json!({
+                    "available": true,
+                    "zone": name,
+                    "fee": fee,
+                    "eta_minutes": prep + 15 + 20,
+                }),
+                None => serde_json::json!({"available": false, "reason": "outside delivery zones"}),
+            }
+        }
+        None => serde_json::json!({"available": false, "reason": "postcode needed"}),
+    };
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "vendor_id": vendor.id,
+        "prep_minutes": vendor.prep_minutes,
+        "collection": collection,
+        "pickup_point": pickup,
+        "dispatch": dispatch,
     }))))
 }

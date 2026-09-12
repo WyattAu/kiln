@@ -491,6 +491,23 @@ async fn submit_fulfilment_strategy(
         .and_then(|(sid,)| sid)
         .map(|s| s.to_string())
         .unwrap_or_default()
+    } else if method == ecom_fulfilment::FulfilmentMethod::Dispatch {
+        // Wave M2: the delivery address snapshot carries the geocode —
+        // nearest-rider auto-assign reads it as "lat,lng".
+        sqlx::query_as::<_, (Option<serde_json::Value>,)>(
+            "SELECT delivery_address FROM orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(state.pool())
+        .await
+        .ok()
+        .and_then(|(addr,)| addr)
+        .and_then(|addr| {
+            let lat = addr.get("lat")?.as_f64()?;
+            let lng = addr.get("lng")?.as_f64()?;
+            Some(format!("{lat},{lng}"))
+        })
+        .unwrap_or_default()
     } else {
         String::new()
     };

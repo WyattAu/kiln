@@ -96,6 +96,13 @@ pub struct UpdateMyVendor {
     pub hours: Option<serde_json::Value>,
     #[serde(default)]
     pub prep_minutes: Option<i32>,
+    /// Wave M3: vendor self-delivery toggle + pricing/radius.
+    #[serde(default)]
+    pub vendor_delivers: Option<bool>,
+    #[serde(default)]
+    pub vendor_delivery_fee: Option<Decimal>,
+    #[serde(default)]
+    pub vendor_delivery_radius_km: Option<f64>,
 }
 
 /// `PATCH /admin/vendor/mine` — opening hours + prep time only (the
@@ -125,6 +132,9 @@ pub async fn update_my_vendor(
         status: None,
         lat: None,
         lng: None,
+        vendor_delivers: None,
+        vendor_delivery_fee: None,
+        vendor_delivery_radius_km: None,
     };
     let updated = state
         .vendor_repo()

@@ -221,6 +221,7 @@ mod tests {
             scheduled_for: None,
             scheduled_release_notified_at: None,
             tip_amount: Decimal::ZERO,
+            delivery_address: None,
         }
     }
 

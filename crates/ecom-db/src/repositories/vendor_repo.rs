@@ -57,6 +57,13 @@ pub struct VendorRow {
     /// Approved-review count across the vendor's products.
     #[sqlx(default)]
     pub review_count: i64,
+    /// Vendor runs their own delivery (Wave M3).
+    #[sqlx(default)]
+    pub vendor_delivers: bool,
+    #[sqlx(default)]
+    pub vendor_delivery_fee: Decimal,
+    #[sqlx(default)]
+    pub vendor_delivery_radius_km: f64,
 }
 
 /// A vendor with catalog/order aggregates for admin listings.
@@ -139,6 +146,13 @@ pub struct UpdateVendor {
     pub status: Option<String>,
     /// Platform commission percent.
     pub commission_percent: Option<Decimal>,
+    /// Vendor runs their own delivery (Wave M3).
+    #[serde(default)]
+    pub vendor_delivers: Option<bool>,
+    #[serde(default)]
+    pub vendor_delivery_fee: Option<Decimal>,
+    #[serde(default)]
+    pub vendor_delivery_radius_km: Option<f64>,
 }
 
 /// Repository for marketplace vendors + the commission ledger.
@@ -213,6 +227,7 @@ impl VendorRepo {
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
                      created_at, updated_at, lat, lng, cuisine, tags,
+                         vendor_delivers, vendor_delivery_fee, vendor_delivery_radius_km,
                      COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE id = $1",
@@ -228,6 +243,7 @@ impl VendorRepo {
             r"SELECT id, name, slug, logo_url, hero_image_url, address, hours,
                      phone, prep_minutes, status, commission_percent,
                      created_at, updated_at, lat, lng, cuisine, tags,
+                         vendor_delivers, vendor_delivery_fee, vendor_delivery_radius_km,
                      COALESCE((SELECT AVG(r.rating)::numeric FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true), 0) AS avg_rating,
                      (SELECT COUNT(r.id) FROM product_reviews r JOIN products p2 ON p2.id = r.product_id WHERE p2.vendor_id = vendors.id AND r.is_approved = true) AS review_count
                FROM vendors WHERE slug = $1",
@@ -283,11 +299,16 @@ impl VendorRepo {
                      lng = COALESCE($12, lng),
                      cuisine = COALESCE($13, cuisine),
                      tags = COALESCE($14, tags),
+                     vendor_delivers = COALESCE($15, vendor_delivers),
+                     vendor_delivery_fee = COALESCE($16, vendor_delivery_fee),
+                     vendor_delivery_radius_km = COALESCE($17, vendor_delivery_radius_km),
                      updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, logo_url, hero_image_url, address, hours,
                          phone, prep_minutes, status, commission_percent,
-                         created_at, updated_at, lat, lng, cuisine, tags",
+                         created_at, updated_at, lat, lng, cuisine, tags,
+                         vendor_delivers, vendor_delivery_fee, vendor_delivery_radius_km,
+                         vendor_delivers, vendor_delivery_fee, vendor_delivery_radius_km",
         )
         .bind(id)
         .bind(&input.name)
@@ -303,6 +324,9 @@ impl VendorRepo {
         .bind(input.lng)
         .bind(&input.cuisine)
         .bind(input.tags.as_deref().unwrap_or(&[]))
+        .bind(input.vendor_delivers)
+        .bind(input.vendor_delivery_fee)
+        .bind(input.vendor_delivery_radius_km)
         .fetch_one(&self.pool)
         .await
     }

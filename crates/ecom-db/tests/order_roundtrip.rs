@@ -61,6 +61,7 @@ fn fixture_input(
         fulfilment_method: leak("collection".to_string()),
         locker_site_id: None,
         scheduled_for,
+        delivery_address: None,
         tip_amount: Decimal::new(200, 2),
         locale: leak("en".to_string()),
         display_currency: leak("GBP".to_string()),

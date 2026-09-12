@@ -153,6 +153,11 @@ pub struct CreateOrderInput<'a> {
     /// start prep at `scheduled_for − vendor prep_minutes`.
     pub scheduled_for: Option<DateTime<Utc>>,
 
+    // ── Dispatch checkout (Wave M2) ────────────────────────────────
+    /// Delivery address snapshot for dispatch/vendor-delivery orders
+    /// (same freeze-at-order-time discipline as `shipping_address`).
+    pub delivery_address: Option<&'a serde_json::Value>,
+
     // ── Tipping (Wave E3) ───────────────────────────────────────────
     /// Customer tip for the courier. Server-clamped; already included
     /// in `total`. Never commissionable.

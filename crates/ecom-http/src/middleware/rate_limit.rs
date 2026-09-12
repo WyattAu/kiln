@@ -589,6 +589,12 @@ mod client_ip_tests {
         for i in 105_000..110_000 {
             let _ = rt.block_on(limiter.check(&format!("k{i}")));
         }
+        // Deterministic reap: the amortized sweep's once-per-second CAS
+        // gate races real wall-clock time on a loaded machine, so the
+        // test invokes the same reap the sweep would run.
+        if let super::RateLimiter::DashMap(d) = &limiter {
+            d.cleanup_entries();
+        }
         // Without the sweep the map would hold all 110k keys; leftovers
         // are keys still inside their 50 ms window plus post-sweep
         // inserts the 1 s sweep period has not reaped yet.

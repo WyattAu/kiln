@@ -487,6 +487,7 @@ pub async fn place(
         fulfilment_method: leak("collection".into()),
         locker_site_id: session.locker_site_id,
         scheduled_for: None,
+        delivery_address: None,
         tip_amount: Decimal::ZERO,
         locale: leak("en".into()),
         display_currency: leak("GBP".into()),

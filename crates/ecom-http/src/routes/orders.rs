@@ -447,6 +447,8 @@ async fn create_order_uncached(
         "shipment" => "shipment",
         "collection" if state.brand_config().features.food_ops => "collection",
         "locker" if state.brand_config().features.food_lockers => "locker",
+        "dispatch" if state.brand_config().features.food_delivery => "dispatch",
+        "vendor_delivery" if state.brand_config().features.food_ops => "vendor_delivery",
         other => {
             return Err(CoreError::BadRequest(format!(
                 "fulfilment method '{other}' is not available on this store"
@@ -473,6 +475,99 @@ async fn create_order_uncached(
         None
     };
 
+    // ── Phase 3c: Dispatch checkout (Wave M2) ──────────────────────
+    // The delivery address is required and geocoded (postcodes.io);
+    // the geocode must fall inside an active rider zone (ST_Contains)
+    // whose per-zone fee becomes the shipping cost. Fails closed: an
+    // unresolvable postcode or no covering zone rejects the order.
+    let mut dispatch_geo: Option<(f64, f64)> = None;
+    let dispatch_zone: Option<(Uuid, String, Decimal)> = if fulfilment_method == "dispatch" {
+        let address = body.shipping_address.as_ref().ok_or_else(|| {
+            CoreError::BadRequest("delivery address is required for dispatch".into())
+        })?;
+        let postcode = address
+            .get("postcode")
+            .and_then(|p| p.as_str())
+            .ok_or_else(|| CoreError::BadRequest("delivery address needs a postcode".into()))?;
+        let client = crate::http_client::build_http_client();
+        let Some((lat, lng)) = crate::services::geocode::geocode_postcode(&client, postcode).await
+        else {
+            return Err(CoreError::BadRequest(
+                "We couldn't resolve that postcode — check it and try again".into(),
+            ));
+        };
+        dispatch_geo = Some((lat, lng));
+        let zone = sqlx::query_as::<_, (Uuid, String, Decimal)>(
+            r"SELECT id, name, delivery_fee FROM dispatch_zones
+              WHERE ST_Contains(area, ST_SetSRID(ST_MakePoint($1, $2), 4326))
+              ORDER BY created_at ASC LIMIT 1",
+        )
+        .bind(lng)
+        .bind(lat)
+        .fetch_optional(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| {
+            CoreError::BadRequest(
+                "We don't deliver to that postcode yet — collection or a pickup point still works"
+                    .into(),
+            )
+        })?;
+        Some(zone)
+    } else {
+        None
+    };
+
+    // Vendor self-delivery (Wave M3): the vendor must flag it, and the
+    // geocoded address must sit inside their radius. Fee = vendor's own.
+    let vendor_delivery: Option<(Decimal,)> = if fulfilment_method == "vendor_delivery" {
+        let Some(vid) = order_vendor else {
+            return Err(CoreError::BadRequest(
+                "vendor_delivery needs a restaurant basket".into(),
+            ));
+        };
+        let vendor = state
+            .vendor_repo()
+            .get(vid)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
+        if !vendor.vendor_delivers {
+            return Err(CoreError::BadRequest(
+                "This kitchen doesn't offer delivery to your door".into(),
+            ));
+        }
+        let address = body.shipping_address.as_ref().ok_or_else(|| {
+            CoreError::BadRequest("delivery address is required for delivery".into())
+        })?;
+        let postcode = address
+            .get("postcode")
+            .and_then(|p| p.as_str())
+            .ok_or_else(|| CoreError::BadRequest("delivery address needs a postcode".into()))?;
+        let client = crate::http_client::build_http_client();
+        let Some((lat, lng)) = crate::services::geocode::geocode_postcode(&client, postcode).await
+        else {
+            return Err(CoreError::BadRequest(
+                "We couldn't resolve that postcode — check it and try again".into(),
+            ));
+        };
+        let Some((vlat, vlng)) = vendor.lat.zip(vendor.lng) else {
+            return Err(CoreError::BadRequest(
+                "This kitchen can't verify delivery distance yet".into(),
+            ));
+        };
+        let km = crate::routes::orders::haversine_km(vlat, vlng, lat, lng);
+        if km > vendor.vendor_delivery_radius_km {
+            return Err(CoreError::BadRequest(
+                "That address is outside this kitchen's delivery radius".into(),
+            ));
+        }
+        dispatch_geo = Some((lat, lng));
+        Some((vendor.vendor_delivery_fee,))
+    } else {
+        None
+    };
+
     // ── Phase 4: Calculate shipping (honouring promo free_shipping) ──
     // Collection and locker orders carry no shipping — the strategy owns
     // fulfilment economics; the flat zone fee is the shipment strategy's
@@ -480,6 +575,11 @@ async fn create_order_uncached(
     let shipping_config = &state.brand_config().shipping;
     let shipping = if matches!(fulfilment_method, "collection" | "locker") {
         Decimal::ZERO
+    } else if let Some((zone_fee,)) = &vendor_delivery {
+        *zone_fee
+    } else if let Some((_, _, zone_fee)) = &dispatch_zone {
+        // Dispatch: the zone's per-drop fee replaces the country table.
+        *zone_fee
     } else {
         calculate_shipping(
             country,
@@ -692,6 +792,24 @@ async fn create_order_uncached(
     // than a retry). The input is rebuilt per attempt because it
     // borrows the order number.
     let mut attempt: u32 = 0;
+    // Delivery address snapshot with the geocode baked in — the
+    // dispatch strategy reads lat/lng for nearest-rider auto-assign.
+    let delivery_addr_snapshot = if matches!(fulfilment_method, "dispatch" | "vendor_delivery") {
+        dispatch_geo.map(|(lat, lng)| {
+            let mut addr = body
+                .shipping_address
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(obj) = addr.as_object_mut() {
+                obj.insert("lat".into(), serde_json::json!(lat));
+                obj.insert("lng".into(), serde_json::json!(lng));
+            }
+            addr
+        })
+    } else {
+        None
+    };
+
     let mut attempt: u32 = 0;
     let created: Result<(Uuid, String, Uuid), CoreError> = loop {
         attempt += 1;
@@ -721,6 +839,7 @@ async fn create_order_uncached(
             locker_site_id,
             scheduled_for: body.scheduled_for,
             tip_amount,
+            delivery_address: delivery_addr_snapshot.as_ref(),
             locale: &body.locale,
             display_currency: &display_currency,
             display_total,

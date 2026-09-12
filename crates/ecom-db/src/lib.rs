@@ -1214,6 +1214,13 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS tip_amount NUMERIC(10,2) NOT NULL DEFAULT 0",
         // ── Chat unread tracking (from 1790000133_chat_unread).
         "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS chat_staff_read_at TIMESTAMPTZ",
+        // ── Dispatch checkout (from 1790000135_dispatch_checkout).
+        "ALTER TABLE public.dispatch_zones ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(10,2) NOT NULL DEFAULT 2.50",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_address JSONB",
+        // ── Vendor self-delivery (from 1790000136_vendor_self_delivery).
+        "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivers BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivery_fee NUMERIC(10,2) NOT NULL DEFAULT 2.50",
+        "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivery_radius_km DOUBLE PRECISION NOT NULL DEFAULT 5.0",
         // ── Group ordering (from 1790000132_group_orders). Shared
         // baskets: host opens a session, participants join by code,
         // host places one combined order. `group_order` feature-gated.

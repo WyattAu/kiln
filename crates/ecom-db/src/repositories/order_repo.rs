@@ -82,6 +82,9 @@ pub struct OrderRow {
     /// Customer tip for the courier (Wave E3; already inside `total`).
     #[sqlx(default)]
     pub tip_amount: Decimal,
+    /// Delivery address snapshot (dispatch/vendor-delivery; Wave M2).
+    #[sqlx(default)]
+    pub delivery_address: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -214,7 +217,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders",
         );
         push_order_conditions(&mut data, filters);
@@ -242,7 +245,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE id = $1",
         )
         .bind(id)
@@ -273,7 +276,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount",
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address",
         )
         .bind(id)
         .bind(status)
@@ -324,7 +327,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE secure_token = $1",
         )
         .bind(token)
@@ -370,7 +373,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -399,7 +402,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE user_id = $1 AND order_number = $2",
         )
         .bind(user_id)
@@ -421,7 +424,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE email = $1 AND order_number = $2",
         )
         .bind(email)
@@ -439,7 +442,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders WHERE email = $1 ORDER BY created_at DESC",
         )
         .bind(email)
@@ -477,7 +480,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
               FROM orders WHERE created_at >= $1::timestamptz AND created_at <= $2::timestamptz";
         let orders = if let Some(s) = status {
             let sql = format!(
@@ -510,7 +513,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount",
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address",
         )
         .bind(id)
         .fetch_one(&self.pool)
@@ -555,10 +558,10 @@ impl OrderRepo {
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
                                   consent_age, consent_research, consent_terms, consent_ads,
-                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, tip_amount)
+                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, tip_amount, delivery_address)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32, $33, $34, $35, $36, $37)
+                       $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -600,6 +603,7 @@ impl OrderRepo {
         .bind(input.locker_site_id)
         .bind(input.scheduled_for)
         .bind(input.tip_amount)
+        .bind(input.delivery_address)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1355,7 +1359,7 @@ impl OrderRepo {
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
                      display_currency, display_total, fx_rate_locked, fx_rate_locked_at,
                      fx_rate_source, fx_rate_lock_expires_at, discount_amount, promo_code, credit_applied,
-                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount
+                     fulfilment_method, vendor_id, locker_site_id, scheduled_for, scheduled_release_notified_at, tip_amount, delivery_address
                FROM orders
                WHERE status = 'paid'::order_status
                  AND capi_sent_at IS NULL
