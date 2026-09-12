@@ -3631,6 +3631,13 @@ impl DeliveryRunPort for DeliveryRunAdapter {
     async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.maybe_advance_to_in_transit(run_id).await
     }
+    async fn reorder_pending_stops(
+        &self,
+        run_id: Uuid,
+        ordered_ids: &[Uuid],
+    ) -> Result<Vec<delivery_run_repo::RunStop>, sqlx::Error> {
+        self.repo.reorder_pending_stops(run_id, ordered_ids).await
+    }
     async fn complete_run(
         &self,
         run_id: Uuid,

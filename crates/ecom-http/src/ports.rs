@@ -2028,6 +2028,12 @@ pub trait DeliveryRunPort: Send + Sync {
         door_label: Option<&str>,
     ) -> Result<(bool, Option<Uuid>), sqlx::Error>;
     async fn maybe_advance_to_in_transit(&self, run_id: Uuid) -> Result<(), sqlx::Error>;
+    /// Wave F8: reorder the run's pending stops to the given order.
+    async fn reorder_pending_stops(
+        &self,
+        run_id: Uuid,
+        ordered_ids: &[Uuid],
+    ) -> Result<Vec<delivery_run_repo::RunStop>, sqlx::Error>;
     async fn complete_run(&self, run_id: Uuid, rider_profile_id: Uuid)
     -> Result<bool, sqlx::Error>;
     async fn stop_email_context(

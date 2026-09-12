@@ -636,3 +636,95 @@ async fn send_locker_ready_email(
         tracing::warn!(error = %e, "locker-ready email failed (non-fatal)");
     }
 }
+
+/// `POST /admin/runs/{id}/optimize` — reorder the run's pending stops
+/// by distance (nearest-neighbour + 2-opt, Wave F8). Coordinates come
+/// from each stop's locker site / vendor pin; stops without a usable
+/// pin keep their relative order at the tail.
+#[derive(Debug, serde::Deserialize)]
+pub struct OptimizeRun {
+    /// Optional rider convenience: seed the route from these ids.
+    #[serde(default)]
+    pub keep_order: bool,
+}
+
+pub async fn optimize_run(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use crate::services::route_optimizer::{RouteStop, optimize};
+
+    let repo = state.delivery_run_repo();
+    let stops = repo
+        .run_stops(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    // Only pending DROPOFF stops are movable (pickups happen first, at
+    // the vendor; done stops keep their place).
+    let pending: Vec<_> = stops
+        .iter()
+        .filter(|s| s.status == "pending" && s.kind == "dropoff")
+        .collect();
+
+    // Resolve a pin for each pending stop: locker site first, else the
+    // order's vendor.
+    let mut pinned: Vec<(Uuid, RouteStop)> = Vec::new();
+    let mut unpinned: Vec<Uuid> = Vec::new();
+    for stop in &pending {
+        let pin: Option<(Option<f64>, Option<f64>)> = if let Some(site) = stop.locker_site_id {
+            sqlx::query_as::<_, (Option<f64>, Option<f64>)>(
+                "SELECT lat, lng FROM locker_sites WHERE id = $1",
+            )
+            .bind(site)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .filter(|(la, lo)| la.is_some() && lo.is_some())
+        } else if let Some(order_id) = stop.order_id {
+            sqlx::query_as::<_, (Option<f64>, Option<f64>)>(
+                "SELECT v.lat, v.lng FROM orders o JOIN vendors v ON v.id = o.vendor_id
+                  WHERE o.id = $1",
+            )
+            .bind(order_id)
+            .fetch_optional(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .filter(|(la, lo)| la.is_some() && lo.is_some())
+        } else {
+            None
+        };
+        match pin {
+            Some((Some(lat), Some(lng))) => pinned.push((
+                stop.id,
+                RouteStop {
+                    index: pinned.len(),
+                    lat,
+                    lng,
+                },
+            )),
+            _ => unpinned.push(stop.id),
+        }
+    }
+
+    // Optimized pinned order; un-pinned stops append in original order.
+    let mut ordered: Vec<Uuid> = if pinned.len() > 1 {
+        let pts: Vec<RouteStop> = pinned.iter().map(|(_, p)| *p).collect();
+        optimize(&pts).into_iter().map(|i| pinned[i].0).collect()
+    } else {
+        pinned.iter().map(|(id, _)| *id).collect()
+    };
+    ordered.extend(unpinned);
+
+    let updated = repo
+        .reorder_pending_stops(id, &ordered)
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Protocol(msg) => CoreError::BadRequest(msg.clone()),
+            _ => CoreError::Internal(e.into()),
+        })?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "optimized": ordered.len(),
+        "stops": updated,
+    }))))
+}

@@ -1422,6 +1422,10 @@ fn delivery_routes() -> Router<AppState> {
         .route("/courier/stops/{id}/drop", post(courier::drop_stop))
         .route("/admin/courier/runs", get(courier::admin_active_runs))
         .route(
+            "/admin/courier/runs/{id}/optimize",
+            post(courier::optimize_run),
+        )
+        .route(
             "/admin/locker-sites",
             get(courier::admin_locker_sites).post(courier::admin_create_locker_site),
         )

@@ -475,6 +475,53 @@ impl DeliveryRunRepo {
         };
         Ok(ecom_auth::hash_pickup_code(code) == hash)
     }
+
+    /// Reorder the PENDING stops of a run to match `ordered_ids`
+    /// (other stops keep their sequence). Returns the reordered stops.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `sqlx::Error`.
+    pub async fn reorder_pending_stops(
+        &self,
+        run_id: Uuid,
+        ordered_ids: &[Uuid],
+    ) -> sqlx::Result<Vec<RunStop>> {
+        let mut tx = self.pool.begin().await?;
+        // Existing pending stops, to guard against foreign ids.
+        let pending: Vec<Uuid> = sqlx::query_scalar(
+            r"SELECT id FROM delivery_run_stops
+              WHERE run_id = $1 AND status = 'pending' ORDER BY seq ASC",
+        )
+        .bind(run_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let valid: std::collections::HashSet<Uuid> = pending.iter().copied().collect();
+        let provided: std::collections::HashSet<Uuid> = ordered_ids.iter().copied().collect();
+        if provided != valid {
+            tx.rollback().await?;
+            return Err(sqlx::Error::Protocol(
+                "optimize must include exactly the run's pending stops".into(),
+            ));
+        }
+        // Anchor the optimized tail after the highest already-used seq.
+        let (max_seq,): (i32,) = sqlx::query_as(
+            "SELECT COALESCE(MAX(seq), 0) FROM delivery_run_stops WHERE run_id = $1",
+        )
+        .bind(run_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        for (i, id) in ordered_ids.iter().enumerate() {
+            sqlx::query("UPDATE delivery_run_stops SET seq = $3 WHERE id = $1 AND run_id = $2")
+                .bind(id)
+                .bind(run_id)
+                .bind(max_seq.saturating_add(1).saturating_add(i as i32))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.run_stops(run_id).await
+    }
 }
 
 /// A new stop to insert into a run.
