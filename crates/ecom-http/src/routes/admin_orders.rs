@@ -129,6 +129,18 @@ pub async fn update_order_status(
         ));
     }
 
+    // ── Dispatch handover (Wave M2) ─────────────────────────────────
+    // When a dispatch order is marked ready, offer it to the rider
+    // board (idempotent per order). Counter-paid dispatch orders never
+    // pass the payment pipeline, so the kitchen-ready transition is
+    // their handover moment.
+    if body.status == "ready_for_collection"
+        && order.fulfilment_method == "dispatch"
+        && let Err(e) = ops_dispatch::schema::offer_assignment(state.pool(), id).await
+    {
+        tracing::error!(error = %e, order_id = %id, "dispatch offer failed");
+    }
+
     // ── Emit domain event for collection completion ────────────────
     // When an order transitions to "collected", publish an event so the
     // dispatch board and order status page show real-time updates.
