@@ -499,7 +499,7 @@ async fn create_order_uncached(
         dispatch_geo = Some((lat, lng));
         let zone = sqlx::query_as::<_, (Uuid, String, Decimal)>(
             r"SELECT id, name, delivery_fee FROM dispatch_zones
-              WHERE ST_Contains(area, ST_SetSRID(ST_MakePoint($1, $2), 4326))
+              WHERE ST_Contains(area, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography)
               ORDER BY created_at ASC LIMIT 1",
         )
         .bind(lng)
