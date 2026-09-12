@@ -52,7 +52,14 @@ function getProductIds() {
   try {
     const body = JSON.parse(res.body);
     // Orders take variant_id — flatten the embedded variants.
-    productIdCache = (body.data || []).flatMap(p => (p.variants || []).map(v => v.id));
+    // Wave E1: keep each dish's required modifier groups — a realistic
+    // client satisfies required selections, so the bench does too.
+    productIdCache = (body.data || []).flatMap(p => {
+      const groups = (p.modifier_groups || [])
+        .filter(g => g.required)
+        .map(g => ({ group_id: g.id, option_ids: g.options.slice(0, Math.max(1, g.min_select || 1)).map(o => o.id) }));
+      return (p.variants || []).map(v => ({ id: v.id, modifier_groups: groups }));
+    });
   } catch { productIdCache = []; }
   return productIdCache;
 }
