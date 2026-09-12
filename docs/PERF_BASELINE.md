@@ -153,3 +153,17 @@ Notes:
 
 Cutover to this stack awaits the cloudflared tunnel token — see
 `homebite_mono/docs/CUTOVER_RUNBOOK.md`.
+
+## Post-cutover public latency: 2026-09-12 (through the tunnel)
+
+`https://api.homebite.org.uk` (Cloudflare edge → tunnel → cachyos):
+
+| Path | latency |
+|------|---------|
+| public health (direct clients) | 108–192 ms |
+| site worker path (homebite.org.uk/api/* → edge → tunnel) | ~128 ms |
+| box-local (control) | 14–20 ms |
+
+The public figure is dominated by client→edge RTT + the box's uplink
+hop; there are no cold starts (the old Render free tier spiked to
+seconds). Render is suspended; DR = re-point the CNAME + resume.
