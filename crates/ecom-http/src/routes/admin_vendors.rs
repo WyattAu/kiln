@@ -329,7 +329,7 @@ pub async fn vendor_fulfilment_options(
         Some((lat, lng)) => {
             let zone: Option<(Uuid, String, Decimal)> = sqlx::query_as(
                 r"SELECT id, name, delivery_fee FROM dispatch_zones
-                  WHERE ST_Contains(area, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography)
+                  WHERE ST_Covers(area, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography)
                   ORDER BY created_at ASC LIMIT 1",
             )
             .bind(lng)
