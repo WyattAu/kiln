@@ -122,3 +122,34 @@ Local server (v1.68.1) against Supabase transaction pooler (:6543):
   execution or explicit DEALLOCATE handling — deferred.
 Decision: stay on session pooler (:5432), DB_MAX_CONNECTIONS=10. The
 :6543 path ships disabled; revisit when the statement-handling fix lands.
+
+## Phase H baseline: 2026-09-12 (engine v1.81.1, CachyOS self-host)
+
+Stack: local docker on cachyos-x8664 (4-core, 7.7G) — postgres
+(postgis+pgvector pg17, Unix-domain-adjacent socket latency), redis,
+api `v1.81.1`. Data = full Supabase restore (139 users / 85 orders).
+Bench: k6 `dinner-rush.js` 1m RPS_TARGET=30 against 127.0.0.1:15434.
+
+| Scenario | Render+Supabase p50/p95 | CachyOS local p50/p95 |
+|----------|------------------------|----------------------|
+| menu browse | 57.5 / 2204 ms | **~2 / 35-42 ms** |
+| order placement | 43.1 / 1434 ms | **~2.5 / 38-49 ms** |
+| single health | ~100 ms median | **~15-20 ms** |
+
+Notes:
+- The Supabase session-pooler RTT (~90 ms per round trip) is gone —
+  the DB hop is now loopback.
+- The 15-connection ceiling is gone (`DB_MAX_CONNECTIONS` raised on
+  the box env; local PG has no pooler cap).
+- **Rate-limit discovery**: under 10-30 RPS from one IP the admission
+  layer 429s by design — the bench's residual "failures" are the
+  limiter, not latency. The old stack never got far enough to hit it.
+- **Bug found + fixed (v1.81.1)**: the order-number generator
+  ({date}-{4 digits}) collided at ~118 orders/day under concurrency —
+  surfaced as 500s the moment the stack got fast. Now a 6-char
+  unambiguous suffix + one collision retry.
+- k6 script updated to satisfy required modifier groups (Wave E1 made
+  the flat bench orders correctly 400).
+
+Cutover to this stack awaits the cloudflared tunnel token — see
+`homebite_mono/docs/CUTOVER_RUNBOOK.md`.
