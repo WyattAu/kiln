@@ -3304,13 +3304,95 @@ pub async fn rider_location_by_token(
         .and_then(parse_point_text)
         .unwrap_or((None, None));
 
+    // ETA (Wave F6): prep remaining (pre-pickup) + travel estimate
+    // (post-pickup, haversine rider→destination at 25 km/h).
+    let eta_minutes = eta_for_order(&state, &order, rider_id, lat, lng).await;
+
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "courier_assigned": true,
         "rider_id": rider_id,
         "assignment_status": assignment_status,
         "lat": lat,
         "lng": lng,
+        "eta_minutes": eta_minutes,
     }))))
+}
+
+/// Haversine distance in kilometres (same formula as the ops geo
+/// helpers; local copy keeps the customer route dependency-free).
+#[must_use]
+pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
+    const EARTH_KM: f64 = 6371.0;
+    let (lat1r, lat2r) = (lat1.to_radians(), lat2.to_radians());
+    let dlat = (lat2 - lat1).to_radians();
+    let dlng = (lng2 - lng1).to_radians();
+    let a = (dlat / 2.0).sin().powi(2) + lat1r.cos() * lat2r.cos() * (dlng / 2.0).sin().powi(2);
+    2.0 * EARTH_KM * a.sqrt().asin()
+}
+
+/// ETA in minutes: prep remaining while the kitchen works, travel time
+/// once the courier is moving. `None` = not enough data to be honest.
+async fn eta_for_order(
+    state: &AppState,
+    order: &ecom_db::repositories::order_repo::OrderRow,
+    rider_id: Option<Uuid>,
+    rider_lat: Option<f64>,
+    rider_lng: Option<f64>,
+) -> Option<i64> {
+    use chrono::DateTime;
+    // Prep remaining: vendor prep window counts from creation (payment
+    // latency ~ small for cards; counter orders start on confirm).
+    let prep_minutes: i64 = match order.vendor_id {
+        Some(vid) => state
+            .vendor_repo()
+            .get(vid)
+            .await
+            .ok()
+            .flatten()
+            .map(|v| i64::from(v.prep_minutes))
+            .unwrap_or(20),
+        None => 20,
+    };
+    let elapsed = (chrono::Utc::now() - order.created_at).num_minutes().max(0);
+    let prep_remaining = (prep_minutes - elapsed).clamp(0, prep_minutes);
+
+    // Travel estimate needs rider position AND a destination.
+    let travel = match (rider_id, rider_lat, rider_lng) {
+        (Some(_), Some(rla), Some(rlo))
+            if order.status == "processing" || order.status == "ready_for_collection" =>
+        {
+            let dest: Option<(Option<f64>, Option<f64>)> = match order.locker_site_id {
+                Some(site) => sqlx::query_as("SELECT lat, lng FROM locker_sites WHERE id = $1")
+                    .bind(site)
+                    .fetch_optional(state.pool())
+                    .await
+                    .ok()
+                    .flatten(),
+                None => state
+                    .vendor_repo()
+                    .get(order.vendor_id?)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|v| (v.lat, v.lng)),
+            };
+            match dest {
+                (Some((Some(dla), Some(dlo)))) => {
+                    Some(((haversine_km(rla, rlo, dla, dlo) / 25.0) * 60.0).ceil() as i64)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+
+    match travel {
+        Some(t) => Some(prep_remaining.max(1) + t),
+        None if order.status == "paid" || order.status == "processing" => {
+            Some(prep_remaining.max(1))
+        }
+        None => None,
+    }
 }
 
 /// Parse PostGIS `POINT(lng lat)` text into `(lng, lat)` floats.
@@ -3335,5 +3417,19 @@ mod rider_point_tests {
     fn rejects_garbage() {
         assert!(parse_point_text("nope").is_none());
         assert!(parse_point_text("POINT(oops)").is_none());
+    }
+}
+
+#[cfg(test)]
+mod eta_tests {
+    use super::haversine_km;
+
+    #[test]
+    fn london_pairs_are_sane() {
+        // Islington → Bloomsbury ≈ 2.5 km.
+        let d = haversine_km(51.5372, -0.1043, 51.5193, -0.1286);
+        assert!(d > 1.5 && d < 3.5, "unexpected distance {d}");
+        // Zero distance.
+        assert!(haversine_km(51.5, 0.0, 51.5, 0.0) < 1e-6);
     }
 }

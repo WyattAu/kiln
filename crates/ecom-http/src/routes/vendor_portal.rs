@@ -664,7 +664,7 @@ pub async fn analytics(
 
     let (orders, revenue, menu_items, avg_total): (i64, Option<Decimal>, i64, Option<Decimal>) =
         sqlx::query_as(&format!(
-            r#"SELECT COUNT(*), COALESCE(SUM(total), 0), 0, COALESCE(AVG(total), 0)
+            r#"SELECT COUNT(*), COALESCE(SUM(total), 0), 0::bigint, COALESCE(AVG(total), 0)
                FROM orders WHERE vendor_id = $1 AND status IN {PAID}"#
         ))
         .bind(vid)
