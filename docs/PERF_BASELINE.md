@@ -167,3 +167,28 @@ Cutover to this stack awaits the cloudflared tunnel token — see
 The public figure is dominated by client→edge RTT + the box's uplink
 hop; there are no cold starts (the old Render free tier spiked to
 seconds). Render is suspended; DR = re-point the CNAME + resume.
+
+## Phase H next actions (measurement-led)
+
+The stack is now fast enough that **network RTT dominates**: public
+latency is edge→box uplink + client→edge; in-process compute (JSON
+parse, serde) sits far below the noise floor at pilot traffic. Per the
+baseline discipline, in-process work (simd-json, write-ring, rkyv)
+waits until capacity numbers justify it. What actually moves users now:
+
+1. **Edge caching (one click, biggest user win)** — the engine already
+   emits `public, max-age=15, s-maxage=60, stale-while-revalidate=30`
+   on anonymous listing GETs. Cloudflare needs a zone **Cache Rule** to
+   honour it for JSON:
+   Dashboard → homebite.org.uk → Caching → Cache Rules → Create:
+   - If: Hostname eq `api.homebite.org.uk` AND URI Path starts with
+     `/api/v1/products` OR `/api/v1/vendors`
+   - Then: Eligible for cache; Edge TTL: "Use cache-control header".
+   Menu edits go live within 60 s (s-maxage); the vendor portal and
+   admin paths are excluded by the rule's path match.
+2. **Observability plane**: node_exporter running on the box
+   (127.0.0.1:9100). Scrape it with Grafana Cloud (free) via the
+   Grafana agent for dashboards/alerts when wanted.
+3. **Off-box backups**: nightly `-Fc` dumps + pg_restore integrity
+   check run on the box (02:40, 14-day retention). Off-site copy needs
+   either TrueNAS key auth for cachyos or the R2 activation (runbook).
