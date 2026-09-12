@@ -1100,6 +1100,12 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/vendor/mine",
             get(vendor_portal::my_vendor).patch(vendor_portal::update_my_vendor),
         )
+        .route("/admin/vendor/statement", get(vendor_portal::statement))
+        .route(
+            "/admin/vendor/statement.csv",
+            get(vendor_portal::statement_csv),
+        )
+        .route("/admin/vendor/analytics", get(vendor_portal::analytics))
         .route("/admin/vendor/products", get(vendor_portal::my_products))
         .route(
             "/admin/vendor/products/{id}",

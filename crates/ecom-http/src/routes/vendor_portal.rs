@@ -486,3 +486,234 @@ pub async fn deactivate_my_modifier_option(
         serde_json::json!({ "deactivated": true }),
     )))
 }
+
+// ── Vendor statements (Wave F2) ────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct StatementQuery {
+    /// Inclusive ISO dates (YYYY-MM-DD); defaults to the last 90 days.
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// One statement line: (order_id, order_number, subtotal, percent,
+/// commission, vendor_amount, status, created_at).
+type StatementRow = (
+    Uuid,
+    String,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    String,
+    chrono::DateTime<chrono::Utc>,
+);
+
+/// CSV line: no order id.
+type StatementCsvRow = (
+    String,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    String,
+    chrono::DateTime<chrono::Utc>,
+);
+
+fn statement_window(
+    q: &StatementQuery,
+) -> Result<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>), CoreError> {
+    let to = match &q.to {
+        Some(d) => chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| CoreError::BadRequest("to must be YYYY-MM-DD".into()))?
+            .and_hms_opt(23, 59, 59)
+            .ok_or_else(|| CoreError::BadRequest("bad to date".into()))?
+            .and_utc(),
+        None => chrono::Utc::now(),
+    };
+    let from = match &q.from {
+        Some(d) => chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| CoreError::BadRequest("from must be YYYY-MM-DD".into()))?
+            .and_hms_opt(0, 0, 0)
+            .ok_or_else(|| CoreError::BadRequest("bad from date".into()))?
+            .and_utc(),
+        None => to - chrono::Duration::days(90),
+    };
+    Ok((from, to))
+}
+
+/// `GET /admin/vendor/statement` — commission ledger entries + totals
+/// for the caller's vendor over a window.
+pub async fn statement(
+    State(state): State<AppState>,
+    (scope, _staff): Scope,
+    axum::extract::Query(q): axum::extract::Query<StatementQuery>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let vid = scope_vendor(&scope.0, None)?;
+    let (from, to) = statement_window(&q)?;
+    let rows: Vec<StatementRow> = sqlx::query_as(
+        r"SELECT e.order_id, o.order_number, e.subtotal, e.commission_percent,
+                  e.commission_amount, e.vendor_amount, e.status, e.created_at
+           FROM vendor_commission_entries e
+           JOIN orders o ON o.id = e.order_id
+          WHERE e.vendor_id = $1 AND e.created_at BETWEEN $2 AND $3
+          ORDER BY e.created_at DESC",
+    )
+    .bind(vid)
+    .bind(from)
+    .bind(to)
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let gross: Decimal = rows.iter().map(|r| r.2).fold(Decimal::ZERO, |a, b| a + b);
+    let commission: Decimal = rows.iter().map(|r| r.4).fold(Decimal::ZERO, |a, b| a + b);
+    let net: Decimal = rows.iter().map(|r| r.5).fold(Decimal::ZERO, |a, b| a + b);
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "from": from.to_rfc3339(),
+        "to": to.to_rfc3339(),
+        "totals": {
+            "orders": rows.len(),
+            "gross": gross,
+            "commission": commission,
+            "net": net,
+        },
+        "entries": rows.iter().map(|r| serde_json::json!({
+            "order_id": r.0,
+            "order_number": r.1,
+            "subtotal": r.2,
+            "commission_percent": r.3,
+            "commission_amount": r.4,
+            "vendor_amount": r.5,
+            "status": r.6,
+            "created_at": r.7.to_rfc3339(),
+        })).collect::<Vec<_>>(),
+    }))))
+}
+
+/// `GET /admin/vendor/statement.csv` — the same window as CSV.
+pub async fn statement_csv(
+    State(state): State<AppState>,
+    (scope, _staff): Scope,
+    axum::extract::Query(q): axum::extract::Query<StatementQuery>,
+) -> Result<axum::response::Response, CoreError> {
+    use axum::response::IntoResponse;
+    let vid = scope_vendor(&scope.0, None)?;
+    let (from, to) = statement_window(&q)?;
+    let rows: Vec<StatementCsvRow> = sqlx::query_as(
+        r"SELECT o.order_number, e.subtotal, e.commission_percent,
+                  e.commission_amount, e.vendor_amount, e.status, e.created_at
+           FROM vendor_commission_entries e
+           JOIN orders o ON o.id = e.order_id
+          WHERE e.vendor_id = $1 AND e.created_at BETWEEN $2 AND $3
+          ORDER BY e.created_at DESC",
+    )
+    .bind(vid)
+    .bind(from)
+    .bind(to)
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let mut csv = String::from(
+        "order_number,subtotal,commission_percent,commission_amount,vendor_amount,status,date\n",
+    );
+    for r in &rows {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{}\n",
+            r.0,
+            r.1,
+            r.2,
+            r.3,
+            r.4,
+            r.5,
+            r.6.format("%Y-%m-%d")
+        ));
+    }
+    let filename = format!(
+        "homebite-statement-{}-{}.csv",
+        from.format("%Y%m%d"),
+        to.format("%Y%m%d")
+    );
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    Ok((
+        [
+            ("content-type", "text/csv; charset=utf-8"),
+            (
+                "content-disposition",
+                Box::leak(disposition.into_boxed_str()) as &str,
+            ),
+        ],
+        csv,
+    )
+        .into_response())
+}
+
+// ── Vendor analytics (Wave F3) ─────────────────────────────────────
+
+/// `GET /admin/vendor/analytics` — the caller's vendor at a glance:
+/// paid-order totals, top dishes, and demand by hour (delivery-time
+/// planning). Scoped to the token's vendor.
+pub async fn analytics(
+    State(state): State<AppState>,
+    (scope, _staff): Scope,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let vid = scope_vendor(&scope.0, None)?;
+    const PAID: &str =
+        "('paid','processing','ready_for_collection','collected','shipped','delivered')";
+
+    let (orders, revenue, menu_items, avg_total): (i64, Option<Decimal>, i64, Option<Decimal>) =
+        sqlx::query_as(&format!(
+            r#"SELECT COUNT(*), COALESCE(SUM(total), 0), 0, COALESCE(AVG(total), 0)
+               FROM orders WHERE vendor_id = $1 AND status IN {PAID}"#
+        ))
+        .bind(vid)
+        .fetch_one(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let top: Vec<(String, i64, Decimal)> = sqlx::query_as(&format!(
+        r#"SELECT oi.product_name, SUM(oi.quantity)::bigint, SUM(oi.price * oi.quantity)
+           FROM order_items oi JOIN orders o ON o.id = oi.order_id
+           WHERE o.vendor_id = $1 AND o.status IN {PAID}
+           GROUP BY oi.product_name ORDER BY 3 DESC LIMIT 8"#
+    ))
+    .bind(vid)
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let by_hour: Vec<(f64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT EXTRACT(HOUR FROM o.created_at)::float8, COUNT(*)
+           FROM orders o WHERE o.vendor_id = $1 AND o.status IN {PAID}
+           GROUP BY 1 ORDER BY 1"#
+    ))
+    .bind(vid)
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let pending: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND status = 'pending_payment'",
+    )
+    .bind(vid)
+    .fetch_one(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "totals": {
+            "orders": orders,
+            "revenue": revenue.unwrap_or(Decimal::ZERO),
+            "avg_order": avg_total.unwrap_or(Decimal::ZERO),
+            "pending": pending.0,
+        },
+        "menu_items": menu_items,
+        "top_dishes": top.iter().map(|t| serde_json::json!({
+            "name": t.0, "quantity": t.1, "revenue": t.2,
+        })).collect::<Vec<_>>(),
+        "orders_by_hour": by_hour.iter().map(|h| serde_json::json!({
+            "hour": h.0 as i64, "orders": h.1,
+        })).collect::<Vec<_>>(),
+    }))))
+}
