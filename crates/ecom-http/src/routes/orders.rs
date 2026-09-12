@@ -517,6 +517,46 @@ async fn create_order_uncached(
     }
     let total = total + tip_amount;
 
+    // ── Phase 4c: Loyalty voucher (Wave F5) ───────────────────────
+    // Guest orders cannot own vouchers — require authentication.
+    let user_id = extract_user_id(headers, state);
+    let voucher = match body
+        .voucher_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        Some(code) => {
+            let Some(user_id) = user_id else {
+                return Err(CoreError::BadRequest(
+                    "Sign in to use a loyalty voucher".into(),
+                ));
+            };
+            let v = state
+                .loyalty_repo()
+                .find_active_voucher(user_id, code)
+                .await
+                .map_err(|e| CoreError::Internal(e.into()))?
+                .ok_or_else(|| CoreError::BadRequest("Voucher not available".into()))?;
+            Some(v)
+        }
+        None => None,
+    };
+    let (shipping, total) = match &voucher {
+        Some(v) if v.kind == "delivery" => {
+            // Free delivery: cap the discount at the shipping cost.
+            (
+                Decimal::ZERO,
+                (total - shipping).max(Decimal::ZERO) + Decimal::ZERO,
+            )
+        }
+        Some(v) if v.kind == "amount" => {
+            let off = Decimal::new(i64::from(v.value_pence), 2);
+            (shipping, (total - off).max(Decimal::ZERO))
+        }
+        _ => (shipping, total),
+    };
+
     // ── Phase 5: Generate order number + token ───────────────────
     let now = chrono::Utc::now();
     let order_number = format!(
@@ -527,8 +567,7 @@ async fn create_order_uncached(
     );
     let token = Uuid::new_v4();
 
-    // ── Phase 6: Extract user_id from JWT if present ─────────────
-    let user_id = extract_user_id(headers, state);
+    // ── Phase 6: user_id was extracted at Phase 4c (voucher scope) ─
 
     tracing::info!(
         order_number = %order_number,
@@ -820,6 +859,17 @@ async fn create_order_uncached(
             "Insufficient stock to complete your order. Please try again with a smaller quantity."
                 .into(),
         ));
+    }
+
+    // Consume the loyalty voucher on success (after stock claim —
+    // a failed creation must not burn the customer's voucher).
+    if let (Some(v), Some(uid)) = (&voucher, user_id)
+        && let Err(e) = state
+            .loyalty_repo()
+            .consume_voucher(uid, &v.code, order_id)
+            .await
+    {
+        tracing::warn!(error = %e, order_id = %order_id, "voucher consumption failed");
     }
 
     // Record Prometheus business metrics
@@ -1959,6 +2009,11 @@ pub struct CreateOrderRequest {
     /// server clamps to `0 ≤ tip ≤ MAX_TIP` and folds it into `total`.
     #[serde(default)]
     pub tip_amount: Option<Decimal>,
+    /// Loyalty voucher code (Wave F5): `delivery` zeroes shipping,
+    /// `amount` subtracts its value from the total. Single-use, owned
+    /// by the authenticated caller, consumed on success.
+    #[serde(default)]
+    pub voucher_code: Option<String>,
     /// Optional promo code entered at checkout (e.g. `"SAVE10"`).
     /// Validated against the DB; on success the discount is applied and a
     /// usage row recorded in the same transaction as the order.
@@ -2301,6 +2356,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
@@ -2355,6 +2411,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
@@ -2406,6 +2463,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
@@ -2452,6 +2510,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
@@ -2556,6 +2615,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,
@@ -2601,6 +2661,7 @@ mod tests {
             promo_code: None,
             ref_code: None,
             locale: "en".into(),
+            voucher_code: None,
             tip_amount: None,
             scheduled_for: None,
             chosen_display_currency: None,

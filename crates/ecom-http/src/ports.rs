@@ -1505,6 +1505,28 @@ pub trait LoyaltyPort: Send + Sync {
         limit: i64,
     ) -> Result<Vec<loyalty_repo::LoyaltyTxRow>, sqlx::Error>;
     async fn expire_old_points(&self) -> Result<u64, sqlx::Error>;
+    /// Rewards catalog (Wave F5).
+    async fn list_rewards(&self) -> Result<Vec<loyalty_repo::RewardRow>, sqlx::Error>;
+    async fn claim_reward(
+        &self,
+        user_id: Uuid,
+        reward_id: Uuid,
+    ) -> Result<loyalty_repo::VoucherRow, sqlx::Error>;
+    async fn list_vouchers(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<loyalty_repo::VoucherRow>, sqlx::Error>;
+    async fn find_active_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+    ) -> Result<Option<loyalty_repo::VoucherRow>, sqlx::Error>;
+    async fn consume_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+        order_id: Uuid,
+    ) -> Result<bool, sqlx::Error>;
 }
 
 // ── PayPal payments ────────────────────────────────────────────────

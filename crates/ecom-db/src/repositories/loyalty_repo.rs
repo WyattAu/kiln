@@ -117,6 +117,8 @@ impl LoyaltyRepo {
         .fetch_one(&mut *tx)
         .await?;
 
+        // Tier earn multiplier (Wave F5): higher tiers earn faster.
+        let points = ((f64::from(points) * Self::tier_multiplier(&account.tier)).round()) as i32;
         let new_balance = account.points_balance + points;
         let new_lifetime = account.lifetime_points + points;
         let expiry = Utc::now()
@@ -290,5 +292,215 @@ impl LoyaltyRepo {
 
         tx.commit().await?;
         Ok(count)
+    }
+}
+
+// ── Rewards catalog + vouchers (Wave F5) ───────────────────────────
+
+/// A claimable reward from the catalog.
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct RewardRow {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub description: String,
+    pub points_cost: i32,
+    pub kind: String,
+    pub value_pence: i32,
+}
+
+/// An issued voucher (single-use, bound to one user).
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct VoucherRow {
+    pub id: Uuid,
+    pub code: String,
+    pub kind: String,
+    pub value_pence: i32,
+    pub status: String,
+    pub order_id: Option<Uuid>,
+    pub expires_at: chrono::DateTime<Utc>,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
+impl LoyaltyRepo {
+    /// Active rewards, cheapest first.
+    ///
+    /// # Errors
+    ///
+    /// Propagates sqlx errors.
+    pub async fn list_rewards(&self) -> sqlx::Result<Vec<RewardRow>> {
+        sqlx::query_as(
+            r"SELECT id, code, name, description, points_cost, kind, value_pence
+               FROM loyalty_rewards WHERE is_active = true ORDER BY sort ASC, points_cost ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Tier earn multiplier (applied to order awards).
+    #[must_use]
+    pub fn tier_multiplier(tier: &str) -> f64 {
+        match tier {
+            "platinum" => 1.5,
+            "gold" => 1.25,
+            "silver" => 1.1,
+            _ => 1.0,
+        }
+    }
+
+    /// Claim a reward: deduct points and issue a voucher atomically.
+    /// `Err(Protocol)` with a human message on insufficient balance or
+    /// unknown reward.
+    ///
+    /// # Errors
+    ///
+    /// Propagates sqlx errors.
+    pub async fn claim_reward(
+        &self,
+        user_id: Uuid,
+        reward_id: Uuid,
+    ) -> Result<VoucherRow, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let reward: Option<(String, String, i32, String, i32)> = sqlx::query_as(
+            r"SELECT code, name, points_cost, kind, value_pence
+               FROM loyalty_rewards WHERE id = $1 AND is_active = true",
+        )
+        .bind(reward_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((code, _name, points_cost, kind, value_pence)) = reward else {
+            tx.rollback().await?;
+            return Err(sqlx::Error::Protocol("Reward not found".into()));
+        };
+
+        let account = sqlx::query_as::<_, LoyaltyAccountRow>(
+            "SELECT * FROM loyalty_accounts WHERE user_id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("No loyalty account".into()))?;
+        if account.points_balance < points_cost {
+            tx.rollback().await?;
+            return Err(sqlx::Error::Protocol(format!(
+                "Insufficient points: need {points_cost}, have {}",
+                account.points_balance
+            )));
+        }
+        let new_balance = account.points_balance - points_cost;
+        sqlx::query("UPDATE loyalty_accounts SET points_balance = $2, updated_at = now() WHERE user_id = $1")
+            .bind(user_id)
+            .bind(new_balance)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            r"INSERT INTO loyalty_transactions (account_id, order_id, points, reason, balance_after)
+              SELECT id, NULL, $2, 'reward_claim', $3 FROM loyalty_accounts WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .bind(-points_cost)
+        .bind(new_balance)
+        .execute(&mut *tx)
+        .await?;
+
+        let voucher_code = format!("HBV-{}", crate_code());
+        let voucher = sqlx::query_as::<_, VoucherRow>(
+            r"INSERT INTO loyalty_vouchers (code, user_id, reward_id, kind, value_pence)
+              VALUES ($1, $2, $3, $4, $5)
+              RETURNING id, code, kind, value_pence, status, order_id, expires_at, created_at",
+        )
+        .bind(&voucher_code)
+        .bind(user_id)
+        .bind(reward_id)
+        .bind(&kind)
+        .bind(value_pence)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let _ = code;
+        Ok(voucher)
+    }
+
+    /// The user's vouchers, active first.
+    ///
+    /// # Errors
+    ///
+    /// Propagates sqlx errors.
+    pub async fn list_vouchers(&self, user_id: Uuid) -> sqlx::Result<Vec<VoucherRow>> {
+        sqlx::query_as(
+            r"SELECT id, code, kind, value_pence, status, order_id, expires_at, created_at
+               FROM loyalty_vouchers WHERE user_id = $1
+               ORDER BY status = 'active' DESC, created_at DESC LIMIT 30",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Find an active, unexpired voucher owned by the user (checkout
+    /// validation).
+    ///
+    /// # Errors
+    ///
+    /// Propagates sqlx errors.
+    pub async fn find_active_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+    ) -> sqlx::Result<Option<VoucherRow>> {
+        sqlx::query_as(
+            r"SELECT id, code, kind, value_pence, status, order_id, expires_at, created_at
+               FROM loyalty_vouchers
+              WHERE user_id = $1 AND code = $2 AND status = 'active' AND expires_at > now()",
+        )
+        .bind(user_id)
+        .bind(code)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Consume a voucher at order creation (idempotent on code).
+    ///
+    /// # Errors
+    ///
+    /// Propagates sqlx errors.
+    pub async fn consume_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+        order_id: Uuid,
+    ) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            r"UPDATE loyalty_vouchers SET status = 'used', order_id = $3
+              WHERE user_id = $1 AND code = $2 AND status = 'active'",
+        )
+        .bind(user_id)
+        .bind(code)
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+}
+
+fn crate_code() -> String {
+    use rand::Rng;
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut rng = rand::rng();
+    (0..8)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+        .collect()
+}
+
+#[cfg(test)]
+mod reward_tests {
+    use super::LoyaltyRepo;
+
+    #[test]
+    fn tier_multipliers_climb() {
+        assert!(LoyaltyRepo::tier_multiplier("bronze") < LoyaltyRepo::tier_multiplier("silver"));
+        assert!(LoyaltyRepo::tier_multiplier("silver") < LoyaltyRepo::tier_multiplier("gold"));
+        assert!(LoyaltyRepo::tier_multiplier("gold") < LoyaltyRepo::tier_multiplier("platinum"));
+        assert_eq!(LoyaltyRepo::tier_multiplier("unknown"), 1.0);
     }
 }

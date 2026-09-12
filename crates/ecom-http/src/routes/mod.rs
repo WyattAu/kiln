@@ -1182,6 +1182,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/loyalty/balance", get(loyalty::get_balance))
         .route("/loyalty/history", get(loyalty::get_history))
         .route("/loyalty/redeem", post(loyalty_redeem::redeem_points))
+        // Loyalty rewards catalog + vouchers (Wave F5)
+        .route("/loyalty/rewards", get(loyalty::get_rewards))
+        .route("/loyalty/rewards/{id}/claim", post(loyalty::claim_reward))
+        .route("/loyalty/vouchers", get(loyalty::get_vouchers))
         // Stripe Payments (public — feature-gated by config)
         .route(
             "/payments/stripe/create-intent",

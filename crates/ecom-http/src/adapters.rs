@@ -2647,6 +2647,37 @@ impl LoyaltyPort for LoyaltyAdapter {
     async fn expire_old_points(&self) -> Result<u64, sqlx::Error> {
         self.repo.expire_old_points().await
     }
+    async fn list_rewards(&self) -> Result<Vec<loyalty_repo::RewardRow>, sqlx::Error> {
+        self.repo.list_rewards().await
+    }
+    async fn claim_reward(
+        &self,
+        user_id: Uuid,
+        reward_id: Uuid,
+    ) -> Result<loyalty_repo::VoucherRow, sqlx::Error> {
+        self.repo.claim_reward(user_id, reward_id).await
+    }
+    async fn list_vouchers(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<loyalty_repo::VoucherRow>, sqlx::Error> {
+        self.repo.list_vouchers(user_id).await
+    }
+    async fn find_active_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+    ) -> Result<Option<loyalty_repo::VoucherRow>, sqlx::Error> {
+        self.repo.find_active_voucher(user_id, code).await
+    }
+    async fn consume_voucher(
+        &self,
+        user_id: Uuid,
+        code: &str,
+        order_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        self.repo.consume_voucher(user_id, code, order_id).await
+    }
 }
 
 // ── PayPal payments ────────────────────────────────────────────────
