@@ -80,12 +80,12 @@ export function orderPlacement() {
     return;
   }
 
-  const variantId = ids[Math.floor(Math.random() * ids.length)];
+  const variant = ids[Math.floor(Math.random() * ids.length)];
   const payload = JSON.stringify({
     email: `load-test-${randomId()}@test.local`,
     first_name: 'Load',
     last_name: 'Tester',
-    items: [{ variant_id: variantId, quantity: 1 }],
+    items: [{ variant_id: variant.id, quantity: 1, modifier_groups: variant.modifier_groups }],
     consent_age: true,
     consent_research: true,
     consent_terms: true,
