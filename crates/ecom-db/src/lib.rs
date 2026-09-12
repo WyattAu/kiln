@@ -1221,6 +1221,11 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivers BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivery_fee NUMERIC(10,2) NOT NULL DEFAULT 2.50",
         "ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS vendor_delivery_radius_km DOUBLE PRECISION NOT NULL DEFAULT 5.0",
+        // ── Semantic search (from 1790000137_product_embeddings).
+        // pgvector must be enabled BEFORE this patch (the boot image
+        // creates it; a manual CREATE EXTENSION vector is required on
+        // externally-managed Postgres).
+        "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS embedding vector(384)",
         // ── Group ordering (from 1790000132_group_orders). Shared
         // baskets: host opens a session, participants join by code,
         // host places one combined order. `group_order` feature-gated.

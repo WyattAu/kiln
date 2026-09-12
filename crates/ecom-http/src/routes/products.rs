@@ -7,6 +7,7 @@ use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
     ProductListItem, ProductRow, ProductSummary, ProductWithVariants, SearchSuggestion, VariantRow,
 };
+use rust_decimal::Decimal;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -708,4 +709,157 @@ pub struct BatchInfo {
     /// `BatchConstituent` objects). `None` when the batch has no entered
     /// measurements.
     pub constituents: Option<serde_json::Value>,
+}
+
+// ── Semantic dish search (Wave S) ──────────────────────────────────
+
+/// Dish hit row: (id, name, category, price, vendor).
+type DishRow = (Uuid, String, Option<String>, Option<Decimal>, Option<Uuid>);
+
+#[derive(Debug, Deserialize)]
+pub struct BackfillQuery {
+    /// Max rows to embed per call (incremental backfill).
+    #[serde(default = "default_backfill_batch")]
+    pub batch: i64,
+}
+fn default_backfill_batch() -> i64 {
+    200
+}
+
+/// `POST /admin/search/backfill` — embed products where
+/// `embedding IS NULL` (incremental; repeat until it reports 0).
+/// Requires the local embeddings sidecar; 503 when unavailable.
+pub async fn backfill_embeddings(
+    _auth: crate::middleware::auth::RequireAdminOrManager,
+    State(state): State<AppState>,
+    Query(params): Query<BackfillQuery>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let client = crate::http_client::build_http_client();
+    // Probe the sidecar once — fail fast with an honest status.
+    if crate::services::semantic_search::embed(&client, "probe")
+        .await
+        .is_none()
+    {
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "Embeddings sidecar unavailable (EMBEDDINGS_URL)"
+        )));
+    }
+    let rows: Vec<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+        r"SELECT id, name, category, description FROM products
+          WHERE is_active = true AND embedding IS NULL LIMIT $1",
+    )
+    .bind(params.batch)
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let mut embedded = 0usize;
+    for (id, name, category, description) in &rows {
+        let text = crate::services::semantic_search::product_embedding_text(
+            name,
+            category.as_deref(),
+            description.as_deref(),
+        );
+        let Some(vec) = crate::services::semantic_search::embed(&client, &text).await else {
+            break;
+        };
+        let lit = format!(
+            "[{}]",
+            vec.iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        if let Err(e) = sqlx::query("UPDATE products SET embedding = $2::vector WHERE id = $1")
+            .bind(id)
+            .bind(&lit)
+            .execute(state.pool())
+            .await
+        {
+            tracing::error!(error = %e, product = %id, "embedding update failed");
+            break;
+        }
+        embedded += 1;
+    }
+    let remaining: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM products WHERE is_active = true AND embedding IS NULL",
+    )
+    .fetch_one(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "embedded": embedded,
+        "remaining": remaining.0,
+    }))))
+}
+
+/// `GET /api/v1/search/dishes?q=` — semantic dish search across all
+/// vendors; falls back to trigram when embeddings are unavailable or
+/// the catalog is un-embedded. Returns dish cards with vendor_id.
+pub async fn semantic_dish_search(
+    State(state): State<AppState>,
+    Query(params): Query<SuggestParams>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let q = params.q.as_deref().unwrap_or_default().trim();
+    if q.is_empty() {
+        return Ok(Json(ApiResponse::ok(
+            serde_json::json!({ "dishes": [], "mode": "empty" }),
+        )));
+    }
+    let client = crate::http_client::build_http_client();
+
+    if let Some(qvec) = crate::services::semantic_search::embed(&client, q).await {
+        let lit = format!(
+            "[{}]",
+            qvec.iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let rows: Vec<DishRow> = sqlx::query_as(
+            r#"SELECT p.id, p.name, p.category, p.display_price, p.vendor_id
+               FROM products p
+               WHERE p.is_active = true AND p.embedding IS NOT NULL
+               ORDER BY p.embedding <=> $1::vector
+               LIMIT $2"#,
+        )
+        .bind(&lit)
+        .bind(12_i64)
+        .fetch_all(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+        if !rows.is_empty() {
+            let dishes: Vec<serde_json::Value> = rows
+                .iter()
+                .map(|(id, name, category, price, vendor_id)| {
+                    serde_json::json!({
+                        "id": id, "name": name, "category": category,
+                        "display_price": price, "vendor_id": vendor_id,
+                    })
+                })
+                .collect();
+            return Ok(Json(ApiResponse::ok(serde_json::json!({
+                "dishes": dishes, "mode": "semantic",
+            }))));
+        }
+        // Embedded catalog empty → fall through to trigram.
+    }
+
+    // Trigram fallback — the proven /products/search path, cross-vendor.
+    let repo = state.product_repo();
+    let (rows, _total) = repo
+        .search_with_filters_summary(Some(q), None, None, None, None, 1, 12, None)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let dishes: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id, "name": p.name, "category": p.category,
+                "display_price": p.display_price, "vendor_id": p.vendor_id,
+            })
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "dishes": dishes, "mode": "trigram",
+    }))))
 }

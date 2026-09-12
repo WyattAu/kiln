@@ -80,6 +80,7 @@ mod reviews;
 mod revolut;
 #[cfg(feature = "delivery")]
 pub(crate) mod rider;
+mod rider_dispatch;
 mod seo;
 mod shipping;
 mod stock;
@@ -421,6 +422,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route("/products", get(products::list_products))
         .route("/products/search", get(products::search_products))
+        .route("/search/dishes", get(products::semantic_dish_search))
         .route("/products/suggest", get(products::search_suggestions))
         .route("/products/feed.xml", get(merchant_feed::merchant_feed))
         .route("/products/popular", get(products::popular_products))
@@ -1438,6 +1440,20 @@ fn delivery_routes() -> Router<AppState> {
         // Rider endpoints
         .route("/rider/me", get(rider::me))
         .route("/rider/location", post(rider::update_location))
+        // Rider dispatch self-service (Wave R)
+        .route("/courier/dispatch-offers", get(rider_dispatch::list_offers))
+        .route(
+            "/courier/dispatch-assignments/{id}/claim",
+            post(rider_dispatch::claim),
+        )
+        .route(
+            "/courier/dispatch-assignments/{id}/picked-up",
+            post(rider_dispatch::picked_up),
+        )
+        .route(
+            "/courier/dispatch-assignments/{id}/delivered",
+            post(rider_dispatch::delivered),
+        )
         .route("/rider/assignments", get(rider::list_my_assignments))
         .route(
             "/rider/assignments/{id}/accept",

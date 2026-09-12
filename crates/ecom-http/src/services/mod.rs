@@ -9,6 +9,7 @@ pub mod payment_pipeline;
 pub mod payment_reconciler;
 pub mod route_optimizer;
 pub mod scheduling;
+pub mod semantic_search;
 pub mod status_push;
 pub mod stock_service;
 pub mod telegram;
