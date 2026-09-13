@@ -423,6 +423,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/products", get(products::list_products))
         .route("/products/search", get(products::search_products))
         .route("/search/dishes", get(products::semantic_dish_search))
+        .route(
+            "/admin/search/backfill",
+            post(products::backfill_embeddings),
+        )
         .route("/products/suggest", get(products::search_suggestions))
         .route("/products/feed.xml", get(merchant_feed::merchant_feed))
         .route("/products/popular", get(products::popular_products))
