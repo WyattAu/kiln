@@ -107,6 +107,8 @@ pub mod template_names {
     pub const ABANDONED_CART: &str = "abandoned_cart";
     /// Reorder reminder digest for consumable products (one per customer).
     pub const REORDER_REMINDER_DIGEST: &str = "reorder_reminder_digest";
+    /// Post-delivery review request (14 days after delivery, one per order).
+    pub const REVIEW_NUDGE: &str = "review_nudge";
     /// Branded invoice (with PDF attachment) sent on order/payment completion.
     pub const INVOICE: &str = "invoice";
     /// Refund approved notification (to customer).
@@ -697,6 +699,23 @@ pub struct ReorderReminderDigestData {
     pub unsubscribe_url: String,
 }
 
+/// Data for the post-delivery review request email (one per order,
+/// featuring the highest-value line). Research-framed: the ask is for
+/// observations on the material, never usage/protocol language.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewNudgeData {
+    /// Customer first name.
+    pub first_name: String,
+    /// Featured product name (highest-value line of the order).
+    pub product_name: String,
+    /// Featured variant name.
+    pub variant_name: String,
+    /// Deep link to the product review form (`{storefront}/products/{slug}#reviews`).
+    pub review_url: String,
+    /// One-click unsubscribe URL (empty = omit the opt-out link).
+    pub unsubscribe_url: String,
+}
+
 /// A single line item in the invoice email.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InvoiceEmailItem {
@@ -890,6 +909,10 @@ const RAW_TEMPLATES: &[(&str, &str)] = &[
     (
         template_names::REORDER_REMINDER_DIGEST,
         include_str!("../templates/reorder_reminder_digest.html"),
+    ),
+    (
+        template_names::REVIEW_NUDGE,
+        include_str!("../templates/review_nudge.html"),
     ),
     (
         template_names::INVOICE,
