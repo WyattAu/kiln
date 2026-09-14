@@ -1861,6 +1861,54 @@ pub async fn lookup_order(
     }))))
 }
 
+/// `POST /orders/review-ticket` — exchange email + order number for a
+/// short-lived ticket that authorizes ONE review submission against that
+/// order (`review_ticket` on `POST /orders/{id}/review`).
+///
+/// This exists because verified-purchase reviews need a credential the
+/// PDP's "write a review" flow can obtain without granting order-detail
+/// access: the order secure_token (used by the email deep link) is a
+/// bearer secret and deliberately never returned by `/orders/lookup`,
+/// while a review ticket is order-scoped, action-scoped and 1-hour TTL'd.
+/// Eligibility mirrors `submit_review`: the order must have a completed
+/// experience status.
+#[derive(Debug, Deserialize)]
+pub struct ReviewTicketRequest {
+    pub email: String,
+    pub order_number: String,
+}
+
+pub async fn review_ticket(
+    State(state): State<AppState>,
+    Json(body): Json<ReviewTicketRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let order = state
+        .order_repo()
+        .find_by_email_and_order_number(&body.email, &body.order_number)
+        .await?
+        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
+
+    let completed = matches!(
+        order.status.as_str(),
+        "delivered" | "shipped" | "paid" | "collected" | "ready_for_collection"
+    );
+    if !completed {
+        return Err(CoreError::BadRequest(
+            "Order must be completed before reviewing".into(),
+        ));
+    }
+
+    let ticket = ecom_auth::generate_review_ticket(
+        &order.id.to_string(),
+        &state.token_secrets().session,
+    )?;
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "order_id": order.id.to_string(),
+        "ticket": ticket,
+    }))))
+}
+
 /// GET /api/v1/orders/{token} - order detail by secure token
 pub async fn get_order_by_token(
     State(state): State<AppState>,

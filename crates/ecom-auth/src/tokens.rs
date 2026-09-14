@@ -48,6 +48,8 @@ pub const TOKEN_TYPE_STEP_UP: &str = "step_up";
 pub const TOKEN_TYPE_MFA_PENDING: &str = "mfa_pending";
 /// Token type discriminator for email change tokens.
 pub const TOKEN_TYPE_EMAIL_CHANGE: &str = "email_change";
+/// Token type discriminator for review tickets (order-verified guest reviews).
+pub const TOKEN_TYPE_REVIEW_TICKET: &str = "review_ticket";
 
 /// Email-change confirmation token time-to-live in seconds (24 hours).
 pub const EMAIL_CHANGE_TTL_SECS: i64 = 86_400;
@@ -483,6 +485,59 @@ pub fn validate_email_change_token(
     Ok(data.claims)
 }
 
+/// TTL for review tickets: long enough to complete the form, short enough
+/// to bound replay of an email+order-number proof.
+pub const REVIEW_TICKET_TTL_SECS: i64 = 3_600;
+
+/// JWT claims for a review ticket.
+///
+/// Authorizes ONE guest review submission against ONE order. Issued after
+/// `/orders/review-ticket` verifies email + order number and review
+/// eligibility; the bearer token never grants order-detail access (unlike
+/// the order `secure_token`).
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ReviewTicketClaims {
+    /// Subject — the order id the ticket may review.
+    pub sub: String,
+    /// Expiry (Unix seconds).
+    pub exp: i64,
+    /// Issued-at (Unix seconds).
+    pub iat: i64,
+    /// Purpose discriminator — prevents cross-purpose token replay.
+    pub purpose: String,
+}
+
+/// Generate a review-ticket JWT (1 hour TTL).
+pub fn generate_review_ticket(order_id: &str, secret: &str) -> Result<String, CoreError> {
+    let now = Utc::now().timestamp();
+    let claims = ReviewTicketClaims {
+        sub: order_id.to_string(),
+        exp: now + REVIEW_TICKET_TTL_SECS,
+        iat: now,
+        purpose: TOKEN_TYPE_REVIEW_TICKET.to_string(),
+    };
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|e| CoreError::Internal(e.into()))
+}
+
+/// Validate a review-ticket JWT, enforcing the purpose claim.
+pub fn validate_review_ticket(token: &str, secret: &str) -> Result<ReviewTicketClaims, CoreError> {
+    let data = decode::<ReviewTicketClaims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    )
+    .map_err(|_| CoreError::Unauthorized)?;
+    if data.claims.purpose != TOKEN_TYPE_REVIEW_TICKET {
+        return Err(CoreError::Unauthorized);
+    }
+    Ok(data.claims)
+}
+
 /// JWT claims for a pre-MFA pending login.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MfaPendingClaims {
@@ -681,6 +736,16 @@ mod tests {
         // Reset signed with reset secret fails session validation even if
         // the session secret happens to be equal (purpose claim holds).
         assert!(validate_password_reset_token(&r, "reset-secret").is_ok());
+    }
+
+    #[test]
+    fn review_ticket_round_trip_and_purpose() {
+        let t = generate_review_ticket("order-uuid", SECRET).unwrap();
+        let c = validate_review_ticket(&t, SECRET).unwrap();
+        assert_eq!(c.sub, "order-uuid");
+        // Cross-purpose replay fails.
+        assert!(validate_password_reset_token(&t, SECRET).is_err());
+        assert!(validate_review_ticket(&t, "other").is_err());
     }
 
     #[test]

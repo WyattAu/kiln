@@ -61,6 +61,9 @@ pub struct SubmitReviewRequest {
     /// Order secure token — alternative auth for unauthenticated users.
     /// Validated against the order identified by the path param.
     pub order_token: Option<Uuid>,
+    /// Review ticket from `POST /orders/review-ticket` — action-scoped,
+    /// order-scoped, 1-hour guest credential for the PDP write flow.
+    pub review_ticket: Option<String>,
 }
 
 /// POST /api/v1/orders/:id/review - submit a review for an order.
@@ -79,12 +82,20 @@ pub async fn submit_review(
         ));
     }
 
-    // Resolve identity: JWT auth or order token fallback
+    // Resolve identity: JWT auth, review ticket, or order token fallback
     let user_uuid: Option<Uuid> = if let Some(user) = auth.0 {
         Some(
             Uuid::parse_str(&user.user_id)
                 .map_err(|_| CoreError::BadRequest("Invalid user ID".into()))?,
         )
+    } else if let Some(ticket) = body.review_ticket.as_deref() {
+        let claims = ecom_auth::validate_review_ticket(ticket, &state.token_secrets().session)?;
+        let ticket_order = Uuid::parse_str(&claims.sub)
+            .map_err(|_| CoreError::Unauthorized)?;
+        if ticket_order != order_id {
+            return Err(CoreError::Unauthorized);
+        }
+        None
     } else {
         let token = body.order_token.ok_or(CoreError::Unauthorized)?;
         let order_repo = state.order_repo();

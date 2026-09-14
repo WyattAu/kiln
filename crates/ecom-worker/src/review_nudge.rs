@@ -25,6 +25,7 @@ use std::time::Duration as StdDuration;
 use anyhow::Result;
 use sqlx::PgPool;
 use tokio::time;
+use uuid::Uuid;
 
 use crate::email_queue::EmailSender;
 use crate::feature_check::is_cycle_enabled;
@@ -66,6 +67,13 @@ pub struct ReviewNudgeCandidate {
     pub variant_name: String,
     /// Product slug for the `#reviews` deep link.
     pub product_slug: String,
+    /// Order secure token — the review CTA links to the tokenized order
+    /// page (`/order/{token}?review=1`), where the form actually accepts
+    /// the guest's submission. The product-page anchor cannot authenticate
+    /// a guest (verified-purchase reviews require the token or a JWT), so
+    /// linking straight to `/products/{slug}#reviews` dead-ends for guest
+    /// customers.
+    pub secure_token: Uuid,
 }
 
 /// The review nudge worker.
@@ -174,10 +182,12 @@ impl ReviewNudgeWorker {
         let mut sent = 0u64;
         for c in &candidates {
             let customer_globals = globals.with_locale(c.locale.clone());
+            // Tokenized order link: the order page renders the review form
+            // for eligible statuses; `?review=1` scrolls it into view.
             let review_url = format!(
-                "{}/products/{}#reviews",
+                "{}/order/{}?review=1#review",
                 customer_globals.storefront_base_url.trim_end_matches('/'),
-                c.product_slug
+                c.secure_token
             );
             let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
                 &c.email,
@@ -253,7 +263,8 @@ impl ReviewNudgeWorker {
                    o.locale,
                    oi.product_name,
                    oi.variant_name,
-                   p.slug AS product_slug
+                   p.slug AS product_slug,
+                   o.secure_token
                  FROM orders o
                  JOIN LATERAL (
                    SELECT oi.product_name, oi.variant_name, oi.price, oi.quantity,
