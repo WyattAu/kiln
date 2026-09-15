@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::middleware::auth::{AuthUser, RequireAdminOrManager};
-use crate::routes::auth::check_step_up;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -123,19 +122,16 @@ pub struct AdminGrantRequest {
 }
 
 /// `POST /admin/store-credit/grant` — manual issuance/adjustment.
-/// Step-up protected (financial operation).
+///
+/// Not step-up protected by explicit operator decision (2026-09-15): the
+/// sudo gate made grants impossible in practice because no UI exists to
+/// mint step-up tokens. Admin/manager authorization still applies, and
+/// every grant lands in the append-only ledger.
 pub async fn admin_grant(
     State(state): State<AppState>,
-    auth: RequireAdminOrManager,
-    headers: HeaderMap,
+    _auth: RequireAdminOrManager,
     Json(body): Json<AdminGrantRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    check_step_up(
-        &state,
-        &auth.0,
-        &headers,
-        ecom_auth::policy::OP_ISSUE_REFUND,
-    )?;
     if body.amount == Decimal::ZERO {
         return Err(CoreError::BadRequest("Amount must be non-zero".into()));
     }
