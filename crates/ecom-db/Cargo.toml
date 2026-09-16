@@ -23,6 +23,7 @@ base64.workspace = true
 hmac.workspace = true
 rand.workspace = true
 sha2.workspace = true
+hex.workspace = true
 
 [lints]
 workspace = true
@@ -30,3 +31,6 @@ workspace = true
 [features]
 # Derive utoipa schemas on row types for code-first OpenAPI.
 utoipa = ["dep:utoipa"]
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
