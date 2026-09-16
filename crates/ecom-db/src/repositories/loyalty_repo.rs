@@ -117,8 +117,12 @@ impl LoyaltyRepo {
         .fetch_one(&mut *tx)
         .await?;
 
-        // Tier earn multiplier (Wave F5): higher tiers earn faster.
-        let points = ((f64::from(points) * Self::tier_multiplier(&account.tier)).round()) as i32;
+        // Tier earn multiplier (Wave F5): higher tiers earn faster. The
+        // multiplier is at most 1.5, so an extreme balance can exceed the i32
+        // range: clamp explicitly instead of relying on the saturating cast.
+        let scaled = (f64::from(points) * Self::tier_multiplier(&account.tier)).round();
+        #[allow(clippy::cast_possible_truncation)]
+        let points = scaled.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
         let new_balance = account.points_balance + points;
         let new_lifetime = account.lifetime_points + points;
         let expiry = Utc::now()
@@ -501,6 +505,6 @@ mod reward_tests {
         assert!(LoyaltyRepo::tier_multiplier("bronze") < LoyaltyRepo::tier_multiplier("silver"));
         assert!(LoyaltyRepo::tier_multiplier("silver") < LoyaltyRepo::tier_multiplier("gold"));
         assert!(LoyaltyRepo::tier_multiplier("gold") < LoyaltyRepo::tier_multiplier("platinum"));
-        assert_eq!(LoyaltyRepo::tier_multiplier("unknown"), 1.0);
+        assert!((LoyaltyRepo::tier_multiplier("unknown") - 1.0).abs() < f64::EPSILON);
     }
 }

@@ -512,10 +512,15 @@ impl DeliveryRunRepo {
         .fetch_one(&mut *tx)
         .await?;
         for (i, id) in ordered_ids.iter().enumerate() {
+            // `i` is a slice index, so it is never negative; saturating at
+            // i32::MAX keeps the existing saturating_add semantics.
+            let seq = max_seq
+                .saturating_add(1)
+                .saturating_add(i32::try_from(i).unwrap_or(i32::MAX));
             sqlx::query("UPDATE delivery_run_stops SET seq = $3 WHERE id = $1 AND run_id = $2")
                 .bind(id)
                 .bind(run_id)
-                .bind(max_seq.saturating_add(1).saturating_add(i as i32))
+                .bind(seq)
                 .execute(&mut *tx)
                 .await?;
         }
