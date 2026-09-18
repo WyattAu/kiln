@@ -26,6 +26,7 @@ pub async fn list_customers(
         search: q.search.clone(),
         tag: q.tag.clone(),
         exclude_tag: q.exclude_tag.clone(),
+        exclude_test: q.exclude_test,
         min_orders: q.min_orders,
         min_spend: q.min_spend,
         sort_by: q.sort_by.clone(),
@@ -151,6 +152,10 @@ pub struct CustomerQuery {
     pub tag: Option<String>,
     /// Exclude customers carrying this tag (admin UI "Non-test" filter).
     pub exclude_tag: Option<String>,
+    /// Exclude test-domain emails (`TEST_EMAIL_DOMAINS`) — the admin UI's
+    /// "Hide test emails" checkbox. Tag filters miss untagged e2e accounts.
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
     pub min_orders: Option<i32>,
     pub min_spend: Option<f64>,
     pub sort_by: Option<String>,
@@ -205,6 +210,15 @@ mod tests {
             serde_urlencoded::from_str("page=1&per_page=20&tag=test&exclude_tag=test")
                 .expect("filter extractor must accept tag + exclude_tag");
         assert_eq!(filter.tag.as_deref(), Some("test"));
+        assert_eq!(filter.exclude_tag.as_deref(), Some("test"));
+    }
+
+    #[test]
+    fn exclude_test_flag_parses() {
+        let filter: CustomerQuery =
+            serde_urlencoded::from_str("page=1&per_page=20&exclude_test=true&exclude_tag=test")
+                .expect("filter extractor must accept exclude_test");
+        assert_eq!(filter.exclude_test, Some(true));
         assert_eq!(filter.exclude_tag.as_deref(), Some("test"));
     }
 }
