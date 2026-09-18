@@ -25,6 +25,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const CODE_PREFIX: &str = "r1_";
+/// AEAD domain-separation string for referral-code encryption.
+///
+/// The historical brand name is retained DELIBERATELY: this constant is
+/// bound into every stored ciphertext as associated data, so renaming it
+/// permanently breaks decryption of all existing referral codes. Treat as
+/// an opaque protocol constant — never edit, even for rebranding.
 const AAD: &[u8] = b"kingston-peptides-customer-referral-v1";
 
 type HmacSha256 = Hmac<Sha256>;

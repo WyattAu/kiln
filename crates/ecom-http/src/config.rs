@@ -566,7 +566,7 @@ mod pool_config_tests {
     #[test]
     fn pool_config_maps_db_tuning_fields() {
         let config = Config::try_parse_from([
-            "homebite-server",
+            "test-server",
             "--database-url",
             "postgres://localhost/test",
             "--jwt-secret",

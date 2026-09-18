@@ -233,7 +233,9 @@ impl EmailClient {
     /// Create a client from environment variables.
     ///
     /// Reads `EMAIL_PROVIDER` (default `"resend"`), then the corresponding
-    /// API key and sender address. `EMAIL_FROM` / `EMAIL_FROM_NAME` /
+    /// API key. `EMAIL_FROM` is required (sender address, e.g.
+    /// `noreply@yourbrand.com`); `EMAIL_FROM_NAME` falls back to the domain
+    /// label of `EMAIL_FROM` (`noreply@acme.co` → `Acme`).
     /// `EMAIL_REPLY_TO` / `EMAIL_BCC` are shared across providers.
     ///
     /// # Errors
@@ -247,10 +249,21 @@ impl EmailClient {
             Provider::Resend => std::env::var("RESEND_API_KEY")
                 .context("RESEND_API_KEY environment variable not set")?,
         };
-        let from_email =
-            std::env::var("EMAIL_FROM").unwrap_or_else(|_| "noreply@kp-peptides.com".to_string());
-        let from_name =
-            std::env::var("EMAIL_FROM_NAME").unwrap_or_else(|_| "Kingston Peptides".to_string());
+        let from_email = std::env::var("EMAIL_FROM").context(
+            "EMAIL_FROM environment variable not set (sender address, e.g. noreply@yourbrand.com)",
+        )?;
+        // Tenancy doctrine: no brand name hardcoded here. Fall back to the
+        // sender-domain label so an unset EMAIL_FROM_NAME still produces a
+        // sane From header ("Acme <noreply@acme.co>").
+        let from_name = std::env::var("EMAIL_FROM_NAME").unwrap_or_else(|_| {
+            let domain = from_email.split('@').nth(1).unwrap_or_default();
+            let label = domain.split('.').next().unwrap_or_default();
+            let mut chars = label.chars();
+            chars.next().map_or_else(
+                || "Store".to_string(),
+                |first| first.to_uppercase().collect::<String>() + chars.as_str(),
+            )
+        });
         let api_url = match provider {
             Provider::Brevo => std::env::var("BREVO_API_URL")
                 .unwrap_or_else(|_| "https://api.brevo.com".to_string()),

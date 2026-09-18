@@ -640,19 +640,42 @@ pub async fn statement_csv(
             r.6.format("%Y-%m-%d")
         ));
     }
+    // Brand-slug filename from BrandConfig (tenancy doctrine: no brand
+    // names in engine code) — "Homebite" → `homebite-statement-….csv`.
+    let raw_slug: String = state
+        .brand_config()
+        .brand
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = raw_slug.trim_matches('-');
+    let slug = if trimmed.is_empty() {
+        "statement"
+    } else {
+        trimmed
+    };
     let filename = format!(
-        "homebite-statement-{}-{}.csv",
+        "{slug}-statement-{}-{}.csv",
         from.format("%Y%m%d"),
         to.format("%Y%m%d")
     );
     let disposition = format!("attachment; filename=\"{filename}\"");
+    let disposition = axum::http::HeaderValue::from_str(&disposition)
+        .map_err(|e| CoreError::Internal(e.into()))?;
     Ok((
         [
-            ("content-type", "text/csv; charset=utf-8"),
             (
-                "content-disposition",
-                Box::leak(disposition.into_boxed_str()) as &str,
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("text/csv; charset=utf-8"),
             ),
+            (axum::http::header::CONTENT_DISPOSITION, disposition),
         ],
         csv,
     )

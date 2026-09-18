@@ -38,8 +38,10 @@ pub async fn send_to_subs_rich(
         tracing::warn!("VAPID_PRIVATE_KEY not set — push disabled, dropping notification");
         return (0, Vec::new());
     };
+    // Neutral RFC 8292 subject fallback (`invalid` TLD, RFC 2606) — brands
+    // set VAPID_SUBJECT to their own mailto:/https: contact.
     let subject =
-        std::env::var("VAPID_SUBJECT").unwrap_or_else(|_| "mailto:devops@homebite.org.uk".into());
+        std::env::var("VAPID_SUBJECT").unwrap_or_else(|_| "mailto:webpush@invalid".into());
 
     let mut payload_value = serde_json::json!({
         "title": title,

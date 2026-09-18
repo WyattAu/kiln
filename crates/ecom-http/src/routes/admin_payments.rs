@@ -10,9 +10,8 @@ use crate::state::AppState;
 pub struct ListPaymentsQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
-    /// Exclude payments for internal/test orders (order emails ending in
-    /// `@kingstonpeptides.com`, `@test.com`, or `@t.local` synthetic test
-    /// domains).
+    /// Exclude payments for internal/test orders (order emails on the
+    /// deployment's `TEST_EMAIL_DOMAINS`, default `@test.com,@t.local`).
     #[serde(default)]
     pub exclude_test: Option<bool>,
 }

@@ -138,8 +138,9 @@ pub async fn from_config(storage_backend: &str) -> Result<Arc<dyn ProductStorage
             blobkit::memory::MemoryStore::new(),
         )))),
         "r2" => {
-            let bucket = std::env::var("R2_BUCKET")
-                .map_err(|_| "r2 backend requires R2_BUCKET (e.g. homebite-media)".to_string())?;
+            let bucket = std::env::var("R2_BUCKET").map_err(|_| {
+                "r2 backend requires R2_BUCKET (e.g. your-media-bucket)".to_string()
+            })?;
             let account_id = std::env::var("R2_ACCOUNT_ID").map_err(|_| {
                 "r2 backend requires R2_ACCOUNT_ID (Cloudflare account id)".to_string()
             })?;
