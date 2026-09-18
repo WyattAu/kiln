@@ -80,6 +80,7 @@ mod reviews;
 mod revolut;
 #[cfg(feature = "delivery")]
 pub(crate) mod rider;
+#[cfg(feature = "delivery")]
 mod rider_dispatch;
 mod seo;
 mod shipping;
