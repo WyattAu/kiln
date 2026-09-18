@@ -71,6 +71,14 @@ pub struct CustomerFilter {
     /// "Non-test" filter). Additive; default-initialized consumers (export)
     /// are unaffected.
     pub exclude_tag: Option<String>,
+    /// Exclude test-domain emails (deployment-configured
+    /// `TEST_EMAIL_DOMAINS`, e.g. `@test.com,@t.local,@test.example.com`)
+    /// from the listing. Tag filters alone cannot catch e2e/playwright
+    /// accounts because nothing auto-tags them — email domains are the
+    /// only reliable signal. Same semantics as the orders blotter's
+    /// `exclude_test` (`OrderFilters`).
+    #[serde(default)]
+    pub exclude_test: Option<bool>,
     pub min_orders: Option<i32>,
     pub min_spend: Option<f64>,
     pub sort_by: Option<String>,
@@ -120,6 +128,14 @@ impl CustomerRepo {
             conditions.push(format!(
                 "NOT (${bind_idx} = ANY(COALESCE(cm.tags, ARRAY[]::text[])))"
             ));
+        }
+        // Email-domain exclusion needs no bind placeholder — the domains
+        // are baked into the fragment by `sql_test_email_conditions`.
+        if filter.exclude_test.unwrap_or(false) {
+            let fragment = ecom_core::tenancy::sql_test_email_conditions("u.email");
+            if !fragment.is_empty() {
+                conditions.push(format!("({fragment})"));
+            }
         }
         if filter.min_orders.is_some() {
             bind_idx += 1;
