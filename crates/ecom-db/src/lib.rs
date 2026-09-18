@@ -132,6 +132,48 @@ pub fn pool_stats(pool: &PgPool) -> serde_json::Value {
     })
 }
 
+/// Best-effort extension bootstrap so the migration chain can complete.
+///
+/// Several migrations require `pg_trgm` (trigram search fallback) and
+/// `vector` (pgvector embeddings). Managed providers (Supabase, RDS)
+/// ship the extension files but often require an explicit `CREATE
+/// EXTENSION`; vanilla PostgreSQL lacks `vector` entirely unless the
+/// `pgvector/pgvector` image (or package) is installed. Without this
+/// bootstrap the chain aborts at the first extension-dependent
+/// migration (e.g. `1700000048`), silently skipping every later
+/// migration and surfacing as runtime 500s.
+///
+/// Each `CREATE EXTENSION IF NOT EXISTS` is attempted independently and
+/// failures are non-fatal: a WARN with the remediation is logged and the
+/// chain is still attempted (deployments that never touch the affected
+/// features keep working).
+async fn bootstrap_extensions(pool: &PgPool) {
+    for (extension, hint) in [
+        ("pgcrypto", "usually built in; check contrib packages"),
+        (
+            "pg_trgm",
+            "required for search fallbacks — install the contrib package",
+        ),
+        (
+            "vector",
+            "required from migration 1700000048 onward — use the pgvector/pgvector Docker image or install pgvector",
+        ),
+    ] {
+        let result = sqlx::query(&format!("CREATE EXTENSION IF NOT EXISTS {extension}"))
+            .execute(pool)
+            .await;
+        match result {
+            Ok(_) => tracing::debug!(extension, "extension present"),
+            Err(error) => tracing::warn!(
+                extension,
+                error = %error,
+                hint,
+                "CREATE EXTENSION failed — extension-dependent migrations will abort the chain"
+            ),
+        }
+    }
+}
+
 /// Run all pending database migrations with an advisory lock.
 ///
 /// Uses a `PostgreSQL` advisory lock (`pg_advisory_lock`) to prevent concurrent
@@ -170,6 +212,8 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
         }
     }
 
+    bootstrap_extensions(pool).await;
+
     let result = sqlx::migrate!("./migrations").run(pool).await;
 
     // Always release the advisory lock (though it auto-releases on conn close)
@@ -191,10 +235,32 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
             // is created by 1700000028) that fail on drifted databases.
             // The self-healing boot patches below guarantee schema
             // correctness regardless of the migration runner outcome.
-            tracing::warn!(
-                error = %msg,
-                "Migration issue -- tolerating (boot patches will ensure schema correctness)"
-            );
+            //
+            // NOTE: sqlx aborts the chain at the FIRST failed migration, so
+            // on a FRESH database every later migration is skipped too. When
+            // the cause is a missing extension this is the difference between
+            // a working deployment and runtime 500s — say so loudly, with the
+            // applied count so a half-migrated fresh DB is obvious.
+            if msg.contains("extension") {
+                let applied: Result<(i64,), sqlx::Error> =
+                    sqlx::query_as("SELECT count(*) FROM _sqlx_migrations")
+                        .fetch_one(pool)
+                        .await;
+                let applied = applied.map_or(-1, |(n,)| n);
+                tracing::error!(
+                    error = %msg,
+                    applied_migrations = applied,
+                    "Migration chain aborted on a missing Postgres extension — every later \
+                     migration was skipped. Install the extension (pgvector/pgvector image or \
+                     contrib package) then re-run; do NOT rely on boot patches to back-fill a \
+                     fresh database."
+                );
+            } else {
+                tracing::warn!(
+                    error = %msg,
+                    "Migration issue -- tolerating (boot patches will ensure schema correctness)"
+                );
+            }
             Ok(())
         }
     }
