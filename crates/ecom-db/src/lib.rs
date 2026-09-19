@@ -2,6 +2,7 @@
 
 #![allow(missing_docs)]
 
+pub mod brand_migrations;
 pub mod referral;
 pub mod repositories;
 

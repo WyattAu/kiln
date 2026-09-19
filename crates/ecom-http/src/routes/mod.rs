@@ -189,6 +189,12 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .layer(axum::middleware::from_fn(
             crate::middleware::admission::admission_guard,
         ))
+        // HTTP request metrics (rate, latency, in-flight) — outermost so
+        // measurements include every inner layer, shed 429s included.
+        // Feeds `GET /api/v1/metrics` (admin-gated Prometheus text).
+        .layer(axum::middleware::from_fn(
+            crate::middleware::metrics::metrics_middleware,
+        ))
 }
 
 /// Path predicate for the admin zone guard.
