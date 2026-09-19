@@ -1,0 +1,53 @@
+name: Brand migration chain
+
+# Proves the F2 brand-local migration chain (docs/BRAND_MIGRATIONS_DESIGN.md):
+# run_brand_migrations applies a fresh chain, is idempotent on re-run,
+# detects tampering with applied files, and converges when new files are
+# appended. Brands (starter included) rely on this for de-seeding the
+# engine's legacy demo catalog.
+#
+# The ENGINE chain's fresh-DB convergence is ci.yml's fresh-chain job;
+# this job covers the SECOND chain and its separate ledger.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  brand-chain:
+    name: Brand chain convergence
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
+      volumes:
+        - "/opt/ci/cargo/home-bchain:/opt/ci/cargo-home"
+        - "/opt/ci/cargo/target-bchain:/opt/ci/cargo/target-bchain"
+    timeout-minutes: 20
+    services:
+      postgres:
+        # No pgvector needed — the brand chain has no extension
+        # requirements; plain postgres keeps the job lean.
+        image: docker.io/postgres:16-alpine
+        env:
+          POSTGRES_USER: ecom
+          POSTGRES_PASSWORD: ecom
+          POSTGRES_DB: brand_chain_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CARGO_HOME: /opt/ci/cargo-home
+      CARGO_TARGET_DIR: /opt/ci/cargo/target-bchain
+      DATABASE_URL: postgres://ecom:ecom@postgres:5432/brand_chain_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Brand chain convergence test
+        run: cargo test -p ecom-db --test brand_chain --locked -- --ignored --nocapture

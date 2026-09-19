@@ -6,6 +6,8 @@ pub mod brand_migrations;
 pub mod referral;
 pub mod repositories;
 
+pub use brand_migrations::run_brand_migrations;
+
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use std::str::FromStr;
 use std::time::Duration;
