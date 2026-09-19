@@ -16,6 +16,7 @@
 //!
 //! This module currently exposes the config + pool plumbing; the routers
 //! land with milestone 2.
+pub mod compat;
 pub mod config;
 
 pub use config::IdentityConfig;

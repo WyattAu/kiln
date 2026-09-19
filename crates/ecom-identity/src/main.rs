@@ -46,9 +46,22 @@ async fn main() -> anyhow::Result<()> {
         pool,
     };
 
+    // Milestone 2: the /auth compat surface (same JSON shapes as the
+    // brand surface, same ecom_auth token dialect — brand middleware
+    // validates unchanged). Mounted at the brand-identical prefix.
+    let compat_state = ecom_identity::compat::CompatState {
+        pool: state.pool.clone(),
+        jwt_secret: std::sync::Arc::new(state.config.jwt_secret.clone()),
+        mfa_secret: state.config.mfa_secret.clone().map(std::sync::Arc::new),
+        issuer_name: "Kiln ID".to_string(),
+        staff_mfa_required: state.config.staff_mfa_required,
+    };
+
     let app = axum::Router::new()
         .route("/health", axum::routing::get(health))
         .route("/api/id/v1/info", axum::routing::get(info))
+        // nest_service: the compat router carries its own state.
+        .nest_service("/api/v1/auth", ecom_identity::compat::router(compat_state))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
@@ -82,7 +95,7 @@ async fn info(
     Json(serde_json::json!({
         "service": "kiln-id",
         "issuer": state.config.public_base_url,
-        "milestone": "1-scaffold",
-        "flows": ["compat-auth (planned)", "oidc-code-pkce (planned)"],
+        "milestone": "2-compat-auth",
+        "flows": ["compat-auth", "oidc-code-pkce (planned)"],
     }))
 }
