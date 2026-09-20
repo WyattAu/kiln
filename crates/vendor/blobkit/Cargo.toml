@@ -103,6 +103,12 @@ optional = true
 [dependencies.aws-sdk-s3]
 version = "1"
 optional = true
+# default-features = false drops the SDK's legacy `rustls` feature
+# (aws-smithy-runtime/tls-rustls → connector-hyper-0-14-x → hyper 0.14 +
+# h2 0.3 + rustls 0.21), which RUSTSEC-2026-0258/0098/0099/0104 flag. The
+# hyper-1 stack arrives via default-https-client (rustls 0.23) instead.
+default-features = false
+features = ["sigv4a", "http-1x", "default-https-client", "rt-tokio"]
 
 [dependencies.aws-smithy-runtime-api]
 version = "1"
