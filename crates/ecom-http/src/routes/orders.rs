@@ -1898,10 +1898,8 @@ pub async fn review_ticket(
         ));
     }
 
-    let ticket = ecom_auth::generate_review_ticket(
-        &order.id.to_string(),
-        &state.token_secrets().session,
-    )?;
+    let ticket =
+        ecom_auth::generate_review_ticket(&order.id.to_string(), &state.token_secrets().session)?;
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "order_id": order.id.to_string(),

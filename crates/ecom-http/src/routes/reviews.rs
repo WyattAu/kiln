@@ -90,8 +90,7 @@ pub async fn submit_review(
         )
     } else if let Some(ticket) = body.review_ticket.as_deref() {
         let claims = ecom_auth::validate_review_ticket(ticket, &state.token_secrets().session)?;
-        let ticket_order = Uuid::parse_str(&claims.sub)
-            .map_err(|_| CoreError::Unauthorized)?;
+        let ticket_order = Uuid::parse_str(&claims.sub).map_err(|_| CoreError::Unauthorized)?;
         if ticket_order != order_id {
             return Err(CoreError::Unauthorized);
         }
