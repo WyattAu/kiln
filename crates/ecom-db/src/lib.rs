@@ -139,9 +139,10 @@ pub fn pool_stats(pool: &PgPool) -> serde_json::Value {
 ///
 /// Several migrations require `pg_trgm` (trigram search fallback) and
 /// `vector` (pgvector embeddings). Managed providers (Supabase, RDS)
-/// ship the extension files but often require an explicit `CREATE
-/// EXTENSION`; vanilla PostgreSQL lacks `vector` entirely unless the
-/// `pgvector/pgvector` image (or package) is installed. Without this
+/// ship the extension files but often require an explicit
+/// `CREATE EXTENSION`; a vanilla postgres install lacks `vector`
+/// entirely unless the `pgvector/pgvector` image (or package) is
+/// installed. Without this
 /// bootstrap the chain aborts at the first extension-dependent
 /// migration (e.g. `1700000048`), silently skipping every later
 /// migration and surfacing as runtime 500s.
@@ -1224,7 +1225,7 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             hidden BOOLEAN NOT NULL DEFAULT false,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )",
-        "CREATE INDEX idx_chat_order_created ON public.order_chat_messages (order_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_chat_order_created ON public.order_chat_messages (order_id, created_at DESC)",
         // ── Per-item special instructions (from
         // 1790000125_order_item_notes). Customer notes ride the order
         // snapshot and surface on the kitchen board + emails.
@@ -1353,7 +1354,7 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         // configurations are never clobbered. Channel 'both' = history +
         // Telegram (Telegram no-ops without credentials).
         "INSERT INTO public.alert_rules (name, metric, threshold, operator, channel, is_enabled)\
-         SELECT 'Low stock warning', 'low_stock', 5, 'gte', 'both', true\
+         SELECT 'Low stock warning', 'low_stock', 5, 'gte', 'both', true \
          WHERE NOT EXISTS (SELECT 1 FROM public.alert_rules)",
         // ── Realtime push bridge (from 1790000121_realtime_notify).
         // pg_notify triggers wake SSE watchers on status flips; the poll
@@ -1387,6 +1388,7 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
             Ok(Err(e)) => {
                 failures += 1;
                 tracing::warn!(error = %e, sql = sql, "Schema patch failed");
+                eprintln!("DEBUG patch failed: {e} | sql: {sql}");
             }
             Err(_) => {
                 failures += 1;
