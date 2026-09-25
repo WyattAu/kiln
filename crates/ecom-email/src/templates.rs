@@ -1923,6 +1923,10 @@ mod tests {
             "customer_email": "alice@example.com",
             "reason_category": "Changed mind",
             "customer_message": "I no longer need this product.",
+            "product_name": "Test Compound",
+            "variant_name": "1g",
+            "review_url": "https://acme.example.com/review/123",
+            "unsubscribe_url": "https://acme.example.com/unsubscribe?t=test",
         });
 
         // Pre-compute the set of catalog keys to check. `i18n::lookup`

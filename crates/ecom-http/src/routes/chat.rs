@@ -126,11 +126,11 @@ pub async fn post_customer_chat(
 ///
 /// 404 unknown order; 403 foreign vendor order; 500 on DB failure.
 pub async fn get_admin_chat(
-    _auth: VendorScope,
+    auth: VendorScope,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    ensure_chat_visible(&state, _auth.0, id).await?;
+    ensure_chat_visible(&state, auth.0, id).await?;
     let messages = ecom_db::repositories::chat_repo::list_for_order(state.pool(), id, 200)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
@@ -166,10 +166,10 @@ async fn ensure_chat_visible(
 /// `GET /admin/chat/unread` — per-order unread customer-message counts
 /// for the board badges (vendor-scoped).
 pub async fn unread_counts(
-    _auth: VendorScope,
+    auth: VendorScope,
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let counts: Vec<(uuid::Uuid, i64)> = match _auth.0 {
+    let counts: Vec<(uuid::Uuid, i64)> = match auth.0 {
         Some(vid) => {
             sqlx::query_as(
                 r"SELECT m.order_id, COUNT(*)::bigint

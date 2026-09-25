@@ -722,7 +722,7 @@ pub struct BackfillQuery {
     #[serde(default = "default_backfill_batch")]
     pub batch: i64,
 }
-fn default_backfill_batch() -> i64 {
+const fn default_backfill_batch() -> i64 {
     200
 }
 
@@ -765,7 +765,7 @@ pub async fn backfill_embeddings(
         let lit = format!(
             "[{}]",
             vec.iter()
-                .map(|v| v.to_string())
+                .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(",")
         );
@@ -794,7 +794,7 @@ pub async fn backfill_embeddings(
 
 /// `GET /api/v1/search/dishes?q=` — semantic dish search across all
 /// vendors; falls back to trigram when embeddings are unavailable or
-/// the catalog is un-embedded. Returns dish cards with vendor_id.
+/// the catalog is un-embedded. Returns dish cards with `vendor_id`.
 pub async fn semantic_dish_search(
     State(state): State<AppState>,
     Query(params): Query<SuggestParams>,
@@ -811,16 +811,16 @@ pub async fn semantic_dish_search(
         let lit = format!(
             "[{}]",
             qvec.iter()
-                .map(|v| v.to_string())
+                .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(",")
         );
         let rows: Vec<DishRow> = sqlx::query_as(
-            r#"SELECT p.id, p.name, p.category, p.display_price, p.vendor_id
+            r"SELECT p.id, p.name, p.category, p.display_price, p.vendor_id
                FROM products p
                WHERE p.is_active = true AND p.embedding IS NOT NULL
                ORDER BY p.embedding <=> $1::vector
-               LIMIT $2"#,
+               LIMIT $2",
         )
         .bind(&lit)
         .bind(12_i64)

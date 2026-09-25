@@ -177,6 +177,23 @@ pub async fn validate_prices(
     })))
 }
 
+/// Courier tip ceiling — £20.00.
+const MAX_TIP: Decimal = Decimal::from_parts(2000, 0, 0, false, 2);
+
+/// Order number: `<prefix>-<YYYYMMDD>-<6 random base32 chars>`. The old
+/// 4-decimal-digit space collided under concurrent creation (observed as
+/// 500s on the fast local stack at ~13 orders/s — birthday bound ~118
+/// orders/day).
+fn fresh_order_number(prefix: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    use rand::Rng;
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut rng = rand::rng();
+    let suffix: String = (0..6)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+        .collect();
+    format!("{prefix}-{}-{suffix}", now.format("%Y%m%d"))
+}
+
 /// POST /api/v1/orders - create order
 ///
 /// OPTIMIZATION: Replaced N+1 pattern (querying each variant individually in a loop)
@@ -608,7 +625,6 @@ async fn create_order_uncached(
     // Client signals intent; the server decides the amount. Tip is
     // folded into `total` (collected on every rail) but never into
     // `subtotal` (never commissionable).
-    const MAX_TIP: Decimal = Decimal::from_parts(2000, 0, 0, false, 2); // £20.00
     let tip_amount = body.tip_amount.unwrap_or(Decimal::ZERO);
     if tip_amount < Decimal::ZERO || tip_amount > MAX_TIP {
         return Err(CoreError::BadRequest(
@@ -662,16 +678,8 @@ async fn create_order_uncached(
     // under concurrent creation (observed as 500s on the fast local
     // stack at ~13 orders/s — birthday bound ~118 orders/day).
     let now = chrono::Utc::now();
-    fn fresh_order_number(prefix: String, now: chrono::DateTime<chrono::Utc>) -> String {
-        use rand::Rng;
-        const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        let mut rng = rand::rng();
-        let suffix: String = (0..6)
-            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
-            .collect();
-        format!("{}-{}-{suffix}", prefix, now.format("%Y%m%d"))
-    }
-    let mut order_number = fresh_order_number(state.brand_config().brand.order_prefix.clone(), now);
+
+    let mut order_number = fresh_order_number(&state.brand_config().brand.order_prefix, now);
     let token = Uuid::new_v4();
 
     // ── Phase 6: user_id was extracted at Phase 4c (voucher scope) ─
@@ -791,7 +799,6 @@ async fn create_order_uncached(
     // (astronomically rare with the 6-char suffix, but a 500 is worse
     // than a retry). The input is rebuilt per attempt because it
     // borrows the order number.
-    let mut attempt: u32 = 0;
     // Delivery address snapshot with the geocode baked in — the
     // dispatch strategy reads lat/lng for nearest-rider auto-assign.
     let delivery_addr_snapshot = if matches!(fulfilment_method, "dispatch" | "vendor_delivery") {
@@ -884,14 +891,12 @@ async fn create_order_uncached(
             Ok(created) => break Ok(created),
             Err(e)
                 if e.as_database_error()
-                    .map(|d| d.is_unique_violation())
-                    .unwrap_or(false)
+                    .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
                     && attempt < 2 =>
             {
                 drop(input);
                 tracing::warn!("order number collision — retrying with a fresh suffix");
-                order_number =
-                    fresh_order_number(state.brand_config().brand.order_prefix.clone(), now);
+                order_number = fresh_order_number(&state.brand_config().brand.order_prefix, now);
             }
             Err(e) => {
                 tracing::error!(error = %e, "create_order: FAILED to insert order with items");
@@ -1160,7 +1165,7 @@ fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(
 /// Fetch variants from DB, validate stock, compute subtotal.
 /// A validated paid extra attached to an order line.
 #[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct SelectedExtra {
+pub struct SelectedExtra {
     pub id: Uuid,
     pub name: String,
     pub price: Decimal,
@@ -1298,7 +1303,7 @@ async fn fetch_and_validate_variants(
 /// Validate one line's flat extras: each must exist in the catalog,
 /// be active, and belong to the variant's product. Returns validated
 /// selections with frozen names + prices.
-pub(crate) fn resolve_line_extras(
+pub fn resolve_line_extras(
     extras_catalog: &std::collections::HashMap<Uuid, (Uuid, String, Decimal)>,
     extra_ids: &[Uuid],
     product_id: Option<Uuid>,
@@ -1328,7 +1333,7 @@ pub(crate) fn resolve_line_extras(
 /// Enforce group ownership, option membership, and min/max selection
 /// counts for one cart line. Returns the validated selections with
 /// frozen names + deltas.
-pub(crate) fn validate_modifier_groups(
+pub fn validate_modifier_groups(
     product_groups: &[ModifierGroupSummary],
     selections: &[CartModifierSelection],
     line_label: &str,
@@ -3578,8 +3583,19 @@ pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     let (lat1r, lat2r) = (lat1.to_radians(), lat2.to_radians());
     let dlat = (lat2 - lat1).to_radians();
     let dlng = (lng2 - lng1).to_radians();
-    let a = (dlat / 2.0).sin().powi(2) + lat1r.cos() * lat2r.cos() * (dlng / 2.0).sin().powi(2);
+    let a = (dlat / 2.0).sin().mul_add(
+        (dlat / 2.0).sin(),
+        lat1r.cos() * lat2r.cos() * (dlng / 2.0).sin().powi(2),
+    );
     2.0 * EARTH_KM * a.sqrt().asin()
+}
+
+/// Courier travel ETA at the nominal city speed (25 km/h). `ceil` runs
+/// before the cast, so the value is integral and no truncation occurs.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+fn travel_eta_minutes(km: f64) -> i64 {
+    (km / 25.0 * 60.0).ceil() as i64
 }
 
 /// ETA in minutes: prep remaining while the kitchen works, travel time
@@ -3591,7 +3607,6 @@ async fn eta_for_order(
     rider_lat: Option<f64>,
     rider_lng: Option<f64>,
 ) -> Option<i64> {
-    use chrono::DateTime;
     // Prep remaining: vendor prep window counts from creation (payment
     // latency ~ small for cards; counter orders start on confirm).
     let prep_minutes: i64 = match order.vendor_id {
@@ -3601,8 +3616,7 @@ async fn eta_for_order(
             .await
             .ok()
             .flatten()
-            .map(|v| i64::from(v.prep_minutes))
-            .unwrap_or(20),
+            .map_or(20, |v| i64::from(v.prep_minutes)),
         None => 20,
     };
     let elapsed = (chrono::Utc::now() - order.created_at).num_minutes().max(0);
@@ -3629,8 +3643,8 @@ async fn eta_for_order(
                     .map(|v| (v.lat, v.lng)),
             };
             match dest {
-                (Some((Some(dla), Some(dlo)))) => {
-                    Some(((haversine_km(rla, rlo, dla, dlo) / 25.0) * 60.0).ceil() as i64)
+                Some((Some(dla), Some(dlo))) => {
+                    Some(travel_eta_minutes(haversine_km(rla, rlo, dla, dlo)))
                 }
                 _ => None,
             }
@@ -3647,7 +3661,7 @@ async fn eta_for_order(
     }
 }
 
-/// Parse PostGIS `POINT(lng lat)` text into `(lng, lat)` floats.
+/// Parse `PostGIS` `POINT(lng lat)` text into `(lng, lat)` floats.
 fn parse_point_text(s: &str) -> Option<(Option<f64>, Option<f64>)> {
     let inner = s.trim().strip_prefix("POINT(")?.strip_suffix(')')?;
     let (lng, lat) = inner.split_once(' ')?;

@@ -641,13 +641,6 @@ async fn send_locker_ready_email(
 /// by distance (nearest-neighbour + 2-opt, Wave F8). Coordinates come
 /// from each stop's locker site / vendor pin; stops without a usable
 /// pin keep their relative order at the tail.
-#[derive(Debug, serde::Deserialize)]
-pub struct OptimizeRun {
-    /// Optional rider convenience: seed the route from these ids.
-    #[serde(default)]
-    pub keep_order: bool,
-}
-
 pub async fn optimize_run(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,

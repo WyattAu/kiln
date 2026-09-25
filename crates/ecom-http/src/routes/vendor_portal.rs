@@ -26,13 +26,16 @@ use crate::state::AppState;
 type Scope = (VendorScope, RequireVendorStaff);
 
 /// Resolve the vendor this request may act on. Vendor staff must carry
-/// a vendor_id; admins (scope None) must name one explicitly via path.
-fn scope_vendor(scope: &Option<Uuid>, explicit: Option<Uuid>) -> Result<Uuid, CoreError> {
-    match *scope {
-        Some(v) => Ok(v),
-        None => explicit
-            .ok_or_else(|| CoreError::BadRequest("Admins must address a vendor explicitly".into())),
-    }
+/// a `vendor_id`; admins (scope None) must name one explicitly via path.
+fn scope_vendor(scope: Option<&Uuid>, explicit: Option<Uuid>) -> Result<Uuid, CoreError> {
+    scope.copied().map_or_else(
+        || {
+            explicit.ok_or_else(|| {
+                CoreError::BadRequest("Admins must address a vendor explicitly".into())
+            })
+        },
+        Ok,
+    )
 }
 
 /// Ensure `product_id` belongs to `vendor_id` (ownership gate for all
@@ -80,7 +83,7 @@ pub async fn my_vendor(
     State(state): State<AppState>,
     (scope, _staff): Scope,
 ) -> Result<Json<ApiResponse<ecom_db::repositories::vendor_repo::VendorRow>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let vendor = state
         .vendor_repo()
         .get(vid)
@@ -96,13 +99,6 @@ pub struct UpdateMyVendor {
     pub hours: Option<serde_json::Value>,
     #[serde(default)]
     pub prep_minutes: Option<i32>,
-    /// Wave M3: vendor self-delivery toggle + pricing/radius.
-    #[serde(default)]
-    pub vendor_delivers: Option<bool>,
-    #[serde(default)]
-    pub vendor_delivery_fee: Option<Decimal>,
-    #[serde(default)]
-    pub vendor_delivery_radius_km: Option<f64>,
 }
 
 /// `PATCH /admin/vendor/mine` — opening hours + prep time only (the
@@ -112,7 +108,7 @@ pub async fn update_my_vendor(
     (scope, _staff): Scope,
     Json(body): Json<UpdateMyVendor>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     if let Some(prep) = body.prep_minutes
         && !(5..=180).contains(&prep)
     {
@@ -154,7 +150,7 @@ pub async fn my_products(
     State(state): State<AppState>,
     (scope, _staff): Scope,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let (rows, _total) = state
         .product_repo()
         .list_active_summary_filtered(1, 200, Some(vid))
@@ -184,7 +180,7 @@ pub async fn update_my_product(
     Path(product_id): Path<Uuid>,
     Json(body): Json<UpdateMyProduct>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     ensure_product_owned(&state, product_id, vid).await?;
     if let Some(name) = &body.name
         && name.trim().is_empty()
@@ -236,7 +232,7 @@ pub async fn update_my_variant(
     Path(variant_id): Path<Uuid>,
     Json(body): Json<UpdateMyVariant>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let product_id = ensure_variant_owned(&state, variant_id, vid).await?;
     if let Some(price) = body.price
         && price <= Decimal::ZERO
@@ -284,7 +280,7 @@ pub async fn my_extras(
     (scope, _staff): Scope,
     Path(product_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     ensure_product_owned(&state, product_id, vid).await?;
     let rows = state
         .product_repo()
@@ -309,7 +305,7 @@ pub async fn create_my_extra(
     Path(product_id): Path<Uuid>,
     Json(body): Json<crate::routes::admin_products::CreateExtra>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     ensure_product_owned(&state, product_id, vid).await?;
     if body.name.trim().is_empty() {
         return Err(CoreError::BadRequest("name is required".into()));
@@ -331,7 +327,7 @@ pub async fn deactivate_my_extra(
     (scope, _staff): Scope,
     Path(extra_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let owner: Option<(Uuid,)> =
         sqlx::query_as("SELECT product_id FROM product_extras WHERE id = $1")
             .bind(extra_id)
@@ -361,7 +357,7 @@ pub async fn my_modifier_groups(
     (scope, _staff): Scope,
     Path(product_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     ensure_product_owned(&state, product_id, vid).await?;
     let groups = state
         .product_repo()
@@ -380,7 +376,7 @@ pub async fn create_my_modifier_group(
     Path(product_id): Path<Uuid>,
     Json(body): Json<crate::routes::admin_products::CreateModifierGroup>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     ensure_product_owned(&state, product_id, vid).await?;
     if body.name.trim().is_empty() {
         return Err(CoreError::BadRequest("name is required".into()));
@@ -407,7 +403,7 @@ pub async fn create_my_modifier_option(
     Path(group_id): Path<Uuid>,
     Json(body): Json<crate::routes::admin_products::CreateModifierOption>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let owner: Option<(Uuid,)> =
         sqlx::query_as("SELECT product_id FROM product_modifier_groups WHERE id = $1")
             .bind(group_id)
@@ -440,7 +436,7 @@ pub async fn deactivate_my_modifier_group(
     (scope, _staff): Scope,
     Path(group_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let owner: Option<(Uuid,)> =
         sqlx::query_as("SELECT product_id FROM product_modifier_groups WHERE id = $1")
             .bind(group_id)
@@ -470,7 +466,7 @@ pub async fn deactivate_my_modifier_option(
     (scope, _staff): Scope,
     Path(option_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let owner: Option<(Uuid,)> = sqlx::query_as(
         "SELECT g.product_id FROM product_modifier_options o
           JOIN product_modifier_groups g ON g.id = o.group_id
@@ -508,8 +504,8 @@ pub struct StatementQuery {
     pub to: Option<String>,
 }
 
-/// One statement line: (order_id, order_number, subtotal, percent,
-/// commission, vendor_amount, status, created_at).
+/// One statement line: (`order_id`, `order_number`, subtotal, percent,
+/// commission, `vendor_amount`, status, `created_at`).
 type StatementRow = (
     Uuid,
     String,
@@ -561,7 +557,7 @@ pub async fn statement(
     (scope, _staff): Scope,
     axum::extract::Query(q): axum::extract::Query<StatementQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let (from, to) = statement_window(&q)?;
     let rows: Vec<StatementRow> = sqlx::query_as(
         r"SELECT e.order_id, o.order_number, e.subtotal, e.commission_percent,
@@ -609,7 +605,7 @@ pub async fn statement_csv(
     axum::extract::Query(q): axum::extract::Query<StatementQuery>,
 ) -> Result<axum::response::Response, CoreError> {
     use axum::response::IntoResponse;
-    let vid = scope_vendor(&scope.0, None)?;
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
     let (from, to) = statement_window(&q)?;
     let rows: Vec<StatementCsvRow> = sqlx::query_as(
         r"SELECT o.order_number, e.subtotal, e.commission_percent,
@@ -629,8 +625,11 @@ pub async fn statement_csv(
         "order_number,subtotal,commission_percent,commission_amount,vendor_amount,status,date\n",
     );
     for r in &rows {
-        csv.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
+        use std::fmt::Write as _;
+        // String writes cannot fail.
+        let _ = writeln!(
+            csv,
+            "{},{},{},{},{},{},{}",
             r.0,
             r.1,
             r.2,
@@ -638,7 +637,7 @@ pub async fn statement_csv(
             r.4,
             r.5,
             r.6.format("%Y-%m-%d")
-        ));
+        );
     }
     // Brand-slug filename from BrandConfig (tenancy doctrine: no brand
     // names in engine code) — "Homebite" → `homebite-statement-….csv`.
@@ -687,18 +686,21 @@ pub async fn statement_csv(
 /// `GET /admin/vendor/analytics` — the caller's vendor at a glance:
 /// paid-order totals, top dishes, and demand by hour (delivery-time
 /// planning). Scoped to the token's vendor.
+/// Vendor analytics rollup. Hour buckets from the SQL date series are
+/// integral (0–23), so the f64→i64 cast below never truncates.
+#[allow(clippy::cast_possible_truncation)]
 pub async fn analytics(
     State(state): State<AppState>,
     (scope, _staff): Scope,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let vid = scope_vendor(&scope.0, None)?;
     const PAID: &str =
         "('paid','processing','ready_for_collection','collected','shipped','delivered')";
+    let vid = scope_vendor(scope.0.as_ref(), None)?;
 
     let (orders, revenue, menu_items, avg_total): (i64, Option<Decimal>, i64, Option<Decimal>) =
         sqlx::query_as(&format!(
-            r#"SELECT COUNT(*), COALESCE(SUM(total), 0), 0::bigint, COALESCE(AVG(total), 0)
-               FROM orders WHERE vendor_id = $1 AND status IN {PAID}"#
+            r"SELECT COUNT(*), COALESCE(SUM(total), 0), 0::bigint, COALESCE(AVG(total), 0)
+               FROM orders WHERE vendor_id = $1 AND status IN {PAID}"
         ))
         .bind(vid)
         .fetch_one(state.pool())
@@ -706,10 +708,10 @@ pub async fn analytics(
         .map_err(|e| CoreError::Internal(e.into()))?;
 
     let top: Vec<(String, i64, Decimal)> = sqlx::query_as(&format!(
-        r#"SELECT oi.product_name, SUM(oi.quantity)::bigint, SUM(oi.price * oi.quantity)
+        r"SELECT oi.product_name, SUM(oi.quantity)::bigint, SUM(oi.price * oi.quantity)
            FROM order_items oi JOIN orders o ON o.id = oi.order_id
            WHERE o.vendor_id = $1 AND o.status IN {PAID}
-           GROUP BY oi.product_name ORDER BY 3 DESC LIMIT 8"#
+           GROUP BY oi.product_name ORDER BY 3 DESC LIMIT 8"
     ))
     .bind(vid)
     .fetch_all(state.pool())
@@ -717,9 +719,9 @@ pub async fn analytics(
     .map_err(|e| CoreError::Internal(e.into()))?;
 
     let by_hour: Vec<(f64, i64)> = sqlx::query_as(&format!(
-        r#"SELECT EXTRACT(HOUR FROM o.created_at)::float8, COUNT(*)
+        r"SELECT EXTRACT(HOUR FROM o.created_at)::float8, COUNT(*)
            FROM orders o WHERE o.vendor_id = $1 AND o.status IN {PAID}
-           GROUP BY 1 ORDER BY 1"#
+           GROUP BY 1 ORDER BY 1"
     ))
     .bind(vid)
     .fetch_all(state.pool())
@@ -746,7 +748,7 @@ pub async fn analytics(
             "name": t.0, "quantity": t.1, "revenue": t.2,
         })).collect::<Vec<_>>(),
         "orders_by_hour": by_hour.iter().map(|h| serde_json::json!({
-            "hour": h.0 as i64, "orders": h.1,
+            "hour": h.0.round() as i64, "orders": h.1,
         })).collect::<Vec<_>>(),
     }))))
 }

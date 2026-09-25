@@ -24,7 +24,10 @@ pub fn haversine_km(a: &RouteStop, b: &RouteStop) -> f64 {
     let (lat1r, lat2r) = (a.lat.to_radians(), b.lat.to_radians());
     let dlat = (b.lat - a.lat).to_radians();
     let dlng = (b.lng - a.lng).to_radians();
-    let h = (dlat / 2.0).sin().powi(2) + lat1r.cos() * lat2r.cos() * (dlng / 2.0).sin().powi(2);
+    let h = (dlat / 2.0).sin().mul_add(
+        (dlat / 2.0).sin(),
+        lat1r.cos() * lat2r.cos() * (dlng / 2.0).sin().powi(2),
+    );
     2.0 * EARTH_KM * h.sqrt().asin()
 }
 
@@ -39,6 +42,11 @@ fn route_length(stops: &[RouteStop], order: &[usize]) -> f64 {
 /// Optimize the visit order: nearest-neighbour from stop 0, then
 /// 2-opt until no improving swap remains. Returns the permutation
 /// (indices into the input list). Single-stop/empty inputs pass through.
+///
+/// # Panics
+///
+/// Never in practice: `order` is seeded with stop 0 and only grows, so
+/// the `expect` below documents an invariant rather than a real path.
 #[must_use]
 pub fn optimize(stops: &[RouteStop]) -> Vec<usize> {
     if stops.len() < 2 {

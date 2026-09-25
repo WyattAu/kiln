@@ -279,7 +279,7 @@ pub async fn vendor_fulfilment_options(
         .filter(|v| v.status == "active")
         .ok_or_else(|| CoreError::NotFound("Vendor not found".into()))?;
 
-    let postcode = params.get("postcode").map(String::as_str).unwrap_or("");
+    let postcode = params.get("postcode").map_or("", String::as_str);
     let geo = if postcode.is_empty() {
         None
     } else {
