@@ -111,7 +111,7 @@ pub async fn redeem_points(
             Ok(_) => break,
             Err(e)
                 if e.as_database_error()
-                    .is_some_and(|d| d.is_unique_violation()) =>
+                    .is_some_and(sqlx::error::DatabaseError::is_unique_violation) =>
             {
                 code = new_voucher_code();
             }

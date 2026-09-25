@@ -1872,7 +1872,7 @@ pub async fn lookup_order(
 ///
 /// This exists because verified-purchase reviews need a credential the
 /// PDP's "write a review" flow can obtain without granting order-detail
-/// access: the order secure_token (used by the email deep link) is a
+/// access: the order `secure_token` (used by the email deep link) is a
 /// bearer secret and deliberately never returned by `/orders/lookup`,
 /// while a review ticket is order-scoped, action-scoped and 1-hour TTL'd.
 /// Eligibility mirrors `submit_review`: the order must have a completed
