@@ -146,6 +146,16 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 
 `lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage, miri, semgrep, typos, udeps and the cargo-audit step are `continue-on-error: true` (advisory). Gating: lint, unit tests, `test-integration` (live Postgres), `fresh-chain`, `deny`, release build.
 
+> **⚠️ RUNNERS NON-FUNCTIONAL (2026-09-25):** every Actions job fails
+> within seconds of starting — runner infrastructure, not code (all-time
+> record: 0 green runs). Do NOT treat CI status as a signal. The
+> authoritative gate is LOCAL: `cargo fmt --all --check` +
+> `cargo clippy --workspace -- -D warnings` +
+> `cargo nextest run --workspace --lib --locked` +
+> the `#[ignore]`d DB tests (`fresh_chain`, `brand_chain`) against a
+> scratch pgvector Postgres. Fix the runner registration on the Forgejo
+> host before trusting red/green here again.
+
 ## Gotchas
 
 - The `time` crate pin (`=0.3.49`) is intentional — see workspace `Cargo.toml` comment.
