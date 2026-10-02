@@ -9,17 +9,21 @@ Cross-crate proof of composition lives in `estate-integration` (GitHub),
 which files honest per-crate findings back to the estate — read its
 "Integration findings" before adopting any kit.
 
-## Already vendored (crates/vendor/)
+## Adopted from crates.io (exact-pinned registry deps)
 
-| Kit | Engine use |
-|---|---|
-| `blobkit` | Storage backends (`ecom-http/src/storage.rs`) |
-| `media-kit` | Image processing/CDN variants |
-| `webhookkit` | Webhook signature verification (Stripe et al.) |
-| `healthkit` | Health check registry |
-| `money` | Monetary math alongside `ecom_core::Money` |
-| `loop-retry` | Retry wrappers |
-| `geo-kit` | Geocoding/geo utilities (multi-city dispatch) |
+All seven former `crates/vendor/` snapshots were dissolved when their
+published versions superseded them; the engine consumes them from
+crates.io with `=x.y.z` pins in `[workspace.dependencies]`.
+
+| Kit | Pin | Engine use |
+|---|---|---|
+| `blobkit` | =0.4.2 | Storage backends (`ecom-http/src/storage.rs`) |
+| `media-kit` | =0.2.1 | Image processing/CDN variants |
+| `webhookkit` | =2.2.0 | Webhook signature verification (Stripe et al.) |
+| `healthkit` | =1.3.1 | Health check registry |
+| `decimal-money` | =1.1.1 | Monetary math alongside `ecom_core::Money` |
+| `loop-retry` | =0.1.1 | Retry wrappers |
+| `geo-kit` | =1.1.1 | Geocoding/geo utilities (multi-city dispatch) |
 
 ## Adopted in this commit
 

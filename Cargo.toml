@@ -15,13 +15,6 @@ members = [
     "crates/ops-dispatch",
     "crates/ops-vendor",
     "crates/ecom-worker",
-    "crates/vendor/healthkit",
-    "crates/vendor/webhookkit",
-    "crates/vendor/loop-retry",
-    "crates/vendor/money",
-    "crates/vendor/media-kit",
-    "crates/vendor/blobkit",
-    "crates/vendor/geo-kit",
 ]
 
 [workspace.package]
@@ -179,17 +172,26 @@ redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 # CLI / Config
 clap = { version = "4", features = ["derive", "env"] }
 
-# Shared crates
-webhookkit = { path = "crates/vendor/webhookkit" }
-healthkit = { path = "crates/vendor/healthkit", features = ["axum"] }
-retry-backoff = { path = "crates/vendor/loop-retry", package = "loop-retry" }
-decimal-money = { path = "crates/vendor/money" }
-media-kit = { path = "crates/vendor/media-kit", features = ["webp-lossy"] }
+# Shared estate crates — vendored snapshots dissolved 2026-10: all seven are
+# published on crates.io and consumed as exact-pinned registry deps (no ^ drift).
+# Features verified against each published crate's manifest:
+#   healthkit 1.3.1  "axum"     ✓ (also default)
+#   webhookkit 2.2.0 none       ✓ (default = std + hmac-sha256)
+#   loop-retry 0.1.1 none       ✓ (optional "tracing" not needed)
+#   decimal-money 1.1.1 none    ✓ (default = serde_impl)
+#   media-kit 0.2.1  "webp-lossy" ✓ (defaults gained exif+parallel vs snapshot)
+#   blobkit 0.4.2    "s3"       ✓ (default = std + memory)
+#   geo-kit 1.1.1    "regex"    ✓
+webhookkit = { version = "=2.2.0" }
+healthkit = { version = "=1.3.1", features = ["axum"] }
+retry-backoff = { version = "=0.1.1", package = "loop-retry" }
+decimal-money = { version = "=1.1.1" }
+media-kit = { version = "=0.2.1", features = ["webp-lossy"] }
 # Default features = std + memory: LocalStore for on-disk uploads, MemoryStore
-# for tests. For prod object storage, add features = ["s3"] — the S3Store stub
-# compiles unchanged without aws-sdk-s3, so that is a one-line change.
-blobkit = { path = "crates/vendor/blobkit", features = ["s3"] }
-geo-kit = { path = "crates/vendor/geo-kit", features = ["regex"] }
+# for tests. "s3" enables the real aws-sdk-s3-backed S3Store for prod object
+# storage.
+blobkit = { version = "=0.4.2", features = ["s3"] }
+geo-kit = { version = "=1.1.1", features = ["regex"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -57,5 +57,6 @@ homebite/kp binaries: pick features + wire AppState + spawn workers
 
 `ecom-http` is the ONLY crate allowed to depend across verticals. No
 `ops-*` crate may depend on `ecom-http`/`ecom-worker` (would be a
-cycle); `ops-vendor` depends on `ecom-core` only. Vendored kits under
-`crates/vendor/` are leaf dependencies — sync, don't fork.
+cycle); `ops-vendor` depends on `ecom-core` only. Estate kits are
+crates.io leaf dependencies, exact-pinned (`=x.y.z`) in
+`[workspace.dependencies]` — upgrade deliberately, don't fork.
