@@ -19,7 +19,7 @@ ecom-auth = { path = "../ecom-auth" }
 anyhow = "1"
 # Dogfood: the estate's published OAuth primitives (CSRF/opaque tokens
 # here; PKCE verify + JWKS + discovery land with milestone 3).
-oauth-toolkit = "0.2.2"
+oauth-toolkit = "=0.2.2"
 axum = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }

@@ -27,11 +27,15 @@ crates.io with `=x.y.z` pins in `[workspace.dependencies]`.
 
 ## Adopted in this commit
 
-| Crate | Version | Seam |
+| Crate | Version | Engine seam |
 |---|---|---|
-| `oauth-toolkit` | 0.2.2 | `ecom-identity`: CSRF + opaque one-time tokens (`crypto::generate_opaque_token`). Milestone 3 builds the OIDC provider on its `pkce` (server-side RFC 7636 verify), `oidc` (discovery) and `oidc_validator` (JWKS) modules. |
+| `oauth-toolkit` | **=0.2.2** (exact-pinned, estate discipline) | `ecom-identity`: CSRF + opaque one-time tokens (`crypto::generate_opaque_token`). Milestone 3 builds the OIDC provider on its `pkce` (server-side RFC 7636 verify), `oidc` (discovery) and `oidc_validator` (JWKS) modules. |
 
 ## Planned adoption (seam + trigger)
+
+Latest published versions verified 2026-10-03 against crates.io
+(idempotency-kit 0.1.0, outbox-kit 0.2.0, config-kit 0.1.1, metrics-kit
+0.2.0, percentile-kit 0.1.0, chaos-kit 0.1.1, crawlkit 0.5.0).
 
 | Crate | Engine seam | Trigger / notes |
 |---|---|---|
