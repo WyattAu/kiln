@@ -20,20 +20,16 @@ env:
 jobs:
   lint:
     name: Lint (fmt + clippy)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-lint:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-lint:/opt/ci/cargo/target-lint"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-lint
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install rustfmt + clippy (missing from rust image)
+        run: rustup component add rustfmt clippy
       - name: Check formatting
         run: cargo fmt --check --all
       - name: Clippy (deny warnings)
@@ -45,15 +41,9 @@ jobs:
 
   test:
     name: Tests (nextest)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-test:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-test:/opt/ci/cargo/target-test"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-test
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +62,9 @@ jobs:
 
   test-integration:
     name: Integration tests (tests/ dirs, live Postgres)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-integration:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-integration:/opt/ci/cargo/target-integration"
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 30
     services:
       postgres:
@@ -94,8 +81,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-integration
       SQLX_OFFLINE: "true"
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/ecom_test
     steps:
@@ -119,12 +104,9 @@ jobs:
 
   fresh-chain:
     name: Fresh-DB migration chain (every file, in order)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-fresh:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-fresh:/opt/ci/cargo/target-fresh"
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 30
     services:
       postgres:
@@ -144,8 +126,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-fresh
       DATABASE_URL: postgres://ecom:ecom@postgres:5432/chain_test
       PGPASSWORD: ecom
     steps:
@@ -177,15 +157,9 @@ jobs:
 
   coverage:
     name: Coverage (tarpaulin)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-coverage:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-coverage:/opt/ci/cargo/target-coverage"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-coverage
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -211,15 +185,9 @@ jobs:
 
   miri:
     name: UB Detection (Miri)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-miri:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-miri:/opt/ci/cargo/target-miri"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-miri
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 30
     continue-on-error: true
     steps:
@@ -233,7 +201,7 @@ jobs:
 
   semgrep:
     name: Static Analysis (Semgrep)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container: docker.io/semgrep/semgrep:latest
     timeout-minutes: 10
     continue-on-error: true
@@ -248,15 +216,9 @@ jobs:
 
   typos:
     name: Spell Check (typos)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-typos:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-typos:/opt/ci/cargo/target-typos"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-typos
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 5
     continue-on-error: true
     steps:
@@ -273,15 +235,9 @@ jobs:
 
   security:
     name: Security (audit + deny)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-security:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-security:/opt/ci/cargo/target-security"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-security
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -299,15 +255,9 @@ jobs:
 
   udeps:
     name: Unused Dependencies (udeps)
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-udeps:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-udeps:/opt/ci/cargo/target-udeps"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-udeps
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 20
     continue-on-error: true
     steps:
@@ -323,15 +273,9 @@ jobs:
 
   build:
     name: Release Build
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-build:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-build:/opt/ci/cargo/target-build"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-build
+      image: docker.io/library/rust:1.98-bookworm
     timeout-minutes: 30
     needs: [lint, test]
     steps:

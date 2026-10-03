@@ -16,17 +16,13 @@ on:
 jobs:
   boundary:
     name: No-default-features boundary
-    runs-on: ubuntu-latest
+    runs-on: kp-ecomm
     container:
-      image: ghcr.io/wyattau/runner-images/rust-node:2.0.0
-      volumes:
-        - "/opt/ci/cargo/home-boundary:/opt/ci/cargo-home"
-        - "/opt/ci/cargo/target-boundary:/opt/ci/cargo/target-boundary"
-    env:
-      CARGO_HOME: /opt/ci/cargo-home
-      CARGO_TARGET_DIR: /opt/ci/cargo/target-boundary
+      image: docker.io/library/rust:1.98-bookworm
     steps:
       - uses: actions/checkout@v4
+      - name: Install rustfmt + clippy (missing from rust image)
+        run: rustup component add rustfmt clippy
       - name: ecom-http compiles without verticals
         # --lib only: ecom-worker has pre-existing --all-targets lints
         # in examples/integration fixtures (tracked, not gating).
