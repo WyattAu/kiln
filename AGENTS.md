@@ -156,6 +156,22 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 > scratch pgvector Postgres. Fix the runner registration on the Forgejo
 > host before trusting red/green here again.
 
+## Test Inventory (per crate, `#[test]`/`#[tokio::test]` count — 2026-10-03)
+
+| Crate | Tests | Crate | Tests |
+|---|---|---|---|
+| `ecom-http` | 230 | `ecom-wallet` | 17 |
+| `ecom-core` | 176 | `ops-devices` | 16 |
+| `ecom-worker` | 138 | `ops-dispatch` | 10 |
+| `ecom-db` | 71 | `ecom-realtime` | 9 |
+| `ecom-email` | 60 | `ops-vendor` | 7 |
+| `ecom-auth` | 34 | `ecom-identity` | 2 |
+| | | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
+
+Total: 773 + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
+Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
+expected, not alarming. `ecom-http` carries the integration surface.
+
 ## Gotchas
 
 - The `time` crate pin (`=0.3.49`) is intentional — see workspace `Cargo.toml` comment.
