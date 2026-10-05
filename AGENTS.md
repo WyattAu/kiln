@@ -10,6 +10,7 @@ Shared Rust e-commerce engine. Workspace of **21 crates** (14 ecom/ops + 7 vendo
 | `ecom-auth` | Typed tokens, sessions, MFA, API keys, policy pipelines | ecom-core |
 | `ecom-db` | Postgres repos, migrations, schema patches | ecom-core |
 | `ecom-http` | Axum routes, middleware, ports, adapters, state, config, OpenAPI contract | all others |
+| `ecom-mcp` | MCP server: agent-facing catalog tools (`ecom-http` adapts `CatalogPort` onto it) | ecom-core |
 | `ecom-wallet` | HD wallet (BIP32/39, BTC/ETH/SOL/Tron), WASM target | — |
 | `ecom-email` | Resend client, Tera templates | ecom-core |
 | `ecom-worker` | Background workers, job queue, invoice gen, email queue, event publisher | ecom-core, ecom-db, ecom-email, ecom-realtime, ecom-fulfilment, ops-dispatch |
@@ -161,14 +162,14 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 | Crate | Tests | Crate | Tests |
 |---|---|---|---|
 | `ecom-http` | 230 | `ecom-wallet` | 17 |
-| `ecom-core` | 176 | `ops-devices` | 16 |
+| `ecom-core` | 176 | `ecom-mcp` | 58 |
 | `ecom-worker` | 138 | `ops-dispatch` | 10 |
 | `ecom-db` | 71 | `ecom-realtime` | 9 |
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | | | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 
-Total: 773 + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
+Total: 831 + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
 Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
 expected, not alarming. `ecom-http` carries the integration surface.
 
@@ -183,6 +184,20 @@ expected, not alarming. `ecom-http` carries the integration surface.
 - **Hexagonal boundary — resolved (Q2 quality pass)**: the 46 `Repo::new()` call sites in routes were migrated to port accessors on `AppState` (`delivery_run_repo()`, `vendor_repo()`, `rider_profile_repo()`, `menu_item_ops_repo()`, plus existing accessors). Accepted exceptions: `admin_orders.rs` PDF invoice helper constructs `OrderRepo` for one un-ported query, and `emails.rs` uses `EmailSuppressionRepo` directly. New code MUST use accessors, not `Repo::new()`. BacsDd/Creator use concrete-repo accessors on AppState (single construction, no trait — their method surfaces are small and internal).
 - **Two ID macros**: `newtype_uuid!` (`types.rs`, v7/`Uuid::now_v7()`, adds `Ord`) and `define_id!` (`ids.rs`, v4/`Uuid::new_v4()`, adds `From<&$name>`). They generate different APIs. New ID types should use whichever is appropriate — or reconcile them.
 - **~25 `unwrap()` instances tracked as debt**: `unwrap_used = "deny"` and `indexing_slicing = "deny"` are commented out in workspace `Cargo.toml` (line 167). Don't add more. Fix existing ones when touching those files. (Note: ~3 in production code, ~22 in tests.)
+- **Agent surface (`ecom-mcp`) is read-only by design**: three tools
+  (`search_products`, `get_product`, `suggest`), no cart and no payment
+  authority. ACP's write half needs delegated payment tokens — do not add a
+  checkout tool to a read-only seam without a fraud posture first. Prices are
+  serialized as strings (the `Money` rule extends to agent-visible output),
+  absent fields are omitted rather than nulled, and failures are *tool-level*
+  errors with a readable `{error, message}` body, not protocol rejections.
+  `rmcp` is exact-pinned (`=3.5.0`): it releases weekly and
+  CVE-2026-63128 (stateful Streamable HTTP) was unfixed before 2.0.0. See
+  `docs/AGENTIC_COMMERCE.md`.
+- **Test both sides of any protocol seam.** The MCP round-trip suite
+  (`crates/ecom-mcp/tests/protocol.rs`) drives a real `rmcp` client over an
+  in-memory duplex; it caught a missing `#[tool_handler]` that 39 passing
+  unit tests missed entirely (server advertised tools, served none).
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.
 
 ## Schema Hygiene (two paths that must converge)

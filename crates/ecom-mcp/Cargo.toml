@@ -1,0 +1,48 @@
+[package]
+name = "ecom-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Model Context Protocol server surface for the ecom-engine — agent-facing commerce tools"
+repository = "https://forgejo.wyattau.com/Kiln/ecom-engine"
+
+[dev-dependencies]
+# The protocol round-trip test drives a real MCP *client* against our server
+# over an in-memory duplex, so it needs rmcp's client half. Kept dev-only:
+# a stdio server never speaks the client role.
+rmcp = { version = "=3.5.0", features = ["server", "transport-io", "client", "client-side-sse"] }
+tokio = { workspace = true }
+# join_all for the concurrent-call test.
+futures = "0.3"
+
+[dependencies]
+ecom-core = { path = "../ecom-core", version = "0.1.0" }
+# Official Anthropic MCP SDK. Exact-pinned: it releases weekly and the
+# 2.0.0 fix for CVE-2026-63128 (stateful Streamable HTTP) must not be
+# silently regressed by a semver-compatible range.
+rmcp = { version = "=3.5.0", features = ["server", "transport-io"] }
+# The JsonSchema derive expands to `schemars::` paths, so the crate itself
+# must be a direct dependency even though rmcp re-exports it. Kept at the
+# same 1.x major rmcp resolves (1.2.2) so no duplicate schema tree is built.
+schemars = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+
+[features]
+# Exposes `FakeCatalog` so brand repos and integration suites can stand up a
+# stub catalog without a database. A real feature rather than a cfg(test) hook
+# so the double is dogfoodable from outside the crate.
+testing = []
+
+[[test]]
+name = "protocol"
+# The round-trip suite drives a stub catalog, so it needs the feature.
+required-features = ["testing"]
+
+[lints]
+workspace = true
