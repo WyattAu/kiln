@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
-use ecom_core::brand_config::ShippingConfig;
+use ecom_core::brand_config::{BrandConfig, ShippingConfig, rail_offered};
 use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::CreateOrderInput;
 use ecom_db::repositories::create_order_input::{AppliedPromo, OrderAttribution};
@@ -381,7 +381,7 @@ async fn create_order_uncached(
     mut body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
     // ── Phase 1: Validate request ────────────────────────────────
-    validate_order_request(&body, state.brand_config().features.food_ops)?;
+    validate_order_request(&body, state.brand_config())?;
 
     // Customer referral codes are also percentage promo codes, but arrive in
     // the referral field from `?ref=`. Keep affiliate codes backward compatible
@@ -1109,11 +1109,12 @@ async fn create_order_uncached(
     Ok(Json(ApiResponse::ok(order_created)))
 }
 
-/// Validate order request: non-empty items, prohibited countries.
-/// European delivery countries served by the Wallid (EUR) bank rail.
-const WALLID_COUNTRIES: [&str; 6] = ["BE", "FR", "IE", "NL", "PT", "ES"];
-
-fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(), CoreError> {
+/// Validate order request: non-empty items, prohibited countries, rail eligibility.
+fn validate_order_request(
+    body: &CreateOrderRequest,
+    brand_config: &BrandConfig,
+) -> Result<(), CoreError> {
+    let food_ops = brand_config.features.food_ops;
     // Legal gates: server-side evidence that the customer attested 18+,
     // research-use-only, and accepted the terms. Client-only checkboxes
     // were unauditable; direct API calls bypassed them entirely.
@@ -1142,42 +1143,57 @@ fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(
             ));
         }
 
-        // Bank-rail eligibility: Fena is the UK Open Banking rail (GBP);
-        // Wallid is the European rail (EUR). A mismatched rail cannot be
-        // paid — the hosted checkout never completes for the customer's
-        // bank, so reject at order creation with an actionable message
-        // instead of stranding the order in pending_payment.
-        match body.payment_method.as_str() {
-            "fena" if country != "GB" => {
-                return Err(CoreError::BadRequest(
-                    "Pay by Bank (UK) is only available for delivery to the United Kingdom. \
-                     Please choose another payment method."
-                        .into(),
-                ));
-            }
-            "wallid" if !WALLID_COUNTRIES.contains(&country.as_str()) => {
-                return Err(CoreError::BadRequest(
-                    "Pay by Bank (Europe) is only available for delivery to Belgium, France, \
-                     Ireland, the Netherlands, Portugal, or Spain. UK deliveries must use \
-                     Pay by Bank (UK)."
-                        .into(),
-                ));
-            }
-            // Revolut: the global fallback rail for countries not served by
-            // Fena (UK-only) or Wallid (EUR6). UK and EUR6 customers have
-            // dedicated bank rails — don't let them bypass to Revolut.
-            "revolut" if country == "GB" || WALLID_COUNTRIES.contains(&country.as_str()) => {
-                return Err(CoreError::BadRequest(
-                    "Revolut is not available for delivery to the UK or Euro-area countries \
-                     served by Pay by Bank. Please choose Pay by Bank."
-                        .into(),
-                ));
-            }
-            _ => {}
+        // Rail eligibility is brand configuration, not code. The six rule
+        // fields declared per rail in brand.toml are evaluated by the same
+        // matrix the storefront runs (`apps/web/src/lib/payment-rail.ts`), with
+        // the compiled floor (`compiled_rail_rule`) filling any field a brand
+        // leaves out. The three hardcoded arms this replaced had drifted from
+        // checkout, which offers Revolut in GB and the six Wallid countries and
+        // Pay by Bank nowhere else: every one of those orders was rejected here
+        // with a 400 after the customer had already chosen the rail.
+        //
+        // Only the declared rules gate an order. `enabled` / `subscription_only`
+        // stay checkout-display flags — the subscription flows create orders for
+        // rails that one-off checkout hides.
+        if !rail_offered(
+            &brand_config.payments,
+            body.payment_method.as_str(),
+            &country,
+            body.chosen_display_currency.as_deref(),
+        ) {
+            return Err(CoreError::BadRequest(rail_rejection_message(
+                &body.payment_method,
+            )));
         }
     }
 
     Ok(())
+}
+
+/// Customer-facing explanation for a rail the eligibility matrix rejected.
+///
+/// Keyed on the rail rather than the country: the copy has to name the rail and
+/// what the customer can do instead, which a country-keyed table could not.
+fn rail_rejection_message(method: &str) -> String {
+    match method {
+        "fena" => "Pay by Bank (UK) is only available for delivery to the United Kingdom. \
+                   Please choose another payment method."
+            .to_string(),
+        "wallid" => "Pay by Bank (Europe) is only available for delivery to Belgium, France, \
+                     Ireland, the Netherlands, Portugal, or Spain. UK deliveries must use \
+                     Pay by Bank (UK)."
+            .to_string(),
+        "revolut" => "Revolut is not available for delivery to this country. \
+                      Please choose another payment method."
+            .to_string(),
+        "wire_transfer" => "Wire transfer is not available for delivery to this country. \
+                            Please choose another payment method."
+            .to_string(),
+        "niftipay" => "Card payments are only available for delivery to Czechia. \
+                       Please choose another payment method."
+            .to_string(),
+        other => format!("{other} is not available for delivery to this country."),
+    }
 }
 
 /// Fetch variants from DB, validate stock, compute subtotal.
@@ -2447,9 +2463,96 @@ pub async fn order_history_detail(
 mod tests {
     use super::*;
 
+    use ecom_core::brand_config::{PaymentConfig, PaymentProviderEntry, visible_rails};
+
     /// A shipping config matching brand.toml defaults for testing.
     fn test_shipping_config() -> ShippingConfig {
         ShippingConfig::default()
+    }
+
+    /// A valid create-order request for `country` paying by `method`.
+    ///
+    /// `currency` is `chosen_display_currency`, which the client sends for
+    /// Wallid orders only (the engine's FX lock is Wallid-only) — see
+    /// [`RailRule::is_visible`] for what that means for the wire.
+    fn rail_order(country: &str, method: &str, currency: Option<&str>) -> CreateOrderRequest {
+        CreateOrderRequest {
+            fulfilment_method: None,
+            locker_site_id: None,
+            consent_age: true,
+            consent_research: true,
+            consent_terms: true,
+            consent_ads: false,
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+                notes: None,
+                extras: Vec::new(),
+                modifier_groups: Vec::new(),
+            }],
+            shipping_address: Some(serde_json::json!({"country": country})),
+            billing_address: None,
+            payment_method: method.into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+            voucher_code: None,
+            tip_amount: None,
+            scheduled_for: None,
+            chosen_display_currency: currency.map(std::string::ToString::to_string),
+            shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
+        }
+    }
+
+    /// The rails `brand.toml` declares, each `enabled` and declaring no
+    /// eligibility fields of its own.
+    ///
+    /// That is the point: the compiled floor ([`compiled_rail_rule`]) has to
+    /// produce the whole matrix on its own, or a brand.toml that merely lists
+    /// its rails would serve the storefront a different matrix from the one the
+    /// API enforces.
+    fn declared_brand_config() -> BrandConfig {
+        BrandConfig {
+            payments: PaymentConfig {
+                providers: [
+                    "fena",
+                    "wallid",
+                    "revolut",
+                    "wire_transfer",
+                    "crypto",
+                    "niftipay",
+                ]
+                .into_iter()
+                .map(|key| {
+                    (
+                        key.to_string(),
+                        PaymentProviderEntry {
+                            label: key.to_string(),
+                            enabled: true,
+                            ..PaymentProviderEntry::default()
+                        },
+                    )
+                })
+                .collect(),
+                ..PaymentConfig::default()
+            },
+            ..BrandConfig::default()
+        }
     }
 
     #[test]
@@ -2564,261 +2667,196 @@ mod tests {
 
     #[test]
     fn validate_order_request_rejects_prohibited_countries() {
-        let mk = |country: &str| CreateOrderRequest {
-            fulfilment_method: None,
-            locker_site_id: None,
-            consent_age: true,
-            consent_research: true,
-            consent_terms: true,
-            consent_ads: false,
-            email: "a@b.com".into(),
-            first_name: "A".into(),
-            last_name: "B".into(),
-            phone: None,
-            notes: None,
-            items: vec![CartItem {
-                variant_id: Uuid::nil(),
-                quantity: 1,
-                notes: None,
-                extras: Vec::new(),
-                modifier_groups: Vec::new(),
-            }],
-            shipping_address: Some(serde_json::json!({"country": country})),
-            billing_address: None,
-            payment_method: "crypto".into(),
-            promo_code: None,
-            ref_code: None,
-            locale: "en".into(),
-            voucher_code: None,
-            tip_amount: None,
-            scheduled_for: None,
-            chosen_display_currency: None,
-            shipping_insurance: false,
-            visitor_id: None,
-            client_session_id: None,
-            attribution_channel: None,
-            utm_source: None,
-            utm_medium: None,
-            utm_campaign: None,
-            utm_content: None,
-            utm_term: None,
-            referrer: None,
-            landing_path: None,
-        };
+        let mk = |country: &str| rail_order(country, "crypto", None);
+        let config = declared_brand_config();
 
-        assert!(validate_order_request(&mk("AU"), false).is_err());
-        assert!(validate_order_request(&mk("NZ"), false).is_err());
-        assert!(validate_order_request(&mk("JP"), false).is_err());
+        assert!(validate_order_request(&mk("AU"), &config).is_err());
+        assert!(validate_order_request(&mk("NZ"), &config).is_err());
+        assert!(validate_order_request(&mk("JP"), &config).is_err());
         // Case-insensitive
-        assert!(validate_order_request(&mk("au"), false).is_err());
+        assert!(validate_order_request(&mk("au"), &config).is_err());
         // UK / US / EU OK
-        assert!(validate_order_request(&mk("GB"), false).is_ok());
-        assert!(validate_order_request(&mk("US"), false).is_ok());
-        assert!(validate_order_request(&mk("DE"), false).is_ok());
+        assert!(validate_order_request(&mk("GB"), &config).is_ok());
+        assert!(validate_order_request(&mk("US"), &config).is_ok());
+        assert!(validate_order_request(&mk("DE"), &config).is_ok());
     }
 
     #[test]
-    fn validate_order_request_enforces_bank_rail_country() {
-        let mk = |country: &str, method: &str| CreateOrderRequest {
-            fulfilment_method: None,
-            locker_site_id: None,
-            consent_age: true,
-            consent_research: true,
-            consent_terms: true,
-            consent_ads: false,
-            email: "a@b.com".into(),
-            first_name: "A".into(),
-            last_name: "B".into(),
-            phone: None,
-            notes: None,
-            items: vec![CartItem {
-                variant_id: Uuid::nil(),
-                quantity: 1,
-                notes: None,
-                extras: Vec::new(),
-                modifier_groups: Vec::new(),
-            }],
-            shipping_address: Some(serde_json::json!({"country": country})),
-            billing_address: None,
-            payment_method: method.into(),
-            promo_code: None,
-            ref_code: None,
-            locale: "en".into(),
-            voucher_code: None,
-            tip_amount: None,
-            scheduled_for: None,
-            chosen_display_currency: None,
-            shipping_insurance: false,
-            visitor_id: None,
-            client_session_id: None,
-            attribution_channel: None,
-            utm_source: None,
-            utm_medium: None,
-            utm_campaign: None,
-            utm_content: None,
-            utm_term: None,
-            referrer: None,
-            landing_path: None,
-        };
+    fn validate_order_request_accepts_every_rail_checkout_offers() {
+        // The regression the rules table fixes: checkout offers Revolut in GB
+        // and the six Wallid countries, and Pay by Bank nowhere else, and every
+        // one of those orders used to be a 400 from the arm that rejected
+        // Revolut there — after the customer had already chosen the rail.
+        let config = declared_brand_config();
 
-        // Fena is the UK rail: allowed for GB, rejected elsewhere.
-        assert!(validate_order_request(&mk("GB", "fena"), false).is_ok());
-        assert!(validate_order_request(&mk("FR", "fena"), false).is_err());
-        // Wallid is the European rail: allowed for its six countries,
-        // rejected for GB and non-served countries.
-        assert!(validate_order_request(&mk("BE", "wallid"), false).is_ok());
-        assert!(validate_order_request(&mk("ES", "wallid"), false).is_ok());
-        assert!(validate_order_request(&mk("GB", "wallid"), false).is_err());
-        assert!(validate_order_request(&mk("US", "wallid"), false).is_err());
-        // Other rails are not country-gated here.
-        assert!(validate_order_request(&mk("FR", "crypto"), false).is_ok());
-        assert!(validate_order_request(&mk("GB", "wire_transfer"), false).is_ok());
+        for country in ["GB", "BE", "FR", "IE", "NL", "PT", "ES"] {
+            assert!(
+                validate_order_request(&rail_order(country, "revolut", None), &config).is_ok(),
+                "revolut+{country} must be accepted"
+            );
+        }
+        // The US is Revolut's only exclusion.
+        assert!(validate_order_request(&rail_order("US", "revolut", None), &config).is_err());
+
+        // Each bank rail is accepted exactly where it is the local rail.
+        assert!(validate_order_request(&rail_order("GB", "fena", None), &config).is_ok());
+        for country in ["US", "BE", "FR", "IE", "NL", "PT", "ES", "DE", "SE", "CZ"] {
+            assert!(
+                validate_order_request(&rail_order(country, "fena", None), &config).is_err(),
+                "fena+{country} must be rejected"
+            );
+        }
+        for country in ["BE", "FR", "IE", "NL", "PT", "ES"] {
+            assert!(
+                validate_order_request(&rail_order(country, "wallid", None), &config).is_ok(),
+                "wallid+{country} must be accepted"
+            );
+        }
+        for country in ["GB", "US", "DE", "SE", "CZ"] {
+            assert!(
+                validate_order_request(&rail_order(country, "wallid", None), &config).is_err(),
+                "wallid+{country} must be rejected"
+            );
+        }
+
+        // The wire yields to a local bank rail once the checkout currency is
+        // one that rail cannot settle. Order creation only knows the currency
+        // for Wallid orders (`chosen_display_currency` is Wallid-only, the
+        // engine's FX lock), so a wire order stays available rather than being
+        // rejected for a currency the request never carried.
+        assert!(validate_order_request(&rail_order("GB", "wire_transfer", None), &config).is_ok());
+        assert!(
+            validate_order_request(&rail_order("GB", "wire_transfer", Some("USD")), &config)
+                .is_ok()
+        );
+        assert!(
+            validate_order_request(&rail_order("BE", "wire_transfer", Some("USD")), &config)
+                .is_ok()
+        );
+        // …and never in the restricted Nordics + Poland.
+        for country in ["SE", "DK", "NO", "PL", "FI"] {
+            assert!(
+                validate_order_request(&rail_order(country, "wire_transfer", None), &config)
+                    .is_err(),
+                "wire_transfer+{country} must be rejected"
+            );
+        }
+
+        // Crypto is offered everywhere; NiftiPay is CZ-only.
+        for country in ["GB", "US", "SE", "CZ"] {
+            assert!(validate_order_request(&rail_order(country, "crypto", None), &config).is_ok());
+        }
+        assert!(validate_order_request(&rail_order("CZ", "niftipay", None), &config).is_ok());
+        assert!(validate_order_request(&rail_order("GB", "niftipay", None), &config).is_err());
+
+        // Case-insensitive, like the country gate beside it.
+        assert!(validate_order_request(&rail_order("gb", "fena", None), &config).is_ok());
+        assert!(validate_order_request(&rail_order("gb", "wallid", None), &config).is_err());
+        assert!(validate_order_request(&rail_order("us", "revolut", None), &config).is_err());
+
+        // A rail this brand does not declare stays ungated, as before the table.
+        assert!(validate_order_request(&rail_order("GB", "stripe", None), &config).is_ok());
     }
 
     #[test]
     fn validate_order_request_rejects_empty_items() {
-        let body = CreateOrderRequest {
-            fulfilment_method: None,
-            locker_site_id: None,
-            consent_age: true,
-            consent_research: true,
-            consent_terms: true,
-            consent_ads: false,
-            email: "a@b.com".into(),
-            first_name: "A".into(),
-            last_name: "B".into(),
-            phone: None,
-            notes: None,
-            items: vec![],
-            shipping_address: None,
-            billing_address: None,
-            payment_method: "crypto".into(),
-            promo_code: None,
-            ref_code: None,
-            locale: "en".into(),
-            voucher_code: None,
-            tip_amount: None,
-            scheduled_for: None,
-            chosen_display_currency: None,
-            shipping_insurance: false,
-            visitor_id: None,
-            client_session_id: None,
-            attribution_channel: None,
-            utm_source: None,
-            utm_medium: None,
-            utm_campaign: None,
-            utm_content: None,
-            utm_term: None,
-            referrer: None,
-            landing_path: None,
-        };
-        assert!(validate_order_request(&body, false).is_err());
+        let mut body = rail_order("GB", "crypto", None);
+        body.items = Vec::new();
+        assert!(validate_order_request(&body, &declared_brand_config()).is_err());
     }
+
+    /// The canonical rail matrix — the engine half of the shared contract
+    /// (`apps/web/tests/fixtures/payment-rail-rules.json`, asserted by
+    /// `apps/web/tests/unit/lib/payment-rail.test.ts`, and pinned to
+    /// `brand.toml` by `scripts/lint-brand-drift.sh`).
+    ///
+    /// Each row lists the rails a country/currency pair offers in display order
+    /// (`tab_order`, then key) — a list rather than a set, because the Pay by
+    /// Bank group has to anchor first and a set check is what missed that.
+    const CANONICAL_RAILS: &[(&str, &str, &[&str])] = &[
+        // The US: the wire is the only fiat rail, Revolut is excluded.
+        ("US", "GBP", &["wire_transfer", "crypto"]),
+        ("US", "USD", &["wire_transfer", "crypto"]),
+        // GB: fena is the local rail; the wire needs a USD checkout.
+        ("GB", "GBP", &["fena", "revolut", "crypto"]),
+        ("GB", "USD", &["fena", "revolut", "wire_transfer", "crypto"]),
+        // The six Wallid countries, plus the USD case that re-admits the wire.
+        ("BE", "EUR", &["wallid", "revolut", "crypto"]),
+        (
+            "BE",
+            "USD",
+            &["wallid", "revolut", "wire_transfer", "crypto"],
+        ),
+        ("FR", "EUR", &["wallid", "revolut", "crypto"]),
+        ("IE", "EUR", &["wallid", "revolut", "crypto"]),
+        ("NL", "EUR", &["wallid", "revolut", "crypto"]),
+        ("PT", "EUR", &["wallid", "revolut", "crypto"]),
+        ("ES", "EUR", &["wallid", "revolut", "crypto"]),
+        // The restricted Nordics + Poland: Revolut + Crypto only, USD or not.
+        ("SE", "USD", &["revolut", "crypto"]),
+        ("DK", "SEK", &["revolut", "crypto"]),
+        ("NO", "EUR", &["revolut", "crypto"]),
+        ("PL", "EUR", &["revolut", "crypto"]),
+        ("FI", "EUR", &["revolut", "crypto"]),
+        // CZ: every global rail plus the Card row.
+        (
+            "CZ",
+            "EUR",
+            &["revolut", "wire_transfer", "crypto", "niftipay"],
+        ),
+        // No local bank rail and no restriction.
+        ("DE", "EUR", &["revolut", "wire_transfer", "crypto"]),
+        ("CH", "EUR", &["revolut", "wire_transfer", "crypto"]),
+        ("JP", "EUR", &["revolut", "wire_transfer", "crypto"]),
+    ];
+
+    /// Every rail a brand.toml-style config declares.
+    const ALL_RAILS: [&str; 6] = [
+        "fena",
+        "wallid",
+        "revolut",
+        "wire_transfer",
+        "crypto",
+        "niftipay",
+    ];
 
     #[test]
     fn rail_guard_full_matrix() {
-        // Comprehensive matrix: every (country, payment_method) combination
-        let mk = |country: &str, method: &str| CreateOrderRequest {
-            fulfilment_method: None,
-            locker_site_id: None,
-            consent_age: true,
-            consent_research: true,
-            consent_terms: true,
-            consent_ads: false,
-            email: "a@b.com".into(),
-            first_name: "A".into(),
-            last_name: "B".into(),
-            phone: None,
-            notes: None,
-            items: vec![CartItem {
-                variant_id: Uuid::nil(),
-                quantity: 1,
-                notes: None,
-                extras: Vec::new(),
-                modifier_groups: Vec::new(),
-            }],
-            shipping_address: Some(serde_json::json!({"country": country})),
-            billing_address: None,
-            payment_method: method.into(),
-            promo_code: None,
-            ref_code: None,
-            locale: "en".into(),
-            voucher_code: None,
-            tip_amount: None,
-            scheduled_for: None,
-            chosen_display_currency: None,
-            shipping_insurance: false,
-            visitor_id: None,
-            client_session_id: None,
-            attribution_channel: None,
-            utm_source: None,
-            utm_medium: None,
-            utm_campaign: None,
-            utm_content: None,
-            utm_term: None,
-            referrer: None,
-            landing_path: None,
-        };
-
-        // Fena: GB only
-        for c in ["GB", "gb"] {
-            assert!(
-                validate_order_request(&mk(c, "fena"), false).is_ok(),
-                "fena+{c} should pass"
+        let config = declared_brand_config();
+        for &(country, currency, expected) in CANONICAL_RAILS {
+            assert_eq!(
+                visible_rails(&config.payments, country, Some(currency)),
+                expected.to_vec(),
+                "visible rails for {country}/{currency}"
             );
-        }
-        for c in ["US", "FR", "DE", "IE", "NL", "ES", "AU", "NZ", "JP"] {
-            assert!(
-                validate_order_request(&mk(c, "fena"), false).is_err(),
-                "fena+{c} should fail"
-            );
-        }
-
-        // Wallid: BE, FR, IE, NL, PT, ES only
-        for c in ["BE", "FR", "IE", "NL", "PT", "ES"] {
-            assert!(
-                validate_order_request(&mk(c, "wallid"), false).is_ok(),
-                "wallid+{c} should pass"
-            );
-        }
-        for c in ["GB", "US", "DE", "AU", "NZ", "JP"] {
-            assert!(
-                validate_order_request(&mk(c, "wallid"), false).is_err(),
-                "wallid+{c} should fail"
-            );
-        }
-
-        // Prohibited countries: AU, NZ, JP (any payment method)
-        for c in ["AU", "NZ", "JP"] {
-            for m in ["crypto", "wire_transfer", "fena", "wallid"] {
-                assert!(
-                    validate_order_request(&mk(c, m), false).is_err(),
-                    "{m}+{c} should fail (prohibited)"
+            // Every row the storefront shows must survive order creation, and
+            // every rail it hides must not — the invariant that had broken.
+            for rail in ALL_RAILS {
+                assert_eq!(
+                    rail_offered(&config.payments, rail, country, Some(currency)),
+                    expected.contains(&rail),
+                    "rail_offered({rail}, {country}, {currency})"
                 );
             }
         }
+    }
 
-        // Crypto and wire_transfer: no country gate (except prohibited)
-        for c in ["GB", "US", "FR", "DE", "BE", "IE", "NL", "PT", "ES"] {
-            assert!(
-                validate_order_request(&mk(c, "crypto"), false).is_ok(),
-                "crypto+{c} should pass"
-            );
-            assert!(
-                validate_order_request(&mk(c, "wire_transfer"), false).is_ok(),
-                "wire+{c} should pass"
-            );
+    #[test]
+    fn rail_guard_rejects_prohibited_destinations_and_ignores_a_missing_address() {
+        let config = declared_brand_config();
+        // A prohibited destination never reaches the rail gate, whatever it pays
+        // with; the no-address case has no country to gate on at all.
+        for country in ["AU", "NZ", "JP", "au"] {
+            for method in ALL_RAILS {
+                assert!(
+                    validate_order_request(&rail_order(country, method, None), &config).is_err(),
+                    "{method}+{country} must be rejected as a prohibited destination"
+                );
+            }
         }
-
-        // No shipping address defaults to GB
-        let mut no_addr = mk("GB", "crypto");
+        let mut no_addr = rail_order("GB", "fena", None);
         no_addr.shipping_address = None;
-        assert!(validate_order_request(&no_addr, false).is_ok());
-
-        // Empty items always fails
-        let mut empty = mk("GB", "crypto");
-        empty.items = vec![];
-        assert!(validate_order_request(&empty, false).is_err());
+        assert!(validate_order_request(&no_addr, &config).is_ok());
     }
 
     #[test]
