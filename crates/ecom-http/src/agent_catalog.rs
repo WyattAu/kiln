@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn an_empty_category_is_omitted_rather_than_sent_as_blank() {
-        let mut row = ProductListItem {
+        let row = ProductListItem {
             id: Uuid::new_v4(),
             name: "Mystery Box".into(),
             slug: "mystery-box".into(),

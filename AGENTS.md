@@ -157,19 +157,21 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 > scratch pgvector Postgres. Fix the runner registration on the Forgejo
 > host before trusting red/green here again.
 
-## Test Inventory (per crate, `#[test]`/`#[tokio::test]` count — 2026-10-03)
+## Test Inventory (per-crate lib test count, re-measured 2026-10-06)
 
 | Crate | Tests | Crate | Tests |
 |---|---|---|---|
-| `ecom-http` | 230 | `ecom-wallet` | 17 |
-| `ecom-core` | 176 | `ecom-mcp` | 58 |
+| `ecom-http` | 231 | `ecom-wallet` | 17 |
+| `ecom-core` | 209 | `ecom-mcp` | 52 |
 | `ecom-worker` | 138 | `ops-dispatch` | 10 |
 | `ecom-db` | 71 | `ecom-realtime` | 9 |
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | | | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 
-Total: 831 + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
+Total: **845 lib tests** (measured via `cargo nextest list -p <crate> --lib`,
+2026-10-06 — earlier figures in this table were estimates and had drifted) +
+the 12-test MCP protocol suite + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
 Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
 expected, not alarming. `ecom-http` carries the integration surface.
 
@@ -198,6 +200,30 @@ expected, not alarming. `ecom-http` carries the integration surface.
   (`crates/ecom-mcp/tests/protocol.rs`) drives a real `rmcp` client over an
   in-memory duplex; it caught a missing `#[tool_handler]` that 39 passing
   unit tests missed entirely (server advertised tools, served none).
+- **`pg_try_advisory_lock` is SESSION-scoped**: taking one through a
+  `PgPool` and releasing it through the same `PgPool` can lock one backend and
+  unlock another, leaving the lock held forever — every later boot then fails
+  with "held by another instance" until the process exits. `run_brand_migrations`
+  had exactly this bug (found by `brand_chain` on its third call in one
+  process); it now acquires one connection and holds it for the lock's whole
+  lifetime. **Any advisory lock in this engine must pin a connection.**
+- **ACP payment allowances** (`ecom_core::allowance`): a value type bounding a
+  delegated payment credential — `one_time` reason, `max_amount` cap, currency,
+  checkout-session and merchant binding, hard expiry. `Allowance::check` is the
+  only enforcement point and fails closed. It is a *value*, not a capability:
+  nothing can spend one, there is no PSP wiring. ACP's `max_amount` is a bare
+  integer, so `from_acp_minor_units` requires an explicit scale rather than
+  inferring one (4200 pence is not 4200.00). Do not wire it to a live payment
+  path without a fraud posture — see `docs/ENGINEERING_LOOP.md` Cycle 2.
+- **RRF (`ecom_core::rrf`) has no caller yet — deliberately.** It fuses
+  ranked lists by `1/(k + rank)` and ignores raw scores, which is the only
+  way to combine tsvector (unbounded) with cosine (`[-1,1]`). The engine has
+  exactly ONE ranked list today (no `vector` column exists in any migration),
+  so it currently degrades to pass-through order — and there is a test pinning
+  that. Wiring a fused query path requires the embedding migration + backfill
+  first, which is a deployment-shape change (see `ENGINEERING_LOOP.md`
+  Cycle 3). Do not add a fused search route before the backfill has populated
+  vectors; it would be a slower single-retriever query.
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.
 
 ## Schema Hygiene (two paths that must converge)

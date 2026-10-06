@@ -81,7 +81,7 @@ fn dummy_brand() -> BrandConfig {
     // renders `legal_name` + company number + registered office, so including
     // the name here would duplicate it in every email.
     brand.email.footer_text = "For research use only.".into();
-    brand.legal.company_number = "".into();
+    brand.legal.company_number = String::new();
     brand.legal.terms_url = "/terms".into();
     brand.legal.privacy_url = "/privacy".into();
     brand.legal.refund_url = "/returns".into();

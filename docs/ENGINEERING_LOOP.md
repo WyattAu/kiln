@@ -90,27 +90,222 @@ got an empty `tools/list` and `METHOD_NOT_FOUND` on every call. **A seam that
 is only ever tested from one side is not tested.** Any future transport-level
 surface gets a real-client suite in its first cycle, not after an incident.
 
-## Cycle 2 — scope (declared 2026-10-05)
+## Cycle 2 — analysis (2026-10-05)
 
-**Theme:** serve the agent surface over HTTP, with auth and tenant scoping.
+**Declared theme was** "serve the agent surface over HTTP, with auth." The
+analysis changed it. Two things happened.
 
-Research direction: ACP's `authentication` clause and the delegated-payment
-model — what an agent credential must be able to prove, and what it must never
-be able to do. Also MCP's Streamable HTTP transport as an alternative to
-stdio for a hosted merchant, and the rmcp advisory history for the HTTP path.
+### 1. A real bug, found by running the chain tests
 
-Open questions to resolve in analysis, not implementation:
+`brand_chain` began failing with *"advisory lock held by another instance"* —
+on the third call in a single process.
 
-- Is the agent surface public (discovery is a growth channel) or
-  authenticated? ACP assumes the merchant approves; a bearer token scoped to
-  *read* is likely the honest answer.
-- Per-tenant isolation: `CatalogPort` has no tenant concept today, so a
-  multi-tenant deployment of this surface has an unanswered scoping question.
-- Streamable HTTP in stateless mode only, given the CVE-2026-63128 history?
+`run_brand_migrations` took `pg_try_advisory_lock` through a `PgPool` and
+released it through the same `PgPool`. **That lock is session-scoped:** it
+belongs to a backend, and only that backend can release it. Nothing in that
+code guaranteed the unlock landed on the connection that took the lock. When
+it didn't, the lock stayed held on a pooled backend — and since then *every*
+call fails, on every boot, until the process exits. A brand binary would have
+refused to start, forever, with a message blaming "another instance."
+
+This is the shape of bug that only shows up when you actually run the thing.
+It survived because `brand_chain` had been passing, and because the failure
+mode is timing-dependent.
+
+**Fix:** pin one acquired connection for the lock's entire lifetime and do all
+the work on it. Connection drop is the backstop if the function ever unwinds.
+
+**Honest note on the test.** The regression test asserts the post-condition
+(no backend holds the lock key; repeat calls succeed) and passes on the fixed
+code. It does **not** deterministically reproduce the original failure — sqlx
+usually hands back the same idle connection, so the bug only manifested under
+particular pool timing. `brand_chain` remains the load-bearing guard. A test
+that passes against the bug is worse than no test, so this says so in its own
+doc comment rather than claiming coverage it doesn't have.
+
+### 2. ACP's delegated-payment spec reframed "auth" as "allowance"
+
+The Delegated Payment Spec (`developers.openai.com/commerce/specs/payment`)
+is not about token auth. Its core object is an **allowance**:
+
+```
+allowance: {
+  reason: "one_time",
+  max_amount: <int>,
+  currency: <ISO-4217>,
+  checkout_session_id: <str>,
+  merchant_id: <str>,
+  expires_at: <RFC 3339>
+}
+```
+
+plus **risk signals** — `{type: "card_testing", score: N, action:
+"blocked" | "manual_review" | "authorized"}`.
+
+Read against this engine, that is a concrete gap, not an abstraction:
+
+| ACP concept | Engine today | Verdict |
+|---|---|---|
+| `max_amount` cap on a payment credential | nothing | **gap** |
+| `one_time` (single-use) | nothing | **gap** |
+| `expires_at` on a credential | `api_keys.expires_at` exists | reusable |
+| risk signal `type`/`score`/`action` | `fraud_engine` emits `risk_score` + `risk_level` + `triggered_rules` | **close but not mappable 1:1** |
+| agent identity | `ApiKeyAuth` extractor + `Scope` (`products:read`) already works, keys SHA-256 hashed | **already sufficient for read** |
+
+The fraud engine's `<30 / 30-59 / ≥60` bands and `TriggeredRule { rule,
+description, points }` do not decompose into ACP's
+`{type, score, action}`. Mapping them would mean inventing a translation that
+loses information — precisely the kind of seam that should not be built
+speculatively, six months before the write half is allowed to exist.
+
+### Cycle 2 — revised scope
+
+**Ship:** an ACP-shaped *allowance* value type in `ecom-core`, fully
+specified and tested, with no payment wiring yet. It is the vocabulary Cycle 3
+needs, and it is the one ACP concept the engine cannot currently express at
+all. Cheap now (a pure value type), expensive later (retrofitting a money cap
+onto a live payment path).
+
+**Explicitly deferred:** HTTP mount of the MCP surface, cart tools, delegated
+payment, and any ACP↔fraud-engine translation. Each needs its own cycle, and
+the fraud mapping needs a decision about which is authoritative — ours or
+ACP's — which is a design question, not a coding one.
+
+**Why read-only still holds:** an allowance type is not a capability. Nothing
+can spend it until Cycle 3 wires it to a PSP token, and that is the gate.
+
+## Cycle 2 — result
+
+**Shipped:** `ecom_core::allowance` (18 tests) + a real bug fix in
+`run_brand_migrations` + a workspace clippy sweep to genuinely zero warnings
+(including two pre-existing `paypal.rs` / `rate_limit.rs` findings the
+canonical gate never surfaced because it doesn't build examples).
+
+Also worth recording: the ACP↔fraud mapping was **not** built, on purpose.
+`fraud_engine`'s bands and `triggered_rules` do not decompose into ACP's
+`{type, score, action}` without losing information, and picking which side is
+authoritative is a design decision, not a coding one. Building a lossy
+translator speculatively would have been the wrong kind of fast.
+
+## Cycle 3 — analysis (2026-10-05)
+
+**Declared theme was** "hybrid retrieval + reranking." The research and a read
+of the actual schema redirect it.
+
+### RRF is the right mechanism — but there is nothing to fuse yet
+
+The retrieval literature is unambiguous and unusually clean here. Reciprocal
+Rank Fusion (Cormack et al., 2009) sums `1/(k + rank)` across result lists and
+never looks at a raw score. That is precisely the property needed to combine
+BM25 (unbounded, corpus-dependent) with cosine similarity (`[-1,1]`) — the two
+distributions cannot be normalized into agreement, and attempts to do so are
+why naive weighted fusion fails in production. Reported e-commerce numbers:
+0.7497 NDCG@10 hybrid vs 0.6983 BM25 vs 0.6953 dense on WANDS.
+
+The problem is the engine has only **one** ranked list to fuse:
+
+| Path | Status |
+|---|---|
+| `tsvector` full-text (`create_search.sql`, `add_full_text_search.sql`) | ✅ live, weighted A/B/C |
+| trigram similarity (`search_suggest`, `search_fulltext`) | ✅ live |
+| pgvector / dense embeddings | ❌ **no `vector` column exists in any migration** |
+
+So "add hybrid retrieval" would mean *first building the dense half*. Fusing a
+list with itself is a no-op.
+
+### What this says about Cycle 3
+
+The dependency is the **embedding backfill**, not the fusion algorithm:
+
+1. migration adding `embedding vector(N)` + HNSW index — which means a **new
+   boot-patch twin** (both schema paths must converge; `fresh_chain` enforces
+   it).
+2. a backfill job over the existing catalog, using the `all-minilm` Ollama
+   sidecar already running on the box.
+3. *then* RRF, which is ~20 lines of pure function once two lists exist.
+
+This is a deployment-shape change (a required extension with real data), not a
+crate addition — so it needs an argument, not a benchmark win on synthetic
+queries. That is exactly the discipline the loop is for: the cheap thing to
+write (RRF) is the last thing worth writing.
+
+Cross-encoder reranking is deliberately **declined** for now: high precision,
+high cost, and wrong for single-node self-hosting. Recorded as a decision, not
+an oversight.
+
+`mv_product_co_purchases` (co-purchase data) and the trigram suggest path stay
+untouched this cycle.
+
+### Cycle 3 — scope
+
+**Ship the pure part, refuse the speculative part:** an RRF implementation in
+`ecom-core` with an exhaustive test suite — but **no** fused query path until
+the embedding migration, boot-patch twin, and backfill have actually populated
+vectors. RRF over an absent dense list must provably degrade to keyword order,
+and that degradation is the test that matters.
+
+## Cycle 3 — result
+
+**Shipped:** `ecom_core::rrf` — 15 tests, and **no caller**, deliberately.
+
+The algorithm is small and now exhaustively specified: `1/(k+rank)` summed
+across lists, k clamped non-zero, rank 0 clamped at the boundary (a SQL
+`row_number()` returning 0 must not divide by zero), output broken by id so
+identical input always yields identical order — HashMap iteration order would
+otherwise make results non-reproducible between runs and poison any cache or
+A/B comparison built on them.
+
+The tests that matter most are the degradation ones, because they describe what
+production will actually do until the dense half exists: a single list passes
+through **unchanged**, an empty second list does not reorder the first, and all
+empty lists fuse to nothing. Also pinned: fusion never drops or invents a
+document (the output is the union of inputs), and agreement between two
+retrievers beats any single-retriever rank.
+
+The embedding migration + boot-patch twin + backfill were deliberately **not**
+built this cycle — that is a deployment-shape change (a required extension
+holding real data) and belongs to Cycle 4 on its own.
+
+**Verification:** fmt clean; workspace clippy `-D warnings` clean at **zero**,
+including examples — this surfaced two pre-existing findings in `paypal.rs`
+(an `if let`/`else` that should be `map_or_else`) and `rate_limit.rs` (an
+irrefutable `if let` that would have broken under `redis-rate-limit`), which
+the canonical gate never showed because it does not build examples;
+**845/845** lib tests, `fresh_chain` + `brand_chain` live.
+
+**A caution worth carrying into every cycle:** one run in this cycle reported
+812/812 green while the working tree was momentarily mid-revert, which
+silently dropped 33 tests from the binary. The count was the tell — 812
+instead of 845. A green run is only evidence if the tree matches what was
+measured. Check the number, not just the colour, and never mutate the tree
+while a gate run is in flight.
+
+## Cycle 4 — scope (declared 2026-10-06)
+
+**Theme:** the dense half — embedding storage and backfill, so RRF has a
+second list to fuse.
+
+Preconditions, in order, all of which must hold before a fused route exists:
+
+1. Migration adding `embedding vector(N)` + HNSW index **and its boot-patch
+   twin in the same commit** (the two schema paths must converge; `fresh_chain`
+   and the `fresh-chain` CI job enforce it).
+2. Dimension chosen by what `all-minilm` actually emits — measured, not assumed.
+3. A backfill worker over the existing catalog, idempotent and resumable, since
+   it must run against a live database.
+4. Only then: a fused query path, with a kill switch so it can be disabled
+   without a redeploy if the vectors turn out to be worse than the keyword
+   path they replace.
+
+Standing caution: a vector column changes what a Postgres deployment *is*. It
+needs a real argument from measured search quality on real queries, not a
+benchmark win on synthetic ones.
 
 ## Cycle ledger
 
 | Cycle | Theme | Research input | Outcome |
 |---|---|---|---|
-| 1 | Agentic commerce: `ecom-mcp` crate | MCP spec 2026-07-28, rmcp 3.5.0, ACP 2026-04-17 | ✅ 58 tests, fmt/clippy clean |
-| 2 | Agent surface over HTTP + auth | ACP auth clause, MCP HTTP transport, rmcp advisories | pending |
+| 1 | Agentic commerce: `ecom-mcp` crate | MCP spec 2026-07-28, rmcp 3.5.0, ACP 2026-04-17 | ✅ 52 tests, fmt/clippy clean |
+| 2 | Advisory-lock bug + ACP allowance vocabulary | ACP Delegated Payment Spec | ✅ bug fixed, 18 tests |
+| 3 | Reciprocal Rank Fusion, no caller yet | Cormack et al. 2009; WANDS NDCG | ✅ 15 tests |
+| 4 | Embedding storage + backfill | pgvector / HNSW | pending |

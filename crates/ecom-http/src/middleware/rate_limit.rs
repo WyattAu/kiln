@@ -592,8 +592,13 @@ mod client_ip_tests {
         // Deterministic reap: the amortized sweep's once-per-second CAS
         // gate races real wall-clock time on a loaded machine, so the
         // test invokes the same reap the sweep would run.
-        if let super::RateLimiter::DashMap(d) = &limiter {
-            d.cleanup_entries();
+        // `match`, not `if let`: without `redis-rate-limit` this arm is
+        // irrefutable (and clippy says so), but the test must still compile
+        // and mean the same thing when the Redis variant exists.
+        match &limiter {
+            super::RateLimiter::DashMap(d) => d.cleanup_entries(),
+            #[cfg(feature = "redis-rate-limit")]
+            super::RateLimiter::Redis(_) => {}
         }
         // Without the sweep the map would hold all 110k keys; leftovers
         // are keys still inside their 50 ms window plus post-sweep

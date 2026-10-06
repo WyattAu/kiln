@@ -59,7 +59,7 @@ fn build_dummy_invoice(invoice_number: &str, logo: Option<std::sync::Arc<[u8]>>)
         // its rendering; keeping the value here exercises the data side
         // while the visual assertion (no "Company No." in the PDF) is the
         // real check.
-        seller_company_number: "".to_string(),
+        seller_company_number: String::new(),
         buyer_name: "Alice Andersson".to_string(),
         buyer_email: "alice@example.com".to_string(),
         buyer_address: Some(serde_json::json!({

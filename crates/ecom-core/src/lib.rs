@@ -13,6 +13,7 @@
 //! - **Errors** (`errors`): the unified `CoreError` enum with HTTP status mapping.
 //! - **Brand configuration** (`brand_config`): typed, versioned `BrandConfig` schema.
 
+pub mod allowance;
 pub mod api;
 pub mod brand_config;
 pub mod business_days;
@@ -26,6 +27,7 @@ pub mod ids;
 pub mod money;
 pub mod order_status;
 pub mod pagination;
+pub mod rrf;
 pub mod tenancy;
 pub mod types;
 

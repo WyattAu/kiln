@@ -42,7 +42,7 @@ fn main() -> anyhow::Result<()> {
         seller_legal_name: "Kingston Peptides".into(),
         seller_email: "support@kingstonpeptides.com".into(),
         seller_address: "7 Commerce Way\nLondon\nEC2A 4AB\nUnited Kingdom".into(),
-        seller_company_number: "".into(),
+        seller_company_number: String::new(),
         buyer_name: "Jane Doe".into(),
         buyer_email: "jane.doe@example.com".into(),
         buyer_address: Some(serde_json::json!({

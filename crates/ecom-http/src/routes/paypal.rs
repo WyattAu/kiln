@@ -194,21 +194,19 @@ pub async fn capture_order(
         .as_str()
         .unwrap_or("");
     let payer_email = capture_result["payer"]["email_address"].as_str();
-    // Combined name is built owned (no leak) when PayPal split the name.
-    let combined_name;
-    let payer_name = match capture_result["payer"]["name"].as_str() {
-        Some(name) => Some(name),
-        None => match (
-            capture_result["payer"]["name"]["given_name"].as_str(),
-            capture_result["payer"]["name"]["surname"].as_str(),
-        ) {
-            (Some(given), Some(surname)) => {
-                combined_name = format!("{given} {surname}");
-                Some(combined_name.as_str())
-            }
-            _ => None,
-        },
+    // PayPal sends the payer name either whole (`name`) or split
+    // (`given_name` + `surname`). The split form is built owned and bound
+    // outside the closure, so neither branch can leak it.
+    let combined_name = match (
+        capture_result["payer"]["name"]["given_name"].as_str(),
+        capture_result["payer"]["name"]["surname"].as_str(),
+    ) {
+        (Some(given), Some(surname)) => Some(format!("{given} {surname}")),
+        _ => None,
     };
+    let payer_name = capture_result["payer"]["name"]
+        .as_str()
+        .or(combined_name.as_deref());
 
     // Update database
     let _ = state
