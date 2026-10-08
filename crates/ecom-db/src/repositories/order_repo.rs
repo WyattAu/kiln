@@ -17,6 +17,8 @@ pub struct OrderRow {
     pub last_name: String,
     pub phone: Option<String>,
     pub notes: Option<String>,
+    pub gift_wrap: bool,
+    pub gift_message: Option<String>,
     pub subtotal: Decimal,
     pub shipping_cost: Decimal,
     pub total: Decimal,
@@ -212,6 +214,7 @@ impl OrderRepo {
 
         let mut data = sqlx::QueryBuilder::new(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -240,6 +243,7 @@ impl OrderRepo {
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -271,6 +275,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = $2::order_status, updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, user_id, first_name, last_name, phone, notes,
+                   gift_wrap, gift_message,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -322,6 +327,7 @@ impl OrderRepo {
     pub async fn find_by_token(&self, token: Uuid) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -368,6 +374,7 @@ impl OrderRepo {
 
         let rows = sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -397,6 +404,7 @@ impl OrderRepo {
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -419,6 +427,7 @@ impl OrderRepo {
     ) -> Result<Option<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -437,6 +446,7 @@ impl OrderRepo {
     pub async fn list_by_email(&self, email: &str) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -475,6 +485,7 @@ impl OrderRepo {
         let to = to_date.map_or_else(|| now.to_rfc3339(), str::to_string);
 
         let base = r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                      subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                      shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -508,6 +519,7 @@ impl OrderRepo {
         sqlx::query_as::<_, OrderRow>(
             r"UPDATE orders SET status = 'cancelled', updated_at = now() WHERE id = $1
                RETURNING id, order_number, email, user_id, first_name, last_name, phone, notes,
+                   gift_wrap, gift_message,
                          subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                          shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,
@@ -558,10 +570,11 @@ impl OrderRepo {
                                   locale, display_currency, display_total, fx_rate_locked,
                                   fx_rate_locked_at, fx_rate_source, fx_rate_lock_expires_at,
                                   consent_age, consent_research, consent_terms, consent_ads,
-                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, tip_amount, delivery_address)
+                                  fulfilment_method, vendor_id, locker_site_id, scheduled_for, tip_amount, delivery_address,
+                                  gift_wrap, gift_message)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                       $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
+                       $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40)
                RETURNING id",
         )
         .bind(input.order_number)
@@ -604,6 +617,8 @@ impl OrderRepo {
         .bind(input.scheduled_for)
         .bind(input.tip_amount)
         .bind(input.delivery_address)
+        .bind(input.gift_wrap)
+        .bind(input.gift_message)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1354,6 +1369,7 @@ impl OrderRepo {
     ) -> Result<Vec<OrderRow>, sqlx::Error> {
         sqlx::query_as::<_, OrderRow>(
             r"SELECT id, order_number, email, user_id, first_name, last_name, phone, notes,
+                      gift_wrap, gift_message,
                       subtotal, shipping_cost, total, insurance_enabled, insurance_fee, wire_payment_reported_at, status::text, secure_token,
                       shipping_address, billing_address, payment_method, created_at, updated_at,
                      invoice_number, invoice_sent_at, shipping_email_sent_at, delivered_email_sent_at, locale,

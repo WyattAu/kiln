@@ -820,6 +820,22 @@ async fn create_order_uncached(
     let mut attempt: u32 = 0;
     let created: Result<(Uuid, String, Uuid), CoreError> = loop {
         attempt += 1;
+        // Gift layer: message only honored with wrap enabled, hard 500-char cap.
+        let gift_wrap = body.gift_wrap.unwrap_or(false);
+        let gift_message = if gift_wrap {
+            match body.gift_message.as_deref().map(str::trim) {
+                Some(m) if m.is_empty() => None,
+                Some(m) if m.len() > 500 => {
+                    return Err(CoreError::BadRequest(
+                        "Gift message must be 500 characters or fewer".into(),
+                    ));
+                }
+                Some(m) => Some(m.to_string()),
+                None => None,
+            }
+        } else {
+            None
+        };
         let input = CreateOrderInput {
             order_number: &order_number,
             email: &body.email,
@@ -827,6 +843,8 @@ async fn create_order_uncached(
             last_name: &body.last_name,
             phone: body.phone.as_deref(),
             notes: body.notes.as_deref(),
+            gift_wrap,
+            gift_message: gift_message.as_deref(),
             subtotal,
             shipping_cost: shipping,
             total,
@@ -2179,6 +2197,8 @@ pub struct CreateOrderRequest {
     pub first_name: String,
     pub last_name: String,
     pub phone: Option<String>,
+    pub gift_wrap: Option<bool>,
+    pub gift_message: Option<String>,
     pub notes: Option<String>,
     pub items: Vec<CartItem>,
     pub shipping_address: Option<serde_json::Value>,

@@ -42,6 +42,8 @@ fn fixture_input(
         last_name: leak("Test".to_string()),
         phone: None,
         notes: None,
+        gift_wrap: false,
+        gift_message: None,
         subtotal: Decimal::new(1250, 2),
         shipping_cost: Decimal::ZERO,
         total: Decimal::new(1450, 2),
