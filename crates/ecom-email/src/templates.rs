@@ -426,6 +426,10 @@ pub struct OrderConfirmationData {
     /// Customer-supplied order notes.
     #[serde(default)]
     pub notes: Option<String>,
+    /// Gift wrap flag — renders the gift note block when true.
+    pub gift_wrap: bool,
+    /// Gift message text (only when `gift_wrap`).
+    pub gift_message: Option<String>,
 }
 
 /// Simplified order item for email display.

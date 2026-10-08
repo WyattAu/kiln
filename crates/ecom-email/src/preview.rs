@@ -208,6 +208,8 @@ fn build_order_confirmation(globals: &EmailGlobals) -> Result<EmailPreview> {
         currency: "GBP".into(),
         display_total_hint: SAMPLE_DISPLAY_HINT.into(),
         notes: None,
+        gift_wrap: false,
+        gift_message: None,
     };
     preview(
         templates::template_names::ORDER_CONFIRMATION,

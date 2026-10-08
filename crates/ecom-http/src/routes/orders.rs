@@ -1634,6 +1634,19 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
 
 /// Send order confirmation email via notification service or email queue.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// Gift message for the confirmation email — requires the wrap flag,
+/// trimmed, hard 500-char cap (mirrors the order-create validation).
+fn gift_message_for_email(body: &CreateOrderRequest) -> Option<String> {
+    if !body.gift_wrap.unwrap_or(false) {
+        return None;
+    }
+    match body.gift_message.as_deref().map(str::trim) {
+        Some(m) if m.is_empty() => None,
+        Some(m) => Some(m[..m.len().min(500)].to_string()),
+        None => None,
+    }
+}
+
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
@@ -1767,6 +1780,8 @@ async fn send_order_confirmation_email(
                         Some(t[..t.len().min(500)].to_string())
                     }
                 }),
+                body.gift_wrap.unwrap_or(false),
+                gift_message_for_email(body),
             )
             .await
         {
@@ -1820,6 +1835,8 @@ async fn send_order_confirmation_email(
                     Some(t[..t.len().min(500)].to_string())
                 }
             }),
+            gift_wrap: body.gift_wrap.unwrap_or(false),
+            gift_message: gift_message_for_email(body),
         };
 
         // Render the template if email globals are configured; otherwise

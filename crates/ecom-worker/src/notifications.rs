@@ -92,6 +92,8 @@ impl NotificationService {
         payment_method_key: &str,
         display_total_hint: &str,
         notes: Option<String>,
+        gift_wrap: bool,
+        gift_message: Option<String>,
     ) -> Result<()> {
         let globals = self.globals.with_locale(locale.to_string());
         // Built from the clamped globals so the link matches the rendered locale.
@@ -122,6 +124,8 @@ impl NotificationService {
             currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
             display_total_hint: display_total_hint.to_string(),
             notes,
+            gift_wrap,
+            gift_message,
         };
 
         let html = templates::render(
