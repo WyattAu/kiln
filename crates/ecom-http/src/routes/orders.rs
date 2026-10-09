@@ -824,14 +824,13 @@ async fn create_order_uncached(
         let gift_wrap = body.gift_wrap.unwrap_or(false);
         let gift_message = if gift_wrap {
             match body.gift_message.as_deref().map(str::trim) {
-                Some(m) if m.is_empty() => None,
+                Some("") | None => None,
                 Some(m) if m.len() > 500 => {
                     return Err(CoreError::BadRequest(
                         "Gift message must be 500 characters or fewer".into(),
                     ));
                 }
                 Some(m) => Some(m.to_string()),
-                None => None,
             }
         } else {
             None
@@ -1648,8 +1647,6 @@ fn extract_user_id(headers: &HeaderMap, state: &AppState) -> Option<Uuid> {
     claims.sub.parse::<Uuid>().ok()
 }
 
-/// Send order confirmation email via notification service or email queue.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 /// Gift message for the confirmation email — requires the wrap flag,
 /// trimmed, hard 500-char cap (mirrors the order-create validation).
 fn gift_message_for_email(body: &CreateOrderRequest) -> Option<String> {
@@ -1657,12 +1654,13 @@ fn gift_message_for_email(body: &CreateOrderRequest) -> Option<String> {
         return None;
     }
     match body.gift_message.as_deref().map(str::trim) {
-        Some(m) if m.is_empty() => None,
+        Some("") | None => None,
         Some(m) => Some(m[..m.len().min(500)].to_string()),
-        None => None,
     }
 }
 
+/// Send order confirmation email via notification service or email queue.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn send_order_confirmation_email(
     state: &AppState,
     body: &CreateOrderRequest,
@@ -2487,6 +2485,8 @@ mod tests {
             first_name: "A".into(),
             last_name: "B".into(),
             phone: None,
+            gift_wrap: None,
+            gift_message: None,
             notes: None,
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
@@ -2872,6 +2872,8 @@ mod tests {
             first_name: "A".into(),
             last_name: "B".into(),
             phone: None,
+            gift_wrap: None,
+            gift_message: None,
             notes: None,
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
@@ -2918,6 +2920,8 @@ mod tests {
             first_name: "A".into(),
             last_name: "B".into(),
             phone: None,
+            gift_wrap: None,
+            gift_message: None,
             notes: None,
             items: vec![CartItem {
                 variant_id: Uuid::nil(),
