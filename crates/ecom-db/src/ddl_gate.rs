@@ -30,7 +30,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::{AUTH_PATCH_STATEMENTS, SCHEMA_PATCH_STATEMENTS};
+use crate::SCHEMA_PATCH_STATEMENTS;
 
 /// Marker table: one row per gated sweep. `fingerprint` is the SHA-256 of
 /// the statement array + crate version; `applied_at` is when that sweep
@@ -136,11 +136,6 @@ pub async fn gate_skippable(pool: &sqlx::PgPool, gate_key: &str, statements: &[&
     gate_skippable_inner(pool, gate_key, statements, force_boot_ddl()).await
 }
 
-/// Decide whether the auth sweep can be skipped (public for tests).
-pub async fn auth_gate_skippable(pool: &sqlx::PgPool, force: bool) -> bool {
-    gate_skippable_inner(pool, "auth_schema_patches", AUTH_PATCH_STATEMENTS, force).await
-}
-
 /// Decide whether the schema sweep can be skipped (public for tests).
 #[allow(dead_code)]
 pub async fn schema_gate_skippable(pool: &sqlx::PgPool, force: bool) -> bool {
@@ -215,7 +210,7 @@ pub mod ddl_gate_status {
         }
     }
 
-    /// Snapshot of gate_key → last recorded fingerprint.
+    /// Snapshot of `gate_key` → last recorded fingerprint.
     pub fn snapshot() -> BTreeMap<String, String> {
         LAST.lock().map(|m| m.clone()).unwrap_or_default()
     }
