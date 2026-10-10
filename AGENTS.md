@@ -169,7 +169,7 @@ catch you.
 
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 231 | `ops-devices` | 16 |
+| `ecom-http` | 252 | `ops-devices` | 16 |
 | `ecom-core` | 209 | `ecom-wallet` | 17 |
 | `ecom-worker` | 139 | `ops-dispatch` | 10 |
 | `ecom-db` | 71 | `ecom-realtime` | 7 |
@@ -177,7 +177,7 @@ catch you.
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 
-**845 lib tests total**, plus the 12-test MCP protocol suite
+**866 lib tests total**, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).
@@ -225,15 +225,17 @@ expected, not alarming. `ecom-http` carries the integration surface.
   integer, so `from_acp_minor_units` requires an explicit scale rather than
   inferring one (4200 pence is not 4200.00). Do not wire it to a live payment
   path without a fraud posture — see `docs/ENGINEERING_LOOP.md` Cycle 2.
-- **RRF (`ecom_core::rrf`) has no caller yet — deliberately.** It fuses
-  ranked lists by `1/(k + rank)` and ignores raw scores, which is the only
-  way to combine tsvector (unbounded) with cosine (`[-1,1]`). The engine has
-  exactly ONE ranked list today (no `vector` column exists in any migration),
-  so it currently degrades to pass-through order — and there is a test pinning
-  that. Wiring a fused query path requires the embedding migration + backfill
-  first, which is a deployment-shape change (see `ENGINEERING_LOOP.md`
-  Cycle 3). Do not add a fused search route before the backfill has populated
-  vectors; it would be a slower single-retriever query.
+- **RRF (`ecom_core::rrf`) is built and tested but unused.** It fuses ranked
+  lists by `1/(k + rank)` and ignores raw scores, which is the only way to
+  combine tsvector (unbounded) with cosine (`[-1,1]`). The engine already has
+  *both* retrievers — `products.embedding vector(384)` with an ivfflat cosine
+  index (migration `1790000137` + its boot-patch twin) and the trigram path —
+  but `GET /api/v1/search/dishes` runs semantic **or** trigram, never both. So
+  RRF has two real lists available and nothing combines them. That is the
+  Cycle 4 work. Until then, `ecom_core::rrf` is dead code with a test suite
+  (that is deliberate: the degradation tests pin behaviour a fused route will
+  rely on), and the honest description of the search stack is "one retriever at
+  a time", not "hybrid".
 - **`ApiKeyPort` is dead code**: Defined in `ports.rs` but has no adapter, no AppState field, no routes. Don't use it as a reference for new ports.
 
 ## Schema Hygiene (two paths that must converge)

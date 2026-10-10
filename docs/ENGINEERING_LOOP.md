@@ -276,10 +276,23 @@ The problem is the engine has only **one** ranked list to fuse:
 |---|---|
 | `tsvector` full-text (`create_search.sql`, `add_full_text_search.sql`) | ✅ live, weighted A/B/C |
 | trigram similarity (`search_suggest`, `search_fulltext`) | ✅ live |
-| pgvector / dense embeddings | ❌ **no `vector` column exists in any migration** |
+| pgvector / dense embeddings | ✅ **already live** — `products.embedding vector(384)` + ivfflat cosine index, migration `1790000137` **and** its boot-patch twin, plus `services/semantic_search.rs` and `GET /api/v1/search/dishes` |
 
-So "add hybrid retrieval" would mean *first building the dense half*. Fusing a
-list with itself is a no-op.
+> **Correction (2026-10-10).** This analysis originally concluded that no
+> `vector` column existed anywhere, on the strength of a grep for `vector(` —
+> which matches `tsvector` and so missed the pgvector column entirely. Both
+> retrievers have existed for a while. The mistake was trusting one narrow
+> grep for a claim this consequential; the engine's own `lib.rs:1298` boot
+> patch said `ADD COLUMN IF NOT EXISTS embedding vector(384)` in plain sight.
+>
+> The conclusion drawn from the bad evidence happened to be *conservative*
+> (ship the pure algorithm, wire nothing), which is why the error was harmless
+> in effect. The same error run in the other direction — "the vectors exist, so
+> fusion is a small change" — would have been expensive.
+>
+> **Lesson for the loop's research step: a negative result ("X does not
+> exist") is a much stronger claim than a positive one, and needs a positive
+> search for its absence, not a single pattern that could silently miss.**
 
 ### What this says about Cycle 3
 
@@ -308,9 +321,14 @@ untouched this cycle.
 
 **Ship the pure part, refuse the speculative part:** an RRF implementation in
 `ecom-core` with an exhaustive test suite — but **no** fused query path until
-the embedding migration, boot-patch twin, and backfill have actually populated
-vectors. RRF over an absent dense list must provably degrade to keyword order,
-and that degradation is the test that matters.
+the backfill has populated vectors, because the semantic query filters
+`WHERE embedding IS NOT NULL` and returns nothing on an un-embedded catalog.
+RRF over an absent dense list must provably degrade to keyword order, and that
+degradation is the test that matters.
+
+*(Written before the correction above: the premise "no vectors exist" was
+wrong, but the conclusion "don't wire fusion until vectors are populated" was
+still right — for a different reason, namely `embedding IS NOT NULL`.)*
 
 ## Cycle 3 — result
 
@@ -330,9 +348,10 @@ empty lists fuse to nothing. Also pinned: fusion never drops or invents a
 document (the output is the union of inputs), and agreement between two
 retrievers beats any single-retriever rank.
 
-The embedding migration + boot-patch twin + backfill were deliberately **not**
-built this cycle — that is a deployment-shape change (a required extension
-holding real data) and belongs to Cycle 4 on its own.
+The embedding migration, boot-patch twin and semantic route already existed;
+what was deliberately **not** built was the *fused query path* — a deployment-
+visible behaviour change that deserves its own cycle, behind a kill switch,
+rather than being bundled into an algorithm commit.
 
 **Verification:** fmt clean; workspace clippy `-D warnings` clean at **zero**,
 including examples — this surfaced two pre-existing findings in `paypal.rs`
@@ -348,26 +367,74 @@ instead of 845. A green run is only evidence if the tree matches what was
 measured. Check the number, not just the colour, and never mutate the tree
 while a gate run is in flight.
 
-## Cycle 4 — scope (declared 2026-10-06)
+## Cycle 4 — analysis (2026-10-10)
 
-**Theme:** the dense half — embedding storage and backfill, so RRF has a
-second list to fuse.
+**Declared theme was** "embedding storage + backfill, so RRF has a second list
+to fuse." Every precondition in that scope turned out to **already exist**:
 
-Preconditions, in order, all of which must hold before a fused route exists:
+| Declared precondition | Reality |
+|---|---|
+| `embedding vector(N)` migration + boot-patch twin | ✅ `1790000137_product_embeddings.sql` + `ecom-db/src/lib.rs:1298`, `vector(384)`, ivfflat cosine index |
+| Dimension measured, not assumed | ✅ already pinned: 384 = `all-MiniLM-L6-v2`, and `services/semantic_search.rs` documents the sidecar contract (`EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`) |
+| Backfill path | ⚠️ partial — per-product embedding exists on the admin route; **no bulk resumable backfill worker** |
+| Fused query path | ❌ the one genuinely missing piece |
 
-1. Migration adding `embedding vector(N)` + HNSW index **and its boot-patch
-   twin in the same commit** (the two schema paths must converge; `fresh_chain`
-   and the `fresh-chain` CI job enforce it).
-2. Dimension chosen by what `all-minilm` actually emits — measured, not assumed.
-3. A backfill worker over the existing catalog, idempotent and resumable, since
-   it must run against a live database.
-4. Only then: a fused query path, with a kill switch so it can be disabled
-   without a redeploy if the vectors turn out to be worse than the keyword
-   path they replace.
+`GET /api/v1/search/dishes` ran semantic **or** trigram, never both — a race
+with a preference order, not hybrid retrieval. If the vector list returned any
+row it won outright; the keyword answer was discarded even when the sidecar
+was barely working, and an exact SKU query that the vector index ranks poorly
+had no way to win.
 
-Standing caution: a vector column changes what a Postgres deployment *is*. It
-needs a real argument from measured search quality on real queries, not a
-benchmark win on synthetic ones.
+So Cycle 4 became: **wire the fusion**, using the RRF built in Cycle 3.
+
+### Honest accounting of the Cycle 3 error
+
+Cycle 3's analysis table said *"no `vector` column exists in any migration."*
+That was false, and the cause was method, not bad luck: the grep pattern
+`vector(` also matches `tsvector`, which is everywhere in this codebase, so
+the pgvector column was invisible to it. Both retrievers existed the whole
+time. The `vector(384)` boot patch was sitting in `ecom-db/src/lib.rs:1298`.
+
+The saving grace was that the wrong evidence produced a *conservative*
+decision — build the pure algorithm, wire nothing. Run the same mistake the
+other way ("vectors exist, so fusion is a small change") and it would have
+been expensive.
+
+**Standing rule for the research step: a negative result ("X does not exist")
+is a much stronger claim than a positive one, and demands a positive search
+for its absence.** One narrow pattern is not a search.
+
+## Cycle 4 — result
+
+**Shipped:** `services/fused_search.rs` (19 tests) and the fused
+`GET /api/v1/search/dishes` route. RRF has its first caller.
+
+- **Both retrievers, always attempted.** Keyword unconditionally (it has no
+  external dependency); semantic best-effort, where a down sidecar or a failed
+  query is an empty list rather than an error — search must survive the
+  embeddings being unavailable, which is the entire reason the contract is
+  "degrade to the other list".
+- **`CANDIDATE_DEPTH` = 30, deeper than the 12-row page**, because fusion
+  reorders: a document ranked 15th by *both* retrievers beats one ranked 1st
+  by either alone, and that is only observable if the 15th was fetched.
+- **Kill switch** (`SEARCH_FUSION`) reproduces the pre-fusion answer exactly
+  via an explicit `fuse_legacy`, so "off" is a readable decision rather than a
+  branch buried in the fusion logic.
+- **Response labels are a contract**: `trigram` and `semantic` keep their
+  existing meaning for current clients, `fused` is the only new value. A test
+  pins the label strings.
+- **Zero-limit is zero rows.** `rrf::take(0)` means "everything" — the right
+  default for a display helper, wrong for a search page. Handled explicitly
+  rather than inherited.
+- `Candidates` and the semantic query live behind the service, so the route
+  decides *that* fusion happens, not *how* a list is produced. The now-dead
+  inline `DishRow` alias and the hand-built vector literal left the route with
+  it.
+
+**Cycle 4 not done (named for Cycle 5):** there is still no bulk, idempotent,
+resumable backfill worker — only per-product embedding on the admin route. On
+an un-embedded catalog the fused route degrades to keyword, correctly, but the
+semantic half contributes nothing until products are embedded.
 
 ## Cycle ledger
 
@@ -376,4 +443,5 @@ benchmark win on synthetic ones.
 | 1 | Agentic commerce: `ecom-mcp` crate | MCP spec 2026-07-28, rmcp 3.5.0, ACP 2026-04-17 | ✅ 52 tests, fmt/clippy clean |
 | 2 | Advisory-lock bug + ACP allowance vocabulary | ACP Delegated Payment Spec | ✅ bug fixed, 18 tests |
 | 3 | Reciprocal Rank Fusion, no caller yet | Cormack et al. 2009; WANDS NDCG | ✅ 15 tests |
-| 4 | Embedding storage + backfill | pgvector / HNSW | pending |
+| 4 | Wire fusion into the live search route | Re-analysis: both retrievers already existed | ✅ 19 tests, RRF's first caller |
+| 5 | Bulk embedding backfill worker | idempotent/resumable job patterns | pending |

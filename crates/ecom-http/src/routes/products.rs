@@ -7,7 +7,6 @@ use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::product_repo::{
     ProductListItem, ProductRow, ProductSummary, ProductWithVariants, SearchSuggestion, VariantRow,
 };
-use rust_decimal::Decimal;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -713,9 +712,6 @@ pub struct BatchInfo {
 
 // ── Semantic dish search (Wave S) ──────────────────────────────────
 
-/// Dish hit row: (id, name, category, price, vendor).
-type DishRow = (Uuid, String, Option<String>, Option<Decimal>, Option<Uuid>);
-
 #[derive(Debug, Deserialize)]
 pub struct BackfillQuery {
     /// Max rows to embed per call (incremental backfill).
@@ -792,74 +788,98 @@ pub async fn backfill_embeddings(
     }))))
 }
 
-/// `GET /api/v1/search/dishes?q=` — semantic dish search across all
-/// vendors; falls back to trigram when embeddings are unavailable or
-/// the catalog is un-embedded. Returns dish cards with `vendor_id`.
+/// `GET /api/v1/search/dishes?q=` — fused product search across all vendors.
+///
+/// Runs both retrievers the engine has — the keyword path (tsvector/trigram
+/// via `CatalogPort`) and the semantic path (`products.embedding` via pgvector)
+/// — and merges them with reciprocal rank fusion, so a document both agree on
+/// outranks one a single retriever likes. Fusion is additive by construction:
+/// with the embedding sidecar down, an un-embedded catalog, or
+/// `SEARCH_FUSION=false`, the answer is exactly the pre-fusion behaviour, and
+/// the response `mode` says which retriever(s) actually contributed.
 pub async fn semantic_dish_search(
     State(state): State<AppState>,
     Query(params): Query<SuggestParams>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    const LIMIT: usize = 12;
+
     let q = params.q.as_deref().unwrap_or_default().trim();
     if q.is_empty() {
         return Ok(Json(ApiResponse::ok(
             serde_json::json!({ "dishes": [], "mode": "empty" }),
         )));
     }
-    let client = crate::http_client::build_http_client();
 
-    if let Some(qvec) = crate::services::semantic_search::embed(&client, q).await {
-        let lit = format!(
-            "[{}]",
-            qvec.iter()
-                .map(std::string::ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let rows: Vec<DishRow> = sqlx::query_as(
-            r"SELECT p.id, p.name, p.category, p.display_price, p.vendor_id
-               FROM products p
-               WHERE p.is_active = true AND p.embedding IS NOT NULL
-               ORDER BY p.embedding <=> $1::vector
-               LIMIT $2",
+    // Keyword retriever: always available, so it is fetched unconditionally.
+    let (rows, _total) = state
+        .product_repo()
+        .search_with_filters_summary(
+            Some(q),
+            None,
+            None,
+            None,
+            None,
+            1,
+            i64::try_from(LIMIT).unwrap_or(i64::MAX),
+            None,
         )
-        .bind(&lit)
-        .bind(12_i64)
-        .fetch_all(state.pool())
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
-        if !rows.is_empty() {
-            let dishes: Vec<serde_json::Value> = rows
-                .iter()
-                .map(|(id, name, category, price, vendor_id)| {
-                    serde_json::json!({
-                        "id": id, "name": name, "category": category,
-                        "display_price": price, "vendor_id": vendor_id,
-                    })
-                })
-                .collect();
-            return Ok(Json(ApiResponse::ok(serde_json::json!({
-                "dishes": dishes, "mode": "semantic",
-            }))));
-        }
-        // Embedded catalog empty → fall through to trigram.
-    }
+    let keyword = crate::services::fused_search::Candidates::new(
+        rows.into_iter()
+            .map(|p| crate::services::fused_search::DishHit {
+                id: p.id,
+                name: p.name,
+                category: Some(p.category).filter(|c| !c.is_empty()),
+                display_price: p.display_price,
+                vendor_id: p.vendor_id,
+            })
+            .collect(),
+    );
 
-    // Trigram fallback — the proven /products/search path, cross-vendor.
-    let repo = state.product_repo();
-    let (rows, _total) = repo
-        .search_with_filters_summary(Some(q), None, None, None, None, 1, 12, None)
+    // Semantic retriever: best-effort. A down sidecar or a failed query is an
+    // empty list, not an error — search must survive the embeddings being
+    // unavailable, which is the whole reason the fusion contract is
+    // "degrade to the other list" rather than "fail".
+    let client = crate::http_client::build_http_client();
+    let semantic = match crate::services::semantic_search::embed(&client, q).await {
+        Some(qvec) => crate::services::fused_search::semantic_candidates(
+            state.pool(),
+            &qvec,
+            crate::services::fused_search::CANDIDATE_DEPTH.min(LIMIT),
+        )
         .await
-        .map_err(|e| CoreError::Internal(e.into()))?;
-    let dishes: Vec<serde_json::Value> = rows
+        .unwrap_or_default(),
+        None => crate::services::fused_search::Candidates::default(),
+    };
+
+    let fused = if crate::services::fused_search::fusion_enabled() {
+        crate::services::fused_search::fuse(&keyword, &semantic, LIMIT)?
+    } else {
+        // Kill switch: reproduce the pre-fusion answer exactly.
+        crate::services::fused_search::fuse_legacy(&keyword, &semantic, LIMIT)?
+    };
+
+    // Response labels are the pre-existing API contract: "trigram" and
+    // "semantic" must keep their meaning for existing clients, so keyword-only
+    // is still reported as "trigram". "fused" is the only new value.
+    let mode = match fused.mode {
+        crate::services::fused_search::SearchMode::Keyword => "trigram",
+        crate::services::fused_search::SearchMode::Semantic => "semantic",
+        crate::services::fused_search::SearchMode::Fused => "fused",
+    };
+
+    let dishes: Vec<serde_json::Value> = fused
+        .hits
         .iter()
-        .map(|p| {
+        .map(|h| {
             serde_json::json!({
-                "id": p.id, "name": p.name, "category": p.category,
-                "display_price": p.display_price, "vendor_id": p.vendor_id,
+                "id": h.id, "name": h.name, "category": h.category,
+                "display_price": h.display_price, "vendor_id": h.vendor_id,
             })
         })
         .collect();
-    Ok(Json(ApiResponse::ok(serde_json::json!({
-        "dishes": dishes, "mode": "trigram",
-    }))))
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "dishes": dishes, "mode": mode }),
+    )))
 }
