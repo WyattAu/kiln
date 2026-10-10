@@ -13,10 +13,78 @@ research note or a verified user/vendor signal.
 2. **ROADMAP** — rank candidates by (user value × dogfood value) / risk.
    Declare scope for the cycle in this file.
 3. **IMPLEMENT** — build behind the existing gate discipline.
-4. **TEST/VERIFY** — fmt → clippy `-D warnings` → nextest → chain tests
-   → commerce-only compile → boot smoke. No exceptions.
+4. **TEST/VERIFY** — `./scripts/gate.sh`. No exceptions, no substitutes.
 5. **RECORD** — append the cycle result to the ledger below, name the
    next cycle, repeat.
+
+## The gate is the loop (`scripts/gate.sh`)
+
+One command, and it is the only acceptable way to verify a cycle:
+
+```
+./scripts/gate.sh              # everything, provisions its own scratch PG
+./scripts/gate.sh --fast       # skip the live-DB chain tests
+./scripts/gate.sh --from clippy   # resume
+./scripts/gate.sh --list          # phases
+```
+
+It exists because a hand-run gate failed three separate ways, and every one
+of those failures produced a **confident wrong answer**:
+
+| Failure | What it looked like | What the script now does |
+|---|---|---|
+| Tree mutated mid-build | 812/812 green, when the tree had 33 tests' worth of code removed. Only the *count* gave it away. | Fingerprints the tree before and after. If it moved, the verdict is **INVALID** (exit 2), never "pass". A green suite that did not measure this tree is not evidence about this tree. |
+| Test inventory drifted | `AGENTS.md` claimed `ecom-core` had 227 tests; it had 209. Nobody noticed for months. | The `inventory` phase measures every crate and **fails the gate** if the document disagrees. The inventory can no longer drift. |
+| clippy blind to examples/tests | Two real warnings in `paypal.rs` and `rate_limit.rs` survived review, because the canonical CI command omits `--all-targets`. | Runs `--all-targets`. |
+
+Exit codes: `0` pass · `1` fail · `2` **invalid/unverified** · `3` usage.
+
+Every phase is verified to actually *fail when it should*. An early version of
+the inventory parser read a table it could not parse, printed nothing, and
+exited 0 — so the phase reported success while having checked nothing. It now
+exits non-zero and fails the gate on any parse error, and the table is parsed
+structurally (so a crate in a combined `1 / 1` cell is read correctly instead
+of being reported as missing). Verified by deliberately corrupting a number:
+the gate fails with `ecom-db: AGENTS.md says 999, actually 71`.
+
+It also writes `docs/loop-state.json` (HEAD, fingerprint, validity, per-phase
+failures, measured counts) so the loop's own state is inspectable data rather
+than prose in this file.
+
+**Phase timing matters as much as correctness.** The first working version of
+the `inventory` phase looped `cargo nextest list -p <crate>` once per crate,
+which costs a test-binary rebuild each time: **ten-plus minutes**, versus
+twenty seconds for a single workspace listing with per-crate counting in
+`awk`. A gate nobody waits for is a gate nobody runs, so the phase was rewritten
+even though it was already correct. This is the same lesson as the target-dir
+default, learned twice.
+
+**Two rules that follow from it:**
+
+- **Never edit files while a gate run is in flight.** That is what produced
+  the 812/845 episode. The script detects it; the fix is not to do it.
+- **A gate too slow to run is a gate nobody runs.** The script shares the
+  repo's target dir by default rather than isolating itself; `GATE_TARGET_DIR=`
+  opts into isolation when CI wants it. A cold rebuild of this dependency tree
+  costs tens of minutes, and speed is what keeps the discipline alive.
+
+## Running a cycle
+
+A cycle is only finished when all five phases happened. Concretely:
+
+1. **Research first, and record the finding even when it says "don't".**
+   Three of the first four cycles changed scope because of it. A research
+   step whose output is "no" is a successful step.
+2. **Declare scope in this file before writing code**, including what is
+   explicitly out of scope and why. Cycles 2 and 3 both narrowed scope this
+   way, and both narrowings are now the most useful part of their entries.
+3. **Implement behind the hexagonal rule**: ports in `ecom-http/src/ports.rs`,
+   adapters in `adapters.rs`, no `Repo::new()` in route handlers.
+4. **Run `./scripts/gate.sh`.** Not fmt-then-clippy-then-nextest by hand —
+   the hand-run version is what produced three wrong answers this cycle.
+5. **Record the result and name the next cycle.** If a test was written to
+   cover a bug, say whether it actually *reproduces* that bug. One did not,
+   and saying so is worth more than the test.
 
 ## Dogfood rule
 

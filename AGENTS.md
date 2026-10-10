@@ -157,21 +157,31 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 > scratch pgvector Postgres. Fix the runner registration on the Forgejo
 > host before trusting red/green here again.
 
-## Test Inventory (per-crate lib test count, re-measured 2026-10-06)
+## Test Inventory (per-crate lib test count)
 
-| Crate | Tests | Crate | Tests |
+**These numbers are enforced, not maintained by hand.** `scripts/gate.sh` has
+an `inventory` phase that measures every crate with one
+`cargo nextest list --workspace --lib` and **fails the gate** if this table
+disagrees. The table drifted three separate times before that existed
+(`ecom-core` 227 vs 209, `ecom-worker` 138 vs 139, `ecom-realtime` 9 vs 7).
+If you add or delete a test, fix this table in the same commit or the gate will
+catch you.
+
+| Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 231 | `ecom-wallet` | 17 |
-| `ecom-core` | 209 | `ecom-mcp` | 52 |
-| `ecom-worker` | 138 | `ops-dispatch` | 10 |
-| `ecom-db` | 71 | `ecom-realtime` | 9 |
+| `ecom-http` | 231 | `ops-devices` | 16 |
+| `ecom-core` | 209 | `ecom-wallet` | 17 |
+| `ecom-worker` | 139 | `ops-dispatch` | 10 |
+| `ecom-db` | 71 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
-| | | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
+| `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 
-Total: **845 lib tests** (measured via `cargo nextest list -p <crate> --lib`,
-2026-10-06 — earlier figures in this table were estimates and had drifted) +
-the 12-test MCP protocol suite + integration tests (`fresh_chain`, `brand_chain`, homebite E2E 43/44).
+**845 lib tests total**, plus the 12-test MCP protocol suite
+(`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
+feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
+`brand_chain`, and the homebite E2E suite (43/44).
+
 Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
 expected, not alarming. `ecom-http` carries the integration surface.
 
