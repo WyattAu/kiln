@@ -124,7 +124,7 @@ const fn quote_statements() -> [&'static str; 6] {
 
 /// Job DDL: the work-order table, its window-holding exclusion
 /// constraint, and indexes.
-const fn job_statements() -> [&'static str; 6] {
+const fn job_statements() -> [&'static str; 10] {
     [
         // The status CHECK set and `JobStatus::as_str` are kept in
         // lockstep by `status_strings_match_the_sql_check_set`.
@@ -175,6 +175,13 @@ const fn job_statements() -> [&'static str; 6] {
         "CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs (user_id)",
         "CREATE INDEX IF NOT EXISTS idx_jobs_resource_window
             ON jobs (resource_id, starts_at)",
+        // Billing hand-off: each collection point gets its own engine
+        // order (deposit and balance are separate confirm_payment
+        // passes — per-order idempotency, no shared-enum churn).
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS deposit_order_id UUID REFERENCES orders(id)",
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS balance_order_id UUID REFERENCES orders(id)",
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS deposit_paid_at TIMESTAMPTZ",
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS balance_paid_at TIMESTAMPTZ",
     ]
 }
 
@@ -674,6 +681,123 @@ pub async fn quote_status(pool: &PgPool, quote_id: Uuid) -> Result<Option<String
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|r| r.0))
+}
+
+// ── Billing hand-off: job ↔ stage orders ────────────────────────────
+
+/// The billing state of a job, as the admin confirm-stage flow sees it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct JobBillingRow {
+    /// Job id.
+    pub id: Uuid,
+    /// Origin quote (has the customer email).
+    pub quote_id: Option<Uuid>,
+    /// Customer email — copied from the quote at stage-order creation.
+    pub email: String,
+    /// Job status (`scheduled`, `completed`, …).
+    pub status: String,
+    /// Deposit due under the brand's billing policy.
+    pub deposit_due: Decimal,
+    /// Balance due.
+    pub balance_due: Decimal,
+    /// The engine order carrying the deposit, once created.
+    pub deposit_order_id: Option<Uuid>,
+    /// The engine order carrying the balance, once created.
+    pub balance_order_id: Option<Uuid>,
+    /// When the deposit was confirmed, if it has been.
+    pub deposit_paid_at: Option<DateTime<Utc>>,
+    /// When the balance was confirmed, if it has been.
+    pub balance_paid_at: Option<DateTime<Utc>>,
+}
+
+/// A job's billing row, joined with the quote's customer email.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn job_billing(
+    pool: &PgPool,
+    job_id: Uuid,
+) -> Result<Option<JobBillingRow>, sqlx::Error> {
+    sqlx::query_as::<_, JobBillingRow>(
+        "SELECT j.id, j.quote_id, COALESCE(q.email, '') AS email, j.status,
+                j.deposit_due, j.balance_due,
+                j.deposit_order_id, j.balance_order_id,
+                j.deposit_paid_at, j.balance_paid_at
+           FROM jobs j LEFT JOIN quotes q ON q.id = j.quote_id
+          WHERE j.id = $1",
+    )
+    .bind(job_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Create the engine order carrying one stage of a job's price, and
+/// link it on the job.
+///
+/// The order is born `pending_payment` — any rail can settle it, and
+/// `payment_pipeline::confirm_payment_allow_drift` is the
+/// human-verified confirmation pass.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn create_job_stage_order(
+    pool: &PgPool,
+    job_id: Uuid,
+    stage: crate::billing::BillingStage,
+    order_number: &str,
+    email: &str,
+    amount: Decimal,
+) -> Result<Uuid, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let order_id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO orders (order_number, email, subtotal, total, status, notes)
+         VALUES ($1, $2, $3, $3, 'pending_payment', $4) RETURNING id",
+    )
+    .bind(order_number)
+    .bind(email)
+    .bind(amount)
+    .bind(format!(
+        "trade-services {} payment for job {job_id}",
+        stage.as_str()
+    ))
+    .fetch_one(&mut *tx)
+    .await?;
+    let (column,) = match stage {
+        crate::billing::BillingStage::Deposit => ("deposit_order_id",),
+        crate::billing::BillingStage::Balance => ("balance_order_id",),
+    };
+    // Dynamic column is from a closed match — never user input.
+    sqlx::query(&format!("UPDATE jobs SET {column} = $2 WHERE id = $1"))
+        .bind(job_id)
+        .bind(order_id.0)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(order_id.0)
+}
+
+/// Record a stage's confirmation (set by the admin confirm pass after
+/// `confirm_payment_allow_drift` succeeds).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn mark_job_stage_paid(
+    pool: &PgPool,
+    job_id: Uuid,
+    stage: crate::billing::BillingStage,
+) -> Result<(), sqlx::Error> {
+    let (column,) = match stage {
+        crate::billing::BillingStage::Deposit => ("deposit_paid_at",),
+        crate::billing::BillingStage::Balance => ("balance_paid_at",),
+    };
+    sqlx::query(&format!("UPDATE jobs SET {column} = now() WHERE id = $1"))
+        .bind(job_id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Whether `err` is the `jobs_no_resource_overlap` exclusion

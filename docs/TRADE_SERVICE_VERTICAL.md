@@ -446,9 +446,32 @@ insert/get) live in `ops-service::schema` — NOT `ecom-db` — because
 `ecom-db` repos sit beside the engine migration chain and these tables
 deliberately never join it.
 
-Still open at this layer: deposit collection wiring (the two
-`confirm_payment` passes), `utoipa` annotations, and the live-DB
-integration test for the exclusion constraint (`brand_chain` style).
+Still open at this layer: `utoipa` annotations, and suppressing the
+confirm pipeline's standard invoice email for stage orders (a stage
+order has no `order_items`; the job's real invoice renders from
+`InvoiceData` at the invoice hand-off wave).
+
+## Billing hand-off (implemented)
+
+Each collection point gets its own engine order, born `pending_payment`
+and linked on the job (`deposit_order_id` / `balance_order_id` +
+`*_paid_at`, idempotent boot-DDL columns). Two admin endpoints:
+
+- `POST /admin/service/jobs/{id}/payment-order {stage}` — idempotent
+  creation (a linked stage returns the existing order); amount comes
+  from the job's `deposit_due`/`balance_due`, email from the quote,
+  order number from the brand prefix.
+- `POST /admin/service/jobs/{id}/confirm-stage {stage}` — the
+  human-verified pass: `payment_pipeline::confirm_payment_allow_drift`
+  on the stage order (all standard side-effects fire), `*_paid_at`
+  recorded, and a confirmed balance advances the job to `invoiced`.
+  Per-order idempotency: a repeat confirm no-ops.
+
+Why two orders, not one partial payment: `confirm_payment` is
+idempotent per order — a second pass against the SAME order would
+no-op, so the deposit and balance must be separate commitments. That
+matches the one-document-per-commitment rule (deposit receipt, balance
+invoice) and avoids touching the shared `PaymentStatus` enum.
 
 ## Live-DB integration suite (implemented)
 

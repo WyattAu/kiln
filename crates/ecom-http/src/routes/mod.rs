@@ -1514,6 +1514,15 @@ fn service_routes() -> Router<AppState> {
         )
         // Admin: jobs
         .route("/admin/service/jobs", get(service::list_jobs))
+        // Admin: billing hand-off
+        .route(
+            "/admin/service/jobs/{id}/payment-order",
+            post(service::create_payment_order),
+        )
+        .route(
+            "/admin/service/jobs/{id}/confirm-stage",
+            post(service::confirm_stage),
+        )
         // Public: derived availability + self-service booking
         .route("/service/resources/{id}/slots", get(service::get_slots))
         .route("/service/quotes/{id}/book", post(service::book_quote))

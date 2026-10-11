@@ -275,7 +275,43 @@ async fn cas_transitions_claim_exactly_once() {
         "after cancellation the job is terminal — no further transitions"
     );
 
+    // ── Billing hand-off: stage order links + paid marker ───────────
+    let stage_order = ops_service::schema::create_job_stage_order(
+        &pool,
+        job,
+        ops_service::billing::BillingStage::Deposit,
+        "ORDJOB-1",
+        "customer@example.com",
+        rust_decimal::Decimal::from(168),
+    )
+    .await
+    .expect("stage order created");
+    let billing = ops_service::schema::job_billing(&pool, job)
+        .await
+        .expect("job_billing")
+        .expect("billing row exists");
+    assert_eq!(billing.deposit_order_id, Some(stage_order));
+    assert!(billing.balance_order_id.is_none());
+    assert!(billing.deposit_paid_at.is_none());
+    ops_service::schema::mark_job_stage_paid(
+        &pool,
+        job,
+        ops_service::billing::BillingStage::Deposit,
+    )
+    .await
+    .expect("mark deposit paid");
+    let billing = ops_service::schema::job_billing(&pool, job)
+        .await
+        .expect("job_billing")
+        .expect("billing row exists");
+    assert!(billing.deposit_paid_at.is_some());
+    // Job first (it FK-references the stage order), then the order.
     cleanup_resource(&pool, dave).await;
+    sqlx::query("DELETE FROM orders WHERE id = $1")
+        .bind(stage_order)
+        .execute(&pool)
+        .await
+        .expect("cleanup stage order");
 }
 
 #[tokio::test]

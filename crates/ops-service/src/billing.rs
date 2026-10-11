@@ -38,6 +38,27 @@ impl BillingTerms {
     }
 }
 
+/// Which money-collection point of a job is being operated on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BillingStage {
+    /// Collected at booking.
+    Deposit,
+    /// Collected on completion.
+    Balance,
+}
+
+impl BillingStage {
+    /// The stage as stored in the `jobs.<stage>_order_id` /
+    /// `<stage>_paid_at` column prefixes.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Deposit => "deposit",
+            Self::Balance => "balance",
+        }
+    }
+}
+
 /// An admin-configured billing policy (one row of `billing_policies`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BillingPolicy {

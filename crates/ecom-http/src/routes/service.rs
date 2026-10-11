@@ -356,6 +356,143 @@ pub async fn list_jobs(
     Ok(Json(ApiResponse::ok(rows)))
 }
 
+// ── Admin: billing hand-off (deposit / balance collection) ──────────
+
+#[derive(Debug, Deserialize)]
+pub struct StageRequest {
+    /// `deposit` or `balance`.
+    pub stage: String,
+}
+
+fn parse_stage(stage: &str) -> Result<ops_service::billing::BillingStage, CoreError> {
+    match stage {
+        "deposit" => Ok(ops_service::billing::BillingStage::Deposit),
+        "balance" => Ok(ops_service::billing::BillingStage::Balance),
+        _ => Err(CoreError::BadRequest(
+            "stage must be deposit or balance".into(),
+        )),
+    }
+}
+
+/// POST /api/v1/admin/service/jobs/{id}/payment-order — create (once)
+/// the engine order carrying a stage's amount. Idempotent: a stage
+/// already linked to an order returns the existing one. The order is
+/// born `pending_payment`; settle it through any rail or the
+/// confirm-stage endpoint below.
+pub async fn create_payment_order(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(job_id): Path<Uuid>,
+    Json(body): Json<StageRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use ops_service::billing::BillingStage;
+    require_service_ops(&state)?;
+    let billing_stage = parse_stage(&body.stage)?;
+    let billing = ops_service::schema::job_billing(state.pool(), job_id)
+        .await
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CoreError::NotFound("job not found".into()))?;
+    let existing = match billing_stage {
+        BillingStage::Deposit => billing.deposit_order_id,
+        BillingStage::Balance => billing.balance_order_id,
+    };
+    if let Some(order_id) = existing {
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "job_id": job_id, "stage": billing_stage.as_str(), "order_id": order_id,
+            "existing": true,
+        }))));
+    }
+    if billing.email.is_empty() {
+        return Err(CoreError::BadRequest(
+            "job has no customer email (create it from a quote with an email)".into(),
+        ));
+    }
+    let amount = match billing_stage {
+        BillingStage::Deposit => billing.deposit_due,
+        BillingStage::Balance => billing.balance_due,
+    };
+    let order_number = format!(
+        "{}JOB-{}",
+        state.brand_config().brand.order_prefix,
+        Uuid::now_v7().simple()
+    );
+    let order_id = ops_service::schema::create_job_stage_order(
+        state.pool(),
+        job_id,
+        billing_stage,
+        &order_number,
+        &billing.email,
+        amount,
+    )
+    .await
+    .map_err(CoreError::from)?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "job_id": job_id, "stage": billing_stage.as_str(),
+        "order_id": order_id, "order_number": order_number,
+        "amount": amount, "existing": false,
+    }))))
+}
+
+/// POST /api/v1/admin/service/jobs/{id}/confirm-stage — human-verified
+/// funds received (bank transfer, cash): run the standard confirmation
+/// pipeline on the stage order, record the timestamp, and on balance
+/// confirmation advance the job to `invoiced`. Idempotent per order —
+/// a second confirm no-ops at the pipeline.
+pub async fn confirm_stage(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(job_id): Path<Uuid>,
+    Json(body): Json<StageRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use ops_service::billing::BillingStage;
+    require_service_ops(&state)?;
+    let billing_stage = parse_stage(&body.stage)?;
+    let billing = ops_service::schema::job_billing(state.pool(), job_id)
+        .await
+        .map_err(CoreError::from)?
+        .ok_or_else(|| CoreError::NotFound("job not found".into()))?;
+    let order_id = match billing_stage {
+        BillingStage::Deposit => billing.deposit_order_id,
+        BillingStage::Balance => billing.balance_order_id,
+    }
+    .ok_or_else(|| {
+        CoreError::BadRequest(format!(
+            "no {} order yet — create it first",
+            billing_stage.as_str()
+        ))
+    })?;
+    let already_paid = match billing_stage {
+        BillingStage::Deposit => billing.deposit_paid_at.is_some(),
+        BillingStage::Balance => billing.balance_paid_at.is_some(),
+    };
+    if !already_paid {
+        // Admin-verified funds: FX drift is log-only here.
+        crate::services::payment_pipeline::confirm_payment_allow_drift(&state, order_id, "manual")
+            .await?;
+        ops_service::schema::mark_job_stage_paid(state.pool(), job_id, billing_stage)
+            .await
+            .map_err(CoreError::from)?;
+    }
+    let job_status = if billing_stage == BillingStage::Balance
+        && ops_service::schema::transition_job(
+            state.pool(),
+            job_id,
+            ops_service::job::JobStatus::Invoiced,
+        )
+        .await
+        .map_err(CoreError::from)?
+    {
+        "invoiced".to_string()
+    } else {
+        billing.status.clone()
+    };
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "job_id": job_id, "stage": billing_stage.as_str(),
+        "order_id": order_id, "already_paid": already_paid,
+        "job_status": job_status,
+    }))))
+}
+
 // ── Public: availability + self-service booking ─────────────────────
 
 #[derive(Debug, Deserialize)]
