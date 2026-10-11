@@ -6441,10 +6441,12 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "ecom-core",
+ "ecom-db",
  "rust_decimal",
  "serde",
  "serde_json",
  "sqlx",
+ "tokio",
  "tracing",
  "uuid",
 ]

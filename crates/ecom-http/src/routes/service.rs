@@ -71,20 +71,18 @@ fn working_windows_for_day(
     hours: &[ops_service::schema::ResourceHourRow],
 ) -> Vec<Window> {
     // chrono: num_days_from_sunday gives 0=Sunday…6=Saturday.
-    let weekday = i16::try_from(date.weekday().num_days_from_sunday()).expect("weekday fits i16");
+    let weekday = i32::try_from(date.weekday().num_days_from_sunday()).expect("weekday fits i32");
     hours
         .iter()
         .filter(|h| h.weekday == weekday)
         .filter_map(|h| {
-            let start = NaiveTime::parse_from_str(&h.starts_at, "%H:%M").ok()?;
-            let end = NaiveTime::parse_from_str(&h.ends_at, "%H:%M").ok()?;
             Window::new(
-                local_to_utc(date, start, offset_hours),
-                local_to_utc(date, end, offset_hours),
+                local_to_utc(date, h.starts_at, offset_hours),
+                local_to_utc(date, h.ends_at, offset_hours),
             )
             .map_or_else(
                 |_| {
-                    tracing::warn!(date = %date, starts = %h.starts_at, ends = %h.ends_at,
+                    tracing::warn!(date = %date, ?h,
                         "resource_hours window ends before it starts — skipping");
                     None
                 },
@@ -140,9 +138,19 @@ pub async fn list_resources(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SetHoursEntry {
+    /// 0 = Sunday … 6 = Saturday.
+    pub weekday: i32,
+    /// Local window start, `HH:MM`.
+    pub starts_at: String,
+    /// Local window end, `HH:MM`.
+    pub ends_at: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SetHoursRequest {
     /// Full replacement weekly schedule.
-    pub hours: Vec<ops_service::schema::ResourceHourRow>,
+    pub hours: Vec<SetHoursEntry>,
 }
 
 /// PUT /api/v1/admin/service/resources/{id}/hours
@@ -153,21 +161,24 @@ pub async fn set_hours(
     Json(body): Json<SetHoursRequest>,
 ) -> Result<StatusCode, CoreError> {
     require_service_ops(&state)?;
-    for hour in &body.hours {
-        if !(0..=6).contains(&hour.weekday) {
+    let mut hours = Vec::with_capacity(body.hours.len());
+    for entry in &body.hours {
+        if !(0..=6).contains(&entry.weekday) {
             return Err(CoreError::BadRequest(
                 "weekday must be 0-6 (0=Sunday)".into(),
             ));
         }
-        for t in [&hour.starts_at, &hour.ends_at] {
-            if NaiveTime::parse_from_str(t, "%H:%M").is_err() {
-                return Err(CoreError::BadRequest(format!(
-                    "invalid time {t:?} (want HH:MM)"
-                )));
-            }
-        }
+        let parse_time = |s: &str, field: &str| {
+            NaiveTime::parse_from_str(s, "%H:%M")
+                .map_err(|_| CoreError::BadRequest(format!("invalid {field} {s:?} (want HH:MM)")))
+        };
+        hours.push(ops_service::schema::ResourceHourRow {
+            weekday: entry.weekday,
+            starts_at: parse_time(&entry.starts_at, "starts_at")?,
+            ends_at: parse_time(&entry.ends_at, "ends_at")?,
+        });
     }
-    ops_service::schema::set_resource_hours(state.pool(), resource_id, &body.hours)
+    ops_service::schema::set_resource_hours(state.pool(), resource_id, &hours)
         .await
         .map_err(CoreError::from)?;
     Ok(StatusCode::NO_CONTENT)

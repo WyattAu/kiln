@@ -407,6 +407,16 @@ if activate chain-tests; then
           record_fail chain-tests "brand_chain failed"
         fi
 
+        # Trade-services vertical: gated DDL + exclusion constraint +
+        # CAS transitions against a live database (ops-service owns its
+        # tables outside the chain — this is their only live coverage).
+        if cargo nextest run -p ops-service --test live_schema --locked -- --ignored 2>&1 \
+             | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
+          pass "ops_service live_schema: gated DDL, 23P01, CAS transitions"
+        else
+          record_fail chain-tests "ops-service live_schema failed"
+        fi
+
         # The advisory-lock regression test added in cycle 2.
         if cargo nextest run -p ecom-db --lib --locked -- --ignored leaves_no_advisory 2>&1 \
              | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then

@@ -287,11 +287,12 @@ pub struct ResourceRow {
 #[derive(Debug, Clone, sqlx::FromRow, serde::Deserialize)]
 pub struct ResourceHourRow {
     /// 0 = Sunday … 6 = Saturday (matches `strftime %w` semantics).
-    pub weekday: i16,
-    /// Local window start, `HH:MM`.
-    pub starts_at: String,
-    /// Local window end, `HH:MM`.
-    pub ends_at: String,
+    pub weekday: i32,
+    /// Local window start (the column is `TIME`; the caller localizes
+    /// to UTC via the brand offset).
+    pub starts_at: chrono::NaiveTime,
+    /// Local window end.
+    pub ends_at: chrono::NaiveTime,
 }
 
 /// Create a resource; returns its id.
@@ -345,8 +346,8 @@ pub async fn set_resource_hours(
         )
         .bind(resource_id)
         .bind(hour.weekday)
-        .bind(&hour.starts_at)
-        .bind(&hour.ends_at)
+        .bind(hour.starts_at)
+        .bind(hour.ends_at)
         .execute(&mut *tx)
         .await?;
     }

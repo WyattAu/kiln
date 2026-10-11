@@ -450,6 +450,36 @@ Still open at this layer: deposit collection wiring (the two
 `confirm_payment` passes), `utoipa` annotations, and the live-DB
 integration test for the exclusion constraint (`brand_chain` style).
 
+## Live-DB integration suite (implemented)
+
+`crates/ops-service/tests/live_schema.rs` — 4 `#[ignore]`d tests, wired
+into `gate.sh`'s `chain-tests` phase (the same scratch-Postgres phase
+as `fresh_chain`/`brand_chain`). Proves the things unit tests cannot:
+
+- `apply_service_schema` runs clean AND is idempotent on re-run
+  (extensions, tables, the exclusion constraint's DROP/ADD pair).
+- The exclusion constraint actually fires `23P01` on overlap and
+  `is_double_booking_error` maps it; adjacency is NOT a conflict;
+  another resource's same window is fine; cancellation frees the
+  window for rebooking.
+- `transition_job`/`transition_quote` claim exactly once — the race
+  loser sees zero rows.
+- The quote lifecycle SQL follows the state machine, including the
+  non-edges (`sent → sent` impossible).
+
+Boot sequence mirrors a trade-service binary: `run_migrations` →
+`apply_schema_patches` (**`tax_rates` is patch-only — patches are NOT
+optional**) → `apply_service_schema`.
+
+The suite earned its keep immediately, catching two real bugs before
+any brand did: `resource_hours` times were bound as Rust `String`
+against `TIME` columns (stringly-typed time, fixed to `NaiveTime`
+end-to-end), and a `weekday i16` column mismatch against the DDL's
+`INT`. Tests serialize on a **session advisory lock held on a dedicated
+standalone connection** (the AGENTS.md pinned-connection discipline) —
+concurrent boots race the shared `apply_schema_patches` DDL, which a
+real brand never does.
+
 Every step runs `./scripts/gate.sh` — not the hand-run trio; the gate's
 fingerprinting and test-inventory phases exist because the hand-run
 version produced three confident wrong answers
