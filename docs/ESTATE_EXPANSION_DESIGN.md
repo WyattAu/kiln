@@ -194,16 +194,24 @@ capability triggers a extraction-or-merge discussion instead of drift.
 1. **Unblock repos** — Forgejo token; `bootstrap-brand-repos.sh` ready.
 2. **Consent fix + flags** — done (`research_use_consent`,
    `service_ops`).
-3. **ops-service generalization** (this doc): `jobs.location` column →
-   credential checks → weekly-series expander → class sessions.
-   Order chosen so each step ships something consumable: location is
-   trivial and unblocks tutoring's meeting links immediately.
+3. **ops-service generalization** — **implemented**: `jobs.location`
+   (address or meeting link), `resource_checks` (credential vetting
+   with expiry), `series::expand` (weekly materializer — rows are
+   truth, existing bookings skip occurrences via the exclusion
+   constraint), `class_sessions`/`class_bookings` (capacity claimed
+   under a session-row lock; the tutor's window still claimed by a
+   `jobs` row, so one exclusion constraint rules every commitment).
+   All live-tested in `live_schema.rs::checks_classes_and_series_generalisations`
+   (checks validity/expiry, class-blocks-1:1, seats to capacity,
+   series-materializes-4-of-5 around the collision).
 4. **storefront-kit** skeleton + goods MVP; services slice second.
 5. **Brand repos**: restaurant (homebite fork) and seller (config)
    launch first; carpentry and tutoring launch on kit + services slice.
 6. **Later waves**: package drawdown, parent/child accounts
    (`ecom-identity`), invoice-email suppression for stage orders,
-   `utoipa` annotations, marketplace KYC/payouts (still parked).
+   `utoipa` annotations, marketplace KYC/payouts (still parked),
+   booking-time enforcement of required checks (data + queries exist;
+   the "required checks" list needs a config home).
 
 ## Explicit non-goals
 

@@ -87,6 +87,7 @@ async fn insert_job(
             resource_id: resource,
             starts_at: start,
             ends_at: end,
+            location: None,
         },
     )
     .await
@@ -174,6 +175,7 @@ async fn schema_applies_idempotent_and_hours_round_trip() {
 
 use ops_service::job::JobStatus;
 use ops_service::quote::QuoteStatus;
+use ops_service::series::{WeeklySeries, expand};
 
 #[tokio::test]
 #[ignore = "needs a live DATABASE_URL; the live-Postgres CI job runs it via --ignored"]
@@ -383,4 +385,108 @@ async fn quote_lifecycle_sql_follows_the_state_machine() {
             .await
             .expect("cleanup");
     }
+}
+
+#[tokio::test]
+#[ignore = "needs a live DATABASE_URL; the live-Postgres CI job runs it via --ignored"]
+async fn checks_classes_and_series_generalisations() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    let _slot = lock_test_slot(&url).await;
+    let pool = PgPool::connect(&url).await.expect("connect");
+    boot(&pool).await;
+    let tutor = ops_service::schema::create_resource(&pool, "Tutor A", "individual")
+        .await
+        .expect("create tutor");
+
+    // Credential checks: add, valid while unexpired, gone once expired.
+    ops_service::schema::add_resource_check(
+        &pool,
+        tutor,
+        "dbs",
+        utc(2027, 1, 1, 0),
+        Some(utc(2028, 1, 1, 0)),
+    )
+    .await
+    .expect("add dbs");
+    let valid = ops_service::schema::resource_valid_checks(&pool, tutor, utc(2027, 6, 1, 0))
+        .await
+        .expect("valid checks");
+    assert_eq!(valid, vec!["dbs".to_string()]);
+    let expired = ops_service::schema::resource_valid_checks(&pool, tutor, utc(2028, 6, 1, 0))
+        .await
+        .expect("valid checks after expiry");
+    assert!(expired.is_empty());
+
+    // Class session claims the tutor window; seats claim to capacity.
+    // Monday 2027-03-08 09:00 — deliberately colliding with one series
+    // occurrence below.
+    let session = ops_service::schema::create_class_session(
+        &pool,
+        tutor,
+        "GCSE Maths",
+        utc(2027, 3, 8, 9),
+        utc(2027, 3, 8, 10),
+        2,
+    )
+    .await
+    .expect("create class session");
+    let tutor_busy = insert_job(&pool, tutor, utc(2027, 3, 8, 9), utc(2027, 3, 8, 10)).await;
+    assert!(
+        ops_service::schema::is_double_booking_error(
+            &tutor_busy.expect_err("class must block a 1:1 booking")
+        ),
+        "class session's job claim must exclude 1:1 overlap"
+    );
+    assert!(
+        ops_service::schema::book_class_seat(&pool, session, None, "s1@x.com")
+            .await
+            .expect("seat 1")
+    );
+    assert!(
+        ops_service::schema::book_class_seat(&pool, session, None, "s2@x.com")
+            .await
+            .expect("seat 2")
+    );
+    assert!(
+        !ops_service::schema::book_class_seat(&pool, session, None, "s3@x.com")
+            .await
+            .expect("seat 3 → full"),
+        "capacity must be enforced"
+    );
+
+    // Weekly series materialization: existing booking skips the week.
+    let occurrences = expand(&WeeklySeries {
+        from: chrono::NaiveDate::from_ymd_opt(2027, 3, 1).expect("date"),
+        until: chrono::NaiveDate::from_ymd_opt(2027, 3, 29).expect("date"),
+        weekday: 1, // Mondays
+    });
+    assert_eq!(occurrences.len(), 5);
+    let mut claimed = 0;
+    for date in &occurrences {
+        let start = chrono::TimeZone::from_utc_datetime(
+            &chrono::Utc,
+            &chrono::NaiveDateTime::new(*date, chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap()),
+        );
+        if insert_job(&pool, tutor, start, start + chrono::Duration::hours(1))
+            .await
+            .is_ok()
+        {
+            claimed += 1;
+        }
+    }
+    assert_eq!(claimed, 4, "one Monday blocked by the class session");
+
+    // Scoped cleanup.
+    for sql in [
+        "DELETE FROM class_bookings WHERE session_id = $1",
+        "DELETE FROM class_sessions WHERE id = $1",
+        "DELETE FROM resource_checks WHERE resource_id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(session)
+            .execute(&pool)
+            .await
+            .expect("cleanup");
+    }
+    cleanup_resource(&pool, tutor).await;
 }

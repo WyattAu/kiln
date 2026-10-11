@@ -40,3 +40,4 @@ pub mod job;
 pub mod quote;
 pub mod schedule;
 pub mod schema;
+pub mod series;

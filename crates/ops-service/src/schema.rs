@@ -124,7 +124,7 @@ const fn quote_statements() -> [&'static str; 6] {
 
 /// Job DDL: the work-order table, its window-holding exclusion
 /// constraint, and indexes.
-const fn job_statements() -> [&'static str; 10] {
+const fn job_statements() -> [&'static str; 11] {
     [
         // The status CHECK set and `JobStatus::as_str` are kept in
         // lockstep by `status_strings_match_the_sql_check_set`.
@@ -182,6 +182,10 @@ const fn job_statements() -> [&'static str; 10] {
         "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS balance_order_id UUID REFERENCES orders(id)",
         "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS deposit_paid_at TIMESTAMPTZ",
         "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS balance_paid_at TIMESTAMPTZ",
+        // Where the work happens: an address (carpentry) or a meeting
+        // link (tutoring). Text by design — the verticals disagree on
+        // structure, and nothing queries inside it.
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS location TEXT",
     ]
 }
 
@@ -213,11 +217,12 @@ const fn material_statements() -> [&'static str; 2] {
 /// Returns the first hard connection/extension failure as `Err`;
 /// individual statement failures are counted.
 pub async fn apply_service_schema(pool: &PgPool) -> Result<usize, sqlx::Error> {
-    let statements: [&[&str]; 4] = [
+    let statements: [&[&str]; 5] = [
         &resource_statements(),
         &quote_statements(),
         &job_statements(),
         &material_statements(),
+        &generalisation_statements(),
     ];
 
     let mut failures = 0usize;
@@ -456,6 +461,8 @@ pub struct NewScheduledJob {
     pub starts_at: DateTime<Utc>,
     /// Booked window.
     pub ends_at: DateTime<Utc>,
+    /// Address or meeting link, free text.
+    pub location: Option<String>,
 }
 
 /// Insert a job directly into `scheduled` — THE booking claim. On
@@ -472,8 +479,8 @@ pub async fn insert_scheduled_job(
 ) -> Result<Uuid, sqlx::Error> {
     let id: (Uuid,) = sqlx::query_as(
         "INSERT INTO jobs (job_number, quote_id, user_id, resource_id,
-                           status, starts_at, ends_at)
-         VALUES ($1, $2, $3, $4, 'scheduled', $5, $6)
+                           status, starts_at, ends_at, location)
+         VALUES ($1, $2, $3, $4, 'scheduled', $5, $6, $7)
          RETURNING id",
     )
     .bind(&job.job_number)
@@ -482,6 +489,7 @@ pub async fn insert_scheduled_job(
     .bind(job.resource_id)
     .bind(job.starts_at)
     .bind(job.ends_at)
+    .bind(&job.location)
     .fetch_one(pool)
     .await?;
     Ok(id.0)
@@ -838,4 +846,237 @@ pub async fn transition_job(
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+// ── Credential checks + class sessions (services generalization) ────
+
+/// Credential DDL: vetting checks (tutoring DBS, carpentry gas-safe)
+/// and capacity-based group sessions (tutoring classes).
+const fn generalisation_statements() -> [&'static str; 4] {
+    [
+        "CREATE TABLE IF NOT EXISTS resource_checks (
+            id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            resource_id  UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+            check_type   TEXT NOT NULL,
+            completed_at TIMESTAMPTZ NOT NULL,
+            expires_at   TIMESTAMPTZ,
+            UNIQUE (resource_id, check_type)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_resource_checks_resource
+            ON resource_checks (resource_id)",
+        // Seats: UNIQUE(session, email) makes double-booking a student
+        // a DB error; capacity is claimed under a session-row lock.
+        "CREATE TABLE IF NOT EXISTS class_sessions (
+            id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            resource_id UUID NOT NULL REFERENCES resources(id),
+            job_id      UUID REFERENCES jobs(id),
+            title       TEXT NOT NULL,
+            starts_at   TIMESTAMPTZ NOT NULL,
+            ends_at     TIMESTAMPTZ NOT NULL,
+            capacity    INT NOT NULL CHECK (capacity > 0),
+            status      TEXT NOT NULL DEFAULT 'scheduled'
+                        CHECK (status IN ('scheduled', 'in_progress',
+                                          'completed', 'cancelled')),
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+        "CREATE TABLE IF NOT EXISTS class_bookings (
+            id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            session_id UUID NOT NULL REFERENCES class_sessions(id) ON DELETE CASCADE,
+            user_id    UUID REFERENCES users(id),
+            email      TEXT NOT NULL,
+            status     TEXT NOT NULL DEFAULT 'booked'
+                       CHECK (status IN ('booked', 'attended', 'cancelled')),
+            booked_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (session_id, email)
+        )",
+    ]
+}
+
+/// A class session with its claimed seat count.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct ClassSessionRow {
+    /// Session id.
+    pub id: Uuid,
+    /// Tutor/crew running it.
+    pub resource_id: Uuid,
+    /// The 1:1 job row claiming the tutor's window.
+    pub job_id: Option<Uuid>,
+    /// e.g. "GCSE Maths — Tuesdays".
+    pub title: String,
+    /// Window.
+    pub starts_at: DateTime<Utc>,
+    /// Window.
+    pub ends_at: DateTime<Utc>,
+    /// Seats.
+    pub capacity: i32,
+    /// `scheduled | in_progress | completed | cancelled`.
+    pub status: String,
+}
+
+/// Create a class session AND claim the tutor's window atomically.
+///
+/// The session row, a `jobs` row (so the exclusion constraint protects
+/// the tutor from 1:1 double-booking), and the link, in one
+/// transaction.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error` (incl. `23P01` if the tutor is busy).
+pub async fn create_class_session(
+    pool: &PgPool,
+    resource_id: Uuid,
+    title: &str,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    capacity: i32,
+) -> Result<Uuid, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let job_id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO jobs (job_number, resource_id, status, starts_at, ends_at)
+         VALUES ($1, $2, 'scheduled', $3, $4) RETURNING id",
+    )
+    .bind(format!("CLASS-{}", Uuid::now_v7().simple()))
+    .bind(resource_id)
+    .bind(starts_at)
+    .bind(ends_at)
+    .fetch_one(&mut *tx)
+    .await?;
+    let id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO class_sessions (resource_id, job_id, title, starts_at,
+                                     ends_at, capacity)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
+    .bind(resource_id)
+    .bind(job_id.0)
+    .bind(title)
+    .bind(starts_at)
+    .bind(ends_at)
+    .bind(capacity)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id.0)
+}
+
+/// Upcoming class sessions for a resource, ordered by start.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn list_class_sessions(
+    pool: &PgPool,
+    resource_id: Uuid,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<ClassSessionRow>, sqlx::Error> {
+    sqlx::query_as::<_, ClassSessionRow>(
+        "SELECT id, resource_id, job_id, title, starts_at, ends_at,
+                capacity, status
+           FROM class_sessions
+          WHERE resource_id = $1 AND starts_at >= $2 AND starts_at < $3
+            AND status = 'scheduled'
+          ORDER BY starts_at",
+    )
+    .bind(resource_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+}
+
+/// Claim a seat. Returns `Ok(false)` when the class is full — the
+/// capacity check runs under the session-row lock inside the
+/// transaction, so two racers cannot take the last seat.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn book_class_seat(
+    pool: &PgPool,
+    session_id: Uuid,
+    user_id: Option<Uuid>,
+    email: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let capacity: Option<(i32,)> = sqlx::query_as(
+        "SELECT capacity FROM class_sessions
+          WHERE id = $1 AND status = 'scheduled' FOR UPDATE",
+    )
+    .bind(session_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (capacity,) = capacity.ok_or(sqlx::Error::RowNotFound)?;
+    let (taken,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM class_bookings
+          WHERE session_id = $1 AND status = 'booked'",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if taken >= i64::from(capacity) {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO class_bookings (session_id, user_id, email)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .bind(email)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Record a credential check for a resource (DBS, gas-safe, …).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn add_resource_check(
+    pool: &PgPool,
+    resource_id: Uuid,
+    check_type: &str,
+    completed_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+) -> Result<Uuid, sqlx::Error> {
+    let id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO resource_checks (resource_id, check_type, completed_at, expires_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (resource_id, check_type)
+         DO UPDATE SET completed_at = EXCLUDED.completed_at,
+                       expires_at = EXCLUDED.expires_at
+         RETURNING id",
+    )
+    .bind(resource_id)
+    .bind(check_type)
+    .bind(completed_at)
+    .bind(expires_at)
+    .fetch_one(pool)
+    .await?;
+    Ok(id.0)
+}
+
+/// Check types currently valid for a resource at `at`: completed, and
+/// not expired.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn resource_valid_checks(
+    pool: &PgPool,
+    resource_id: Uuid,
+    at: DateTime<Utc>,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT check_type FROM resource_checks
+          WHERE resource_id = $1 AND completed_at <= $2
+            AND (expires_at IS NULL OR expires_at > $2)",
+    )
+    .bind(resource_id)
+    .bind(at)
+    .fetch_all(pool)
+    .await
+    .map(|rows| rows.into_iter().map(|(t,)| t).collect())
 }
