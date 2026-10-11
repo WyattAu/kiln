@@ -145,10 +145,24 @@ Wiring:
 
 ## Schema sketch
 
-All DDL lives in `schema.rs` AND in a timestamp-prefixed migration file
-— **both, same commit** (`fresh_chain` + `AGENTS.md` schema-hygiene rule).
-Migration prefix must exceed `17900000221` (current max; note the 12-digit
-files — do not pick `1790000023`, it sorts before them).
+**Tenancy: vertical-only tables follow the `ops-dispatch` pattern** — the
+DDL lives in [`schema.rs`] and is applied ONLY by trade-service binaries
+at boot. It does NOT enter the shared migration chain and gets NO
+boot-patch twin. This narrowed from the original draft (which wanted a
+chain migration + twin) for three reasons:
+
+1. **Separate deployment** — KP and Homebite databases never grow
+   service tables at all, strengthening "inert" from *unused* to
+   *absent*.
+2. **Precedent** — AGENTS.md already blesses this class: "Genuinely
+   food-ops-only tables (`rider_profiles`, `dispatch_zones` …) stay
+   unpatched". `apply_dispatch_schema` is the exact template.
+3. **Convergence rule is conditional** — `fresh_chain` binds migrations
+   that exist; nothing in the chain needs a twin. Avoids doubling the
+   two-path drift surface for tables most brands will never touch.
+
+The trade binary calls `apply_service_schema` after `run_migrations`,
+exactly as the food-ops binary calls `apply_dispatch_schema`.
 
 ```sql
 -- Resources: trades / crews / vans that do the work.
@@ -371,9 +385,14 @@ once a token exists.
 
 1. **Consent-gate fix** (`research_use_consent`) — unblocks seller AND
    carpentry. Small; ship first.
-2. **`ops-service` skeleton** — `lib.rs`, `schema.rs` (migration +
-   boot-patch twin, same commit), `job.rs` CAS state machine with tests
-   mirroring `ops-dispatch`'s. Proves the crate pattern end to end.
+2. **`ops-service` skeleton** — `lib.rs`, `schema.rs` (gated DDL,
+   `ops-dispatch` tenancy: no chain migration, no boot-patch twin),
+   `job.rs` CAS state machine with tests mirroring `ops-dispatch`'s.
+   Proves the crate pattern end to end. **Implemented** — 8 lib tests;
+   the state machine gained a fork the original sketch lacked
+   (`scheduled ⇄ awaiting_materials`, cancellation from every
+   pre-invoice status — a completed-but-uninvoiced job is cancellable,
+   an invoiced one is not: that's refund territory).
 3. **`quote.rs` + `billing.rs`** — quote-to-cash spine; `billing_policies`
    makes deposit-vs-completion a runtime admin choice.
 4. **`schedule.rs`** — resources, hours, exclusion-constraint booking,

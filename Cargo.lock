@@ -6435,6 +6435,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops-service"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "ops-vendor"
 version = "0.1.0"
 dependencies = [

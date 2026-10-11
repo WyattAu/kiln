@@ -1,6 +1,6 @@
 # AGENTS.md — ecom-engine
 
-Shared Rust e-commerce engine. Workspace of **21 crates** (14 ecom/ops + 7 vendored kits) consumed by brand repos via git dependency.
+Shared Rust e-commerce engine. Workspace of **22 crates** (15 ecom/ops + 7 vendored kits) consumed by brand repos via git dependency.
 
 ## Crate Map
 
@@ -20,6 +20,7 @@ Shared Rust e-commerce engine. Workspace of **21 crates** (14 ecom/ops + 7 vendo
 | `ops-dispatch` | Food-ops: riders, zones, CAS assignments, PostGIS-gated schema | — |
 | `ops-devices` | Food-ops: device identity, command queue w/ reclaim, telemetry | — |
 | `ops-vendor` | Food-ops: marketplace vendors, exact-decimal commission splits | ecom-core |
+| `ops-service` | Trade-services: quotes, jobs, CAS state machine, gated schema (no chain migration — vertical-only tables, `ops-dispatch` tenancy) | — |
 
 `ecom-http` is the top-level integration crate — it imports everything else.
 
@@ -176,8 +177,9 @@ catch you.
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
+| `ops-service` | 8 | | |
 
-**866 lib tests total**, plus the 12-test MCP protocol suite
+**874 lib tests total**, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).
