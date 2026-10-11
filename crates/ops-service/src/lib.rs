@@ -9,6 +9,12 @@
 //! shared-enum churn.
 //!
 //! Layout:
+//! - [`quote`] — the quote (estimate) state machine + exact-decimal
+//!   line math; sent quotes are immutable, revisions supersede.
+//! - [`billing`] — admin-chosen terms (`deposit_balance` |
+//!   `on_completion`) computed into an exactly-conserving payment
+//!   schedule; collected via two idempotent passes through the existing
+//!   payment pipeline.
 //! - [`job`] — the job (work-order) state machine; transitions are
 //!   claimed with the same compare-and-set discipline as
 //!   `ops-dispatch::assignment`, so two dispatchers (or an admin racing
@@ -25,5 +31,7 @@
 //!
 //! Design doc: `docs/TRADE_SERVICE_VERTICAL.md`.
 
+pub mod billing;
 pub mod job;
+pub mod quote;
 pub mod schema;

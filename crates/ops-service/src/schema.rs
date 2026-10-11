@@ -24,6 +24,7 @@ use sqlx::postgres::PgPool;
 use uuid::Uuid;
 
 use crate::job::JobStatus;
+use crate::quote::QuoteStatus;
 
 /// Resource / billing-policy DDL: crews, working windows, holidays,
 /// and the admin-chosen deposit policy.
@@ -93,12 +94,14 @@ const fn quote_statements() -> [&'static str; 6] {
         // Labour lines carry no variant; material lines MAY reference the
         // catalogue. Never put labour into order_items — that table
         // requires a product_variant_id, and faking one for labour is the
-        // synthetic-batch hack in disguise.
+        // synthetic-batch hack in disguise. tax_rate_id is recorded per
+        // line now; tax computation lands with the invoice hand-off.
         "CREATE TABLE IF NOT EXISTS quote_lines (
             id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             quote_id           UUID NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
             kind               TEXT NOT NULL CHECK (kind IN ('labour', 'material')),
             product_variant_id UUID REFERENCES product_variants(id),
+            tax_rate_id        UUID REFERENCES tax_rates(id),
             description        TEXT NOT NULL,
             quantity           NUMERIC(10,2) NOT NULL CHECK (quantity > 0),
             unit_price         NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0),
@@ -222,6 +225,40 @@ pub async fn apply_service_schema(pool: &PgPool) -> Result<usize, sqlx::Error> {
         }
     }
     Ok(failures)
+}
+
+/// CAS-transition a quote into `to`: exactly one racing caller wins,
+/// and losers get `Ok(false)` with zero rows affected.
+///
+/// Edges are encoded by [`QuoteStatus::predecessors`] — only
+/// `draft → sent` and `sent → {accepted, rejected, expired, superseded}`
+/// exist, so an accepted quote can never be retracted by a racing admin
+/// action.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn transition_quote(
+    pool: &PgPool,
+    quote_id: Uuid,
+    to: QuoteStatus,
+) -> Result<bool, sqlx::Error> {
+    let from = to.predecessors();
+    if from.is_empty() {
+        return Ok(false);
+    }
+    let from: Vec<&str> = from.iter().map(|s| s.as_str()).collect();
+    let result = sqlx::query(
+        "UPDATE quotes
+            SET status = $2
+          WHERE id = $1 AND status = ANY($3)",
+    )
+    .bind(quote_id)
+    .bind(to.as_str())
+    .bind(&from)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// CAS-transition a job into `to`: exactly one racing caller wins, and

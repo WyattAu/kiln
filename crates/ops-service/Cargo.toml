@@ -10,6 +10,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { workspace = true }
+ecom-core = { path = "../ecom-core" }
+rust_decimal = { workspace = true }
 uuid = { workspace = true }
 sqlx = { workspace = true }
 tracing = { workspace = true }

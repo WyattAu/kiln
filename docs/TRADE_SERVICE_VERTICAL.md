@@ -395,6 +395,15 @@ once a token exists.
    an invoiced one is not: that's refund territory).
 3. **`quote.rs` + `billing.rs`** — quote-to-cash spine; `billing_policies`
    makes deposit-vs-completion a runtime admin choice.
+   **Implemented** — quote lifecycle (`draft → sent → accepted |
+   rejected | expired | superseded`, sent quotes immutable, revisions
+   supersede), exact-decimal line math through `Money` (rounded line
+   totals summed exactly), and the conservation discipline from the
+   commission split: deposit computed + rounded first, balance derived
+   by subtraction, so `deposit + balance == total` always. Two CAS
+   transitions in `schema.rs` (`transition_quote`, `transition_job`).
+   Tax is recorded per line (`tax_rate_id`) but computation defers to
+   the invoice hand-off step. 14 tests.
 4. **`schedule.rs`** — resources, hours, exclusion-constraint booking,
    derived availability. The long pole; build last so real job durations
    from real quotes inform it.
