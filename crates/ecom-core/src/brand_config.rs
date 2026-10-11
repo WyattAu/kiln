@@ -478,6 +478,13 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub gdpr_tools: bool,
 
+    /// Trade-services vertical: quotes, jobs, resource scheduling and
+    /// self-service booking (`ops-service` crate). Also requires the
+    /// `service` Cargo feature at compile time — an on flag in a
+    /// service-less build still 404s.
+    #[serde(default)]
+    pub service_ops: bool,
+
     /// Require 18+ / research-use-only / terms consent on order creation
     /// (the research-chemicals legal posture). Consulted ONLY when
     /// `food_ops` is off, and defaults ON so an engine bump can never
@@ -666,6 +673,8 @@ impl Default for FeatureFlags {
             dynamic_pricing: true,
             regulatory_scanner: true,
             gdpr_tools: true,
+            // Trade-services vertical: off for every commerce/food brand.
+            service_ops: false,
             // Legal consent posture: default ON (fail closed) — see the
             // field doc. Ordinary-commerce brands opt out in brand.toml.
             research_use_consent: true,
@@ -939,6 +948,13 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         key: "gdpr_tools",
         label: "GDPR Tools",
         description: "Self-service data export and account erasure",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "service_ops",
+        label: "Trade Services",
+        description: "Quotes, jobs, crew scheduling and customer self-booking",
         category: FeatureCategory::Operations,
         requires_config: false,
     },

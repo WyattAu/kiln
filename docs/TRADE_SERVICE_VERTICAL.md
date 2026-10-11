@@ -420,6 +420,36 @@ once a token exists.
 5. **Bootstrap the three brand repos** (script) — restaurant and seller
    can launch on step 1 alone.
 
+## Step 5 status — engine wiring (implemented)
+
+`ecom-http` gains a `service = ["dep:ops-service"]` Cargo feature
+(**not** default-on) plus a `routes/service.rs` module with the full
+runtime-flag discipline: every handler checks
+`features.service_ops`, and nothing mounts without the compile-time
+feature. `FeatureFlags::service_ops` exists (Operations category,
+default off, admin-toggleable via the four standard touch points).
+
+Routes:
+- Admin (`RequireAdminOrManager`): resource create/list, weekly-hours
+  replace (atomic delete+insert), quote create (server-side `Money`
+  totals — client totals never trusted), send (writes the immutable
+  revision snapshot), accept, job list.
+- Public: `GET /service/resources/{id}/slots` (derived availability;
+  `tz_offset` param localizes `resource_hours` to UTC; holidays block
+  full local days) and `POST /service/quotes/{id}/book` — a `sent`
+  quote transitions to `accepted` here, the proposal re-validates
+  against the resource calendar, and the INSERT is the claim: a lost
+  race surfaces `23P01` → friendly 409.
+
+Store queries (resources, hours, booked ranges, job insert/list, quote
+insert/get) live in `ops-service::schema` — NOT `ecom-db` — because
+`ecom-db` repos sit beside the engine migration chain and these tables
+deliberately never join it.
+
+Still open at this layer: deposit collection wiring (the two
+`confirm_payment` passes), `utoipa` annotations, and the live-DB
+integration test for the exclusion constraint (`brand_chain` style).
+
 Every step runs `./scripts/gate.sh` — not the hand-run trio; the gate's
 fingerprinting and test-inventory phases exist because the hand-run
 version produced three confident wrong answers

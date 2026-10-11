@@ -83,6 +83,8 @@ pub(crate) mod rider;
 #[cfg(feature = "delivery")]
 mod rider_dispatch;
 mod seo;
+#[cfg(feature = "service")]
+pub(crate) mod service;
 mod shipping;
 mod stock;
 mod store_credit;
@@ -354,6 +356,9 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Delivery vertical (courier runs, dispatch, riders, lockers)
         // — empty unless the `delivery` feature is enabled.
         .merge(delivery_routes())
+        // Trade-services vertical (resources, quotes, self-booking) —
+        // empty unless the `service` feature is enabled.
+        .merge(service_routes())
         // Metrics (Prometheus exposition format) — admin only
         .route("/metrics", get(metrics_handler))
         // Health
@@ -1483,6 +1488,40 @@ fn delivery_routes() -> Router<AppState> {
 
 #[cfg(not(feature = "delivery"))]
 fn delivery_routes() -> Router<AppState> {
+    Router::new()
+}
+
+/// Trade-services routes; empty without the `service` feature.
+#[cfg(feature = "service")]
+fn service_routes() -> Router<AppState> {
+    use axum::routing::{get, post, put};
+    Router::new()
+        // Admin: resources + weekly hours
+        .route(
+            "/admin/service/resources",
+            get(service::list_resources).post(service::create_resource),
+        )
+        .route(
+            "/admin/service/resources/{id}/hours",
+            put(service::set_hours),
+        )
+        // Admin: quotes
+        .route("/admin/service/quotes", post(service::create_quote))
+        .route("/admin/service/quotes/{id}/send", post(service::send_quote))
+        .route(
+            "/admin/service/quotes/{id}/accept",
+            post(service::accept_quote),
+        )
+        // Admin: jobs
+        .route("/admin/service/jobs", get(service::list_jobs))
+        // Public: derived availability + self-service booking
+        .route("/service/resources/{id}/slots", get(service::get_slots))
+        .route("/service/quotes/{id}/book", post(service::book_quote))
+}
+
+/// Trade-services routes: nothing mounts without the `service` feature.
+#[cfg(not(feature = "service"))]
+fn service_routes() -> Router<AppState> {
     Router::new()
 }
 

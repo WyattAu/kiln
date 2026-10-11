@@ -92,8 +92,17 @@ scaffold() {
   case "$org" in
     restaurant)
       sed -i 's/^food_ops = .*/food_ops = true/; s/^food_takeaway = .*/food_takeaway = true/' "$dest/brand.toml" ;;
-    carpentry|seller)
-      # Non-food brands: food gates OFF, research-consent posture OFF.
+    carpentry)
+      # Trade-services brand: service_ops on, food gates off,
+      # research-consent off. The binary's ecom-http dep also needs
+      # features = ["service"] added (engine-side, not brand.toml).
+      sed -i 's/^food_ops = .*/food_ops = false/; s/^food_takeaway = .*/food_takeaway = false/' "$dest/brand.toml"
+      sed -i '/^\[features\]/a service_ops = true         # trade-services vertical (engine `service` feature)' "$dest/brand.toml"
+      # The engine defaults research_use_consent ON (fail closed) — see
+      # docs/TRADE_SERVICE_VERTICAL.md §0. Ordinary commerce opts out:
+      sed -i '/^\[features\]/a research_use_consent = false   # not a research-chemicals brand' "$dest/brand.toml" ;;
+    seller)
+      # Non-food goods shop: food gates OFF, research-consent OFF.
       sed -i 's/^food_ops = .*/food_ops = false/; s/^food_takeaway = .*/food_takeaway = false/' "$dest/brand.toml"
       # The engine defaults research_use_consent ON (fail closed) — see
       # docs/TRADE_SERVICE_VERTICAL.md §0. Ordinary commerce opts out:

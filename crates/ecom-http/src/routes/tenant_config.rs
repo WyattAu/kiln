@@ -108,6 +108,7 @@ fn apply_feature_overrides(
             "dynamic_pricing" => result.dynamic_pricing = row.is_enabled,
             "regulatory_scanner" => result.regulatory_scanner = row.is_enabled,
             "research_use_consent" => result.research_use_consent = row.is_enabled,
+            "service_ops" => result.service_ops = row.is_enabled,
             "gdpr_tools" => result.gdpr_tools = row.is_enabled,
             "fena" => result.fena = row.is_enabled,
             "niftipay_payments" => result.niftipay_payments = row.is_enabled,

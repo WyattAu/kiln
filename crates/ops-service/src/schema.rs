@@ -20,6 +20,8 @@
 //! `btree_gist`-backed) rather than an app-layer check: two racers for
 //! the same crew-window cannot both commit, whatever the code does.
 
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
 use sqlx::postgres::PgPool;
 use uuid::Uuid;
 
@@ -259,6 +261,418 @@ pub async fn transition_quote(
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+// ── Store queries (resources, hours, jobs, quotes) ──────────────────
+//
+// These back the ecom-http routes. They live HERE, not in ecom-db,
+// because the tables are vertical-owned (see the tenancy note above) —
+// ecom-db repos sit beside the engine migration chain, and these tables
+// deliberately never join it.
+
+/// A resource row.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct ResourceRow {
+    /// Resource id.
+    pub id: Uuid,
+    /// Display name.
+    pub name: String,
+    /// `crew | individual | vehicle`.
+    pub kind: String,
+    /// Soft-active flag.
+    pub active: bool,
+}
+
+/// One weekly working window for a resource.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Deserialize)]
+pub struct ResourceHourRow {
+    /// 0 = Sunday … 6 = Saturday (matches `strftime %w` semantics).
+    pub weekday: i16,
+    /// Local window start, `HH:MM`.
+    pub starts_at: String,
+    /// Local window end, `HH:MM`.
+    pub ends_at: String,
+}
+
+/// Create a resource; returns its id.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn create_resource(pool: &PgPool, name: &str, kind: &str) -> Result<Uuid, sqlx::Error> {
+    let id: (Uuid,) =
+        sqlx::query_as("INSERT INTO resources (name, kind) VALUES ($1, $2) RETURNING id")
+            .bind(name)
+            .bind(kind)
+            .fetch_one(pool)
+            .await?;
+    Ok(id.0)
+}
+
+/// List resources, newest first.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn list_resources(pool: &PgPool) -> Result<Vec<ResourceRow>, sqlx::Error> {
+    sqlx::query_as::<_, ResourceRow>(
+        "SELECT id, name, kind, active FROM resources ORDER BY created_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Replace a resource's weekly hours atomically (delete + insert in one
+/// transaction).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn set_resource_hours(
+    pool: &PgPool,
+    resource_id: Uuid,
+    hours: &[ResourceHourRow],
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM resource_hours WHERE resource_id = $1")
+        .bind(resource_id)
+        .execute(&mut *tx)
+        .await?;
+    for hour in hours {
+        sqlx::query(
+            "INSERT INTO resource_hours (resource_id, weekday, starts_at, ends_at)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(resource_id)
+        .bind(hour.weekday)
+        .bind(&hour.starts_at)
+        .bind(&hour.ends_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// Holiday dates for a resource within `[from, to]` (inclusive).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn resource_holidays(
+    pool: &PgPool,
+    resource_id: Uuid,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<chrono::NaiveDate>, sqlx::Error> {
+    let rows: Vec<(chrono::NaiveDate,)> = sqlx::query_as(
+        "SELECT day FROM resource_holidays
+          WHERE resource_id = $1 AND day BETWEEN $2 AND $3 ORDER BY day",
+    )
+    .bind(resource_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(day,)| day).collect())
+}
+
+/// A resource's weekly hours.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn get_resource_hours(
+    pool: &PgPool,
+    resource_id: Uuid,
+) -> Result<Vec<ResourceHourRow>, sqlx::Error> {
+    sqlx::query_as::<_, ResourceHourRow>(
+        "SELECT weekday, starts_at, ends_at FROM resource_hours
+          WHERE resource_id = $1 ORDER BY weekday, starts_at",
+    )
+    .bind(resource_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Whether the resource exists and is active.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn resource_active(pool: &PgPool, resource_id: Uuid) -> Result<bool, sqlx::Error> {
+    let row: Option<(bool,)> = sqlx::query_as("SELECT active FROM resources WHERE id = $1")
+        .bind(resource_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some_and(|r| r.0))
+}
+
+/// Booked ranges for a resource overlapping `[from, to)` — scheduled,
+/// awaiting-materials, or in-progress jobs only (completed+ releases
+/// the window, mirroring the exclusion constraint's WHERE clause).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn booked_ranges(
+    pool: &PgPool,
+    resource_id: Uuid,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<(DateTime<Utc>, DateTime<Utc>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT starts_at, ends_at FROM jobs
+          WHERE resource_id = $1
+            AND status IN ('scheduled', 'awaiting_materials', 'in_progress')
+            AND starts_at < $3 AND ends_at > $2",
+    )
+    .bind(resource_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+}
+
+/// Input for [`insert_scheduled_job`].
+#[derive(Debug, Clone)]
+pub struct NewScheduledJob {
+    /// Human reference, e.g. `JOB-2026-000042` (caller-minted).
+    pub job_number: String,
+    /// Accepted quote, when booking flows from one.
+    pub quote_id: Option<Uuid>,
+    /// Customer.
+    pub user_id: Option<Uuid>,
+    /// Crew/individual/vehicle.
+    pub resource_id: Uuid,
+    /// Booked window.
+    pub starts_at: DateTime<Utc>,
+    /// Booked window.
+    pub ends_at: DateTime<Utc>,
+}
+
+/// Insert a job directly into `scheduled` — THE booking claim. On
+/// success the caller owns the window; on overlap the exclusion
+/// constraint fails with `23P01` (map via
+/// [`is_double_booking_error`]).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error` (incl. `23P01` on double-booking).
+pub async fn insert_scheduled_job(
+    pool: &PgPool,
+    job: &NewScheduledJob,
+) -> Result<Uuid, sqlx::Error> {
+    let id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO jobs (job_number, quote_id, user_id, resource_id,
+                           status, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, 'scheduled', $5, $6)
+         RETURNING id",
+    )
+    .bind(&job.job_number)
+    .bind(job.quote_id)
+    .bind(job.user_id)
+    .bind(job.resource_id)
+    .bind(job.starts_at)
+    .bind(job.ends_at)
+    .fetch_one(pool)
+    .await?;
+    Ok(id.0)
+}
+
+/// A job row for admin listing.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct JobRow {
+    /// Job id.
+    pub id: Uuid,
+    /// Human reference.
+    pub job_number: String,
+    /// `accepted | scheduled | …` (see the status CHECK set).
+    pub status: String,
+    /// Crew/individual/vehicle, once scheduled.
+    pub resource_id: Option<Uuid>,
+    /// Booked window start.
+    pub starts_at: Option<DateTime<Utc>>,
+    /// Booked window end.
+    pub ends_at: Option<DateTime<Utc>>,
+    /// Deposit due under the brand's billing policy.
+    pub deposit_due: Decimal,
+    /// Balance due on completion.
+    pub balance_due: Decimal,
+    /// Creation time.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Recent jobs, newest first.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn list_jobs(pool: &PgPool, limit: i64) -> Result<Vec<JobRow>, sqlx::Error> {
+    sqlx::query_as::<_, JobRow>(
+        "SELECT id, job_number, status, resource_id, starts_at, ends_at,
+                deposit_due, balance_due, created_at
+           FROM jobs ORDER BY created_at DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// One priced line to persist with a new quote.
+#[derive(Debug, Clone)]
+pub struct NewQuoteLine {
+    /// `labour | material` (validated by the column CHECK).
+    pub kind: String,
+    /// Catalogue variant, material lines only.
+    pub product_variant_id: Option<Uuid>,
+    /// What the customer reads.
+    pub description: String,
+    /// Hours or count.
+    pub quantity: Decimal,
+    /// Per-unit price.
+    pub unit_price: Decimal,
+    /// Billed amount (already rounded by the caller's `Money` math).
+    pub line_total: Decimal,
+}
+
+/// Input for [`insert_quote`].
+#[derive(Debug, Clone)]
+pub struct NewQuote {
+    /// Human reference, e.g. `Q-2026-000123` (caller-minted).
+    pub number: String,
+    /// Customer, when registered.
+    pub user_id: Option<Uuid>,
+    /// Customer email (guest quotes allowed).
+    pub email: String,
+    /// Inclusive last-valid day.
+    pub valid_until: Option<chrono::NaiveDate>,
+    /// Net subtotal (caller-computed via [`crate::quote::quote_subtotal`]).
+    pub subtotal: Decimal,
+    /// Grand total (tax computation lands with the invoice hand-off, so
+    /// this equals the subtotal today).
+    pub total: Decimal,
+}
+
+/// Create a draft quote with lines in one transaction; returns the
+/// quote id. Totals are computed by the CALLER from
+/// [`crate::quote::quote_subtotal`] and passed in — this function does
+/// no money math.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn insert_quote(
+    pool: &PgPool,
+    quote: &NewQuote,
+    lines: &[NewQuoteLine],
+) -> Result<Uuid, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let id: (Uuid,) = sqlx::query_as(
+        "INSERT INTO quotes (number, user_id, email, valid_until, subtotal, total)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
+    .bind(&quote.number)
+    .bind(quote.user_id)
+    .bind(&quote.email)
+    .bind(quote.valid_until)
+    .bind(quote.subtotal)
+    .bind(quote.total)
+    .fetch_one(&mut *tx)
+    .await?;
+    for line in lines {
+        sqlx::query(
+            "INSERT INTO quote_lines (quote_id, kind, product_variant_id,
+                                      description, quantity, unit_price, line_total)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id.0)
+        .bind(&line.kind)
+        .bind(line.product_variant_id)
+        .bind(&line.description)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line.line_total)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(id.0)
+}
+
+/// Snapshot a quote's lines into `quote_revisions` (written at send
+/// time; a sent quote is never mutated).
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn insert_quote_revision(
+    pool: &PgPool,
+    quote_id: Uuid,
+    revision: i32,
+    snapshot: serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO quote_revisions (quote_id, revision, snapshot, sent_at)
+                 VALUES ($1, $2, $3, now())",
+    )
+    .bind(quote_id)
+    .bind(revision)
+    .bind(snapshot)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A raw quote-line row (admin + snapshot rendering).
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct QuoteLineRow {
+    /// Line id.
+    pub id: Uuid,
+    /// `labour | material`.
+    pub kind: String,
+    /// Catalogue variant, material lines only.
+    pub product_variant_id: Option<Uuid>,
+    /// What the customer reads.
+    pub description: String,
+    /// Hours or count.
+    pub quantity: Decimal,
+    /// Per-unit price.
+    pub unit_price: Decimal,
+    /// Billed amount (already rounded by the creator).
+    pub line_total: Decimal,
+}
+
+/// A quote's lines, ordered by id.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn get_quote_lines(
+    pool: &PgPool,
+    quote_id: Uuid,
+) -> Result<Vec<QuoteLineRow>, sqlx::Error> {
+    sqlx::query_as::<_, QuoteLineRow>(
+        "SELECT id, kind, product_variant_id, description, quantity,
+                unit_price, line_total
+           FROM quote_lines WHERE quote_id = $1 ORDER BY id",
+    )
+    .bind(quote_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// A quote's current status string, or `None` when the quote does not
+/// exist.
+///
+/// # Errors
+///
+/// Propagates `sqlx::Error`.
+pub async fn quote_status(pool: &PgPool, quote_id: Uuid) -> Result<Option<String>, sqlx::Error> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT status FROM quotes WHERE id = $1")
+        .bind(quote_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|r| r.0))
 }
 
 /// Whether `err` is the `jobs_no_resource_overlap` exclusion

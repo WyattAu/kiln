@@ -23,6 +23,7 @@ ecom-notify = { path = "../ecom-notify" }
 ecom-realtime = { path = "../ecom-realtime", optional = true }
 ecom-worker = { path = "../ecom-worker" }
 ops-dispatch = { path = "../ops-dispatch", optional = true }
+ops-service = { path = "../ops-service", optional = true }
 ops-vendor = { path = "../ops-vendor", optional = true }
 
 # Web framework
@@ -110,6 +111,11 @@ default = ["delivery", "marketplace"]
 delivery = ["dep:ops-devices", "dep:ops-dispatch"]
 # Marketplace commission splits over ops-vendor (vendor orders only).
 marketplace = ["dep:ops-vendor"]
+# Trade-services vertical (quotes, jobs, resource scheduling) over
+# ops-service. NOT default-on: unlike `marketplace`, whose routes this
+# feature family demonstrably failed to gate (see TRADE_SERVICE_VERTICAL.md),
+# a new vertical mounts nothing unless a brand asks for it.
+service = ["dep:ops-service"]
 # jemalloc global allocator (brand binaries opt in). Measured wins for
 # long-running servers: lower RSS growth under churn, better tail
 # latency under concurrent allocation. NOT default: WASM and musl
