@@ -15,6 +15,10 @@
 //!   `on_completion`) computed into an exactly-conserving payment
 //!   schedule; collected via two idempotent passes through the existing
 //!   payment pipeline.
+//! - [`schedule`] — derived availability: working windows minus booked
+//!   ranges minus lead time, plus the full pre-insert booking check.
+//!   The `jobs_no_resource_overlap` exclusion constraint stays the
+//!   final arbiter; these checks exist for friendly, specific errors.
 //! - [`job`] — the job (work-order) state machine; transitions are
 //!   claimed with the same compare-and-set discipline as
 //!   `ops-dispatch::assignment`, so two dispatchers (or an admin racing
@@ -34,4 +38,5 @@
 pub mod billing;
 pub mod job;
 pub mod quote;
+pub mod schedule;
 pub mod schema;

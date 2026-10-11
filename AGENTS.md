@@ -177,9 +177,9 @@ catch you.
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
-| `ops-service` | 22 | | |
+| `ops-service` | 33 | | |
 
-**888 lib tests total**, plus the 12-test MCP protocol suite
+**899 lib tests total**, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).

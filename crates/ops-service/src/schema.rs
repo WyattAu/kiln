@@ -261,6 +261,17 @@ pub async fn transition_quote(
     Ok(result.rows_affected() == 1)
 }
 
+/// Whether `err` is the `jobs_no_resource_overlap` exclusion
+/// constraint firing (Postgres `23P01`, `exclusion_violation`).
+///
+/// The booking INSERT maps this to a customer-facing "slot already
+/// taken" response — it is the race-loser path when two customers
+/// claim the same crew-window concurrently.
+#[must_use]
+pub fn is_double_booking_error(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db) if db.code().as_deref() == Some("23P01"))
+}
+
 /// CAS-transition a job into `to`: exactly one racing caller wins, and
 /// losers get `Ok(false)` with zero rows affected.
 ///

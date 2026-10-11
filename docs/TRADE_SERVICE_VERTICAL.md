@@ -405,8 +405,18 @@ once a token exists.
    Tax is recorded per line (`tax_rate_id`) but computation defers to
    the invoice hand-off step. 14 tests.
 4. **`schedule.rs`** — resources, hours, exclusion-constraint booking,
-   derived availability. The long pole; build last so real job durations
-   from real quotes inform it.
+   derived availability. The long pole; build last so real job
+   durations from real quotes inform it. **Implemented** — pure
+   interval arithmetic (`free_gaps`, `bookable_windows` with
+   clip-to-lead-time-not-drop semantics, half-open `[start, end)`
+   convention so back-to-back jobs don't conflict) plus
+   `validate_booking` with ordered, customer-specific rejections and a
+   spanning-window rejection (a job crossing a lunch break inside one
+   window pair books nothing). The DB exclusion constraint remains the
+   race arbiter; `schema::is_double_booking_error` maps its `23P01`
+   for the race-loser path. Localizing `resource_hours`
+   weekday+TIME rows to UTC windows is the caller's job (brand
+   timezone) — done at the routes step. 11 tests.
 5. **Bootstrap the three brand repos** (script) — restaurant and seller
    can launch on step 1 alone.
 
