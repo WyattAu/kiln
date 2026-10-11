@@ -381,7 +381,11 @@ async fn create_order_uncached(
     mut body: CreateOrderRequest,
 ) -> Result<Json<ApiResponse<OrderCreated>>, CoreError> {
     // ── Phase 1: Validate request ────────────────────────────────
-    validate_order_request(&body, state.brand_config().features.food_ops)?;
+    validate_order_request(
+        &body,
+        state.brand_config().features.food_ops,
+        state.brand_config().features.research_use_consent,
+    )?;
 
     // Customer referral codes are also percentage promo codes, but arrive in
     // the referral field from `?ref=`. Keep affiliate codes backward compatible
@@ -1095,14 +1099,24 @@ async fn create_order_uncached(
 /// European delivery countries served by the Wallid (EUR) bank rail.
 const WALLID_COUNTRIES: [&str; 6] = ["BE", "FR", "IE", "NL", "PT", "ES"];
 
-fn validate_order_request(body: &CreateOrderRequest, food_ops: bool) -> Result<(), CoreError> {
+fn validate_order_request(
+    body: &CreateOrderRequest,
+    food_ops: bool,
+    research_use_consent: bool,
+) -> Result<(), CoreError> {
     // Legal gates: server-side evidence that the customer attested 18+,
     // research-use-only, and accepted the terms. Client-only checkboxes
     // were unauditable; direct API calls bypassed them entirely.
     //
-    // Food-ops brands (food_takeaway/food_delivery) skip the pharma-specific
-    // consent fields — they're irrelevant for food orders.
-    if !food_ops && (!body.consent_age || !body.consent_research || !body.consent_terms) {
+    // Gated on the `research_use_consent` brand flag (default ON — fail
+    // closed) AND consulted only for non-food brands: the pharma consent
+    // trio is meaningless for food orders, and food-ops brands must not
+    // start 400ing because the flag defaults on. Ordinary-commerce
+    // brands opt out with `research_use_consent = false` in brand.toml.
+    if !food_ops
+        && research_use_consent
+        && (!body.consent_age || !body.consent_research || !body.consent_terms)
+    {
         return Err(CoreError::BadRequest(
             "Order requires 18+ age confirmation, research-use acknowledgement and terms acceptance".into(),
         ));
@@ -2569,15 +2583,15 @@ mod tests {
             landing_path: None,
         };
 
-        assert!(validate_order_request(&mk("AU"), false).is_err());
-        assert!(validate_order_request(&mk("NZ"), false).is_err());
-        assert!(validate_order_request(&mk("JP"), false).is_err());
+        assert!(validate_order_request(&mk("AU"), false, true).is_err());
+        assert!(validate_order_request(&mk("NZ"), false, true).is_err());
+        assert!(validate_order_request(&mk("JP"), false, true).is_err());
         // Case-insensitive
-        assert!(validate_order_request(&mk("au"), false).is_err());
+        assert!(validate_order_request(&mk("au"), false, true).is_err());
         // UK / US / EU OK
-        assert!(validate_order_request(&mk("GB"), false).is_ok());
-        assert!(validate_order_request(&mk("US"), false).is_ok());
-        assert!(validate_order_request(&mk("DE"), false).is_ok());
+        assert!(validate_order_request(&mk("GB"), false, true).is_ok());
+        assert!(validate_order_request(&mk("US"), false, true).is_ok());
+        assert!(validate_order_request(&mk("DE"), false, true).is_ok());
     }
 
     #[test]
@@ -2625,17 +2639,17 @@ mod tests {
         };
 
         // Fena is the UK rail: allowed for GB, rejected elsewhere.
-        assert!(validate_order_request(&mk("GB", "fena"), false).is_ok());
-        assert!(validate_order_request(&mk("FR", "fena"), false).is_err());
+        assert!(validate_order_request(&mk("GB", "fena"), false, true).is_ok());
+        assert!(validate_order_request(&mk("FR", "fena"), false, true).is_err());
         // Wallid is the European rail: allowed for its six countries,
         // rejected for GB and non-served countries.
-        assert!(validate_order_request(&mk("BE", "wallid"), false).is_ok());
-        assert!(validate_order_request(&mk("ES", "wallid"), false).is_ok());
-        assert!(validate_order_request(&mk("GB", "wallid"), false).is_err());
-        assert!(validate_order_request(&mk("US", "wallid"), false).is_err());
+        assert!(validate_order_request(&mk("BE", "wallid"), false, true).is_ok());
+        assert!(validate_order_request(&mk("ES", "wallid"), false, true).is_ok());
+        assert!(validate_order_request(&mk("GB", "wallid"), false, true).is_err());
+        assert!(validate_order_request(&mk("US", "wallid"), false, true).is_err());
         // Other rails are not country-gated here.
-        assert!(validate_order_request(&mk("FR", "crypto"), false).is_ok());
-        assert!(validate_order_request(&mk("GB", "wire_transfer"), false).is_ok());
+        assert!(validate_order_request(&mk("FR", "crypto"), false, true).is_ok());
+        assert!(validate_order_request(&mk("GB", "wire_transfer"), false, true).is_ok());
     }
 
     #[test]
@@ -2675,7 +2689,114 @@ mod tests {
             referrer: None,
             landing_path: None,
         };
-        assert!(validate_order_request(&body, false).is_err());
+        assert!(validate_order_request(&body, false, true).is_err());
+    }
+
+    #[test]
+    fn validate_order_request_consent_required_when_research_flag_on() {
+        // Non-food brand with the research posture ON (the default):
+        // missing any of the consent trio must 400.
+        let mk = |consents: (bool, bool, bool)| CreateOrderRequest {
+            fulfilment_method: None,
+            locker_site_id: None,
+            consent_age: consents.0,
+            consent_research: consents.1,
+            consent_terms: consents.2,
+            consent_ads: false,
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+                notes: None,
+                extras: Vec::new(),
+                modifier_groups: Vec::new(),
+            }],
+            shipping_address: None,
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+            voucher_code: None,
+            tip_amount: None,
+            scheduled_for: None,
+            chosen_display_currency: None,
+            shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
+        };
+        for missing in [
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            assert!(
+                validate_order_request(&mk(missing), false, true).is_err(),
+                "consent trio {missing:?} must be rejected when research_use_consent is on"
+            );
+        }
+        assert!(validate_order_request(&mk((true, true, true)), false, true).is_ok());
+    }
+
+    #[test]
+    fn validate_order_request_consent_skipped_when_research_flag_off() {
+        // Ordinary-commerce opt-out (seller/carpentry case): the consent
+        // trio is not required, and food_ops independently skips it too.
+        let body = CreateOrderRequest {
+            fulfilment_method: None,
+            locker_site_id: None,
+            consent_age: false,
+            consent_research: false,
+            consent_terms: false,
+            consent_ads: false,
+            email: "a@b.com".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            phone: None,
+            notes: None,
+            items: vec![CartItem {
+                variant_id: Uuid::nil(),
+                quantity: 1,
+                notes: None,
+                extras: Vec::new(),
+                modifier_groups: Vec::new(),
+            }],
+            shipping_address: None,
+            billing_address: None,
+            payment_method: "crypto".into(),
+            promo_code: None,
+            ref_code: None,
+            locale: "en".into(),
+            voucher_code: None,
+            tip_amount: None,
+            scheduled_for: None,
+            chosen_display_currency: None,
+            shipping_insurance: false,
+            visitor_id: None,
+            client_session_id: None,
+            attribution_channel: None,
+            utm_source: None,
+            utm_medium: None,
+            utm_campaign: None,
+            utm_content: None,
+            utm_term: None,
+            referrer: None,
+            landing_path: None,
+        };
+        assert!(validate_order_request(&body, false, false).is_ok());
+        assert!(validate_order_request(&body, true, true).is_ok());
     }
 
     #[test]
@@ -2726,13 +2847,13 @@ mod tests {
         // Fena: GB only
         for c in ["GB", "gb"] {
             assert!(
-                validate_order_request(&mk(c, "fena"), false).is_ok(),
+                validate_order_request(&mk(c, "fena"), false, true).is_ok(),
                 "fena+{c} should pass"
             );
         }
         for c in ["US", "FR", "DE", "IE", "NL", "ES", "AU", "NZ", "JP"] {
             assert!(
-                validate_order_request(&mk(c, "fena"), false).is_err(),
+                validate_order_request(&mk(c, "fena"), false, true).is_err(),
                 "fena+{c} should fail"
             );
         }
@@ -2740,13 +2861,13 @@ mod tests {
         // Wallid: BE, FR, IE, NL, PT, ES only
         for c in ["BE", "FR", "IE", "NL", "PT", "ES"] {
             assert!(
-                validate_order_request(&mk(c, "wallid"), false).is_ok(),
+                validate_order_request(&mk(c, "wallid"), false, true).is_ok(),
                 "wallid+{c} should pass"
             );
         }
         for c in ["GB", "US", "DE", "AU", "NZ", "JP"] {
             assert!(
-                validate_order_request(&mk(c, "wallid"), false).is_err(),
+                validate_order_request(&mk(c, "wallid"), false, true).is_err(),
                 "wallid+{c} should fail"
             );
         }
@@ -2755,7 +2876,7 @@ mod tests {
         for c in ["AU", "NZ", "JP"] {
             for m in ["crypto", "wire_transfer", "fena", "wallid"] {
                 assert!(
-                    validate_order_request(&mk(c, m), false).is_err(),
+                    validate_order_request(&mk(c, m), false, true).is_err(),
                     "{m}+{c} should fail (prohibited)"
                 );
             }
@@ -2764,11 +2885,11 @@ mod tests {
         // Crypto and wire_transfer: no country gate (except prohibited)
         for c in ["GB", "US", "FR", "DE", "BE", "IE", "NL", "PT", "ES"] {
             assert!(
-                validate_order_request(&mk(c, "crypto"), false).is_ok(),
+                validate_order_request(&mk(c, "crypto"), false, true).is_ok(),
                 "crypto+{c} should pass"
             );
             assert!(
-                validate_order_request(&mk(c, "wire_transfer"), false).is_ok(),
+                validate_order_request(&mk(c, "wire_transfer"), false, true).is_ok(),
                 "wire+{c} should pass"
             );
         }
@@ -2776,12 +2897,12 @@ mod tests {
         // No shipping address defaults to GB
         let mut no_addr = mk("GB", "crypto");
         no_addr.shipping_address = None;
-        assert!(validate_order_request(&no_addr, false).is_ok());
+        assert!(validate_order_request(&no_addr, false, true).is_ok());
 
         // Empty items always fails
         let mut empty = mk("GB", "crypto");
         empty.items = vec![];
-        assert!(validate_order_request(&empty, false).is_err());
+        assert!(validate_order_request(&empty, false, true).is_err());
     }
 
     #[test]

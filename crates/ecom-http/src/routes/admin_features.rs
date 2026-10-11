@@ -192,6 +192,7 @@ fn get_feature_default(flags: &FeatureFlags, key: &str) -> bool {
         "fraud_detection" => flags.fraud_detection,
         "dynamic_pricing" => flags.dynamic_pricing,
         "regulatory_scanner" => flags.regulatory_scanner,
+        "research_use_consent" => flags.research_use_consent,
         "gdpr_tools" => flags.gdpr_tools,
         "fena" => flags.fena,
         _ => false,

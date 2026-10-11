@@ -107,6 +107,7 @@ fn apply_feature_overrides(
             "fraud_detection" => result.fraud_detection = row.is_enabled,
             "dynamic_pricing" => result.dynamic_pricing = row.is_enabled,
             "regulatory_scanner" => result.regulatory_scanner = row.is_enabled,
+            "research_use_consent" => result.research_use_consent = row.is_enabled,
             "gdpr_tools" => result.gdpr_tools = row.is_enabled,
             "fena" => result.fena = row.is_enabled,
             "niftipay_payments" => result.niftipay_payments = row.is_enabled,

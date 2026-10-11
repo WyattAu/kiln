@@ -478,6 +478,14 @@ pub struct FeatureFlags {
     #[serde(default = "default_true")]
     pub gdpr_tools: bool,
 
+    /// Require 18+ / research-use-only / terms consent on order creation
+    /// (the research-chemicals legal posture). Consulted ONLY when
+    /// `food_ops` is off, and defaults ON so an engine bump can never
+    /// silently strip an existing brand's legal gate — ordinary-commerce
+    /// brands set this `false` in brand.toml to opt out.
+    #[serde(default = "default_true")]
+    pub research_use_consent: bool,
+
     // ── Payment expansion ──────────────────────────────────────────
     /// `PayPal` Smart Buttons payment.
     #[serde(default)]
@@ -658,6 +666,9 @@ impl Default for FeatureFlags {
             dynamic_pricing: true,
             regulatory_scanner: true,
             gdpr_tools: true,
+            // Legal consent posture: default ON (fail closed) — see the
+            // field doc. Ordinary-commerce brands opt out in brand.toml.
+            research_use_consent: true,
             // Payment expansion (all OFF)
             paypal_payments: false,
             wallid_payments: false,
@@ -928,6 +939,15 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         key: "gdpr_tools",
         label: "GDPR Tools",
         description: "Self-service data export and account erasure",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
+        key: "research_use_consent",
+        label: "Research-Use Consent",
+        description: "Require 18+ / research-use-only / terms consent on \
+                      every order (research-chemicals legal posture; off \
+                      for ordinary commerce)",
         category: FeatureCategory::Operations,
         requires_config: false,
     },
