@@ -194,6 +194,7 @@ fn get_feature_default(flags: &FeatureFlags, key: &str) -> bool {
         "regulatory_scanner" => flags.regulatory_scanner,
         "gdpr_tools" => flags.gdpr_tools,
         "fena" => flags.fena,
+        "checkout_single_page" => flags.checkout_single_page,
         _ => false,
     }
 }

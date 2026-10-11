@@ -563,6 +563,12 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub express_checkout: bool,
 
+    /// Single-page checkout — delivery, payment and pay on one page
+    /// instead of the three-step wizard. Rollout kill switch: flipping
+    /// it off returns the wizard with no deploy or migration.
+    #[serde(default)]
+    pub checkout_single_page: bool,
+
     /// Solubility data display on product pages.
     #[serde(default = "default_true")]
     pub solubility_data: bool,
@@ -681,6 +687,7 @@ impl Default for FeatureFlags {
             press_bar: false,
             image_cdn: true,
             express_checkout: false,
+            checkout_single_page: false,
             solubility_data: true,
             sds_download: true,
             pubchem_links: true,
@@ -1001,6 +1008,13 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         description: "One-tap checkout via Stripe Payment Links",
         category: FeatureCategory::Payments,
         requires_config: true,
+    },
+    FeatureCatalogEntry {
+        key: "checkout_single_page",
+        label: "Single-Page Checkout",
+        description: "One-page delivery, payment and pay layout (rollout kill switch)",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
     },
     FeatureCatalogEntry {
         key: "solubility_data",
