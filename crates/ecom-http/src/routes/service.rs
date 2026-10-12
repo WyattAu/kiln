@@ -591,6 +591,8 @@ pub struct BookRequest {
     pub ends_at: DateTime<Utc>,
     /// Brand timezone offset, for the working-hours check.
     pub tz_offset: Option<i64>,
+    /// Address or meeting link (e.g. a video-call URL).
+    pub location: Option<String>,
 }
 
 /// POST /api/v1/service/quotes/{id}/book — customer acceptance + booking
@@ -676,6 +678,7 @@ pub async fn book_quote(
             resource_id: body.resource_id,
             starts_at: body.starts_at,
             ends_at: body.ends_at,
+            location: body.location,
         },
     )
     .await;

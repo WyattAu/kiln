@@ -39,6 +39,16 @@ pub async fn send_invoice_for_order(
 
     let repo = OrderRepo::new(state.pool().clone());
 
+    // Trade-services stage orders (deposit/balance carriers) never get
+    // their own invoice — they exist for payment-rail plumbing, and the
+    // job's real invoice renders from InvoiceData at the invoice
+    // hand-off. Suppressed BEFORE the lease claim so no invoice number
+    // is burned on an order that will never show one.
+    if order_stage_order_marker(&repo, order_id).await? {
+        tracing::debug!(order_id = %order_id, "stage order — invoice suppressed");
+        return Ok(());
+    }
+
     // Atomic lease claim: the invoice-number check alone is racy when two
     // payment confirmations arrive concurrently.
     if !repo
@@ -92,4 +102,21 @@ pub async fn send_invoice_for_order(
         "Invoice generated and delivered"
     );
     Ok(())
+}
+
+/// Whether this order is a trade-services stage order (a deposit or
+/// balance carrier for an `ops-service` job). Marked via the order's
+/// `notes` field at creation — see
+/// `ops_service::schema::create_job_stage_order`.
+async fn order_stage_order_marker(
+    repo: &OrderRepo,
+    order_id: uuid::Uuid,
+) -> Result<bool, CoreError> {
+    let order = repo
+        .find_by_id(order_id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(order
+        .and_then(|o| o.notes)
+        .is_some_and(|notes| notes.starts_with("trade-services ")))
 }
