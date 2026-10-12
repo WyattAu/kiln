@@ -179,7 +179,7 @@ catch you.
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 37 | | |
 
-**903 lib tests total**, plus the 12-test MCP protocol suite
+**914 lib tests total**, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).
