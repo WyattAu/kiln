@@ -578,6 +578,12 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub express_checkout: bool,
 
+    /// Single-page checkout — delivery, payment and pay on one page
+    /// instead of the three-step wizard. Rollout kill switch: flipping
+    /// it off returns the wizard with no deploy or migration.
+    #[serde(default)]
+    pub checkout_single_page: bool,
+
     /// Solubility data display on product pages.
     #[serde(default = "default_true")]
     pub solubility_data: bool,
@@ -701,6 +707,7 @@ impl Default for FeatureFlags {
             press_bar: false,
             image_cdn: true,
             express_checkout: false,
+            checkout_single_page: false,
             solubility_data: true,
             sds_download: true,
             pubchem_links: true,
@@ -1039,6 +1046,13 @@ pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
         requires_config: true,
     },
     FeatureCatalogEntry {
+        key: "checkout_single_page",
+        label: "Single-Page Checkout",
+        description: "One-page delivery, payment and pay layout (rollout kill switch)",
+        category: FeatureCategory::Commerce,
+        requires_config: false,
+    },
+    FeatureCatalogEntry {
         key: "solubility_data",
         label: "Solubility Data",
         description: "Display solubility information on product pages",
@@ -1263,6 +1277,28 @@ pub struct PaymentProviderEntry {
     /// Whether additional configuration (API keys) is required before enabling.
     #[serde(default)]
     pub requires_config: bool,
+    /// Countries whose own bank rail this is: offered *only* there, and promoted
+    /// to the recommended rail. Empty = this is not a local rail.
+    #[serde(default)]
+    pub local_countries: Vec<String>,
+    /// Countries where this rail is offered. Empty = no country limit.
+    #[serde(default)]
+    pub countries: Vec<String>,
+    /// Countries where this rail is never offered.
+    #[serde(default)]
+    pub excluded_countries: Vec<String>,
+    /// Checkout currencies that override [`Self::yields_to_local`].
+    #[serde(default)]
+    pub currencies: Vec<String>,
+    /// Hide this rail where another rail is the country's local one. Opt-in: a
+    /// declared `true` is honoured even when the compiled floor is silent.
+    #[serde(default)]
+    pub yields_to_local: bool,
+    /// Whether this rail may be the recommended one. `None` = not declared, so
+    /// the compiled floor decides (the storefront reads an absent field the
+    /// same way).
+    #[serde(default)]
+    pub recommendable: Option<bool>,
 }
 
 impl Default for PaymentProviderEntry {
@@ -1274,8 +1310,304 @@ impl Default for PaymentProviderEntry {
             tab_order: default_tab_order(),
             subscription_only: false,
             requires_config: false,
+            local_countries: Vec::new(),
+            countries: Vec::new(),
+            excluded_countries: Vec::new(),
+            currencies: Vec::new(),
+            yields_to_local: false,
+            recommendable: None,
         }
     }
+}
+
+/// One rail's effective eligibility: the `brand.toml` declaration merged field
+/// by field over the compiled floor ([`compiled_rail_rule`]).
+///
+/// This is the Rust twin of the `RAIL_RULES` table in
+/// `apps/web/src/lib/payment-rail.ts`, and the two are pinned to each other by
+/// `apps/web/tests/fixtures/payment-rail-rules.json`. The engine both *serves*
+/// the resolved rules (so the storefront evaluates what the API enforces) and
+/// *enforces* them (`validate_order_request`), which is what stops checkout and
+/// order creation from disagreeing about a rail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RailRule {
+    /// Countries whose own bank rail this is: offered *only* there, and promoted.
+    pub local_countries: Vec<String>,
+    /// Countries where this rail is offered (empty = no country limit).
+    pub countries: Vec<String>,
+    /// Countries where this rail is never offered.
+    pub excluded_countries: Vec<String>,
+    /// Checkout currencies that override `yields_to_local`.
+    pub currencies: Vec<String>,
+    /// Hide this rail where another rail is the country's local one.
+    pub yields_to_local: bool,
+    /// Whether this rail may be the recommended one.
+    pub recommendable: bool,
+    /// Display order (lower = first row). Never decides eligibility, but the
+    /// served value has to match the storefront's mirror or the rows reorder.
+    pub tab_order: i32,
+}
+
+/// The compiled floor for one rail, used for every field a brand does not
+/// declare.
+#[derive(Debug, Clone, Copy)]
+pub struct CompiledRailRule {
+    /// See [`RailRule::local_countries`].
+    pub local_countries: &'static [&'static str],
+    /// See [`RailRule::countries`].
+    pub countries: &'static [&'static str],
+    /// See [`RailRule::excluded_countries`].
+    pub excluded_countries: &'static [&'static str],
+    /// See [`RailRule::currencies`].
+    pub currencies: &'static [&'static str],
+    /// See [`RailRule::yields_to_local`].
+    pub yields_to_local: bool,
+    /// See [`RailRule::recommendable`]; `None` = the default, `true`.
+    pub recommendable: Option<bool>,
+    /// See [`RailRule::tab_order`].
+    pub tab_order: i32,
+}
+
+/// The engine's compiled rail matrix — the floor a brand cannot silently widen.
+///
+/// A brand may always *narrow* a rail by declaring its own fields in
+/// `brand.toml`, and may widen one only by declaring the widening: an empty
+/// declaration means "not declared", never "no limit". That keeps a relaxed
+/// rail a visible, reviewed config change instead of an omission.
+///
+/// `None` means this build knows nothing about the key, which leaves it ungated.
+#[must_use]
+pub fn compiled_rail_rule(key: &str) -> Option<CompiledRailRule> {
+    /// No country or currency limits.
+    const EMPTY: &[&str] = &[];
+    let rule = match key {
+        // Fena is the UK Open Banking rail.
+        "fena" => CompiledRailRule {
+            local_countries: &["GB"],
+            countries: EMPTY,
+            excluded_countries: EMPTY,
+            currencies: EMPTY,
+            yields_to_local: false,
+            recommendable: None,
+            tab_order: 1,
+        },
+        // Wallid is the European (EUR) bank rail.
+        "wallid" => CompiledRailRule {
+            local_countries: &["BE", "FR", "IE", "NL", "PT", "ES"],
+            countries: EMPTY,
+            excluded_countries: EMPTY,
+            currencies: EMPTY,
+            yields_to_local: false,
+            recommendable: None,
+            // Ties with fena on purpose: the Pay by Bank group has to anchor
+            // first, and fena/wallid are never offered in the same country.
+            tab_order: 1,
+        },
+        // The global instant-payment link: every country except the US, whose
+        // own fiat rail is the wire.
+        "revolut" => CompiledRailRule {
+            local_countries: EMPTY,
+            countries: EMPTY,
+            excluded_countries: &["US"],
+            currencies: EMPTY,
+            yields_to_local: false,
+            recommendable: None,
+            tab_order: 2,
+        },
+        // The rail for the US and for every country without a local bank rail.
+        // It steps aside for fena/wallid, which settle GBP/EUR only — hence the
+        // USD override — and is never offered in the restricted Nordics+Poland.
+        "wire_transfer" => CompiledRailRule {
+            local_countries: EMPTY,
+            countries: EMPTY,
+            excluded_countries: &["SE", "DK", "NO", "PL", "FI"],
+            currencies: &["USD"],
+            yields_to_local: true,
+            recommendable: None,
+            tab_order: 3,
+        },
+        // Always offered, never promoted to the recommended rail.
+        "crypto" => CompiledRailRule {
+            local_countries: EMPTY,
+            countries: EMPTY,
+            excluded_countries: EMPTY,
+            currencies: EMPTY,
+            yields_to_local: false,
+            recommendable: Some(false),
+            tab_order: 4,
+        },
+        // NiftiPay card-to-crypto, offered in Czechia only; not a local bank rail.
+        "niftipay" => CompiledRailRule {
+            local_countries: EMPTY,
+            countries: &["CZ"],
+            excluded_countries: EMPTY,
+            currencies: EMPTY,
+            yields_to_local: false,
+            recommendable: None,
+            tab_order: 5,
+        },
+        _ => return None,
+    };
+    Some(rule)
+}
+
+/// Declared countries win when non-empty; empty falls back to the compiled
+/// floor. Upper-cased, so a lower-case declaration still matches an ISO code.
+fn resolve_countries(declared: &[String], floor: Option<&'static [&'static str]>) -> Vec<String> {
+    if declared.is_empty() {
+        floor.map_or_else(Vec::new, |codes| {
+            codes.iter().map(|code| (*code).to_string()).collect()
+        })
+    } else {
+        declared.iter().map(|code| code.to_uppercase()).collect()
+    }
+}
+
+/// A declared `tab_order` wins; the shared default means "not declared", so the
+/// compiled floor decides instead of the row falling to the end of the list.
+const fn resolve_tab_order(declared: i32, floor: Option<i32>) -> i32 {
+    if declared == default_tab_order() {
+        match floor {
+            Some(order) => order,
+            None => default_tab_order(),
+        }
+    } else {
+        declared
+    }
+}
+
+impl PaymentProviderEntry {
+    /// This entry's effective rail rule: declared fields win, the compiled floor
+    /// ([`compiled_rail_rule`]) fills the rest.
+    #[must_use]
+    pub fn rail_rule(&self, key: &str) -> RailRule {
+        let floor = compiled_rail_rule(key);
+        RailRule {
+            local_countries: resolve_countries(
+                &self.local_countries,
+                floor.map(|rule| rule.local_countries),
+            ),
+            countries: resolve_countries(&self.countries, floor.map(|rule| rule.countries)),
+            excluded_countries: resolve_countries(
+                &self.excluded_countries,
+                floor.map(|rule| rule.excluded_countries),
+            ),
+            currencies: resolve_countries(&self.currencies, floor.map(|rule| rule.currencies)),
+            // An opt-in: a declared `true` wins, and a missing declaration is
+            // never read as "false".
+            yields_to_local: self.yields_to_local || floor.is_some_and(|rule| rule.yields_to_local),
+            // An override, not an opt-in: only an explicit `false` narrows.
+            recommendable: self
+                .recommendable
+                .or_else(|| floor.and_then(|rule| rule.recommendable))
+                .unwrap_or(true),
+            tab_order: resolve_tab_order(self.tab_order, floor.map(|rule| rule.tab_order)),
+        }
+    }
+}
+
+impl RailRule {
+    /// Is this rail offered for delivery to `country` at `currency`?
+    ///
+    /// Mirrors `railVisible()` in `apps/web/src/lib/payment-rail.ts`, with one
+    /// deliberate difference: `currency` is `None` when the caller does not know
+    /// the checkout currency, and the `yields_to_local` clause then does not
+    /// apply. The storefront always knows the currency; order creation usually
+    /// does not — the request only carries `chosen_display_currency` for Wallid
+    /// orders (the engine's FX lock is Wallid-only) — and hiding a yielding rail
+    /// there would reject *every* wire order, not just the ones in a currency its
+    /// local rail cannot settle.
+    #[must_use]
+    pub fn is_visible(
+        &self,
+        key: &str,
+        country: &str,
+        currency: Option<&str>,
+        siblings: &[(&str, Self)],
+    ) -> bool {
+        if self.excluded_countries.iter().any(|code| code == country) {
+            return false;
+        }
+        if !self.countries.is_empty() && !self.countries.iter().any(|code| code == country) {
+            return false;
+        }
+        // A local rail is offered exactly in the countries whose rail it is.
+        if !self.local_countries.is_empty() {
+            return self.local_countries.iter().any(|code| code == country);
+        }
+        // A yielding rail steps aside for the country's local rail — unless the
+        // checkout currency is one the local rail cannot settle.
+        if self.yields_to_local {
+            let local = siblings
+                .iter()
+                .find(|(_, rule)| rule.local_countries.iter().any(|code| code == country));
+            if let Some((local_key, _)) = local
+                && *local_key != key
+                && currency.is_some_and(|cur| !self.currencies.iter().any(|code| code == cur))
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The rails a brand's one-off checkout can offer, with the compiled floor.
+///
+/// That is every provider the storefront can render (`enabled`, not
+/// `subscription_only`). Both sides evaluate the matrix over exactly this set,
+/// so "another rail is the local one here" means the same thing to the API and
+/// to the checkout.
+///
+/// `enabled` / `subscription_only` are deliberately *not* gates on order
+/// creation: they are checkout-display flags, and the subscription flows create
+/// orders for rails that one-off checkout hides.
+#[must_use]
+pub fn checkout_rails(payments: &PaymentConfig) -> Vec<(&str, RailRule)> {
+    payments
+        .providers
+        .iter()
+        .filter(|(_, entry)| entry.enabled && !entry.subscription_only)
+        .map(|(key, entry)| (key.as_str(), entry.rail_rule(key)))
+        .collect()
+}
+
+/// The rails this brand offers for delivery to `country` at `currency`, in
+/// display order (`tab_order`, then key) — the Rust twin of the storefront's
+/// visible row list.
+#[must_use]
+pub fn visible_rails<'a>(
+    payments: &'a PaymentConfig,
+    country: &str,
+    currency: Option<&str>,
+) -> Vec<&'a str> {
+    let rails = checkout_rails(payments);
+    let mut visible: Vec<(&str, i32)> = rails
+        .iter()
+        .filter(|(key, rule)| rule.is_visible(key, country, currency, &rails))
+        .map(|(key, rule)| (*key, rule.tab_order))
+        .collect();
+    visible.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    visible.into_iter().map(|(key, _)| key).collect()
+}
+
+/// Is `key` offered for delivery to `country` at `currency`?
+///
+/// The gate `validate_order_request` uses. A rail this brand does not declare at
+/// all is not gated here — there is no rule to apply, which matches the
+/// behaviour before the table existed.
+#[must_use]
+pub fn rail_offered(
+    payments: &PaymentConfig,
+    key: &str,
+    country: &str,
+    currency: Option<&str>,
+) -> bool {
+    let rails = checkout_rails(payments);
+    rails
+        .iter()
+        .find(|(rail_key, _)| *rail_key == key)
+        .is_none_or(|(_, rule)| rule.is_visible(key, country, currency, &rails))
 }
 
 fn default_payment_provider() -> String {
@@ -1307,14 +1639,27 @@ impl PaymentConfig {
         let providers: Vec<PublicPaymentProviderEntry> = self
             .providers
             .iter()
-            .map(|(key, entry)| PublicPaymentProviderEntry {
-                key: key.clone(),
-                label: entry.label.clone(),
-                enabled: entry.enabled,
-                recommended: entry.recommended,
-                tab_order: entry.tab_order,
-                subscription_only: entry.subscription_only,
-                requires_config: entry.requires_config,
+            .map(|(key, entry)| {
+                // Serve the *resolved* rule, not the declaration alone: the
+                // storefront merges a served field over its own compiled mirror
+                // field by field, so an absent field would fall back to the
+                // frontend's copy of the table instead of this one.
+                let rule = entry.rail_rule(key);
+                PublicPaymentProviderEntry {
+                    key: key.clone(),
+                    label: entry.label.clone(),
+                    enabled: entry.enabled,
+                    recommended: entry.recommended,
+                    subscription_only: entry.subscription_only,
+                    requires_config: entry.requires_config,
+                    tab_order: rule.tab_order,
+                    local_countries: rule.local_countries,
+                    countries: rule.countries,
+                    excluded_countries: rule.excluded_countries,
+                    currencies: rule.currencies,
+                    yields_to_local: rule.yields_to_local,
+                    recommendable: rule.recommendable,
+                }
             })
             .collect();
 
@@ -1407,6 +1752,25 @@ pub struct PublicPaymentProviderEntry {
     pub subscription_only: bool,
     /// Whether additional configuration (API keys) is required.
     pub requires_config: bool,
+    /// Countries whose own bank rail this is: offered *only* there, and promoted.
+    /// Always the resolved rule — see [`PaymentProviderEntry::rail_rule`].
+    #[serde(default)]
+    pub local_countries: Vec<String>,
+    /// Countries where this provider is offered (empty = no country limit).
+    #[serde(default)]
+    pub countries: Vec<String>,
+    /// Countries where this provider is never offered.
+    #[serde(default)]
+    pub excluded_countries: Vec<String>,
+    /// Checkout currencies that override `yields_to_local`.
+    #[serde(default)]
+    pub currencies: Vec<String>,
+    /// Whether this provider steps aside for the country's local rail.
+    #[serde(default)]
+    pub yields_to_local: bool,
+    /// Whether this provider may be the recommended one.
+    #[serde(default = "default_true")]
+    pub recommendable: bool,
 }
 
 /// Default payment provider configuration (sensible defaults for KP-style brands).
@@ -1421,6 +1785,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 1,
             subscription_only: false,
             requires_config: false,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1432,6 +1797,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 2,
             subscription_only: false,
             requires_config: false,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1443,6 +1809,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 3,
             subscription_only: true,
             requires_config: false,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1454,6 +1821,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 4,
             subscription_only: false,
             requires_config: false,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1465,6 +1833,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 5,
             subscription_only: false,
             requires_config: true,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1476,6 +1845,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 6,
             subscription_only: false,
             requires_config: true,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1487,6 +1857,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 7,
             subscription_only: true,
             requires_config: true,
+            ..PaymentProviderEntry::default()
         },
     );
     m.insert(
@@ -1498,6 +1869,7 @@ fn default_providers() -> std::collections::HashMap<String, PaymentProviderEntry
             tab_order: 1,
             subscription_only: false,
             requires_config: true,
+            ..PaymentProviderEntry::default()
         },
     );
     m
@@ -2207,5 +2579,168 @@ mod tests {
         let nav = NavigationConfig::default();
         assert!(nav.header.iter().any(|l| l.href == "/products"));
         assert!(nav.footer.iter().any(|l| l.href == "/terms"));
+    }
+
+    // ── Rail eligibility (payments.providers) ───────────────────────────
+    //
+    // The matrix these tests pin is the one the storefront evaluates
+    // (`apps/web/src/lib/payment-rail.ts`); `brand.toml` is the single
+    // declaration site both sides read, and
+    // `apps/web/tests/fixtures/payment-rail-rules.json` is the shared fixture.
+
+    /// The rails `brand.toml` declares, each declaring no eligibility field of
+    /// its own — so the compiled floor has to produce the whole matrix, which is
+    /// what makes `brand.toml` a mirror of the engine rather than a second
+    /// policy source.
+    fn declared_providers() -> PaymentConfig {
+        PaymentConfig {
+            providers: [
+                "fena",
+                "wallid",
+                "revolut",
+                "wire_transfer",
+                "crypto",
+                "niftipay",
+            ]
+            .into_iter()
+            .map(|key| {
+                (
+                    key.to_string(),
+                    PaymentProviderEntry {
+                        label: key.to_string(),
+                        enabled: true,
+                        ..PaymentProviderEntry::default()
+                    },
+                )
+            })
+            .collect(),
+            ..PaymentConfig::default()
+        }
+    }
+
+    #[test]
+    fn compiled_floor_covers_every_declared_rail() {
+        let payments = declared_providers();
+        assert_eq!(
+            visible_rails(&payments, "GB", Some("GBP")),
+            vec!["fena", "revolut", "crypto"]
+        );
+        assert_eq!(
+            visible_rails(&payments, "BE", Some("USD")),
+            vec!["wallid", "revolut", "wire_transfer", "crypto"]
+        );
+        assert_eq!(
+            visible_rails(&payments, "SE", Some("USD")),
+            vec!["revolut", "crypto"]
+        );
+        assert_eq!(
+            visible_rails(&payments, "CZ", Some("EUR")),
+            vec!["revolut", "wire_transfer", "crypto", "niftipay"]
+        );
+        // A rail the floor knows nothing about is ungated, as before the table.
+        assert!(rail_offered(&payments, "stripe", "US", None));
+    }
+
+    #[test]
+    fn declared_fields_win_and_an_empty_declaration_is_not_a_limit() {
+        let mut payments = declared_providers();
+        let revolut = payments.providers.get_mut("revolut").expect("declared");
+        // An explicit narrowing replaces the floor…
+        revolut.excluded_countries = vec!["GB".to_string()];
+        assert!(!rail_offered(&payments, "revolut", "GB", Some("GBP")));
+        assert!(rail_offered(&payments, "revolut", "DE", Some("EUR")));
+        // …and clearing it hands the field back to the floor rather than
+        // widening the rail to every country.
+        let revolut = payments.providers.get_mut("revolut").expect("declared");
+        revolut.excluded_countries.clear();
+        assert!(!rail_offered(&payments, "revolut", "US", Some("USD")));
+        // A lower-case declaration still matches an ISO country code.
+        let revolut = payments.providers.get_mut("revolut").expect("declared");
+        revolut.excluded_countries = vec!["us".to_string()];
+        assert!(!rail_offered(&payments, "revolut", "US", Some("USD")));
+        assert!(rail_offered(&payments, "revolut", "GB", Some("GBP")));
+    }
+
+    #[test]
+    fn rail_fields_default_independently() {
+        let payments = declared_providers();
+        // `recommendable` is an override, so an absent declaration has to stay
+        // absent and let the floor's `false` through.
+        let crypto = payments.providers.get("crypto").expect("declared");
+        assert_eq!(crypto.recommendable, None);
+        assert!(!crypto.rail_rule("crypto").recommendable);
+        assert!(!crypto.rail_rule("crypto").yields_to_local);
+        // …while a rail the floor leaves recommendable stays recommendable.
+        let fena = payments.providers.get("fena").expect("declared");
+        assert!(fena.rail_rule("fena").recommendable);
+        // The wire's currency override only applies when the currency is known.
+        // Order creation usually is not: the request carries
+        // `chosen_display_currency` for Wallid orders only, so a wire order must
+        // stay offered rather than be rejected for a currency it never sent.
+        assert!(rail_offered(&payments, "wire_transfer", "GB", Some("USD")));
+        assert!(!rail_offered(&payments, "wire_transfer", "GB", Some("GBP")));
+        assert!(rail_offered(&payments, "wire_transfer", "GB", None));
+    }
+
+    #[test]
+    fn public_payments_serve_resolved_rules_not_just_the_declaration() {
+        let public = declared_providers().public();
+        let fena = public
+            .providers
+            .iter()
+            .find(|entry| entry.key == "fena")
+            .expect("fena is served");
+        assert_eq!(fena.local_countries, vec!["GB".to_string()]);
+        assert!(fena.recommendable);
+        // A served `true` here would overwrite the storefront's compiled `false`.
+        let crypto = public
+            .providers
+            .iter()
+            .find(|entry| entry.key == "crypto")
+            .expect("crypto is served");
+        assert!(!crypto.recommendable);
+        let wire = public
+            .providers
+            .iter()
+            .find(|entry| entry.key == "wire_transfer")
+            .expect("wire_transfer is served");
+        assert!(wire.yields_to_local);
+        assert_eq!(wire.currencies, vec!["USD".to_string()]);
+        assert_eq!(
+            wire.excluded_countries,
+            vec!["SE", "DK", "NO", "PL", "FI"]
+                .into_iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<String>>()
+        );
+    }
+
+    #[test]
+    fn disabled_and_subscription_only_rails_leave_the_matrix() {
+        // `enabled` / `subscription_only` are checkout-display flags, but they
+        // still shape the matrix: a rail the storefront never renders must not
+        // keep claiming to be a country's local bank rail, or it would hide the
+        // wire for every customer of a brand that does not offer it.
+        let mut payments = declared_providers();
+        payments
+            .providers
+            .get_mut("wallid")
+            .expect("declared")
+            .enabled = false;
+        assert_eq!(
+            visible_rails(&payments, "BE", Some("GBP")),
+            vec!["revolut", "wire_transfer", "crypto"]
+        );
+        // …while order creation still accepts it: neither flag is its gate, and
+        // the subscription flows create orders for rails checkout hides.
+        assert!(rail_offered(&payments, "wallid", "BE", Some("EUR")));
+
+        // A subscription-only rail is likewise not a checkout rail at all.
+        payments
+            .providers
+            .get_mut("crypto")
+            .expect("declared")
+            .subscription_only = true;
+        assert!(!visible_rails(&payments, "SE", Some("GBP")).contains(&"crypto"));
     }
 }

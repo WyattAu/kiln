@@ -9,7 +9,7 @@
 # this interactively once a token exists.
 #
 # Usage:
-#   FORGEJO_TOKEN=... ./scripts/bootstrap-brand-repos.sh            # all three
+#   FORGEJO_TOKEN=... ./scripts/bootstrap-brand-repos.sh            # all four
 #   FORGEJO_TOKEN=... ./scripts/bootstrap-brand-repos.sh carpentry  # one
 #
 # Org/repo names are placeholders — rename freely in the Forgejo UI
@@ -18,6 +18,9 @@
 set -euo pipefail
 
 FORGEJO_HOST="forgejo.wyattau.com"
+# Clone over HTTPS with the token (SSH :2222 may be LAN-only), then
+# point the remote at the credential-free SSH URL like the other repos.
+STARTER_HTTPS="https://forgejo.wyattau.com/Kiln/starter.git"
 STARTER_REMOTE="ssh://git@git.wyattau.com:2222/Kiln/starter.git"
 PARENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -26,6 +29,7 @@ BRANDS=(
   "carpentry|carpentry_mono|Trade-services brand (ops-service vertical)"
   "seller|seller_mono|Single-seller goods shop"
   "restaurant|restaurant_mono|Food-ops brand (food_ops=true)"
+  "tutoring|tutoring_mono|Tutoring brand (ops-service scheduling vertical)"
 )
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -77,9 +81,10 @@ scaffold() {
     echo "✓ already scaffolded: $dest"
     return
   fi
-  git clone "$STARTER_REMOTE" "$dest"
+  git clone "https://wyatt:${FORGEJO_TOKEN}@forgejo.wyattau.com/Kiln/starter.git" "$dest"
   git -C "$dest" remote set-url origin "ssh://git@git.wyattau.com:2222/$org/$repo.git"
   git -C "$dest" remote set-url --push origin "ssh://git@git.wyattau.com:2222/$org/$repo.git"
+  git -C "$dest" remote add forgejo-https "https://forgejo.wyattau.com/$org/$repo.git"
 
   # Rename the crate + brand identity. brand.toml is the SSOT; the crate
   # name appears in binary/Cargo.toml and src/main.rs log lines.
@@ -92,7 +97,7 @@ scaffold() {
   case "$org" in
     restaurant)
       sed -i 's/^food_ops = .*/food_ops = true/; s/^food_takeaway = .*/food_takeaway = true/' "$dest/brand.toml" ;;
-    carpentry)
+    carpentry|tutoring)
       # Trade-services brand: service_ops on, food gates off,
       # research-consent off. The binary's ecom-http dep also needs
       # features = ["service"] added (engine-side, not brand.toml).

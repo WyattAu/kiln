@@ -141,6 +141,8 @@ mod tests {
             first_name: "Test".into(),
             last_name: "User".into(),
             phone: None,
+            gift_wrap: false,
+            gift_message: None,
             notes: None,
             subtotal: Decimal::new(total_pence, 2),
             shipping_cost: Decimal::ZERO,

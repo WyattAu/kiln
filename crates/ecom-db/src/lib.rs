@@ -12,6 +12,9 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use std::str::FromStr;
 use std::time::Duration;
 
+mod ddl_gate;
+pub use ddl_gate::{ddl_gate_status, gate_skippable_inner, schema_gate_skippable};
+
 /// Configuration for the database connection pool.
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
@@ -270,6 +273,121 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
     }
 }
 
+/// Auth-schema ensure statements (exposed for the boot-DDL gate and the
+/// ddl-gate integration tests).
+pub const AUTH_PATCH_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS public.auth_sessions (\
+            id uuid PRIMARY KEY,\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            family_id uuid NOT NULL,\
+            created_at timestamptz NOT NULL DEFAULT now(),\
+            expires_at timestamptz NOT NULL,\
+            revoked_at timestamptz,\
+            user_agent text,\
+            ip text\
+        )",
+    "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user \
+            ON public.auth_sessions (user_id) WHERE revoked_at IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family \
+            ON public.auth_sessions (family_id)",
+    "CREATE TABLE IF NOT EXISTS public.auth_refresh_uses (\
+            family_id uuid NOT NULL,\
+            jti uuid NOT NULL,\
+            used_at timestamptz NOT NULL DEFAULT now(),\
+            PRIMARY KEY (family_id, jti)\
+        )",
+    "CREATE TABLE IF NOT EXISTS public.auth_mfa_factors (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            kind text NOT NULL CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge')),\
+            payload text NOT NULL,\
+            label text,\
+            confirmed_at timestamptz,\
+            grace_deadline timestamptz,\
+            last_used_at timestamptz,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
+    "CREATE INDEX IF NOT EXISTS idx_auth_mfa_user \
+            ON public.auth_mfa_factors (user_id) WHERE confirmed_at IS NOT NULL",
+    "CREATE TABLE IF NOT EXISTS public.auth_login_attempts (\
+            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            failed_count integer NOT NULL DEFAULT 0,\
+            locked_until timestamptz,\
+            updated_at timestamptz NOT NULL DEFAULT now()\
+        )",
+    "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz",
+    // Registration issues role='customer'; databases whose migration
+    // runner drifted before 1700000026 never gained the enum value.
+    "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
+    "CREATE TABLE IF NOT EXISTS public.creator_profiles (\
+            user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            status TEXT NOT NULL DEFAULT 'pending',\
+            social_links JSONB NOT NULL DEFAULT '[]'::jsonb,\
+            audience_size TEXT, niche TEXT, display_name TEXT,\
+            reviewed_by UUID REFERENCES public.users(id),\
+            reviewed_at TIMESTAMPTZ, review_note TEXT,\
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\
+        )",
+    "DROP TABLE IF EXISTS public._creator_constraint_fix",
+    "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_age boolean NOT NULL DEFAULT false",
+    "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_research boolean NOT NULL DEFAULT false",
+    "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_terms boolean NOT NULL DEFAULT false",
+    "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_ads boolean NOT NULL DEFAULT false",
+    "CREATE TABLE IF NOT EXISTS public.consent_receipts (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,            email TEXT,            consent_type TEXT NOT NULL,            granted BOOLEAN NOT NULL,            policy_version TEXT NOT NULL DEFAULT 'v1',            source TEXT NOT NULL DEFAULT 'cookie_banner',            ip_truncated TEXT,            user_agent TEXT,            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+    "CREATE TABLE IF NOT EXISTS public.customer_quant_scores (            user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,            churn_risk NUMERIC(4,3) NOT NULL DEFAULT 0,            next_purchase_days INTEGER,            segment TEXT NOT NULL DEFAULT 'new',            scored_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
+    "CREATE TABLE IF NOT EXISTS public.admin_saved_views (\
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\
+            admin_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            surface TEXT NOT NULL,\
+            name TEXT NOT NULL,\
+            view_config JSONB NOT NULL DEFAULT '{}'::jsonb,\
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
+            UNIQUE (admin_user_id, surface, name)\
+        )",
+    "CREATE TABLE IF NOT EXISTS public.order_idempotency (\
+            key TEXT PRIMARY KEY,\
+            response_json JSONB NOT NULL DEFAULT 'null'::jsonb,\
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()\
+        )",
+    "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
+            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
+            balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\
+            updated_at timestamptz NOT NULL DEFAULT now()\
+        )",
+    "CREATE TABLE IF NOT EXISTS public.store_credit_transactions (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            amount decimal(10,2) NOT NULL,\
+            balance_after decimal(10,2) NOT NULL,\
+            reason text NOT NULL,\
+            order_id uuid REFERENCES public.orders(id),\
+            refund_id uuid REFERENCES public.refunds(id),\
+            note text,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
+    "CREATE INDEX IF NOT EXISTS idx_store_credit_tx_user ON public.store_credit_transactions (user_id, created_at DESC)",
+    "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS credit_applied decimal(10,2) NOT NULL DEFAULT 0",
+    "CREATE TABLE IF NOT EXISTS public.auth_email_changes (\
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
+            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
+            old_email text NOT NULL,\
+            new_email text NOT NULL,\
+            token_hash text NOT NULL UNIQUE,\
+            expires_at timestamptz NOT NULL,\
+            confirmed_at timestamptz,\
+            created_at timestamptz NOT NULL DEFAULT now()\
+        )",
+    // Repair the kind CHECK on tables created before webauthn_challenge
+    // existed (single-flight: drop then re-add; failures only warn).
+    "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",
+    "ALTER TABLE public.auth_mfa_factors ADD CONSTRAINT auth_mfa_factors_kind_check \
+         CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge'))",
+    "UPDATE public.api_keys SET is_active = false \
+         WHERE key_hash LIKE '%-%' AND LENGTH(key_hash) = 36",
+];
+
 /// Apply emergency schema patches for columns that migration checksum
 /// mismatches may have prevented from being created.
 ///
@@ -285,118 +403,16 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 /// Returns the number of failed statements (0 = fully applied).
 #[allow(clippy::too_many_lines)]
 pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
-    const STATEMENTS: &[&str] = &[
-        "CREATE TABLE IF NOT EXISTS public.auth_sessions (\
-            id uuid PRIMARY KEY,\
-            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
-            family_id uuid NOT NULL,\
-            created_at timestamptz NOT NULL DEFAULT now(),\
-            expires_at timestamptz NOT NULL,\
-            revoked_at timestamptz,\
-            user_agent text,\
-            ip text\
-        )",
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user \
-            ON public.auth_sessions (user_id) WHERE revoked_at IS NULL",
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family \
-            ON public.auth_sessions (family_id)",
-        "CREATE TABLE IF NOT EXISTS public.auth_refresh_uses (\
-            family_id uuid NOT NULL,\
-            jti uuid NOT NULL,\
-            used_at timestamptz NOT NULL DEFAULT now(),\
-            PRIMARY KEY (family_id, jti)\
-        )",
-        "CREATE TABLE IF NOT EXISTS public.auth_mfa_factors (\
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
-            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
-            kind text NOT NULL CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge')),\
-            payload text NOT NULL,\
-            label text,\
-            confirmed_at timestamptz,\
-            grace_deadline timestamptz,\
-            last_used_at timestamptz,\
-            created_at timestamptz NOT NULL DEFAULT now()\
-        )",
-        "CREATE INDEX IF NOT EXISTS idx_auth_mfa_user \
-            ON public.auth_mfa_factors (user_id) WHERE confirmed_at IS NOT NULL",
-        "CREATE TABLE IF NOT EXISTS public.auth_login_attempts (\
-            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
-            failed_count integer NOT NULL DEFAULT 0,\
-            locked_until timestamptz,\
-            updated_at timestamptz NOT NULL DEFAULT now()\
-        )",
-        "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz",
-        // Registration issues role='customer'; databases whose migration
-        // runner drifted before 1700000026 never gained the enum value.
-        "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'",
-        "CREATE TABLE IF NOT EXISTS public.creator_profiles (\
-            user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
-            status TEXT NOT NULL DEFAULT 'pending',\
-            social_links JSONB NOT NULL DEFAULT '[]'::jsonb,\
-            audience_size TEXT, niche TEXT, display_name TEXT,\
-            reviewed_by UUID REFERENCES public.users(id),\
-            reviewed_at TIMESTAMPTZ, review_note TEXT,\
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\
-        )",
-        "DROP TABLE IF EXISTS public._creator_constraint_fix",
-        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_age boolean NOT NULL DEFAULT false",
-        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_research boolean NOT NULL DEFAULT false",
-        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_terms boolean NOT NULL DEFAULT false",
-        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS consent_ads boolean NOT NULL DEFAULT false",
-        "CREATE TABLE IF NOT EXISTS public.consent_receipts (            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),            user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,            email TEXT,            consent_type TEXT NOT NULL,            granted BOOLEAN NOT NULL,            policy_version TEXT NOT NULL DEFAULT 'v1',            source TEXT NOT NULL DEFAULT 'cookie_banner',            ip_truncated TEXT,            user_agent TEXT,            created_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
-        "CREATE TABLE IF NOT EXISTS public.customer_quant_scores (            user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,            churn_risk NUMERIC(4,3) NOT NULL DEFAULT 0,            next_purchase_days INTEGER,            segment TEXT NOT NULL DEFAULT 'new',            scored_at TIMESTAMPTZ NOT NULL DEFAULT now()        )",
-        "CREATE TABLE IF NOT EXISTS public.admin_saved_views (\
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\
-            admin_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
-            surface TEXT NOT NULL,\
-            name TEXT NOT NULL,\
-            view_config JSONB NOT NULL DEFAULT '{}'::jsonb,\
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),\
-            UNIQUE (admin_user_id, surface, name)\
-        )",
-        "CREATE TABLE IF NOT EXISTS public.order_idempotency (\
-            key TEXT PRIMARY KEY,\
-            response_json JSONB NOT NULL DEFAULT 'null'::jsonb,\
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()\
-        )",
-        "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
-            user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
-            balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\
-            updated_at timestamptz NOT NULL DEFAULT now()\
-        )",
-        "CREATE TABLE IF NOT EXISTS public.store_credit_transactions (\
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
-            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
-            amount decimal(10,2) NOT NULL,\
-            balance_after decimal(10,2) NOT NULL,\
-            reason text NOT NULL,\
-            order_id uuid REFERENCES public.orders(id),\
-            refund_id uuid REFERENCES public.refunds(id),\
-            note text,\
-            created_at timestamptz NOT NULL DEFAULT now()\
-        )",
-        "CREATE INDEX IF NOT EXISTS idx_store_credit_tx_user ON public.store_credit_transactions (user_id, created_at DESC)",
-        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS credit_applied decimal(10,2) NOT NULL DEFAULT 0",
-        "CREATE TABLE IF NOT EXISTS public.auth_email_changes (\
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\
-            user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,\
-            old_email text NOT NULL,\
-            new_email text NOT NULL,\
-            token_hash text NOT NULL UNIQUE,\
-            expires_at timestamptz NOT NULL,\
-            confirmed_at timestamptz,\
-            created_at timestamptz NOT NULL DEFAULT now()\
-        )",
-        // Repair the kind CHECK on tables created before webauthn_challenge
-        // existed (single-flight: drop then re-add; failures only warn).
-        "ALTER TABLE public.auth_mfa_factors DROP CONSTRAINT IF EXISTS auth_mfa_factors_kind_check",
-        "ALTER TABLE public.auth_mfa_factors ADD CONSTRAINT auth_mfa_factors_kind_check \
-         CHECK (kind IN ('totp', 'webauthn', 'recovery', 'webauthn_challenge'))",
-        "UPDATE public.api_keys SET is_active = false \
-         WHERE key_hash LIKE '%-%' AND LENGTH(key_hash) = 36",
-    ];
+    const STATEMENTS: &[&str] = AUTH_PATCH_STATEMENTS;
+
+    // Boot-DDL storm gate: on an unchanged binary/database, skip the sweep
+    // entirely — every statement (even a no-op IF NOT EXISTS) emits NOTIFY
+    // pgrst on Supabase, which triggers a PostgREST schema-cache reload
+    // (megabytes of catalog egress through the metered pooler) per notify.
+    // See docs/SUPABASE_42702_EGRESS_ANALYSIS.md §6/§8.3c in kp_ecom.
+    if ddl_gate::gate_skippable(pool, "auth_schema_patches", STATEMENTS).await {
+        return 0;
+    }
     let mut failures = 0usize;
     for sql in STATEMENTS {
         if let Err(e) = sqlx::query(sql).execute(pool).await {
@@ -405,16 +421,15 @@ pub async fn apply_auth_schema_patches(pool: &PgPool) -> usize {
         }
     }
     if failures == 0 {
+        ddl_gate::gate_record(pool, "auth_schema_patches", STATEMENTS).await;
         tracing::info!("auth schema patches applied");
     }
     failures
 }
 
-/// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.
-/// Returns the number of failed patches (0 = all succeeded).
-#[allow(clippy::too_many_lines)]
-pub async fn apply_schema_patches(pool: &PgPool) -> usize {
-    let patches = [
+/// Schema-patch statements (exposed for the boot-DDL gate and the
+/// ddl-gate integration tests).
+pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // pgcrypto for SHA-256 hashing in anonymization
         "CREATE EXTENSION IF NOT EXISTS pgcrypto",
         // user_id on orders -- from 1700000016_link_orders_to_users
@@ -1374,6 +1389,16 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
         "CREATE INDEX IF NOT EXISTS idx_orders_email_status ON public.orders (email, status)",
     ];
 
+/// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.
+/// Returns the number of failed patches (0 = all succeeded).
+#[allow(clippy::too_many_lines)]
+pub async fn apply_schema_patches(pool: &PgPool) -> usize {
+    let patches = SCHEMA_PATCH_STATEMENTS;
+
+    // Boot-DDL storm gate (see apply_auth_schema_patches above).
+    if ddl_gate::gate_skippable(pool, "schema_patches", patches).await {
+        return 0;
+    }
     let mut failures = 0usize;
     for sql in patches {
         // Bound every statement: a lock-contended DDL (e.g. ACCESS EXCLUSIVE
@@ -1402,6 +1427,7 @@ pub async fn apply_schema_patches(pool: &PgPool) -> usize {
     if failures > 0 {
         tracing::warn!(count = failures, "Some schema patches failed");
     } else {
+        ddl_gate::gate_record(pool, "schema_patches", patches).await;
         tracing::info!("All schema patches applied successfully");
     }
     failures

@@ -189,6 +189,8 @@ mod tests {
             last_name: "User".into(),
             phone: None,
             notes: None,
+            gift_wrap: false,
+            gift_message: None,
             subtotal: total,
             shipping_cost: Decimal::ZERO,
             discount_amount: Decimal::ZERO,

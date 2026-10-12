@@ -468,6 +468,8 @@ pub async fn place(
         last_name: leak("Order".into()),
         phone: None,
         notes: Some(leak(format!("Group order {code}"))),
+        gift_wrap: false,
+        gift_message: None,
         subtotal: expected,
         shipping_cost: Decimal::ZERO,
         total: expected,

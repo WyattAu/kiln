@@ -77,6 +77,8 @@ pub struct CreateOrderInput<'a> {
     pub phone: Option<&'a str>,
     /// Order notes (optional).
     pub notes: Option<&'a str>,
+    pub gift_wrap: bool,
+    pub gift_message: Option<&'a str>,
 
     // ── Money ───────────────────────────────────────────────────────
     /// Sum of item prices before shipping and before promo discount.

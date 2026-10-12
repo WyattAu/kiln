@@ -130,6 +130,7 @@ fn apply_feature_overrides(
             "press_bar" => result.press_bar = row.is_enabled,
             "image_cdn" => result.image_cdn = row.is_enabled,
             "express_checkout" => result.express_checkout = row.is_enabled,
+            "checkout_single_page" => result.checkout_single_page = row.is_enabled,
             "solubility_data" => result.solubility_data = row.is_enabled,
             "sds_download" => result.sds_download = row.is_enabled,
             "pubchem_links" => result.pubchem_links = row.is_enabled,
