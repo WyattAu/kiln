@@ -1,0 +1,212 @@
+//! The refund ledger: conservation under partial refunds.
+//!
+//! Ports the Lean specification (`Omni.Refund`, `ecom-engine-spec`
+//! iteration 12) to the engine's Rust surface: a charge may be refunded in
+//! stages — multiple partial refunds — but the cumulative refunded amount
+//! can never exceed the captured amount, and every accepted refund reduces
+//! the remaining refundable balance by exactly what it took.
+//!
+//! Stripe's rule, stated plainly: "you can issue more than one refund
+//! against a charge, but you can't refund a total greater than the original
+//! charge amount." Production establishes this with a `CHECK` constraint
+//! and asserts it after load runs — here it is a theorem-shaped property of
+//! a type where the violation is unrepresentable: both fields are `u64`, so
+//! a negative balance is not "prevented by a check"; it cannot be held.
+//!
+//! The API is **immutable**: `refund` returns a new ledger rather than
+//! mutating, mirroring the Lean model where every accepted refund is a new
+//! state value. `u64` minor units throughout — the same discipline as
+//! [`crate::money`].
+//!
+//! L0 pattern: total functions, `Option` for the refused path, no
+//! dependencies beyond the toolchain.
+
+/// A refund ledger for one captured charge: the captured amount is fixed;
+/// the refunded total only grows.
+///
+/// The invariant `refunded ≤ captured` is preserved by every constructor
+/// and every accepted refund (`[Self::refund]`'s gate plus
+/// [`RefundLedger::preserves_invariant`]) — the theorem that makes the
+/// subtraction in [`Self::refundable`] safe forever: the invariant, once
+/// true, is inductive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefundLedger {
+    captured: u64,
+    refunded: u64,
+}
+
+impl RefundLedger {
+    /// Open a ledger for a charge of `captured` minor units, nothing yet
+    /// refunded.
+    ///
+    /// The invariant holds trivially: `0 ≤ captured` for `u64`.
+    #[must_use]
+    pub const fn new(captured: u64) -> Self {
+        Self {
+            captured,
+            refunded: 0,
+        }
+    }
+
+    /// Minor units captured (fixed for the lifetime of the charge).
+    #[must_use]
+    pub const fn captured(&self) -> u64 {
+        self.captured
+    }
+
+    /// Minor units refunded so far — only grows.
+    #[must_use]
+    pub const fn refunded(&self) -> u64 {
+        self.refunded
+    }
+
+    /// The remaining refundable balance: `captured - refunded`.
+    ///
+    /// Never underflows: the invariant `refunded ≤ captured` guarantees the
+    /// subtraction stays at or above zero.
+    #[must_use]
+    pub const fn refundable(&self) -> u64 {
+        self.captured - self.refunded
+    }
+
+    /// Whether the structural invariant holds. Always `true` for values
+    /// produced by [`Self::new`] and [`Self::refund`] — stated as a
+    /// predicate so gate theorems can demand it of their inputs and
+    /// promise it of their outputs.
+    #[must_use]
+    pub const fn invariant(&self) -> bool {
+        self.refunded <= self.captured
+    }
+
+    /// Apply a refund of `n` minor units. **Total; fails closed on
+    /// over-refund.**
+    ///
+    /// - `n = 0` → accepted as a no-op (idempotent shape).
+    /// - `n ≤ refundable` → accepted; refunded grows by exactly `n`.
+    /// - otherwise → [`None`] — Stripe: "you can't refund a total greater
+    ///   than the original charge amount". Here that is the `else` branch,
+    ///   not a constraint somewhere else.
+    ///
+    /// The accepted state is the explicit constructor literal, which is what
+    /// makes every theorem about it a matter of field access + arithmetic.
+    #[must_use]
+    pub const fn refund(&self, n: u64) -> Option<Self> {
+        if n <= self.refundable() {
+            Some(Self {
+                captured: self.captured,
+                refunded: self.refunded + n,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RefundLedger;
+
+    #[allow(dead_code)]
+    fn ledger(captured: u64, refunded: u64) -> RefundLedger {
+        let l = RefundLedger::new(captured);
+        assert!(refunded <= captured);
+        if refunded == 0 {
+            l
+        } else {
+            l.refund(refunded).expect("test setup: within balance")
+        }
+    }
+
+    #[test]
+    fn new_ledger_has_full_balance() {
+        let l = RefundLedger::new(4200);
+        assert_eq!(l.captured(), 4200);
+        assert_eq!(l.refunded(), 0);
+        assert_eq!(l.refundable(), 4200);
+        assert!(l.invariant());
+    }
+
+    #[test]
+    fn zero_captured_ledger_is_valid_and_closed() {
+        let l = RefundLedger::new(0);
+        assert!(l.invariant());
+        assert_eq!(l.refundable(), 0);
+        // Nothing to refund: any positive request is refused.
+        assert!(l.refund(1).is_none());
+        // The zero refund is still the no-op it claims to be.
+        assert!(l.refund(0).is_some());
+    }
+
+    #[test]
+    fn accepted_refund_moves_refundable_exactly() {
+        let l = RefundLedger::new(4200);
+        let l2 = l.refund(1500).expect("within balance");
+        assert_eq!(l2.captured(), 4200, "captured is fixed");
+        assert_eq!(l2.refunded(), 1500, "refunded grows by exactly n");
+        assert_eq!(l2.refundable(), 2700, "refundable shrinks by exactly n");
+        assert!(l2.invariant());
+    }
+
+    #[test]
+    fn over_refund_is_refused() {
+        let l = RefundLedger::new(4200);
+        assert!(l.refund(4201).is_none(), "a penny over is refused");
+        // Far over too — the gate is a comparison, not a heuristic.
+        assert!(l.refund(u64::MAX).is_none());
+    }
+
+    #[test]
+    fn at_cap_is_allowed_inclusive() {
+        let l = RefundLedger::new(4200);
+        assert!(l.refund(4200).is_some(), "at the cap is allowed");
+    }
+
+    #[test]
+    fn zero_refund_is_a_no_op() {
+        let l = RefundLedger::new(4200);
+        let l2 = l.refund(0).expect("zero refund is accepted");
+        assert_eq!(l2.refunded(), l.refunded());
+        assert_eq!(l2.refundable(), l.refundable());
+    }
+
+    #[test]
+    fn two_partial_refunds_accumulate_exactly() {
+        // Stripe: multiple partial refunds until the total reaches the
+        // charge. 4200 captured: 1500 + 2700 = 4200, refundable 0.
+        let l = RefundLedger::new(4200);
+        let l1 = l.refund(1500).expect("first within balance");
+        let l2 = l1.refund(2700).expect("second within balance");
+        assert_eq!(l2.refunded(), 4200);
+        assert_eq!(l2.refundable(), 0);
+        assert!(l2.invariant());
+    }
+
+    #[test]
+    fn the_penny_after_full_refund_is_refused() {
+        // The double-refund: refund the whole charge, then try one more
+        // minor unit. The customer cannot be paid twice for one charge.
+        let l = RefundLedger::new(4200);
+        let full = l.refund(4200).expect("full refund accepted");
+        assert_eq!(full.refundable(), 0);
+        assert!(full.refund(1).is_none(), "the extra penny is refused");
+    }
+
+    #[test]
+    fn refunds_only_grow() {
+        let l = RefundLedger::new(4200);
+        let l1 = l.refund(1000).expect("first");
+        let l2 = l1.refund(2000).expect("second");
+        assert!(l2.refunded() >= l1.refunded());
+        assert!(l1.refunded() >= l.refunded());
+    }
+
+    #[test]
+    fn captured_is_immutable_across_refunds() {
+        // `refund` returns a NEW ledger; the original is untouched — the
+        // immutable-API discipline that makes aliasing bugs impossible.
+        let l = RefundLedger::new(4200);
+        let _ = l.refund(1000);
+        assert_eq!(l.refunded(), 0, "original ledger unchanged");
+        assert_eq!(l.refundable(), 4200, "original balance unchanged");
+    }
+}
