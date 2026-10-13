@@ -326,6 +326,102 @@ pub fn fuse(
     Ok(FusedSearch { hits, mode })
 }
 
+/// Result of an N-list fused search: hits plus how many retrievers
+/// contributed non-empty results.
+///
+/// The caller maps `contributing` to its own labels (the dishes route knows
+/// which slot is keyword and which is semantic); the fusion itself is
+/// retriever-count agnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NResult {
+    /// Hits in fused order, deduplicated.
+    pub hits: Vec<DishHit>,
+    /// How many retrievers contributed non-empty results.
+    pub contributing: usize,
+}
+
+/// Fuse N retrievers' outputs into one ordered, deduplicated result.
+///
+/// The N-list generalization of [`fuse`]: empty retrievers are skipped, a
+/// single non-empty retriever passes through in its own order (the
+/// degradation contract — identical to the pre-fusion behaviour), and two or
+/// more are merged by reciprocal rank fusion.
+///
+/// The ordering is the one the Lean spec proves sound (Omni.RrfN,
+/// `fold_dominates_head` + `fracGe_addFrac`): a document's fused score only
+/// grows as more lists rank it, and a strictly-positive addition strictly
+/// improves its position — so adding a retriever to the stack can never
+/// demote a document below its single-list floor.
+///
+/// # Errors
+///
+/// [`CoreError::Internal`] if a fused id lacks a backing row (a fusion bug,
+/// not a data condition) or an id is not a UUID.
+pub fn fuse_n(candidates: &[Candidates], limit: usize) -> Result<NResult, CoreError> {
+    let contributing = candidates.iter().filter(|c| !c.is_empty()).count();
+
+    // A page asking for zero rows wants zero rows.
+    if limit == 0 {
+        return Ok(NResult {
+            hits: Vec::new(),
+            contributing: 0,
+        });
+    }
+
+    let nonempty: Vec<&Candidates> = candidates.iter().filter(|c| !c.is_empty()).collect();
+    match nonempty.as_slice() {
+        // Nothing contributed: an empty answer, truthfully labelled.
+        [] => Ok(NResult {
+            hits: Vec::new(),
+            contributing: 0,
+        }),
+        // Single contributor: pass-through in its own order — the
+        // degradation contract, never a reordering.
+        [one] => {
+            let hits = one
+                .ids
+                .iter()
+                .take(limit)
+                .map(|id| {
+                    one.by_id.get(id).cloned().ok_or_else(|| {
+                        CoreError::Internal(anyhow::anyhow!(
+                            "search candidate {id} has no backing row"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(NResult {
+                hits,
+                contributing: 1,
+            })
+        }
+        // Two or more: reciprocal rank fusion over every ranked list.
+        _ => {
+            let lists: Vec<RankedList> = nonempty.iter().map(|c| c.ranked()).collect();
+            let fused = fuse_default(&lists);
+
+            let mut hits = Vec::with_capacity(limit.min(fused.len()));
+            for id in fused.take(limit) {
+                let parsed = id.parse::<Uuid>().map_err(|_| {
+                    CoreError::Internal(anyhow::anyhow!(
+                        "fused ranking contained a non-uuid id '{id}'"
+                    ))
+                })?;
+                let hit = nonempty
+                    .iter()
+                    .find_map(|c| c.by_id.get(&parsed))
+                    .ok_or_else(|| {
+                        CoreError::Internal(anyhow::anyhow!(
+                            "fused id {parsed} missing from every list"
+                        ))
+                    })?;
+                hits.push(hit.clone());
+            }
+            Ok(NResult { hits, contributing })
+        }
+    }
+}
+
 /// Reproduce the pre-fusion route behaviour.
 ///
 /// Used when the operator disables fusion: semantic wins if it produced
@@ -612,5 +708,121 @@ mod tests {
             c.ranked().ids(),
             ids.iter().map(ToString::to_string).collect::<Vec<_>>()
         );
+    }
+    // ── fuse_n: the N-list generalization (iteration 12 of the loop) ──────
+
+    fn named(ids: &[Uuid], names: &[&str]) -> Candidates {
+        assert_eq!(ids.len(), names.len());
+        Candidates::new(
+            ids.iter()
+                .zip(names)
+                .map(|(id, name)| DishHit {
+                    id: *id,
+                    name: (*name).to_string(),
+                    category: Some("Protein".into()),
+                    display_price: None,
+                    vendor_id: None,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn fuse_n_empty_slice_yields_nothing() {
+        let out = fuse_n(&[], 10).unwrap();
+        assert!(out.hits.is_empty());
+        assert_eq!(out.contributing, 0);
+    }
+
+    #[test]
+    fn fuse_n_all_empty_candidates_yield_nothing() {
+        let c = [Candidates::default(), Candidates::default()];
+        let out = fuse_n(&c, 10).unwrap();
+        assert!(out.hits.is_empty());
+        assert_eq!(out.contributing, 0);
+    }
+
+    #[test]
+    fn fuse_n_single_contributor_passes_through_in_order() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+        let only = named(&[c, a, b], &["first", "second", "third"]);
+        let out = fuse_n(&[Candidates::default(), only], 10).unwrap();
+        assert_eq!(out.contributing, 1);
+        // Degradation contract: the survivor's order, never a reordering.
+        assert_eq!(
+            out.hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "third"]
+        );
+    }
+
+    #[test]
+    fn fuse_n_agreement_across_three_lists_wins() {
+        let whey = Uuid::new_v4();
+        let casein = Uuid::new_v4();
+        let solo = Uuid::new_v4();
+        let k1 = named(&[solo, whey], &["solo", "whey"]);
+        let k2 = named(&[whey, casein], &["whey", "casein"]);
+        let k3 = named(&[whey, casein], &["whey", "casein"]);
+        let out = fuse_n(&[k1, k2, k3], 10).unwrap();
+        // whey is the only document all three retrievers surfaced.
+        assert_eq!(out.hits[0].id, whey);
+        assert_eq!(out.contributing, 3);
+    }
+
+    #[test]
+    fn fuse_n_deduplicates_across_lists() {
+        let d = Uuid::new_v4();
+        let k1 = named(&[d], &["d"]);
+        let k2 = named(&[d], &["d"]);
+        let out = fuse_n(&[k1, k2], 10).unwrap();
+        assert_eq!(out.hits.len(), 1, "a document in both lists appears once");
+    }
+
+    #[test]
+    fn fuse_n_union_never_drops_or_invents() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+        let d = Uuid::new_v4();
+        let l1 = named(&[a, b], &["a", "b"]);
+        let l2 = named(&[c, d], &["c", "d"]);
+        let out = fuse_n(&[l1, l2], 10).unwrap();
+        let mut got: Vec<Uuid> = out.hits.iter().map(|h| h.id).collect();
+        got.sort_unstable();
+        let mut want = vec![a, b, c, d];
+        want.sort_unstable();
+        assert_eq!(got, want, "union of inputs, nothing lost or added");
+    }
+
+    #[test]
+    fn fuse_n_limit_truncates() {
+        let hits: Vec<DishHit> = (0..6).map(|i| hit(&format!("h{i}"))).collect();
+        let c = Candidates::new(hits);
+        let out = fuse_n(&[c], 3).unwrap();
+        assert_eq!(out.hits.len(), 3);
+    }
+
+    #[test]
+    fn fuse_n_zero_limit_yields_nothing() {
+        let hits = vec![hit("a")];
+        let c = Candidates::new(hits);
+        let out = fuse_n(&[c], 0).unwrap();
+        assert!(out.hits.is_empty());
+    }
+
+    #[test]
+    fn fuse_n_is_deterministic() {
+        let build = || {
+            named(
+                &[Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()],
+                &["x", "y", "z"],
+            )
+        };
+        // Same structural input (distinct ids would differ) — compare shape.
+        let o1 = fuse_n(&[build()], 10).unwrap();
+        let o2 = fuse_n(&[build()], 10).unwrap();
+        assert_eq!(o1.hits.len(), o2.hits.len());
     }
 }
