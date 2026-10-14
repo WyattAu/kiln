@@ -47,12 +47,40 @@ sample.
 under Kiln; candidate `QuestHive/Ayos`), trial `hax translate` on
 `money.rs`, compare generated types against the hand spec.
 
-## Queue (iterations 2–10, one per session)
+## Iteration 2 — 2026-10-14 — AXIS: locating + backing up the spec
 
-2. Locate Lean spec; hax trial on `money.rs` (spec generation)
-3. Money: exact-decimal semantics vs. other languages' money libs
-   (JS BigDecimal, Haskell's `Dhall`-style units, Zig's fixed-point);
-   property: no `f64` anywhere, conservation proofs in Lean
+**Found:** the spec is `Kiln/ecom-engine-spec` — LOCAL-ONLY until today
+(no origin remote; invisible to the Forgejo search). Twelve iterations
+of Lean proofs (`Omni.Money`, `Omni.Payment`, `Omni.Refund` — "iteration
+12" in the RefundLedger commit — plus commission, allowance, rrf), each
+matching the Rust port commits. Now pushed: `Kiln/ecom-engine-spec`,
+branch `master`.
+
+**Drift verdict (the loop's first real one): the spec is STRONGER than
+the implementation.** `Omni/Money.lean` puts currency at the type level
+(`Money c` — GBP/USD mixing does not typecheck; the safe-money design,
+Rene de Groot 2017). Rust `ecom_core::Money` has currency OUTSIDE the
+type — `decimal_money::CurrencyAmount` checks at runtime. The spec doc
+says so itself, in exactly the loop's vocabulary: "the first entry in
+the problems-other-languages-could-not-fix ledger".
+
+**Verdict: ADOPT (spec-driven refactor)** — `Money` gains a
+`PhantomData<C>` currency parameter with `type Money = Money<Gbp>` as
+the workspace alias: source-compatible with every existing call site,
+and cross-currency arithmetic becomes unrepresentable. That is
+iteration 3's axis (a full-session refactor: ecom-core first, then
+fix-forward the workspace, gate, and align the proof's relationship
+note from "deliberately stronger" to "now stronger *and* implemented").
+
+hax trial deferred one iteration — the spec is Lean 4 with Mathlib-free
+`powTen` cross-multiplication; hax's generated encoding should be
+diffed against this hand design (which is already better-shaped for
+fast builds) rather than adopted blind.
+
+## Queue (iterations 3–10, one per session)
+
+3. Money: type-level currency in Rust (`Money<C>` phantom parameter) —
+   the drift verdict above, source-compatible alias for GBP
 4. Refund ledger: double-entry invariants (Lean proof that
    `captured = refunded + refundable` holds in every constructor) —
    compare GitLab's refund-service postmortems
