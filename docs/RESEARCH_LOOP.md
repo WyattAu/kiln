@@ -102,3 +102,31 @@ fast builds) rather than adopted blind.
 - One axis per iteration; the RESEARCH step may say "don't".
 - Nothing lands without `./scripts/gate.sh` green.
 - Other-language comparisons must name the mechanism, not the vibes.
+
+## Iteration 3 design (pre-drafted for the next session)
+
+```rust
+// ecom-core/src/money.rs — currency at the type level (spec Omni.Money)
+pub trait Currency { const CODE: &'static str; }
+pub struct Gbp; pub struct Usd; pub struct Eur;   // …extensible
+impl Currency for Gbp { const CODE: &'static str = "GBP"; }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Money<C: Currency = Gbp>(Decimal, PhantomData<fn() -> C>);
+pub type Money = Money<Gbp>;   // source-compat: every existing call site
+
+impl<C: Currency> Money<C> {
+    pub fn checked_add(self, o: Self) -> Option<Self>;  // same C or no-op
+    pub fn convert<C2: Currency>(self, rate: Decimal) -> Money<C2>;
+    // NO cross-currency checked_add — unrepresentable, per Omni.Money
+}
+```
+
+Rules: `Money` alias keeps all 90+ existing call sites compiling;
+`PhantomData<fn() -> C>` keeps `Copy`; `convert` is the ONLY door
+between currencies and it takes an explicit rate (auditable). The
+property the Lean spec already proves (`no mixing`) becomes a compile
+error in Rust — spec and implementation finally make the same promise
+in the same strength. Gate + inventory update + proof-relationship
+note edit (`deliberately stronger` → `implemented`) all in the same
+commit.
