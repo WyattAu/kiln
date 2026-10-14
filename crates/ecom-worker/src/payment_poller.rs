@@ -11,6 +11,7 @@
 
 use anyhow::{Context, Result};
 use ecom_core::enums::PaymentStatus;
+use ecom_core::payment_lifecycle::{self, Event as LifecycleEvent, Status as LifecycleStatus};
 use ecom_db::repositories::order_repo::OrderRepo;
 use ecom_db::repositories::payment_repo::{PaymentRepo, PendingPayment};
 use rust_decimal::Decimal;
@@ -703,6 +704,25 @@ impl PaymentPoller {
             .unwrap_or(u128::MAX)
     }
 
+    /// Map a computed poller target to the lifecycle event that produces it.
+    ///
+    /// Completed <- Confirm (the chain verdict); Confirming <- StartConfirm
+    /// (funds observed, confirmations still accumulating). Other targets are
+    /// not the poller's to emit.
+    const fn lifecycle_event_for(status: PaymentStatus) -> Option<LifecycleEvent> {
+        match status {
+            PaymentStatus::Completed => Some(LifecycleEvent::Confirm),
+            PaymentStatus::Confirming => Some(LifecycleEvent::StartConfirm),
+            _ => None,
+        }
+    }
+
+    /// Whether the lifecycle's resulting status corresponds to the poller's
+    /// computed target (same lowercase name).
+    fn is_payment_status(next: LifecycleStatus, want: PaymentStatus) -> bool {
+        next.as_str() == want.to_string()
+    }
+
     async fn update_confirmations(
         &self,
         payment_id: Uuid,
@@ -717,6 +737,33 @@ impl PaymentPoller {
         } else {
             PaymentStatus::Confirming
         };
+
+        // Lifecycle gate: the computed status is validated as a legal
+        // transition from the payment's CURRENT status before the write.
+        // A stale poller or an out-of-order webhook is refused by the
+        // lifecycle (logged, skipped) instead of being applied -- the
+        // database's own status-guard remains as the structural backstop.
+        //
+        // Known statuses the lifecycle does not model (e.g. `abandoned`)
+        // skip the gate: the poller only ever sees pending/confirming rows,
+        // both modelled.
+        if let Some(basic) = repo.find_basic_by_id(payment_id).await?
+            && let (Some(current), Some(event)) = (
+                LifecycleStatus::parse(&basic.status),
+                Self::lifecycle_event_for(new_status),
+            )
+            && let Some(next) = payment_lifecycle::step(current, event)
+            && !Self::is_payment_status(next, new_status)
+        {
+            tracing::warn!(
+                payment_id = %payment_id,
+                current = %basic.status,
+                computed = %new_status,
+                resolved = ?next,
+                "lifecycle refused payment transition; skipping write"
+            );
+            return Ok(());
+        }
 
         repo.update_confirmation_status(
             payment_id,
