@@ -91,19 +91,25 @@ pub enum Event {
 /// `pending`/`confirming` (nothing to refund before capture), a second
 /// `refund`, and any transition out of `refunded`.
 #[must_use]
-pub fn step(from: Status, e: Event) -> Option<Status> {
+pub const fn step(from: Status, e: Event) -> Option<Status> {
     use Event::{Confirm, Expire, Fail, Refund, SelfHeal, StartConfirm};
-    use Status::*;
+    // match_same_arms is allowed here deliberately: the three completion
+    // edges (confirm, replay echo, expired self-heal) are semantically
+    // distinct -- different (state, event) pairs, documented and pinned by
+    // the reachability test -- whose destinations coincide. Merging them
+    // into one arm would hide which pairs are legal; the tests pin them.
+    #[allow(clippy::match_same_arms)]
     match (from, e) {
-        (Pending, StartConfirm) => Some(Confirming),
-        (Pending, Fail) => Some(Failed),
-        (Pending, Expire) => Some(Expired),
-        (Confirming, Confirm) => Some(Completed),
-        (Confirming, Fail) => Some(Failed),
-        (Confirming, Expire) => Some(Expired),
-        (Completed, Confirm) => Some(Completed), // replay echo
-        (Completed, Refund) => Some(Refunded),
-        (Expired, SelfHeal) => Some(Completed),
+        (Status::Pending, StartConfirm) => Some(Status::Confirming),
+        (Status::Pending | Status::Confirming, Fail) => Some(Status::Failed),
+        (Status::Pending | Status::Confirming, Expire) => Some(Status::Expired),
+        // Confirm from confirming completes the payment; from completed it is
+        // the replay echo (Stripe replay semantics: answered with the stored
+        // state, never re-executed). Same destination, different meaning --
+        // which the tests below pin separately.
+        (Status::Confirming | Status::Completed, Confirm) => Some(Status::Completed),
+        (Status::Completed, Refund) => Some(Status::Refunded),
+        (Status::Expired, SelfHeal) => Some(Status::Completed),
         _ => None,
     }
 }
@@ -190,22 +196,23 @@ mod tests {
     #[test]
     fn completed_is_reachable_only_via_confirm_or_self_heal() {
         // The strongest safety property: enumerate every (state, event) pair
-        // and assert the only edges INTO completed are the two documented
-        // ones. This is the formal version of "money never completes without
-        // confirmation".
+        // and assert the only edges INTO completed are the three documented
+        // ones (confirm, replay echo, expired self-heal). This is the formal
+        // version of "money never completes without confirmation".
         let statuses = [Pending, Confirming, Completed, Failed, Expired, Refunded];
         let events = [StartConfirm, Confirm, Fail, Expire, Refund, SelfHeal];
         for s in statuses {
             for e in events {
-                if let Some(next) = step(s, e) {
-                    if next == Completed {
-                        assert!(
-                            (s == Confirming && e == Confirm)
-                                || (s == Completed && e == Confirm)
-                                || (s == Expired && e == SelfHeal),
-                            "illegal edge into completed: {s:?} + {e:?}"
-                        );
-                    }
+                if let Some(next) = step(s, e)
+                    && next == Completed
+                {
+                    assert!(
+                        matches!(
+                            (s, e),
+                            (Confirming | Completed, Confirm) | (Expired, SelfHeal)
+                        ),
+                        "illegal edge into completed: {s:?} + {e:?}"
+                    );
                 }
             }
         }
