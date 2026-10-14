@@ -445,3 +445,42 @@ semantic half contributes nothing until products are embedded.
 | 3 | Reciprocal Rank Fusion, no caller yet | Cormack et al. 2009; WANDS NDCG | ✅ 15 tests |
 | 4 | Wire fusion into the live search route | Re-analysis: both retrievers already existed | ✅ 19 tests, RRF's first caller |
 | 5 | Bulk embedding backfill worker | idempotent/resumable job patterns | pending |
+
+
+## Cycle: payment lifecycle — spec, then implementation (2026-10-13/14)
+
+The full loop arc in one domain:
+
+1. **Lean spec** (`ecom-engine-spec`, Omni.Payment): the transition function
+   as a total, fail-closed match — every illegal transition `None`.
+2. **Rust port** (`ecom-core::payment_lifecycle`): `step`, `is_terminal`,
+   `carries_money_effects` + the reachability test enumerating every
+   (state, event) pair.
+3. **Live wiring** (`ecom-worker` poller): the computed status validated
+   against `step(current, event)` before the write; stale pollers refused
+   with a warn.
+4. **The model correction the wiring forced**: Pending + Confirm ->
+   Completed is legal — the crypto flow has no separate submission step.
+   The spec's Confirm-from-Confirming-only was too strict; the DB guard
+   (`WHERE status IN (pending, confirming)`) proved the real flow.
+5. **The process catch**: the poller commit shipped without the lifecycle
+   changes it compiles against (HEAD broken); caught by worktree-verify,
+   fixed in the next commit, root cause recorded.
+
+## Cycle: refund ledger + fuse_n (2026-10-13)
+
+- `ecom-core::RefundLedger` (15 tests): conservation under partial refunds,
+  the penny-after-full-refund refused — ported from Omni.Refund.
+- `fuse_n` (9 tests): the N-list fusion generalization in fused_search.rs —
+  the route stays on the proven two-list fuse() until a third retriever
+  lands.
+- `ecom-core::rrf`: accumulation monotonicity + strict accumulation over N
+  lists (Omni.RrfN's Rust counterparts).
+
+## Coordination protocol (two agents, one tree)
+
+Proven this cycle: the parallel session's Money<C> refactor breaks
+`cargo build` for the whole tree while in flight. The protocol:
+- each agent verifies HEAD in an isolated `git worktree` (build + tests),
+- treats the shared tree as the other's during their turn,
+- commits only its own staged files (never `git add -A`).
