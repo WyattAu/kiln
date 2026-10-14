@@ -59,6 +59,10 @@ pub struct BrandConfig {
     #[serde(default)]
     pub shipping: ShippingConfig,
 
+    /// Trade-services booking policy (services vertical).
+    #[serde(default)]
+    pub service: ServiceConfig,
+
     /// Contact information.
     #[serde(default)]
     pub contact: ContactInfo,
@@ -135,6 +139,7 @@ impl Default for BrandConfig {
             localization: LocalizationConfig::default(),
             currency: CurrencyConfig::default(),
             payments: PaymentConfig::default(),
+            service: ServiceConfig::default(),
             shipping: ShippingConfig::default(),
             contact: ContactInfo::default(),
             legal: LegalConfig::default(),
@@ -1902,7 +1907,17 @@ pub struct ZoneConfig {
 }
 
 /// Shipping zones and thresholds.
-///
+/// Trade-services booking policy (services vertical).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ServiceConfig {
+    /// Credential check types a resource must currently hold before
+    /// customers can book it (e.g. `["dbs"]` for tutoring, `["gas_safe"]`
+    /// for plumbing). Empty = no enforcement. See
+    /// `ops_service::schema::resource_valid_checks`.
+    #[serde(default)]
+    pub required_checks: Vec<String>,
+}
+
 /// Zones are a named map. The zone with `countries: None` is the
 /// catch-all fallback when no explicit country list matches.
 #[derive(Debug, Clone, Serialize, Deserialize)]

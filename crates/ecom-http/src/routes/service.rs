@@ -640,6 +640,24 @@ pub async fn book_quote(
     {
         return Err(CoreError::NotFound("resource not found or inactive".into()));
     }
+    // Credential enforcement: every check type the brand requires must
+    // be currently valid for the resource (see ESTATE_EXPANSION_DESIGN
+    // — tutoring DBS, carpentry gas-safe, same mechanism).
+    let required = &state.brand_config().service.required_checks;
+    if !required.is_empty() {
+        let valid =
+            ops_service::schema::resource_valid_checks(state.pool(), body.resource_id, Utc::now())
+                .await
+                .map_err(CoreError::from)?;
+        let missing: Vec<&String> = required.iter().filter(|r| !valid.contains(r)).collect();
+        if !missing.is_empty() {
+            let names: Vec<String> = missing.iter().map(|s| (*s).clone()).collect();
+            return Err(CoreError::Forbidden(format!(
+                "this resource is missing required credentials: {}",
+                names.join(", ")
+            )));
+        }
+    }
     let hours = ops_service::schema::get_resource_hours(state.pool(), body.resource_id)
         .await
         .map_err(CoreError::from)?;
