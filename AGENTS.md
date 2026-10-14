@@ -170,16 +170,16 @@ catch you.
 
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 252 | `ops-devices` | 16 |
-| `ecom-core` | 209 | `ecom-wallet` | 17 |
-| `ecom-worker` | 139 | `ops-dispatch` | 10 |
-| `ecom-db` | 71 | `ecom-realtime` | 7 |
+| `ecom-http` | 222 | `ops-devices` | 16 |
+| `ecom-core` | 235 | `ecom-wallet` | 17 |
+| `ecom-worker` | 136 | `ops-dispatch` | 10 |
+| `ecom-db` | 70 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 37 | | |
 
-**914 lib tests total**, plus the 12-test MCP protocol suite
+**944 lib tests total** (re-measured post-merge, 2026-10-14), plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).
