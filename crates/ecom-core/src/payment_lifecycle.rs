@@ -103,14 +103,58 @@ pub const fn step(from: Status, e: Event) -> Option<Status> {
         (Status::Pending, StartConfirm) => Some(Status::Confirming),
         (Status::Pending | Status::Confirming, Fail) => Some(Status::Failed),
         (Status::Pending | Status::Confirming, Expire) => Some(Status::Expired),
-        // Confirm from confirming completes the payment; from completed it is
-        // the replay echo (Stripe replay semantics: answered with the stored
-        // state, never re-executed). Same destination, different meaning --
-        // which the tests below pin separately.
-        (Status::Confirming | Status::Completed, Confirm) => Some(Status::Completed),
+        // Confirm applies from pending AND confirming: for crypto payments
+        // there is no separate submission step -- the chain verdict arrives
+        // whenever it arrives, and a fully-confirmed payment found still in
+        // pending completes directly (the poller's real flow, confirmed
+        // against update_confirmation_status's DB guard). From completed it
+        // is the replay echo (Stripe replay semantics: answered with the
+        // stored state, never re-executed).
+        (Status::Pending | Status::Confirming | Status::Completed, Confirm) => {
+            Some(Status::Completed)
+        }
+        // The poller re-observing an in-flight payment is an idempotent
+        // self-transition (same-state re-write legal).
+        (Status::Confirming, StartConfirm) => Some(Status::Confirming),
         (Status::Completed, Refund) => Some(Status::Refunded),
         (Status::Expired, SelfHeal) => Some(Status::Completed),
         _ => None,
+    }
+}
+
+/// Lowercase wire/database names, matching `PaymentStatus`'s Display and
+/// the `payment_status` Postgres enum — the bridge between the lifecycle
+/// model and the engine's stored string statuses.
+impl Status {
+    /// The lowercase database/API name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Confirming => "confirming",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Expired => "expired",
+            Self::Refunded => "refunded",
+        }
+    }
+
+    /// Parse the lowercase database/API name.
+    ///
+    /// Unknown names (e.g. `abandoned` — a status the lifecycle does not
+    /// model) return [`None`]; callers skip the lifecycle gate for statuses
+    /// it does not own rather than guessing.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "confirming" => Some(Self::Confirming),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "expired" => Some(Self::Expired),
+            "refunded" => Some(Self::Refunded),
+            _ => None,
+        }
     }
 }
 
@@ -150,11 +194,15 @@ mod tests {
 
     #[test]
     fn the_replay_echo_is_confined_to_completed() {
-        // Duplicate confirm: answered with the stored state (Stripe replay
-        // semantics) — but ONLY in completed. Confirming -> Confirm is the
-        // real completion edge; every other state refuses.
+        // Completed + confirm -> completed: the duplicate confirmation is
+        // answered with the stored state (Stripe replay semantics).
         assert_eq!(step(Completed, Confirm), Some(Completed));
-        assert_eq!(step(Pending, Confirm), None);
+        // Every other state refuses a bare confirm except via its own
+        // documented edge: pending completes DIRECTLY on the chain verdict
+        // (the crypto flow has no separate submission step), confirming
+        // completes on it, failed/expired/refunded refuse.
+        assert_eq!(step(Pending, Confirm), Some(Completed));
+        assert_eq!(step(Confirming, Confirm), Some(Completed));
         assert_eq!(step(Failed, Confirm), None);
         assert_eq!(step(Expired, Confirm), None);
         assert_eq!(step(Refunded, Confirm), None);
@@ -209,7 +257,7 @@ mod tests {
                     assert!(
                         matches!(
                             (s, e),
-                            (Confirming | Completed, Confirm) | (Expired, SelfHeal)
+                            (Pending | Confirming | Completed, Confirm) | (Expired, SelfHeal)
                         ),
                         "illegal edge into completed: {s:?} + {e:?}"
                     );
