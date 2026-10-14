@@ -293,6 +293,49 @@ impl ReviewRepo {
         .await
     }
 
+    /// Record a helpful vote with per-voter dedupe. Idempotent: a repeat
+    /// ballot from the same voter key returns the unchanged review with
+    /// `counted = false` (the count is only incremented on first ballot).
+    pub async fn vote_helpful(
+        &self,
+        id: Uuid,
+        voter_key: &str,
+    ) -> Result<(ReviewRow, bool), sqlx::Error> {
+        const ROWS: &str = "id, product_id, user_id, order_id, rating, title, body, is_verified, \
+                            is_approved, created_at, updated_at, verified_purchase, helpful_count, \
+                            images, response";
+        let mut tx = self.pool.begin().await?;
+        let inserted = sqlx::query(
+            r"INSERT INTO product_review_helpful_votes (review_id, voter_key)
+              VALUES ($1, $2)
+              ON CONFLICT (review_id, voter_key) DO NOTHING",
+        )
+        .bind(id)
+        .bind(voter_key)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0;
+        let review = if inserted {
+            sqlx::query_as::<_, ReviewRow>(&format!(
+                "UPDATE product_reviews SET helpful_count = helpful_count + 1, updated_at = now()
+                 WHERE id = $1 RETURNING {ROWS}"
+            ))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_as::<_, ReviewRow>(&format!(
+                "SELECT {ROWS} FROM product_reviews WHERE id = $1"
+            ))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?
+        };
+        tx.commit().await?;
+        Ok((review, inserted))
+    }
+
     /// Add an admin response to a review.
     pub async fn admin_respond(&self, id: Uuid, response: &str) -> Result<ReviewRow, sqlx::Error> {
         sqlx::query_as::<_, ReviewRow>(
