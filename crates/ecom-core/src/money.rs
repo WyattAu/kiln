@@ -5,7 +5,7 @@
 //! discount percentages, currency conversion factors).
 //!
 //! GBP is the implicit currency. Internally every operation is delegated
-//! to [`decimal_money::CurrencyAmount`] with [`decimal_money::Currency::GBP`]
+//! to [`decimal_money::CurrencyAmount`] with [`decimal_money::DmCurrency::GBP`]
 //! so that multi-currency and FX logic can be adopted incrementally
 //! without changing the external `Money(Decimal)` storage (kept
 //! `sqlx(transparent)` over `decimal(10,2)` for backwards compatibility).
@@ -19,18 +19,59 @@
 //! Prefer the checked variants wherever inputs are not provably
 //! bounded.
 
-use decimal_money::{Currency, CurrencyAmount};
+use decimal_money::{Currency as DmCurrency, CurrencyAmount};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 /// Default currency for all `Money` values (GBP).
-pub const MONEY_CURRENCY: Currency = Currency::GBP;
+pub const MONEY_CURRENCY: DmCurrency = DmCurrency::GBP;
+
+// ── Estate currencies (iteration 3 precursor — RESEARCH_LOOP.md) ────
+//
+// The Lean spec (`Omni.Money`) puts currency at the type level; this
+// trait is the Rust-side seam for the same idea. `Money` itself gains
+// its `PhantomData<C>` parameter in the next wave (a full-session
+// refactor with sqlx/serde bound work); these newtypes are its
+// inhabitants, ready now, so verticals can already name currencies in
+// their own types (e.g. `Amounted<Usd>` in a storefront kit).
+
+/// A currency usable at the type level. `CODE` is the ISO-4217
+/// alphabetic code.
+pub trait Currency {
+    /// ISO-4217 alphabetic code, e.g. `"GBP"`.
+    const CODE: &'static str;
+}
+
+/// Pounds sterling — the engine's default and (today) only settled
+/// currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Gbp;
+
+impl Currency for Gbp {
+    const CODE: &'static str = "GBP";
+}
+
+/// US dollars (reserved — `convert` door lands with `Money<C>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Usd;
+
+impl Currency for Usd {
+    const CODE: &'static str = "USD";
+}
+
+/// Euros (reserved).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Eur;
+
+impl Currency for Eur {
+    const CODE: &'static str = "EUR";
+}
 
 /// A monetary amount in a specific currency (implicitly GBP unless stated).
 ///
 /// Stored in `PostgreSQL` as `decimal(10,2)`. The inner `Decimal` is the
 /// canonical store; every constructor and arithmetic operation is routed
-/// through [`CurrencyAmount`] with [`Currency::GBP`] so that
+/// through [`CurrencyAmount`] with [`DmCurrency::GBP`] so that
 /// `decimal-money` is the source of truth for currency semantics.
 ///
 /// For multi-currency needs use [`Money::to_currency_amount`] /
@@ -48,8 +89,8 @@ impl Money {
 
     /// The currency this type represents.
     #[must_use]
-    pub const fn currency() -> Currency {
-        Currency::GBP
+    pub const fn currency() -> DmCurrency {
+        DmCurrency::GBP
     }
 
     /// Create from a [`Decimal`] value.
@@ -58,9 +99,9 @@ impl Money {
         Self(d)
     }
 
-    /// Convert into a [`CurrencyAmount`] with [`Currency::GBP`].
+    /// Convert into a [`CurrencyAmount`] with [`DmCurrency::GBP`].
     pub fn to_currency_amount(self) -> CurrencyAmount {
-        CurrencyAmount::new(self.0, Currency::GBP)
+        CurrencyAmount::new(self.0, DmCurrency::GBP)
     }
 
     /// Try to create a `Money` from a [`CurrencyAmount`].
@@ -70,7 +111,7 @@ impl Money {
     #[must_use]
     #[allow(clippy::needless_pass_by_value)]
     pub fn from_currency_amount(ca: CurrencyAmount) -> Option<Self> {
-        if ca.currency == Currency::GBP {
+        if ca.currency == DmCurrency::GBP {
             Some(Self(ca.amount))
         } else {
             None
@@ -79,11 +120,11 @@ impl Money {
 
     /// Create from pence (e.g., `Money::from_pence(499)` = £4.99).
     ///
-    /// Implemented via [`CurrencyAmount::new`] with [`Currency::GBP`] for
+    /// Implemented via [`CurrencyAmount::new`] with [`DmCurrency::GBP`] for
     /// currency-safe construction.
     #[must_use]
     pub fn from_pence(pence: i64) -> Self {
-        let ca = CurrencyAmount::new(Decimal::from(pence) / Decimal::from(100), Currency::GBP);
+        let ca = CurrencyAmount::new(Decimal::from(pence) / Decimal::from(100), DmCurrency::GBP);
         Self(ca.amount)
     }
 
@@ -176,7 +217,7 @@ impl std::ops::Add for Money {
     fn add(self, rhs: Self) -> Self {
         // Panics on overflow (Decimal::Add) — mirrors previous behaviour.
         // Currency check via debug_assert for GBP-only invariant.
-        debug_assert_eq!(Self::currency(), Currency::GBP);
+        debug_assert_eq!(Self::currency(), DmCurrency::GBP);
         Self(self.0 + rhs.0)
     }
 }
@@ -228,12 +269,12 @@ impl From<Money> for CurrencyAmount {
 impl TryFrom<CurrencyAmount> for Money {
     type Error = decimal_money::MoneyError;
     fn try_from(ca: CurrencyAmount) -> Result<Self, Self::Error> {
-        if ca.currency == Currency::GBP {
+        if ca.currency == DmCurrency::GBP {
             Ok(Self(ca.amount))
         } else {
             Err(decimal_money::MoneyError::CurrencyMismatch {
                 left: ca.currency.code().to_string(),
-                right: Currency::GBP.code().to_string(),
+                right: DmCurrency::GBP.code().to_string(),
             })
         }
     }
@@ -268,23 +309,23 @@ mod tests {
     fn to_currency_amount_is_gbp() {
         let m = Money::from_pence(1999);
         let ca = m.to_currency_amount();
-        assert_eq!(ca.currency, Currency::GBP);
+        assert_eq!(ca.currency, DmCurrency::GBP);
         assert_eq!(ca.amount, Decimal::new(1999, 2));
     }
 
     #[test]
     fn from_currency_amount_rejects_non_gbp() {
-        let usd = CurrencyAmount::new(Decimal::from(10), Currency::USD);
+        let usd = CurrencyAmount::new(Decimal::from(10), DmCurrency::USD);
         assert!(Money::from_currency_amount(usd).is_none());
-        let gbp = CurrencyAmount::new(Decimal::from(10), Currency::GBP);
+        let gbp = CurrencyAmount::new(Decimal::from(10), DmCurrency::GBP);
         assert!(Money::from_currency_amount(gbp).is_some());
     }
 
     #[test]
     fn try_from_currency_amount() {
-        let gbp = CurrencyAmount::new(Decimal::from(5), Currency::GBP);
+        let gbp = CurrencyAmount::new(Decimal::from(5), DmCurrency::GBP);
         assert!(Money::try_from(gbp).is_ok());
-        let eur = CurrencyAmount::new(Decimal::from(5), Currency::EUR);
+        let eur = CurrencyAmount::new(Decimal::from(5), DmCurrency::EUR);
         assert!(Money::try_from(eur).is_err());
     }
 
@@ -345,7 +386,7 @@ mod tests {
 
     #[test]
     fn currency_is_gbp() {
-        assert_eq!(Money::currency(), Currency::GBP);
-        assert_eq!(MONEY_CURRENCY, Currency::GBP);
+        assert_eq!(Money::currency(), DmCurrency::GBP);
+        assert_eq!(MONEY_CURRENCY, DmCurrency::GBP);
     }
 }
