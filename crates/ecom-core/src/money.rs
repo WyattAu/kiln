@@ -22,6 +22,7 @@
 use decimal_money::{Currency as DmCurrency, CurrencyAmount};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use std::marker::PhantomData;
 
 /// Default currency for all `Money` values (GBP).
 pub const MONEY_CURRENCY: DmCurrency = DmCurrency::GBP;
@@ -67,36 +68,151 @@ impl Currency for Eur {
     const CODE: &'static str = "EUR";
 }
 
-/// A monetary amount in a specific currency (implicitly GBP unless stated).
+/// A monetary amount tagged with its currency **at the type level**
+/// (the `Omni.Money` design — Rene de Groot's safe-money pattern).
 ///
-/// Stored in `PostgreSQL` as `decimal(10,2)`. The inner `Decimal` is the
-/// canonical store; every constructor and arithmetic operation is routed
-/// through [`CurrencyAmount`] with [`DmCurrency::GBP`] so that
-/// `decimal-money` is the source of truth for currency semantics.
+/// Arithmetic that would mix GBP with USD is not "checked at runtime
+/// and rejected" — it *does not typecheck*.
 ///
-/// For multi-currency needs use [`Money::to_currency_amount`] /
-/// [`Money::from_currency_amount`] and the `decimal-money` FX APIs
-/// directly.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, sqlx::Type,
-)]
-#[sqlx(transparent)]
-pub struct Money(pub Decimal);
+/// Stored in `PostgreSQL` as `decimal(10,2)` — transparently over
+/// [`Decimal`], so every existing column, query, and wire format is
+/// unchanged. The currency lives in a `PhantomData<fn() -> C>`: zero
+/// size, zero runtime cost, and it keeps the type `Copy` (the `fn()`
+/// indirection stops `Drop` from being inferred, which would break
+/// `Copy`).
+///
+/// The estate default is [`Gbp`]: `Money` is an alias for
+/// `Amounted<Gbp>`, so every existing call site compiles unchanged.
+/// Cross-currency arithmetic is unrepresentable; the one door between
+/// currencies is [`Amounted::convert`], which takes an explicit,
+/// auditable rate.
+///
+/// The GBP-only decimal-money surface ([`Amounted::to_currency_amount`],
+/// [`Amounted::from_pence`], [`Amounted::format_gbp`], …) remains on
+/// [`Amounted<Gbp>`] exactly where it was.
+pub struct Amounted<C: Currency>(pub Decimal, PhantomData<fn() -> C>);
 
-impl Money {
-    /// Zero monetary value (GBP 0.00).
-    pub const ZERO: Self = Self(Decimal::ZERO);
+/// The estate default: pounds sterling.
+pub type Money = Amounted<Gbp>;
 
-    /// The currency this type represents.
-    #[must_use]
-    pub const fn currency() -> DmCurrency {
-        DmCurrency::GBP
+impl<C: Currency> Clone for Amounted<C> {
+    fn clone(&self) -> Self {
+        *self
     }
+}
+
+impl<C: Currency> Copy for Amounted<C> {}
+
+impl<C: Currency> PartialEq for Amounted<C> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<C: Currency> Eq for Amounted<C> {}
+
+impl<C: Currency> PartialOrd for Amounted<C> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<C: Currency> Ord for Amounted<C> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+
+impl<C: Currency> std::hash::Hash for Amounted<C> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl<C: Currency> std::fmt::Debug for Amounted<C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Debug shows the currency — mismatches are visible in every
+        // test failure and log line.
+        write!(f, "{} {}", self.0, C::CODE)
+    }
+}
+
+impl<C: Currency> Amounted<C> {
+    /// Zero monetary value.
+    pub const ZERO: Self = Self(Decimal::ZERO, PhantomData);
 
     /// Create from a [`Decimal`] value.
     #[must_use]
     pub const fn from_decimal(d: Decimal) -> Self {
-        Self(d)
+        Self(d, PhantomData)
+    }
+
+    /// Safe addition. Returns `None` on overflow. Cross-currency
+    /// addition does not compile.
+    #[must_use]
+    pub fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(|d| Self(d, PhantomData))
+    }
+
+    /// Safe subtraction. Returns `None` on overflow.
+    #[must_use]
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(|d| Self(d, PhantomData))
+    }
+
+    /// Multiply by a scalar factor (e.g., quantity). Returns `None` on
+    /// overflow.
+    #[must_use]
+    pub fn checked_mul(self, factor: Decimal) -> Option<Self> {
+        self.0.checked_mul(factor).map(|d| Self(d, PhantomData))
+    }
+
+    /// Apply a percentage (0-100). Returns the percentage amount.
+    #[must_use]
+    pub fn percentage_of(self, percent: Decimal) -> Self {
+        Self(self.0 * percent / Decimal::from(100), PhantomData)
+    }
+
+    /// Is this amount strictly positive (> 0)?
+    #[must_use]
+    pub fn is_positive(self) -> bool {
+        self.0 > Decimal::ZERO
+    }
+
+    /// Is this amount zero?
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        self.0 == Decimal::ZERO
+    }
+
+    /// Is this amount negative (< 0)?
+    #[must_use]
+    pub fn is_negative(self) -> bool {
+        self.0 < Decimal::ZERO
+    }
+
+    /// Get the inner [`Decimal`] value.
+    #[must_use]
+    pub const fn as_decimal(self) -> Decimal {
+        self.0
+    }
+
+    /// The ONE door between currencies: convert at an explicit rate.
+    /// Auditable by construction — every conversion names its rate at
+    /// the call site.
+    ///
+    /// Returns `None` on overflow.
+    #[must_use]
+    pub fn convert<C2: Currency>(self, rate: Decimal) -> Option<Amounted<C2>> {
+        self.0.checked_mul(rate).map(|d| Amounted(d, PhantomData))
+    }
+}
+
+impl Amounted<Gbp> {
+    /// The currency this type represents (the estate default).
+    #[must_use]
+    pub const fn currency() -> DmCurrency {
+        DmCurrency::GBP
     }
 
     /// Convert into a [`CurrencyAmount`] with [`DmCurrency::GBP`].
@@ -104,7 +220,7 @@ impl Money {
         CurrencyAmount::new(self.0, DmCurrency::GBP)
     }
 
-    /// Try to create a `Money` from a [`CurrencyAmount`].
+    /// Try to create a GBP amount from a [`CurrencyAmount`].
     ///
     /// Returns `None` if the amount is not in GBP — prevents accidental
     /// mixing of currencies at the domain boundary.
@@ -112,23 +228,20 @@ impl Money {
     #[allow(clippy::needless_pass_by_value)]
     pub fn from_currency_amount(ca: CurrencyAmount) -> Option<Self> {
         if ca.currency == DmCurrency::GBP {
-            Some(Self(ca.amount))
+            Some(Self(ca.amount, PhantomData))
         } else {
             None
         }
     }
 
     /// Create from pence (e.g., `Money::from_pence(499)` = £4.99).
-    ///
-    /// Implemented via [`CurrencyAmount::new`] with [`DmCurrency::GBP`] for
-    /// currency-safe construction.
     #[must_use]
     pub fn from_pence(pence: i64) -> Self {
         let ca = CurrencyAmount::new(Decimal::from(pence) / Decimal::from(100), DmCurrency::GBP);
-        Self(ca.amount)
+        Self(ca.amount, PhantomData)
     }
 
-    /// Convert to pence (integer minor units) via [`CurrencyAmount`].
+    /// Convert to pence (integer minor units).
     ///
     /// Returns `None` if the scaled value does not fit in `i64` —
     /// impossible for `decimal(10,2)` column values but defended
@@ -136,73 +249,7 @@ impl Money {
     #[must_use]
     pub fn to_pence(self) -> Option<i64> {
         use rust_decimal::prelude::ToPrimitive;
-        let ca = self.to_currency_amount();
-        (ca.amount * Decimal::from(100)).to_i64()
-    }
-
-    /// Safe addition. Returns `None` on overflow or currency mismatch.
-    ///
-    /// Delegates to [`CurrencyAmount`] addition (GBP-only) and
-    /// [`Decimal::checked_add`] for overflow safety.
-    #[must_use]
-    pub fn checked_add(self, other: Self) -> Option<Self> {
-        // Currency safety via decimal-money: both are GBP so this
-        // will succeed; a future multi-currency Money would surface
-        // CurrencyMismatch as None.
-        let _ = (self.to_currency_amount() + other.to_currency_amount()).ok()?;
-        self.0.checked_add(other.0).map(Self)
-    }
-
-    /// Safe subtraction. Returns `None` on overflow or currency mismatch.
-    #[must_use]
-    pub fn checked_sub(self, other: Self) -> Option<Self> {
-        let _ = (self.to_currency_amount() - other.to_currency_amount()).ok()?;
-        self.0.checked_sub(other.0).map(Self)
-    }
-
-    /// Multiply by a scalar factor (e.g., quantity). Returns `None` on overflow.
-    ///
-    /// `decimal-money` has no scalar-mul; we validate the amount stays in
-    /// GBP and delegate the arithmetic to `Decimal::checked_mul`.
-    #[must_use]
-    pub fn checked_mul(self, factor: Decimal) -> Option<Self> {
-        // Keep currency invariant even though factor is scalar.
-        let _ = self.to_currency_amount();
-        self.0.checked_mul(factor).map(Self)
-    }
-
-    /// Apply a percentage discount (0-100). Returns the discount amount.
-    ///
-    /// Arithmetic is `amount * percent / 100` on the underlying Decimal,
-    /// but routed through the GBP [`CurrencyAmount`] for consistency.
-    #[must_use]
-    pub fn percentage_of(self, percent: Decimal) -> Self {
-        let ca = self.to_currency_amount();
-        Self(ca.amount * percent / Decimal::from(100))
-    }
-
-    /// Is this amount strictly positive (> 0)?
-    #[must_use]
-    pub fn is_positive(self) -> bool {
-        self.to_currency_amount().is_positive()
-    }
-
-    /// Is this amount zero?
-    #[must_use]
-    pub fn is_zero(self) -> bool {
-        self.to_currency_amount().is_zero()
-    }
-
-    /// Is this amount negative (< 0)?
-    #[must_use]
-    pub fn is_negative(self) -> bool {
-        self.to_currency_amount().is_negative()
-    }
-
-    /// Get the inner [`Decimal`] value.
-    #[must_use]
-    pub const fn as_decimal(self) -> Decimal {
-        self.0
+        (self.0 * Decimal::from(100)).to_i64()
     }
 
     /// Format with GBP symbol via `decimal-money` (e.g. "£19.99").
@@ -212,65 +259,63 @@ impl Money {
     }
 }
 
-impl std::ops::Add for Money {
+impl<C: Currency> std::ops::Add for Amounted<C> {
     type Output = Self;
     fn add(self, rhs: Self) -> Self {
         // Panics on overflow (Decimal::Add) — mirrors previous behaviour.
-        // Currency check via debug_assert for GBP-only invariant.
-        debug_assert_eq!(Self::currency(), DmCurrency::GBP);
-        Self(self.0 + rhs.0)
+        Self(self.0 + rhs.0, PhantomData)
     }
 }
 
-impl std::ops::AddAssign for Money {
+impl<C: Currency> std::ops::AddAssign for Amounted<C> {
     fn add_assign(&mut self, rhs: Self) {
         self.0 += rhs.0;
     }
 }
 
-impl std::ops::Sub for Money {
+impl<C: Currency> std::ops::Sub for Amounted<C> {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self {
-        Self(self.0 - rhs.0)
+        Self(self.0 - rhs.0, PhantomData)
     }
 }
 
-impl std::ops::SubAssign for Money {
+impl<C: Currency> std::ops::SubAssign for Amounted<C> {
     fn sub_assign(&mut self, rhs: Self) {
         self.0 -= rhs.0;
     }
 }
 
-impl std::ops::Mul<i32> for Money {
+impl<C: Currency> std::ops::Mul<i32> for Amounted<C> {
     type Output = Self;
     fn mul(self, rhs: i32) -> Self {
-        Self(self.0 * Decimal::from(rhs))
+        Self(self.0 * Decimal::from(rhs), PhantomData)
     }
 }
 
-impl From<Decimal> for Money {
+impl<C: Currency> From<Decimal> for Amounted<C> {
     fn from(d: Decimal) -> Self {
-        Self(d)
+        Self(d, PhantomData)
     }
 }
 
-impl From<Money> for Decimal {
-    fn from(m: Money) -> Self {
+impl<C: Currency> From<Amounted<C>> for Decimal {
+    fn from(m: Amounted<C>) -> Self {
         m.0
     }
 }
 
-impl From<Money> for CurrencyAmount {
-    fn from(m: Money) -> Self {
+impl From<Amounted<Gbp>> for CurrencyAmount {
+    fn from(m: Amounted<Gbp>) -> Self {
         m.to_currency_amount()
     }
 }
 
-impl TryFrom<CurrencyAmount> for Money {
+impl TryFrom<CurrencyAmount> for Amounted<Gbp> {
     type Error = decimal_money::MoneyError;
     fn try_from(ca: CurrencyAmount) -> Result<Self, Self::Error> {
         if ca.currency == DmCurrency::GBP {
-            Ok(Self(ca.amount))
+            Ok(Self(ca.amount, PhantomData))
         } else {
             Err(decimal_money::MoneyError::CurrencyMismatch {
                 left: ca.currency.code().to_string(),
@@ -280,11 +325,55 @@ impl TryFrom<CurrencyAmount> for Money {
     }
 }
 
-impl std::fmt::Display for Money {
+impl<C: Currency> std::fmt::Display for Amounted<C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Preserve previous plain-decimal display for backwards compat
         // (e.g. "19.99" not "£19.99"). Use `format_gbp()` for currency symbol.
         write!(f, "{}", self.0)
+    }
+}
+
+// ── Manual serde: the wire format is the bare decimal (string), byte-
+// identical to the pre-generic newtype. PhantomData is never emitted.
+
+impl<C: Currency> Serialize for Amounted<C> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.0, serializer)
+    }
+}
+
+impl<'de, C: Currency> Deserialize<'de> for Amounted<C> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let amount = serde::Deserialize::deserialize(deserializer)?;
+        Ok(Self(amount, PhantomData))
+    }
+}
+
+// ── Manual sqlx: transparent over Decimal, per the `#[sqlx(transparent)]`
+// behaviour of the pre-generic derive. Postgres-only, like the engine.
+
+impl<C: Currency> sqlx::Type<sqlx::Postgres> for Amounted<C> {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <Decimal as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+}
+
+impl<'q, C: Currency> sqlx::Encode<'q, sqlx::Postgres> for Amounted<C> {
+    fn encode_by_ref(
+        &self,
+        buf: &mut sqlx::postgres::PgArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        <Decimal as sqlx::Encode<'q, sqlx::Postgres>>::encode_by_ref(&self.0, buf)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Postgres> for Amounted<Gbp> {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        let d: Decimal = sqlx::Decode::<sqlx::Postgres>::decode(value)?;
+        Ok(Self(d, PhantomData))
     }
 }
 

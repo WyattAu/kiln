@@ -171,7 +171,7 @@ catch you.
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
 | `ecom-http` | 222 | `ops-devices` | 16 |
-| `ecom-core` | 235 | `ecom-wallet` | 17 |
+| `ecom-core` | 243 | `ecom-wallet` | 17 |
 | `ecom-worker` | 136 | `ops-dispatch` | 10 |
 | `ecom-db` | 70 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 7 |
@@ -179,7 +179,7 @@ catch you.
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 37 | | |
 
-**944 lib tests total** (re-measured post-merge, 2026-10-14), plus the 12-test MCP protocol suite
+**952 lib tests total** (re-measured 2026-10-15, post Money<C> refactor), plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).
