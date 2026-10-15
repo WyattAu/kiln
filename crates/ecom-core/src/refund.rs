@@ -102,6 +102,108 @@ impl RefundLedger {
     }
 }
 
+/// A processor-facing refund record's status, mirroring Stripe's refund
+/// lifecycle: pending, requires_action, succeeded, failed, canceled.
+///
+/// The distinction from the ledger matters: the *ledger* records money that
+/// has left (see [`RefundLedger::refund`]), while the *processor status*
+/// tracks whether the payer's financial partner has completed the return. A
+/// refund can be ledger-committed and processor-failed — at which point the
+/// ledger must release the hold ([`release`]), restoring the balance for a
+/// retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefundStatus {
+    /// The financial partners are processing the return.
+    Pending,
+    /// Customer action (bank details) is required before the return can run.
+    RequiresAction,
+    /// The money reached the customer.
+    Succeeded,
+    /// The return failed — the money never left; the ledger hold releases.
+    Failed,
+    /// The refund was canceled before completion; the hold releases.
+    Canceled,
+}
+
+/// Events that move a refund record through its lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefundEvent {
+    /// Customer submitted the requested bank details (from requires_action).
+    Respond,
+    /// The financial partners accepted the return.
+    Process,
+    /// The return definitively failed (declined, expired card, dispute...).
+    Fail,
+    /// The refund was canceled before completion (timeout, operator).
+    Cancel,
+}
+
+/// The refund-record transition function: **total, fail-closed**.
+///
+/// Transitions: pending succeeds (processed), is refused (partner decline),
+/// or is canceled; requires_action returns to pending when the customer
+/// submits their details, or fails when they never respond (Stripe's
+/// expiration threshold). Succeeded, failed, and canceled are terminal.
+/// Creation happens outside the machine: a refund record is born pending
+/// alongside its ledger commit.
+#[must_use]
+pub fn refund_step(from: RefundStatus, e: RefundEvent) -> Option<RefundStatus> {
+    use RefundEvent::{Cancel, Fail, Process, Respond};
+    use RefundStatus::*;
+    match (from, e) {
+        (Pending, Process) => Some(Succeeded),
+        (Pending, Fail | Cancel) => Some(Failed.or_canceled(e)),
+        (RequiresAction, Respond) => Some(Pending),
+        (RequiresAction, Fail | Cancel) => Some(Failed.or_canceled(e)),
+        _ => None,
+    }
+}
+
+impl RefundStatus {
+    fn or_canceled(self, e: RefundEvent) -> RefundStatus {
+        if e == RefundEvent::Cancel {
+            RefundStatus::Canceled
+        } else {
+            RefundStatus::Failed
+        }
+    }
+}
+
+/// **Release a failed or canceled refund's hold on the ledger** — the exact
+/// inverse of [`RefundLedger::refund`].
+///
+/// When a processor refund fails or is canceled, the money never reached the
+/// customer: the ledger's refunded total must shrink by `n` and the
+/// refundable balance grow by `n`, restoring the pre-refund state so the
+/// operation can be retried or replaced. Without this, a single failed
+/// processor refund would permanently strand the customer's money.
+///
+/// Stripe's failure-reason taxonomy (declined, expired card, insufficient
+/// funds, lost/stolen, dispute, unknown) is deliberately collapsed here:
+/// every failure has the same ledger consequence — release.
+#[must_use]
+pub fn release(l: RefundLedger, n: u64) -> Option<RefundLedger> {
+    if n <= l.refunded() {
+        Some(RefundLedger {
+            captured: l.captured(),
+            refunded: l.refunded() - n,
+        })
+    } else {
+        None
+    }
+}
+
+/// **The round-trip theorem**: a refund of `n` followed by its release
+/// restores the ledger exactly.
+///
+/// The property that makes failed-refund retries safe: after
+/// refund-then-release, the ledger is bit-identical to before the refund,
+/// so a retry (or a different rail entirely) starts from a clean state.
+#[must_use]
+pub fn refund_release_roundtrip(l: RefundLedger, n: u64) -> Option<RefundLedger> {
+    l.refund(n).as_ref().and_then(|after| release(*after, n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::RefundLedger;
