@@ -1,5 +1,27 @@
 # Spec Research Loop — papers → solutions → spec → proofs
 
+## Cycle 2 — iteration 1 (in progress): the hax trial
+
+**Blocker found, precisely:** hax is NOT cargo-installable. crates.io
+`hax` v0.0.0 is an unrelated memory-hacking library; the genuine
+components (`hax-subcommands`, `hax-cli-options`, `0.1.0-pre.1`) are
+pre-release support crates without a `cargo-hax` binary. Official
+distribution: **opam** (`opam install hax`) or pinned prebuilt bundles —
+and the toolchain requirement is real: hax drives `rustc` internals, so
+it pairs with specific nightly versions, not our pinned stable 1.96
+(`rust-toolchain.toml`). The translation itself emits `.lean` without
+Lean installed; only *building* the output needs Lean (elan).
+
+**Next session's setup (this machine is Arch/CachyOS):**
+1. `opam install hax` (opam is not on the fleet yet — install it first)
+   OR grab the prebuilt release bundle pinned to a nightly.
+2. `rustup toolchain install <hax's pinned nightly>` alongside 1.96
+   (rust-toolchain.toml stays authoritative for normal builds).
+3. `cargo +<nightly> hax into lean -i '--**'` inside ecom-core; diff the
+   generated `Money` encoding against `Omni/Money.lean`'s powTen style
+   (build-speed was the spec's stated reason for avoiding Mathlib —
+   the audit question is whether hax's output preserves that).
+
 A 10-iteration research program for the estate's formal spec
 (`ecom-core` ↔ Lean): pull the cutting edge, compare against other
 languages' solutions, land improvements in spec + Rust, adjust proofs,
