@@ -1387,6 +1387,31 @@ pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // is fixed with indexes, not LIMITs.
         "CREATE INDEX IF NOT EXISTS idx_orders_email ON public.orders (email)",
         "CREATE INDEX IF NOT EXISTS idx_orders_email_status ON public.orders (email, status)",
+        // ── Consent events (from 1790000139_create_consent_events).
+        // Cookie-banner choices (POST /api/v1/analytics/consent);
+        // repo-izes a table production created ad-hoc.
+        "CREATE TABLE IF NOT EXISTS public.consent_events (
+            id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            choice     TEXT NOT NULL,
+            analytics  BOOLEAN NOT NULL DEFAULT FALSE,
+            marketing  BOOLEAN NOT NULL DEFAULT FALSE,
+            functional BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT date_trunc('hour', now())
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_consent_events_created ON public.consent_events (created_at DESC)",
+        // ── Gift layer (from 1790000243_order_gift_fields — renumbered
+        // from the duplicate-version 1790000138 that aborted every fresh
+        // chain at first boot). Opt-in gift wrap + message on orders; the
+        // message prints on the packing slip. Postgres has no ADD
+        // CONSTRAINT IF NOT EXISTS, so the length check is guarded by a
+        // catalog probe.
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS gift_wrap BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS gift_message TEXT",
+        "DO $$ BEGIN \
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_orders_gift_message_len') THEN \
+         ALTER TABLE public.orders ADD CONSTRAINT chk_orders_gift_message_len \
+         CHECK (gift_message IS NULL OR length(gift_message) <= 500); \
+         END IF; END $$",
     ];
 
 /// This runs AFTER `run_migrations` and uses IF NOT EXISTS to be safe.

@@ -5,7 +5,7 @@
 //! 1. First gated boot on a converged DB: the gate must FAIL OPEN gracefully
 //!    (no marker row) and run the sweeps to convergence.
 //! 2. Second gated boot: both sweeps SKIP (zero statements → zero
-//!    `NOTIFY pgrst` → zero PostgREST schema-cache reloads).
+//!    `NOTIFY pgrst` → zero `PostgREST` schema-cache reloads).
 //! 3. `KP_FORCE_BOOT_DDL=1` bypasses the skip.
 //!
 //! Requires `DATABASE_URL` pointing at a database with the production

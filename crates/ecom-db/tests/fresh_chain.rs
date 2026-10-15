@@ -69,6 +69,9 @@ async fn fresh_chain_converges_with_boot_patches() {
         "notification_queue",
         "loyalty_accounts",
         "inventory_movements",
+        "consent_events",
+        "fsms_exceptions",
+        "fsms_logs",
     ];
     for t in tables {
         let ok: bool = sqlx::query_scalar(&format!("SELECT to_regclass('public.{t}') IS NOT NULL"))
@@ -89,6 +92,9 @@ async fn fresh_chain_converges_with_boot_patches() {
         ("product_variants", "is_vegetarian"),
         ("product_variants", "allergens"),
         ("subscriptions", "updated_at"),
+        ("delivery_run_stops", "door_label"),
+        ("orders", "gift_wrap"),
+        ("orders", "gift_message"),
     ];
     for (table, column) in columns {
         let n: i64 = sqlx::query_scalar(
