@@ -77,13 +77,48 @@ hax trial deferred one iteration — the spec is Lean 4 with Mathlib-free
 diffed against this hand design (which is already better-shaped for
 fast builds) rather than adopted blind.
 
+## Iteration 4 — 2026-10-15 — AXIS: refund double-entry invariants
+
+**Consumed.** The parallel session landed the full refund machine while
+this loop was building the money refactor: `6ffdf39` (refund-record
+lifecycle + ledger release), `dda2964` (RefundLedger, ported from Lean
+iteration 12), `d4ba365` (8 pinning tests: reachability count, round-
+trip sweep). The invariant this iteration would have proven —
+`captured = refunded + refundable`, conservation under partial refunds
+— is already implemented AND pinned. No action; recorded as the loop's
+first "another agent consumed the axis" case.
+
+## Iteration 5 — 2026-10-15 — AXIS: booking serialization — CRDTs vs. the exclusion constraint
+
+**Research:** Bailis et al., *Coordination Avoidance in Database
+Systems* (arXiv:1402.2237) — invariant confluence gives a necessary and
+sufficient condition for coordination-free execution: if merging two
+states that each satisfy the invariant can produce a state that violates
+it, coordination is REQUIRED.
+
+**Applied to booking:** our invariants are overlap-freedom (a resource's
+window holds one job) and seat-capacity. Overlap-freedom is **not
+invariant-confluent**: two coordination-free replicas can each book
+locally-valid windows and merge into a double-booking. Convergence (what
+CRDTs guarantee) is not invariant preservation — a two-party OR-Set of
+bookings converges to a state containing BOTH conflicting bookings.
+
+**Verdict: KEEP the exclusion constraint; researched "no" on CRDTs for
+claims.** CRDTs solve availability of *mergeable* state; claims are not
+mergeable without violating the invariant. The paper names the correct
+future structure: coordinate ONLY on the claims (per-resource primary
+ownership — every booking for resource X routes to one node), keep
+everything else coordination-free. That is a deployment-topology note
+for a multi-region wave, not a code change today. The seat-count
+`FOR UPDATE` claim is the same class and also stays.
+
+**Queue update:** iterations 6-10 unchanged (session types, pagination,
+capabilities, errors, hax audit).
+
 ## Queue (iterations 3–10, one per session)
 
 3. Money: type-level currency in Rust (`Money<C>` phantom parameter) —
    the drift verdict above, source-compatible alias for GBP
-4. Refund ledger: double-entry invariants (Lean proof that
-   `captured = refunded + refundable` holds in every constructor) —
-   compare GitLab's refund-service postmortems
 5. Scheduling/booking: linear-capacity claims vs. CRDT availability
    (research: Shi, Antidote); is the exclusion constraint the right
    serialization point?
