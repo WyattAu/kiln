@@ -1,14 +1,16 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::review_repo::{
     CreateReview, ReviewFilters, ReviewRow, ReviewWithProduct,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::middleware::auth::{MaybeUser, RequireAdmin};
+use crate::middleware::auth::{AuthUser, MaybeUser, RequireAdmin};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -235,8 +237,15 @@ pub struct VendorReviewsResponse {
 }
 
 /// POST /api/v1/reviews/:id/helpful - upvote a review as helpful.
+///
+/// Public endpoint (anonymous votes are legitimate), so ballots dedupe on a
+/// voter key: the authenticated user id when a session is present, else a
+/// stable hash of (client ip, user agent). Repeat ballots are idempotent —
+/// the count only moves on a voter's first vote.
 pub async fn mark_review_helpful(
     State(state): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<ReviewRow>>, CoreError> {
     let repo = state.review_repo();
@@ -251,8 +260,36 @@ pub async fn mark_review_helpful(
         ));
     }
 
-    let updated = repo.increment_helpful(id).await?;
+    let voter_key = helpful_voter_key(user.as_ref(), &headers);
+    let (updated, _) = repo.vote_helpful(id, &voter_key).await?;
     Ok(Json(ApiResponse::ok(updated)))
+}
+
+/// Stable per-voter dedupe key: authenticated users get their user id;
+/// anonymous voters get a truncated hash of (client ip, user agent) — the
+/// same signals the public rate limiter trusts (CF-Connecting-IP at the
+/// edge, X-Forwarded-For behind it).
+fn helpful_voter_key(user: Option<&AuthUser>, headers: &HeaderMap) -> String {
+    if let Some(u) = user {
+        return format!("u:{}", u.user_id);
+    }
+    let ip = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(',').next().map(str::trim).map(str::to_owned))
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let digest = Sha256::digest(format!("{ip}|{ua}"));
+    format!("a:{}", hex::encode(&digest[..16]))
 }
 
 /// GET /api/v1/admin/reviews - list all reviews (admin)

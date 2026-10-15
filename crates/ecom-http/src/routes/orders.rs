@@ -1050,21 +1050,23 @@ async fn create_order_uncached(
     // ── Phase 8: Send order confirmation email ───────────────────
     send_order_confirmation_email(
         state,
-        &body,
-        &order_items_data,
-        order_id,
-        &order_number,
-        token,
-        subtotal,
-        shipping,
-        discount_amount,
-        insurance_fee,
-        total,
-        &display_currency,
-        display_total,
-        now,
-        body.shipping_address.clone(),
-        &body.payment_method,
+        OrderConfirmationEmailCtx {
+            body: &body,
+            order_items_data: &order_items_data,
+            order_id,
+            order_number: &order_number,
+            token,
+            subtotal,
+            shipping,
+            discount: discount_amount,
+            insurance_fee,
+            order_total: total,
+            display_currency: &display_currency,
+            display_total,
+            created_at: now,
+            shipping_address: body.shipping_address.clone(),
+            payment_method: &body.payment_method,
+        },
     )
     .await;
 
@@ -1667,88 +1669,51 @@ fn gift_message_for_email(body: &CreateOrderRequest) -> Option<String> {
     }
 }
 
-/// Send order confirmation email via notification service or email queue.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-async fn send_order_confirmation_email(
-    state: &AppState,
-    body: &CreateOrderRequest,
-    order_items_data: &[(
+/// Everything `send_order_confirmation_email` needs besides `state`, bundled
+/// (the old 16-arg signature tripped `clippy::too_many_arguments`; this
+/// refactor replaces the allow-suppression the parallel session had added).
+struct OrderConfirmationEmailCtx<'a> {
+    body: &'a CreateOrderRequest,
+    order_items_data: &'a [(
         VariantForOrder,
         i32,
         Vec<SelectedExtra>,
         Vec<SelectedModifierGroup>,
     )],
     order_id: Uuid,
-    order_number: &str,
+    order_number: &'a str,
     token: Uuid,
     subtotal: Decimal,
     shipping: Decimal,
     discount: Decimal,
     insurance_fee: Decimal,
     order_total: Decimal,
-    display_currency: &str,
+    display_currency: &'a str,
     display_total: Decimal,
     created_at: chrono::DateTime<chrono::Utc>,
     shipping_address: Option<serde_json::Value>,
-    payment_method: &str,
-) {
-    // Product thumbnails for the confirmation email: resolved from the
-    // persisted order items (LEFT JOIN to product_variants.image_url) so
-    // the email and the order page show the same images.
-    let image_map: std::collections::HashMap<Uuid, Option<String>> = state
-        .order_repo()
-        .get_items(order_id)
-        .await
-        .map(|rows| {
-            rows.into_iter()
-                .map(|i| (i.product_variant_id, i.image_url))
-                .collect()
-        })
-        .unwrap_or_default();
+    payment_method: &'a str,
+}
 
-    let items_email: Vec<OrderItemData> = order_items_data
-        .iter()
-        .map(|(v, qty, line_extras, line_groups)| {
-            let extras_total: Decimal = line_extras
-                .iter()
-                .map(|e| e.price)
-                .chain(
-                    line_groups
-                        .iter()
-                        .flat_map(|g| g.options.iter())
-                        .map(|o| o.price_delta),
-                )
-                .fold(Decimal::ZERO, |a, b| a + b);
-            let mut extras_display: Vec<String> = line_extras
-                .iter()
-                .map(|e| format!("{} (£{})", e.name, e.price))
-                .collect();
-            for group in line_groups {
-                for option in &group.options {
-                    extras_display.push(format!(
-                        "{} — {} (£{})",
-                        group.name, option.name, option.price_delta
-                    ));
-                }
-            }
-            OrderItemData {
-                product_name: v.product_name.clone(),
-                variant_name: v.name.clone(),
-                price: format_amount(v.price + extras_total),
-                quantity: *qty,
-                line_total: format_amount((v.price + extras_total) * Decimal::from(*qty)),
-                image_url: image_map.get(&v.id).cloned().flatten(),
-                allergens: v.allergens.clone().unwrap_or_default(),
-                extras: extras_display,
-                notes: body
-                    .items
-                    .iter()
-                    .find(|i| i.variant_id == v.id)
-                    .and_then(|i| i.notes.clone()),
-            }
-        })
-        .collect();
-
+async fn send_order_confirmation_email(state: &AppState, ctx: OrderConfirmationEmailCtx<'_>) {
+    let OrderConfirmationEmailCtx {
+        body,
+        order_items_data,
+        order_id,
+        order_number,
+        token,
+        subtotal,
+        shipping,
+        discount,
+        insurance_fee,
+        order_total,
+        display_currency,
+        display_total,
+        created_at,
+        shipping_address,
+        payment_method,
+    } = ctx;
+    let items_email = build_order_email_items(state, body, order_items_data, order_id).await;
     let total_display = format_amount(order_total);
     let shipping_display = format_amount(shipping);
     // Always rendered: the template shows the insurance line even when the
@@ -1810,97 +1775,209 @@ async fn send_order_confirmation_email(
             tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
         }
     } else if let Some(sender) = state.email_sender() {
-        let token_str = token.to_string();
-
-        // Base from the same globals `render_email` uses below, so the link
-        // matches the locale the template is actually rendered with. When no
-        // globals are configured `render_email` returns None and no email is
-        // sent, so an empty URL here is unreachable in output.
-        let wire_payment_url = if payment_method == "wire_transfer" {
-            state.email_globals().map_or_else(String::new, |g| {
-                format!(
-                    "{}/payment/wire?token={token}&order_id={order_id}",
-                    g.storefront_base_url,
-                )
-            })
-        } else {
-            String::new()
-        };
-
-        let data = OrderConfirmationData {
-            first_name: body.first_name.clone(),
-            order_number: order_number.to_string(),
-            order_date: order_date_display.clone(),
-            total: total_display.clone(),
-            shipping: shipping_display,
-            insurance_fee: insurance_display,
-            insurance_selected: body.shipping_insurance,
-            subtotal: format_amount(subtotal),
-            discount: if discount.is_zero() {
-                String::new()
-            } else {
-                format_amount(discount)
-            },
-            item_count: items_email.len(),
-            items: items_email,
-            order_token: token_str,
-            wire_payment_url,
-            shipping_address: shipping_address_display,
-            payment_method_key: payment_method_key.clone(),
-            currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
+        send_order_confirmation_direct(
+            state,
+            body,
+            sender,
+            items_email,
+            order_id,
+            order_number,
+            token,
+            subtotal,
+            discount,
+            total_display,
+            shipping_display,
+            insurance_display,
             display_total_hint,
-            notes: body.notes.as_ref().and_then(|s| {
-                let t = s.trim();
-                if t.is_empty() {
-                    None
-                } else {
-                    Some(t[..t.len().min(500)].to_string())
-                }
-            }),
-            gift_wrap: body.gift_wrap.unwrap_or(false),
-            gift_message: gift_message_for_email(body),
-        };
+            order_date_display,
+            shipping_address_display,
+            payment_method_key,
+        )
+        .await;
+    }
+}
 
-        // Render the template if email globals are configured; otherwise
-        // skip the email (better than sending a malformed one with no brand
-        // info, footer, or links). The customer's checkout locale drives both
-        // the body translation and the subject line.
-        let globals = state
-            .email_globals()
-            .cloned()
-            .map(|g| g.with_locale(body.locale.clone()));
-        match globals.as_ref().map(|g| {
-            ecom_email::templates::render(
-                ecom_email::templates::template_names::ORDER_CONFIRMATION,
-                &data,
-                g,
+/// Direct-send path (no notification worker configured): render the
+/// confirmation template with the email globals and hand it to the sender.
+#[allow(clippy::too_many_arguments)]
+async fn send_order_confirmation_direct(
+    state: &AppState,
+    body: &CreateOrderRequest,
+    sender: &ecom_worker::EmailSender,
+    items_email: Vec<OrderItemData>,
+    order_id: Uuid,
+    order_number: &str,
+    token: Uuid,
+    subtotal: Decimal,
+    discount: Decimal,
+    total_display: String,
+    shipping_display: String,
+    insurance_display: String,
+    display_total_hint: String,
+    order_date_display: String,
+    shipping_address_display: Option<String>,
+    payment_method_key: String,
+) {
+    let token_str = token.to_string();
+
+    // Base from the same globals `render_email` uses below, so the link
+    // matches the locale the template is actually rendered with. When no
+    // globals are configured `render_email` returns None and no email is
+    // sent, so an empty URL here is unreachable in output.
+    let wire_payment_url = if body.payment_method == "wire_transfer" {
+        state.email_globals().map_or_else(String::new, |g| {
+            format!(
+                "{}/payment/wire?token={token}&order_id={order_id}",
+                g.storefront_base_url,
             )
-        }) {
-            Some(Ok(html)) => {
-                let subject = globals.as_ref().map_or_else(
-                    || format!("Order Confirmation - {order_number}"),
-                    |g| {
-                        ecom_email::i18n::subject(
-                            &g.locale,
-                            "subject_order_confirmation",
-                            &[("order_number", order_number)],
-                        )
-                    },
-                );
-                if let Err(e) = sender.send(&body.email, &subject, &html).await {
-                    tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
-                }
+        })
+    } else {
+        String::new()
+    };
+
+    let data = OrderConfirmationData {
+        first_name: body.first_name.clone(),
+        order_number: order_number.to_string(),
+        order_date: order_date_display,
+        total: total_display,
+        shipping: shipping_display,
+        insurance_fee: insurance_display,
+        insurance_selected: body.shipping_insurance,
+        subtotal: format_amount(subtotal),
+        discount: if discount.is_zero() {
+            String::new()
+        } else {
+            format_amount(discount)
+        },
+        item_count: items_email.len(),
+        items: items_email,
+        order_token: token_str,
+        wire_payment_url,
+        shipping_address: shipping_address_display,
+        payment_method_key: payment_method_key.clone(),
+        currency: DEFAULT_ORDER_EMAIL_CURRENCY.to_string(),
+        display_total_hint,
+        notes: body.notes.as_ref().and_then(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t[..t.len().min(500)].to_string())
             }
-            Some(Err(e)) => {
-                tracing::warn!(error = %e, "Failed to render order confirmation template");
-            }
-            None => {
-                tracing::warn!(
-                    "Email globals not configured — skipping direct-send order confirmation"
-                );
+        }),
+        gift_wrap: body.gift_wrap.unwrap_or(false),
+        gift_message: gift_message_for_email(body),
+    };
+
+    // Render the template if email globals are configured; otherwise skip
+    // the email (better than sending a malformed one with no brand info,
+    // footer, or links). The customer's checkout locale drives both the body
+    // translation and the subject line.
+    let globals = state
+        .email_globals()
+        .cloned()
+        .map(|g| g.with_locale(body.locale.clone()));
+    match globals.as_ref().map(|g| {
+        ecom_email::templates::render(
+            ecom_email::templates::template_names::ORDER_CONFIRMATION,
+            &data,
+            g,
+        )
+    }) {
+        Some(Ok(html)) => {
+            let subject = globals.as_ref().map_or_else(
+                || format!("Order Confirmation - {order_number}"),
+                |g| {
+                    ecom_email::i18n::subject(
+                        &g.locale,
+                        "subject_order_confirmation",
+                        &[("order_number", order_number)],
+                    )
+                },
+            );
+            if let Err(e) = sender.send(&body.email, &subject, &html).await {
+                tracing::warn!(error = %e, "Failed to enqueue order confirmation email");
             }
         }
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "Failed to render order confirmation template");
+        }
+        None => {
+            tracing::warn!(
+                "Email globals not configured — skipping direct-send order confirmation"
+            );
+        }
     }
+}
+
+/// Product thumbnails + per-line display strings for the confirmation email:
+/// resolved from the persisted order items (LEFT JOIN to
+/// `product_variants.image_url`) so the email and the order page show the
+/// same images.
+async fn build_order_email_items(
+    state: &AppState,
+    body: &CreateOrderRequest,
+    order_items_data: &[(
+        VariantForOrder,
+        i32,
+        Vec<SelectedExtra>,
+        Vec<SelectedModifierGroup>,
+    )],
+    order_id: Uuid,
+) -> Vec<OrderItemData> {
+    let image_map: std::collections::HashMap<Uuid, Option<String>> = state
+        .order_repo()
+        .get_items(order_id)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|i| (i.product_variant_id, i.image_url))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    order_items_data
+        .iter()
+        .map(|(v, qty, line_extras, line_groups)| {
+            let extras_total: Decimal = line_extras
+                .iter()
+                .map(|e| e.price)
+                .chain(
+                    line_groups
+                        .iter()
+                        .flat_map(|g| g.options.iter())
+                        .map(|o| o.price_delta),
+                )
+                .fold(Decimal::ZERO, |a, b| a + b);
+            let mut extras_display: Vec<String> = line_extras
+                .iter()
+                .map(|e| format!("{} (£{})", e.name, e.price))
+                .collect();
+            for group in line_groups {
+                for option in &group.options {
+                    extras_display.push(format!(
+                        "{} — {} (£{})",
+                        group.name, option.name, option.price_delta
+                    ));
+                }
+            }
+            OrderItemData {
+                product_name: v.product_name.clone(),
+                variant_name: v.name.clone(),
+                price: format_amount(v.price + extras_total),
+                quantity: *qty,
+                line_total: format_amount((v.price + extras_total) * Decimal::from(*qty)),
+                image_url: image_map.get(&v.id).cloned().flatten(),
+                allergens: v.allergens.clone().unwrap_or_default(),
+                extras: extras_display,
+                notes: body
+                    .items
+                    .iter()
+                    .find(|i| i.variant_id == v.id)
+                    .and_then(|i| i.notes.clone()),
+            }
+        })
+        .collect()
 }
 
 /// POST /api/v1/orders/lookup - find order by email + order number

@@ -1409,6 +1409,13 @@ impl ReviewPort for ReviewAdapter {
     async fn increment_helpful(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error> {
         self.repo.increment_helpful(id).await
     }
+    async fn vote_helpful(
+        &self,
+        id: Uuid,
+        voter_key: &str,
+    ) -> Result<(review_repo::ReviewRow, bool), sqlx::Error> {
+        self.repo.vote_helpful(id, voter_key).await
+    }
     async fn admin_respond(
         &self,
         id: Uuid,

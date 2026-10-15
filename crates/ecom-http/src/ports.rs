@@ -824,6 +824,14 @@ pub trait ReviewPort: Send + Sync {
         order_id: Uuid,
     ) -> Result<review_repo::ReviewRow, sqlx::Error>;
     async fn increment_helpful(&self, id: Uuid) -> Result<review_repo::ReviewRow, sqlx::Error>;
+    /// Dedupe-aware helpful vote: inserts the voter ballot, increments the
+    /// count only on a voter's first vote. Returns the review and whether
+    /// this ballot was newly counted.
+    async fn vote_helpful(
+        &self,
+        id: Uuid,
+        voter_key: &str,
+    ) -> Result<(review_repo::ReviewRow, bool), sqlx::Error>;
     async fn admin_respond(
         &self,
         id: Uuid,
