@@ -103,7 +103,7 @@ impl RefundLedger {
 }
 
 /// A processor-facing refund record's status, mirroring Stripe's refund
-/// lifecycle: pending, requires_action, succeeded, failed, canceled.
+/// lifecycle: `pending`, `requires_action`, `succeeded`, `failed`, `canceled`.
 ///
 /// The distinction from the ledger matters: the *ledger* records money that
 /// has left (see [`RefundLedger::refund`]), while the *processor status*
@@ -128,7 +128,7 @@ pub enum RefundStatus {
 /// Events that move a refund record through its lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefundEvent {
-    /// Customer submitted the requested bank details (from requires_action).
+    /// Customer submitted the requested bank details (from `requires_action`).
     Respond,
     /// The financial partners accepted the return.
     Process,
@@ -141,31 +141,24 @@ pub enum RefundEvent {
 /// The refund-record transition function: **total, fail-closed**.
 ///
 /// Transitions: pending succeeds (processed), is refused (partner decline),
-/// or is canceled; requires_action returns to pending when the customer
+/// or is canceled; `requires_action` returns to `pending` when the customer
 /// submits their details, or fails when they never respond (Stripe's
 /// expiration threshold). Succeeded, failed, and canceled are terminal.
 /// Creation happens outside the machine: a refund record is born pending
 /// alongside its ledger commit.
 #[must_use]
-pub fn refund_step(from: RefundStatus, e: RefundEvent) -> Option<RefundStatus> {
+pub const fn refund_step(from: RefundStatus, e: RefundEvent) -> Option<RefundStatus> {
     use RefundEvent::{Cancel, Fail, Process, Respond};
-    use RefundStatus::*;
+    use RefundStatus::{Canceled, Failed, Pending, RequiresAction, Succeeded};
+    // Six legal edges: partner decline lands `failed` from either
+    // non-terminal state, and so does cancellation (timeout or operator) —
+    // same destinations, different meanings, which the tests pin separately.
     match (from, e) {
         (Pending, Process) => Some(Succeeded),
-        (Pending, Fail | Cancel) => Some(Failed.or_canceled(e)),
         (RequiresAction, Respond) => Some(Pending),
-        (RequiresAction, Fail | Cancel) => Some(Failed.or_canceled(e)),
+        (Pending | RequiresAction, Fail) => Some(Failed),
+        (Pending | RequiresAction, Cancel) => Some(Canceled),
         _ => None,
-    }
-}
-
-impl RefundStatus {
-    fn or_canceled(self, e: RefundEvent) -> RefundStatus {
-        if e == RefundEvent::Cancel {
-            RefundStatus::Canceled
-        } else {
-            RefundStatus::Failed
-        }
     }
 }
 
@@ -182,7 +175,7 @@ impl RefundStatus {
 /// funds, lost/stolen, dispute, unknown) is deliberately collapsed here:
 /// every failure has the same ledger consequence — release.
 #[must_use]
-pub fn release(l: RefundLedger, n: u64) -> Option<RefundLedger> {
+pub const fn release(l: RefundLedger, n: u64) -> Option<RefundLedger> {
     if n <= l.refunded() {
         Some(RefundLedger {
             captured: l.captured(),
@@ -206,7 +199,9 @@ pub fn refund_release_roundtrip(l: RefundLedger, n: u64) -> Option<RefundLedger>
 
 #[cfg(test)]
 mod tests {
-    use super::RefundLedger;
+    use super::{
+        RefundEvent, RefundLedger, RefundStatus, refund_release_roundtrip, refund_step, release,
+    };
 
     #[allow(dead_code)]
     fn ledger(captured: u64, refunded: u64) -> RefundLedger {
@@ -310,5 +305,122 @@ mod tests {
         let _ = l.refund(1000);
         assert_eq!(l.refunded(), 0, "original ledger unchanged");
         assert_eq!(l.refundable(), 4200, "original balance unchanged");
+    }
+
+    // ── RefundStatus machine ───────────────────────────────────────────
+
+    #[test]
+    fn refund_machine_happy_paths() {
+        use RefundEvent::{Cancel, Fail, Process, Respond};
+        use RefundStatus::*;
+        assert_eq!(refund_step(Pending, Process), Some(Succeeded));
+        assert_eq!(refund_step(Pending, Fail), Some(Failed));
+        assert_eq!(refund_step(Pending, Cancel), Some(Canceled));
+        assert_eq!(refund_step(RequiresAction, Respond), Some(Pending));
+        assert_eq!(refund_step(RequiresAction, Fail), Some(Failed));
+        assert_eq!(refund_step(RequiresAction, Cancel), Some(Canceled));
+    }
+
+    #[test]
+    fn refund_machine_terminal_states_accept_nothing() {
+        use RefundEvent::{Cancel, Fail, Process, Respond};
+        // Every terminal state refuses every event — None, never a panic.
+        for from in [
+            RefundStatus::Succeeded,
+            RefundStatus::Failed,
+            RefundStatus::Canceled,
+        ] {
+            for e in [Respond, Process, Fail, Cancel] {
+                assert_eq!(refund_step(from, e), None, "{from:?} must be terminal");
+            }
+        }
+    }
+
+    #[test]
+    fn refund_machine_enumeration_count_is_pinned() {
+        use RefundEvent::{Cancel, Fail, Process, Respond};
+        // 5 states × 4 events = 20 pairs; exactly 6 are legal. The count is
+        // the invariant: a model change moves it and forces a conscious
+        // decision (same discipline as payment_lifecycle's reachability test).
+        let mut legal = 0;
+        for from in [
+            RefundStatus::Pending,
+            RefundStatus::RequiresAction,
+            RefundStatus::Succeeded,
+            RefundStatus::Failed,
+            RefundStatus::Canceled,
+        ] {
+            for e in [Respond, Process, Fail, Cancel] {
+                if refund_step(from, e).is_some() {
+                    legal += 1;
+                }
+            }
+        }
+        assert_eq!(legal, 6);
+    }
+
+    // ── release: the failed-refund rollback ────────────────────────────
+
+    #[test]
+    fn release_restores_the_pre_refund_split() {
+        let l = RefundLedger::new(5000);
+        let after = l.refund(1200).expect("within balance");
+        let restored = release(after, 1200).expect("release within refunded");
+        assert_eq!(restored.captured(), 5000);
+        assert_eq!(restored.refunded(), 0);
+        assert_eq!(restored.refundable(), 5000);
+        assert!(restored.invariant());
+    }
+
+    #[test]
+    fn release_refuses_more_than_was_refunded() {
+        let l = RefundLedger::new(5000);
+        let after = l.refund(1200).expect("within balance");
+        assert!(
+            release(after, 1201).is_none(),
+            "cannot un-refund the un-refunded"
+        );
+    }
+
+    #[test]
+    fn release_of_zero_is_a_no_op() {
+        let l = ledger(5000, 700);
+        let same = release(l, 0).expect("zero release");
+        assert_eq!(same.refunded(), 700);
+        assert_eq!(same.refundable(), 4300);
+    }
+
+    #[test]
+    fn partial_release_leaves_the_rest_held() {
+        let l = RefundLedger::new(5000);
+        let after = l.refund(1200).expect("within balance");
+        let half = release(after, 500).expect("within refunded");
+        assert_eq!(half.refunded(), 700);
+        assert_eq!(half.refundable(), 4300);
+    }
+
+    // ── the round-trip theorem ─────────────────────────────────────────
+
+    #[test]
+    fn refund_then_release_is_the_identity() {
+        // Property sweep, including the boundaries: zero ledger, one penny,
+        // exact-cap refund. refund-then-release must restore the ledger
+        // exactly whenever the refund was accepted, and refuse otherwise.
+        for captured in [0u64, 1, 4200, 100_000] {
+            for n in [0u64, 1, 42, captured] {
+                let l = RefundLedger::new(captured);
+                if n <= l.refundable() {
+                    let back = refund_release_roundtrip(l, n).expect("n within balance");
+                    assert_eq!(back.captured(), l.captured());
+                    assert_eq!(back.refunded(), l.refunded());
+                    assert_eq!(back.refundable(), l.refundable());
+                } else {
+                    assert!(
+                        refund_release_roundtrip(l, n).is_none(),
+                        "over-refund must refuse before release is ever reached"
+                    );
+                }
+            }
+        }
     }
 }
