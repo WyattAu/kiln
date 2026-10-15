@@ -6,3 +6,7 @@
 .omc/
 .omo/
 .sisyphus/
+
+# Gate runtime state — the gate writes this every run; tracking it would
+# poison the next run's fingerprint baseline (the gate would self-invalidate).
+docs/loop-state.json
