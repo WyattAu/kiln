@@ -484,3 +484,49 @@ Proven this cycle: the parallel session's Money<C> refactor breaks
 - each agent verifies HEAD in an isolated `git worktree` (build + tests),
 - treats the shared tree as the other's during their turn,
 - commits only its own staged files (never `git add -A`).
+
+
+## Cycle: refund machine + the gate catching a broken merge (2026-10-15)
+
+**Iteration 16 — refund processor machine (Rust + Lean, both committed).**
+`ecom-core::refund` gains RefundStatus/RefundEvent/refund_step (Stripe's
+five-state lifecycle as a total, fail-closed match) and `release` — the
+exact inverse of RefundLedger::refund, because a refund can be
+ledger-committed and processor-FAILED, and without release one failed
+processor refund permanently strands the customer's money.
+refund_release_roundtrip: the round-trip theorem. The Lean spec
+(Omni.Refund second half) mirrors it: six-edge count, terminal
+classification, pending-only-from-requires_action, release theorems,
+round-trip for every input. Proof lessons: omega and rw both cannot see
+through anonymous-constructor projections — reduce with `show` first;
+ascribe `have` in the exact syntactic form the rewrite needs.
+
+**Process catch #1 — untested API shipped.** 6ffdf39 shipped the machine
+with no tests of its own (the commit message's "17/17" was all ledger
+tests). d4ba365 pinned it: six edges individually, terminal refusal
+sweep, the 20-pair enumeration count, release semantics, and the
+round-trip property over boundary ledgers.
+
+**Process catch #2 — the gate's own output poisoned its fingerprint.**
+loop-state.json was tracked; every run that wrote a different state
+invalidated the NEXT run's baseline (chicken-and-egg: the file can only
+be committed after a valid run, and the differing file made every run
+invalid). Untracked it; the gate's output can never again be the reason
+a run is INVALID.
+
+**The big one — a duplicate migration version silently aborted every
+fresh chain.** The Forgejo merge landed two migrations both claiming
+1790000138. sqlx applies the first, tries the second, the
+_sqlx_migrations insert hits the version PK, the chain aborts — and
+run_migrations tolerates all migration errors, so fresh databases came
+up missing EVERYTHING after 138 (consent_events, door_label, FSMS,
+gift fields) with no error anywhere. brand_chain passed; fresh_chain
+caught it, exactly its job. Repair (096df67): renumber the gift file to
+1790000243, boot-patch twins for what long-lived databases can't reach,
+manifest extended, and examples/migrate_dump.rs so "the chain silently
+stops at N" is diagnosable in one command. Lesson: run_migrations'
+fail-open tolerance makes the MIGRATION LIST ITSELF a thing to verify —
+migrate_dump is now the first diagnostic for any chain weirdness.
+
+**Gate verdict: PASS** — 952 lib tests, clippy clean, inventory matches
+(16 crates), both chains converge on a fresh scratch pgvector.
