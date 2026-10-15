@@ -165,3 +165,104 @@ error in Rust — spec and implementation finally make the same promise
 in the same strength. Gate + inventory update + proof-relationship
 note edit (`deliberately stronger` → `implemented`) all in the same
 commit.
+
+## Iteration 6 — 2026-10-15 — AXIS: payment idempotency as session types
+
+**Research:** Rust session-type crates (mpst-three lineage, sesh,
+ferrite) are academic — mpst-seq is deprecated, pointing at a research
+successor. Nothing production-viable. The language-native answer is the
+**typestate pattern**: affine types (each state value consumed once)
+ARE the session-type discipline, minus channel polarity.
+
+**Verdict: ADAPT (already partially done), reject the crates.** The
+payment machine enforces transitions with CAS SQL (`WHERE status = …`)
+— runtime-legal, racy-safe — and the ops-service job machine went
+further this cycle: `JobStatus::predecessors()` is a `const fn` the
+compiler checks against the DDL CHECK set, making the legal-edge graph
+a first-class value. Landing full typestate (one type per status,
+consuming transitions) would buy compile-time edge checking for
+~1 wrapper type per machine. Rejected for now: two machines (payments,
+jobs) both have CAS + test-pinned edges; the wrapper earns its keep
+only when a third machine appears or an edge bug escapes the tests.
+Revisit at machine #3.
+
+## Iteration 7 — 2026-10-15 — AXIS: pagination — keyset vs. page/offset
+
+**Research:** the estate uses page/offset (`PaginationParams { page,
+per_page }`, 1-based, clamped). The industry standard for large/live
+catalogs is keyset/cursor pagination (use-the-index-luke; Shopify,
+Stripe cursors): offset pagination degrades linearly with depth and
+skips/duplicates rows when rows insert mid-scan — its anomaly is
+unbounded under concurrent writes.
+
+**Verdict: ADAPT incrementally; big-bang rejected.** The KP/Homebite
+frontends and the admin UI consume the page model; every list endpoint
+would break under a swap. The monotonicity proof the queue wanted is
+trivial for keyset (`WHERE (created_at, id) < (cursor)` is total and
+stable) and UNPROVABLE for offset (page N is undefined when the
+underlying multiset changes) — that is the honest spec statement. Land
+cursor params ADDITIVELY per-endpoint as catalogs grow (search first,
+admin lists last); document the offset anomaly per endpoint in the
+OpenAPI descriptions.
+
+## Iteration 8 — 2026-10-15 — AXIS: auth/policy — capability systems
+
+**Research:** object capabilities (Pony's reference capabilities, E's
+vats, Ocaps in object languages) replace ambient authority ("check the
+role at the boundary") with unforgeable handles whose POSSESSION is the
+permission. Rust's type system is already capability-shaped: `&mut`,
+`Arc`, and sealed traits are unforgeable.
+
+**Verdict: ADAPT — the estate already does this more than it admits.**
+The hexagonal ports (`Arc<dyn OrderPort>` on `AppState`) are
+capabilities: a route handler can do exactly what its port surface
+names. The two hook traits are capabilities. What is NOT
+capability-shaped: the admin check (`RequireAdminOrManager`) is ambient
+authority at the extractor. Full ocap-refactor = invasive, low ROI at
+four brands with one admin UI each. Land the principle instead: NEW
+surfaces must be port-scoped (no ambient re-checks beyond the
+extractor), which the service vertical already follows.
+
+## Iteration 9 — 2026-10-15 — AXIS: error model
+
+**Research:** the spectrum runs from closed error enums (Rust
+`thiserror`, the engine's `CoreError` + `IntoResponse`) through
+open sums (`anyhow`, boxed), to typed-effect hierarchies (Swift typed
+throws, Koka effects). The Lean spec prefers total functions returning
+`Option`/`Result` with machine-checkable failure modes — `Omni.Money`
+operations are total by design.
+
+**Verdict: KEEP `CoreError`, align the Lean side.** `CoreError` is a
+closed sum with a single mapping to HTTP — the Rust idiom, exactly what
+the spec's totality discipline wants on the boundary. The gap worth
+recording: the spec's operations return `Option` (total), while Rust
+operations return `Option` too (checked_* family) — the two already
+match shape-for-shape. No change; the model is the state of the art it
+was being compared against.
+
+## Iteration 10 — 2026-10-15 — AXIS: hax-generated vs. hand spec audit
+
+**Verdict: DEFERRED with cause — and the hand spec wins the interim.**
+hax requires a toolchain install (hax-cli + opam/Lean backend) that did
+not fit any session this cycle, and the trial target moved under us:
+iteration 3 put the currency into the Rust type system, making the
+hand spec's central design decision ("currency is an index on the
+type") no longer *stronger than* the implementation but *equal to* it.
+The audit question is now sharper and better asked against a stable
+Rust: does hax's generated encoding preserve the `powTen`
+cross-multiplication equality style, or force Mathlib `Rat` (which the
+spec rejected for build speed — a spec that builds in seconds runs
+after every change)? Queued as the first iteration of cycle 2.
+
+## Cycle 1 conclusion
+
+Ten iterations, five landed code/spec changes (consent gate, Money<C>,
+inventory reconciliation), three researched rejections with written
+reasons (CRDTs, session-type crates, error-model churn), one consumed
+axis, one deferred with cause. The loop's own lesson: the estate was
+already at or near the state of the art on most axes — the real wins
+were the drift verdicts (spec stronger than impl → `Money<C>`;
+hand-maintained spec → hax) and the spec repo's rescue from
+local-only oblivion. Cycle 2 queue: hax trial, session-type wrapper at
+machine #3, cursor pagination rollout, per-resource booking primaries
+for multi-region.
