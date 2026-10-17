@@ -491,6 +491,40 @@ spec mirrors.
 
 ---
 
+## Iteration 28 — 2026-10-17 — AXIS: allowances — the control case
+
+`Omni/Allowance.lean` versus `ecom_core::allowance`: gate ordering
+(malformed → expired → session → merchant → cap), the
+expiry-before-cap remediation theorem, session/merchant binding, and the
+ACP scale parameter. **No divergence found.** Every statement checked
+holds in both, and the scale semantics match term-for-term once you see
+that `Decimal::new(m, s)` *is* the spec's `m × 10^(minorDigits − scale)`
+pence.
+
+That is not a boring result — it is the control case. Allowance is the
+estate's youngest money module and the only one written **spec-first**
+(the theorem names were the test names before the code existed). The four
+earlier divergences (rounding policy, `Nat`/`u64`, FEFO, gate placement)
+are all in modules where the code came first and the spec described it
+afterwards. The pattern across eight iterations: **code-first modules
+drift from their specs in exactly one place each; the spec-first module
+drifted in none.** One data point, but it points the same way the
+literature does.
+
+Landed `crates/ecom-core/tests/allowance_gate_props.rs`: the five gate
+theorems as properties (at-cap allowed, over-cap refused with named
+numbers, wrong session, wrong merchant, expired-first under simultaneous
+violations), malformed-before-expiry (including a value mutated past the
+constructor, caught by `check`'s leading `validate()`), and the ACP scale
+semantics pinned at both readings — (4200, 2) is 4200 pence, (4200, 0) is
+420000 pence, negative refused. 7 tests.
+
+The scheduled research program closes here. The loop continues
+opportunistically: any engine change to a mirrored module updates its
+mirror, and any new module starts from its spec.
+
+---
+
 ## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
