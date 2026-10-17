@@ -813,3 +813,21 @@ the code look safe; the audit (who calls the raw path?) was the work.
 Follow-up: live-DB test for update_status_checked's refusal path (the
 refund_caps pattern), and the admin escape-hatch's raw path deserves an
 aggregated warn-metric.
+
+
+## Iteration 24, completed: the live follow-up lands (2026-10-17)
+
+The queued follow-up from the enforcement audit: `order_lifecycle.rs`,
+six live tests driving `update_status_checked` the way the webhooks do —
+happy path lands, backward refused, terminal refuses all six successors,
+duplicate paid-markings admit exactly one, divergent racers serialize
+legally, missing order refused. Wired into the gate's chain-tests phase.
+
+The test-craft catch: the first draft raced cancel-vs-paid and asserted
+exactly-one — but `paid -> cancelled` is a legal TABLE edge, so both
+racers legitimately landed. Mutual exclusion is a property of the
+TARGET, not of the racers; same-target races are the ones that must
+admit exactly one, and divergent races get the weaker (still real)
+guarantee: every landed transition was legal at its own write time. The
+live test caught its own spec being wrong — the cheapest place for that
+to happen.
