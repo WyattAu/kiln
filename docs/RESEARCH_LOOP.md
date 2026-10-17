@@ -1740,3 +1740,53 @@ the slow part).
 the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
 — the definition matches on the tuple, so an undestructured variable
 `l` blocks both unfolding and `split`.
+
+# CYCLE 7 — ten-iteration research program (2026-10-17, worktree branch `research-cycle7`)
+
+**Cross-session reconciliation, recorded so numbering stays sane.**
+The main checkout ran cycle 6 in parallel ("freshness audits of the
+old modules" — commission estate map, anti-entropy coverage, admin
+batch reservations; iters 2–4 of that cycle landed as spec/engine
+commits without ledger entries, and its COMMIT MESSAGES self-describe
+as "cycle 7 iter N" while its ledger section says CYCLE 6 — the ledger
+is canonical). This cycle ran in dedicated worktrees
+(`ecom-engine-research` / `ecom-engine-spec-research`, branch
+`research-cycle7`), stayed off the webhook module (cycle 6's active
+axis), and rebased on cycle 6's pushed landings at merge time. THIS
+ledger's CYCLE 7 is the program below — grep hits for "cycle 7" in
+`git log` that point at reservations/anti-entropy commits belong to
+cycle 6, per this note.
+
+**Handoff to cycle 6's owner (findings, not landings — retention and
+claiming are the webhook module's parameters):**
+
+1. PCI DSS v4.0 req 10.5.1 expects **12 months** of audit-trail
+   retention (3 hot) for payment evidence; the engine's webhook receipt
+   sweep deletes at **180 days**. Either document why payment-webhook
+   receipts sit outside PCI scope for this estate, or bump the interval
+   for `webhook_events` (the `notification_queue` 30-day sweep is
+   correctly separate).
+2. The claim protocol's abort is process-local — a SIGKILL between
+   claim and commit leaves a claim that suppresses redelivery forever,
+   because the sweeper (correctly) only deletes processed rows. The
+   field's answer is lease-expiry reclaim: `lease_expires_at` column,
+   sweeper deletes `processed_at IS NULL AND lease_expires_at < now()`,
+   monotonic claim token for zombie fencing (SQS visibility timeouts;
+   Temporal task timeouts; Kleppmann, "How to do distributed locking",
+   Feb 2016).
+
+**Program (method unchanged: AXIS → RESEARCH → VERDICT → LAND → RECORD;
+researched "no" is a result; gate green to land):**
+
+| # | Axis | Research target | Status |
+|---|---|---|---|
+| 1 | idempotency keys vs the field | Stripe/Brandur 2017 design, IETF draft-07, Adyen/PayPal/Square retention | banked |
+| 2 | fraud bands vs detection state of the art | calibration (Elkan 2001), conformal coverage, evasion literature | banked |
+| 3 | FX freshness made structural (iter-25 follow-up) | invalid-states-unrepresentable; oracle staleness bounds | queued |
+| 4 | `Omni.Payment` refresh (queued cycle-4 item 5) | ISO 20022 / Stripe PaymentIntent lifecycle | researching |
+| 5 | allowance/ACP delegation | GNAP (RFC 9635), OAuth token exchange (RFC 8693) | researching |
+| 6 | job-queue/DLQ semantics spec module | river/Sidekiq/Temporal retry+DLQ doctrine | researching |
+| 7 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | queued |
+| 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | queued |
+| 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | queued |
+| 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | queued |
