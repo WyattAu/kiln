@@ -448,6 +448,16 @@ if activate chain-tests; then
           record_fail chain-tests "refund_caps failed"
         fi
 
+        # Search safety: text changes must drop stale embeddings (and only
+        # then), so the backfill worker's NULL-predicate cycle refreshes
+        # them. Same scratch DB.
+        if cargo nextest run -p ecom-db --test embedding_staleness --locked -- --ignored 2>&1 \
+             | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
+          pass "embedding_staleness: text changes drop vectors, non-text edits do not"
+        else
+          record_fail chain-tests "embedding_staleness failed"
+        fi
+
         # Trade-services vertical: gated DDL + exclusion constraint +
         # CAS transitions against a live database (ops-service owns its
         # tables outside the chain — this is their only live coverage).

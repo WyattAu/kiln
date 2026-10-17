@@ -1292,6 +1292,21 @@ impl ProductRepo {
                hs_code = COALESCE($16, hs_code),
                country_of_origin = COALESCE($17, country_of_origin),
                vendor_id = COALESCE($18, vendor_id),
+               embedding = CASE
+                   -- The embedded text is name + category + description
+                   -- (ecom_core::embedding::product_embedding_text). When any
+                   -- of it changes, the stored vector now describes a product
+                   -- that no longer exists — drop it so the backfill worker's
+                   -- next cycle re-embeds. Unqualified columns are the OLD
+                   -- values (SET expressions see the pre-update row), so each
+                   -- IS DISTINCT FROM compares old against what will be
+                   -- written; a same-text update keeps its vector, and NULL
+                   -- handling is IS DISTINCT FROM's job.
+                   WHEN name IS DISTINCT FROM COALESCE($2, name)
+                     OR category IS DISTINCT FROM COALESCE($9, category)
+                     OR description IS DISTINCT FROM COALESCE($4, description)
+                   THEN NULL
+                   ELSE embedding END,
                updated_at = now()
                WHERE id = $1
                RETURNING id, name, slug, description, images, is_active, popularity_rank, created_at, updated_at,
