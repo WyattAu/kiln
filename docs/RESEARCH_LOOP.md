@@ -192,7 +192,54 @@ Rotate properly and delete the dead entries.
 
 ---
 
-## Cycle 2 — iteration 1 (setup notes, superseded by iteration 19 above)
+## Iteration 22 — 2026-10-17 — AXIS: refund conservation, spec ↔ Rust
+
+`Omni/Refund.lean` proves 25 theorems; `ecom-core/src/refund.rs` mirrors
+every function (`refund`, `release`, `admit`, `refund_step`,
+`refund_release_roundtrip`) and checks the load-bearing ones against
+hand-picked examples. There was no spec-ahead gap and no missing function
+— the gap was in what the correspondence *claims*.
+
+**Two things were unstated.**
+
+1. **`Nat` (spec) ↔ `u64` (implementation) is not an identity.** Inside
+   `captured ≤ u64::MAX` the arithmetic agrees exactly, so the theorems
+   transfer verbatim; outside it, the spec admits states the
+   implementation cannot represent. Written down now, because "the spec
+   proved it" reads as total coverage when it is an over-approximation
+   at exactly one boundary.
+
+2. **The invariant is a memory-safety property, not just arithmetic.**
+   `refund` computes `refunded + n` in `u64`, which wraps in release
+   builds were it reachable. It isn't reachable *because* the gate plus
+   the invariant bound the sum by `captured` — so
+   `refund_preserves_invariant` is the theorem standing between the code
+   and a wrapped balance. The spec stated it as a ledger fact; it is also
+   the reason the ledger can be trusted under `overflow-checks = false`.
+
+**Landed:**
+
+- `crates/ecom-core/tests/refund_ledger_props.rs` — 7 properties named
+  after the theorems they mirror (`refund_preserves_invariant`,
+  `refund_none_when_over`, `refund_conserves`, `two_refunds_conserve`,
+  `refund_zero_noop`, `release_restores_refundable`,
+  `refund_release_roundtrip`) over arbitrary `(captured, already, n)`, all
+  asserting the reconciliation identity `captured = refunded + refundable`
+  after every accepted operation, plus one plain test pinning
+  `u64::MAX`: a full-balance refund lands exactly on zero and one more
+  minor unit is *refused, not wrapped*.
+- `Omni/Refund.lean` — a `Nat` ↔ `u64` remark carrying both points above.
+
+The property tests are integration tests, not `--lib`, so the enforced
+inventory is unchanged (they are listed with the other integration
+suites). Note the spec edit is doc-comment only — no proof obligation
+changed — but it is unverified by Lean, which still needs elan.
+
+**Next axis:** the same treatment for `Omni/Commission.lean` (exact-decimal
+split conservation), which has the same shape as refunds and the same
+missing property mirror.
+
+---
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
 `hax` v0.0.0 is an unrelated memory-hacking library; the genuine
