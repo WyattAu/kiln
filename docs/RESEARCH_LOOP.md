@@ -1260,3 +1260,29 @@ should record *what exactly* blocks them; here the block was an assumed
 migration, and assumptions do not survive a re-read.
 
 Tagged v1.99.0 with no KP chain in flight.
+
+---
+
+# CYCLE 4 continued
+
+## Iteration 2 — COMPLETE — AXIS: detection for the confirmation window
+
+Iteration 4 of cycle 3 left the confirmation email's pre-insert window
+queued ("needs the render-input assembly extracted"). This iteration
+shipped the other half of that contract first: **detection**. The
+outbox sweeper recovers emails that entered the queue; nothing watched
+for emails that never entered it.
+
+`ecom_worker::confirmation_watchdog` — hourly, lock-guarded, one query:
+orders past a 2-hour grace and inside a 30-day lookback with **no**
+`email_log` row of template `order_confirmation` (`email_log` carries
+`template_name` + `order_id`, indexed, so the audit trail is already
+the detector). Hits log at error level and ping ops Telegram with the
+sample; capped at 20 orders per alert so a systemic break reads as one
+alert, not a roll call.
+
+**Alert-only, deliberately.** Auto-re-sending would duplicate the
+checkout path's render-input assembly (items, token, totals, locale)
+and drift from it — the same reasoning that deferred the in-tx intent.
+The extraction is the real fix; detection is the safety net that costs
+one query and one hour of delay.
