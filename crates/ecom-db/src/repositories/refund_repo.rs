@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgPool;
+use sqlx::postgres::{PgConnection, PgPool};
 use uuid::Uuid;
 
 /// Database row for the `refunds` table.
@@ -57,31 +57,82 @@ impl RefundRepo {
             reason_category, customer_requested, refund_method, customer_message,
             admin_notes, tracking_number, return_received, return_received_at";
 
-    /// Insert a new refund row and return its id.
-    pub async fn create(
+    /// Serialize refund admission for one order, then re-check the cap
+    /// inside the same transaction.
+    ///
+    /// This is the guarantee behind over-refund prevention. Reading the sum
+    /// and then inserting is check-then-act: two concurrent refund requests
+    /// both read the same committed total, both pass, both insert — the
+    /// classic double-spend. The per-order advisory lock (held until the
+    /// transaction ends) serializes them, and READ COMMITTED's fresh
+    /// per-statement snapshot means the loser re-reads the sum *after* the
+    /// winner committed, so it sees the real total and is refused.
+    ///
+    /// Returns `false` when the request must be refused. Refused refunds
+    /// are never distinguishable from rejected ones in the sum (same
+    /// `status NOT IN (...)` filter the HTTP layer uses), which is what
+    /// keeps the two layers consistent.
+    async fn admit_locked(
+        conn: &mut PgConnection,
+        order_id: Uuid,
+        amount: Decimal,
+        captured: Decimal,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(order_id)
+            .execute(&mut *conn)
+            .await?;
+        let (admitted,): (bool,) = sqlx::query_as(
+            "SELECT COALESCE(SUM(amount), 0) + $2 <= $3
+               FROM refunds
+              WHERE order_id = $1 AND status NOT IN ('rejected', 'failed')",
+        )
+        .bind(order_id)
+        .bind(amount)
+        .bind(captured)
+        .fetch_one(&mut *conn)
+        .await?;
+        Ok(admitted)
+    }
+
+    /// Insert a refund, **capped against the captured total**.
+    ///
+    /// `Ok(None)` means the cap refused it — under the lock, against the
+    /// committed total, so a caller cannot talk the engine into an
+    /// over-refund by racing itself. The uncapped `INSERT` this replaces
+    /// had no way to say no.
+    pub async fn create_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
         amount: Decimal,
         reason: &str,
-    ) -> Result<Uuid, sqlx::Error> {
-        sqlx::query_scalar(
-            "INSERT INTO refunds (order_id, payment_id, amount, reason) VALUES ($1, $2, $3, $4) RETURNING id",
+        captured: Decimal,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !Self::admit_locked(&mut tx, order_id, amount, captured).await? {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let id: (Uuid,) = sqlx::query_as(
+            "INSERT INTO refunds (order_id, payment_id, amount, reason)
+             VALUES ($1, $2, $3, $4) RETURNING id",
         )
         .bind(order_id)
         .bind(payment_id)
         .bind(amount)
         .bind(reason)
-        .fetch_one(&self.pool)
-        .await
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(id.0))
     }
 
-    /// Customer-initiated refund request.
-    ///
-    /// Creates a refund row with status `pending` and records the categorised
-    /// reason plus the customer's free-form message.
+    /// Customer-initiated refund request, **capped against the captured
+    /// total** — same admission as [`Self::create_capped`], with the
+    /// categorised reason and the customer's message.
     #[allow(clippy::too_many_arguments)]
-    pub async fn request_refund(
+    pub async fn request_refund_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
@@ -89,8 +140,14 @@ impl RefundRepo {
         reason_category: &str,
         reason: &str,
         customer_message: Option<&str>,
-    ) -> Result<RefundRow, sqlx::Error> {
-        sqlx::query_as::<_, RefundRow>(&format!(
+        captured: Decimal,
+    ) -> Result<Option<RefundRow>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !Self::admit_locked(&mut tx, order_id, amount, captured).await? {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let row = sqlx::query_as::<_, RefundRow>(&format!(
             r"INSERT INTO refunds
                  (order_id, payment_id, amount, reason, reason_category,
                   customer_requested, customer_message, status)
@@ -104,8 +161,10 @@ impl RefundRepo {
         .bind(reason)
         .bind(reason_category)
         .bind(customer_message)
-        .fetch_one(&self.pool)
-        .await
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(row))
     }
 
     /// Admin approves a pending refund, recording the disbursement method.

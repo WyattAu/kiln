@@ -407,6 +407,16 @@ if activate chain-tests; then
           record_fail chain-tests "brand_chain failed"
         fi
 
+        # Money safety: the over-refund cap must hold under a real race,
+        # not just under sequential requests. Runs on the same scratch DB
+        # fresh_chain just migrated.
+        if cargo nextest run -p ecom-db --test refund_caps --locked -- --ignored 2>&1 \
+             | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
+          pass "refund_caps: concurrent refunds cannot exceed the captured total"
+        else
+          record_fail chain-tests "refund_caps failed"
+        fi
+
         # Trade-services vertical: gated DDL + exclusion constraint +
         # CAS transitions against a live database (ops-service owns its
         # tables outside the chain — this is their only live coverage).

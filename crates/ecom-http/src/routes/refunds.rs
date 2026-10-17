@@ -11,6 +11,50 @@ use uuid::Uuid;
 use crate::middleware::auth::{AuthUser, RequireAdminOrManager};
 use crate::state::AppState;
 
+/// Minor units per major unit for the refund ledger — GBP/EUR/USD are all
+/// two-decimal currencies (`ecom_core::Money`'s convention). A future
+/// zero- or three-decimal currency needs its own constant here rather than
+/// a silent reuse of this one.
+const MINOR_UNITS_PER_MAJOR: u64 = 100;
+
+/// Resolve the amount to refund and prove it admissible.
+///
+/// Positive, inside the eligibility window, and inside the captured total
+/// per the refund ledger — the cap is the invariant, the eligibility window
+/// is the policy (a long-past changed-mind window can make a refund
+/// ineligible while money remains refundable, and the two must not be
+/// confused). Pure, so the message the customer sees is a tested decision
+/// rather than an inline comparison; the *guarantee* comes from the
+/// repository's locked re-check, which re-runs the same cap.
+///
+/// `committed` is what the order has already had refunded — the eligibility
+/// engine derives `remaining` as `total - refunded`, so this reconstructs
+/// the committed side for the ledger.
+fn admissible_amount(
+    captured: Decimal,
+    committed: Decimal,
+    remaining: Decimal,
+    requested: Option<Decimal>,
+) -> Result<Decimal, CoreError> {
+    let amount = requested.unwrap_or(remaining);
+    let exceeds = || {
+        CoreError::BadRequest(format!(
+            "Refund amount {amount} exceeds the remaining refundable amount of {remaining}"
+        ))
+    };
+    if amount <= Decimal::ZERO {
+        return Err(CoreError::BadRequest(
+            "Refund amount must be greater than zero".into(),
+        ));
+    }
+    if amount > remaining
+        || ecom_core::refund::admit(captured, committed, amount, MINOR_UNITS_PER_MAJOR).is_none()
+    {
+        return Err(exceeds());
+    }
+    Ok(amount)
+}
+
 // ────────────────────────────────────────────────────────────────────
 // Existing admin endpoints (backward-compatible)
 // ────────────────────────────────────────────────────────────────────
@@ -48,16 +92,53 @@ pub async fn create_refund(
         .sum_refundable_by_order(body.order_id)
         .await?;
     let remaining = order.total - already_refunded;
-    if body.amount > remaining {
+    // Typed admission first, for the good error message: the refund ledger
+    // refuses over-refunds and unrepresentable amounts alike (and refuses
+    // a corrupt history where more was already refunded than captured —
+    // that is an incident to log, not a negative balance to advertise).
+    if ecom_core::refund::admit(
+        order.total,
+        already_refunded,
+        body.amount,
+        MINOR_UNITS_PER_MAJOR,
+    )
+    .is_none()
+    {
+        if already_refunded > order.total {
+            tracing::error!(
+                order_id = %body.order_id,
+                captured = %order.total,
+                refunded = %already_refunded,
+                "refund history exceeds the captured total — refusing new refunds and flagging for investigation"
+            );
+        }
         return Err(CoreError::Conflict(format!(
             "Refund amount {} exceeds remaining refundable {}",
             body.amount, remaining
         )));
     }
     let repo = state.refund_repo();
-    let id = repo
-        .create(body.order_id, body.payment_id, body.amount, &body.reason)
-        .await?;
+    // The cap is re-checked under a per-order lock inside the transaction:
+    // the check above is for the message, this is the guarantee.
+    let Some(id) = repo
+        .create_capped(
+            body.order_id,
+            body.payment_id,
+            body.amount,
+            &body.reason,
+            order.total,
+        )
+        .await?
+    else {
+        // Lost the race: another refund committed between the check and
+        // the insert. Re-read so the message names the real balance.
+        let committed = repo.sum_refundable_by_order(body.order_id).await?;
+        return Err(CoreError::Conflict(format!(
+            "Refund amount {} exceeds remaining refundable {}",
+            body.amount,
+            order.total - committed
+        )));
+    };
     Ok(Json(ApiResponse::ok(
         serde_json::json!({"refund_id": id.to_string()}),
     )))
@@ -177,29 +258,33 @@ pub async fn request_refund(
         return Err(CoreError::BadRequest(eligibility.reason));
     }
 
-    let amount = body.amount.unwrap_or_else(|| eligibility.remaining());
-    if amount <= Decimal::ZERO {
-        return Err(CoreError::BadRequest(
-            "Refund amount must be greater than zero".into(),
-        ));
-    }
-    if amount > eligibility.remaining() {
-        return Err(CoreError::BadRequest(format!(
-            "Refund amount {amount} exceeds the remaining refundable amount of {}",
-            eligibility.remaining()
-        )));
-    }
+    let amount = admissible_amount(
+        order.total,
+        order.total - eligibility.remaining(),
+        eligibility.remaining(),
+        body.amount,
+    )?;
 
     let refund = refund_repo
-        .request_refund(
+        .request_refund_capped(
             order_id,
             None,
             amount,
             category.as_str(),
             &body.reason,
             body.customer_message.as_deref(),
+            order.total,
         )
-        .await?;
+        .await?
+        .ok_or_else(|| {
+            // The cap refused under the lock: a concurrent request took the
+            // balance between the check above and the insert.
+            CoreError::Conflict(
+                "The refundable balance changed while this request was being processed — \
+                 reload and retry"
+                    .into(),
+            )
+        })?;
 
     // Auto-approve low-value refunds when the threshold is configured.
     let threshold =

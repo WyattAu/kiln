@@ -482,15 +482,15 @@ mod tests {
 
 #[cfg(test)]
 mod conservation_tests {
-    //! RESEARCH_LOOP cycle 2, iteration 2 — the Rust mirror of the spec's
-    //! `convert_roundTrip_exact` (Omni.Money): round trips at honest rate
+    //! `RESEARCH_LOOP` cycle 2, iteration 2 — the Rust mirror of the spec's
+    //! `convert_roundTrip_exact` (`Omni.Money`): round trips at honest rate
     //! pairs are the identity, and conversions never create value.
 
     use super::{Amounted, Currency, Eur, Gbp, Usd};
     use rust_decimal::Decimal;
 
     fn d(whole: i64, frac: u32) -> Decimal {
-        Decimal::new(whole * 100 + frac as i64, 2)
+        Decimal::new(whole * 100 + i64::from(frac), 2)
     }
 
     #[test]

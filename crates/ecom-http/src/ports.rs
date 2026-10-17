@@ -984,13 +984,17 @@ pub trait ShippingPort: Send + Sync {
 
 #[async_trait]
 pub trait RefundPort: Send + Sync {
-    async fn create(
+    /// Create a refund, capped against `captured`. `Ok(None)` = the cap
+    /// refused it (under a lock, against the committed total — a caller
+    /// cannot race itself past the cap).
+    async fn create_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
         amount: Decimal,
         reason: &str,
-    ) -> Result<Uuid, sqlx::Error>;
+        captured: Decimal,
+    ) -> Result<Option<Uuid>, sqlx::Error>;
     async fn mark_processing(&self, id: Uuid) -> Result<(), sqlx::Error>;
     async fn count_all(&self) -> Result<i64, sqlx::Error>;
     async fn sum_completed_amount(&self) -> Result<Decimal, sqlx::Error>;
@@ -999,7 +1003,10 @@ pub trait RefundPort: Send + Sync {
         &self,
         order_id: Uuid,
     ) -> Result<Vec<refund_repo::RefundRow>, sqlx::Error>;
-    async fn request_refund(
+    /// Customer-initiated request, capped against `captured` like
+    /// [`Self::create_capped`]. `Ok(None)` = refused by the cap.
+    #[allow(clippy::too_many_arguments)]
+    async fn request_refund_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
@@ -1007,7 +1014,8 @@ pub trait RefundPort: Send + Sync {
         reason_category: &str,
         reason: &str,
         customer_message: Option<&str>,
-    ) -> Result<refund_repo::RefundRow, sqlx::Error>;
+        captured: Decimal,
+    ) -> Result<Option<refund_repo::RefundRow>, sqlx::Error>;
     async fn approve_refund(
         &self,
         id: Uuid,

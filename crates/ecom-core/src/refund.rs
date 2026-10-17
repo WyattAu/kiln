@@ -197,6 +197,61 @@ pub fn refund_release_roundtrip(l: RefundLedger, n: u64) -> Option<RefundLedger>
     l.refund(n).as_ref().and_then(|after| release(*after, n))
 }
 
+/// Convert a money amount to integer minor units, refusing anything the
+/// ledger cannot represent.
+///
+/// Fail-closed on purpose: a negative amount, a fractional minor unit, or a
+/// magnitude past `u64` returns [`None`] instead of wrapping. The ledger's
+/// strength is that a nonsensical balance cannot be represented, so this
+/// boundary refuses rather than coerces — the alternative (saturating or
+/// rounding a bad amount into a plausible integer) reintroduces exactly the
+/// class of bug the ledger exists to make impossible.
+#[must_use]
+pub fn to_minor_units(amount: rust_decimal::Decimal, minor_per_major: u64) -> Option<u64> {
+    use rust_decimal::prelude::ToPrimitive;
+    if amount < rust_decimal::Decimal::ZERO || minor_per_major == 0 {
+        return None;
+    }
+    let scaled = amount * rust_decimal::Decimal::from(minor_per_major);
+    // Refuse a fractional minor unit rather than rounding it: 10.005 at
+    // 100-per-major is a corrupt amount, not a request to round.
+    if scaled.fract() != rust_decimal::Decimal::ZERO {
+        return None;
+    }
+    scaled.to_u64()
+}
+
+/// **The admission decision** for a new refund request, as a ledger
+/// operation.
+///
+/// Given what was captured, what is already committed, and what is being
+/// requested, return the ledger *after* admitting the request — [`None`]
+/// when it must be refused.
+///
+/// This is the typed gate the HTTP layer asks before it writes anything,
+/// and the same shape the repository re-checks under a lock
+/// (`RefundRepo::create_capped`) — the type-level check for the good error
+/// message, the transaction for the guarantee.
+///
+/// Refuses, rather than clamps, in every ambiguous case: unrepresentable
+/// amounts, and the corrupt state where the already-refunded total exceeds
+/// what was captured (which means some earlier write bypassed a cap — not
+/// something to paper over with a negative remaining balance).
+#[must_use]
+pub fn admit(
+    captured: rust_decimal::Decimal,
+    refunded_so_far: rust_decimal::Decimal,
+    requested: rust_decimal::Decimal,
+    minor_per_major: u64,
+) -> Option<RefundLedger> {
+    let captured = to_minor_units(captured, minor_per_major)?;
+    let already = to_minor_units(refunded_so_far, minor_per_major)?;
+    let amount = to_minor_units(requested, minor_per_major)?;
+    // Build the ledger as it stands (captured, then the committed history),
+    // then request the new amount on top of it.
+    RefundLedger::new(captured).refund(already)?.refund(amount)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -422,5 +477,135 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ── the admission gate ─────────────────────────────────────────────
+
+    #[test]
+    fn minor_units_convert_exactly() {
+        use super::to_minor_units;
+        use rust_decimal::Decimal;
+        assert_eq!(
+            to_minor_units(Decimal::new(4200, 2), 100),
+            Some(4200),
+            "£42.00 is 4200 minor units"
+        );
+        assert_eq!(to_minor_units(Decimal::ZERO, 100), Some(0));
+    }
+
+    #[test]
+    fn unrepresentable_amounts_are_refused_not_rounded() {
+        use super::to_minor_units;
+        use rust_decimal::Decimal;
+        // A negative amount, a fractional minor unit, and a zero scale are
+        // all corrupt — none may be coerced into a plausible integer.
+        assert_eq!(to_minor_units(Decimal::new(-1, 2), 100), None);
+        assert_eq!(to_minor_units(Decimal::new(10005, 3), 100), None);
+        assert_eq!(to_minor_units(Decimal::new(4200, 2), 0), None);
+    }
+
+    #[test]
+    fn an_order_sized_amount_stays_in_range() {
+        use super::to_minor_units;
+        use rust_decimal::Decimal;
+        use rust_decimal::prelude::FromPrimitive;
+        // Well past any plausible charge, still representable. The helper does
+        // the scaling, so the input is major units.
+        let huge = Decimal::from_u64(1_000_000_000).unwrap();
+        assert_eq!(
+            to_minor_units(huge, 100),
+            Some(100_000_000_000),
+            "a billion major units stays inside u64 after scaling"
+        );
+    }
+
+    #[test]
+    fn admission_allows_a_full_refund() {
+        use super::admit;
+        use rust_decimal::Decimal;
+        let l = admit(
+            Decimal::new(4200, 2),
+            Decimal::ZERO,
+            Decimal::new(4200, 2),
+            100,
+        )
+        .expect("a full refund against the captured total is admitted");
+        assert_eq!(l.refunded(), 4200);
+        assert_eq!(l.refundable(), 0);
+    }
+
+    #[test]
+    fn admission_refuses_the_penny_after_a_full_refund() {
+        use super::admit;
+        use rust_decimal::Decimal;
+        assert!(
+            admit(
+                Decimal::new(4200, 2),
+                Decimal::new(4200, 2),
+                Decimal::new(1, 2),
+                100
+            )
+            .is_none(),
+            "one penny above the captured total must be refused"
+        );
+    }
+
+    #[test]
+    fn admission_accounts_for_earlier_partials() {
+        use super::admit;
+        use rust_decimal::Decimal;
+        // 12.00 captured, 5.00 already committed: a further 7.00 fits, 7.01 does not.
+        assert!(
+            admit(
+                Decimal::new(1200, 2),
+                Decimal::new(500, 2),
+                Decimal::new(700, 2),
+                100
+            )
+            .is_some()
+        );
+        assert!(
+            admit(
+                Decimal::new(1200, 2),
+                Decimal::new(500, 2),
+                Decimal::new(701, 2),
+                100
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn admission_refuses_a_corrupt_history_rather_than_going_negative() {
+        use super::admit;
+        use rust_decimal::Decimal;
+        // More already refunded than was ever captured means an earlier
+        // write bypassed a cap. Any new request is refused; the route logs
+        // it loudly rather than advertising a negative balance.
+        assert!(
+            admit(
+                Decimal::new(1000, 2),
+                Decimal::new(1200, 2),
+                Decimal::new(100, 2),
+                100
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn admission_refuses_an_unrepresentable_request() {
+        use super::admit;
+        use rust_decimal::Decimal;
+        // Sub-minor-unit request: refused at the boundary, not rounded.
+        assert!(
+            admit(
+                Decimal::new(4200, 2),
+                Decimal::ZERO,
+                Decimal::new(1, 3),
+                100
+            )
+            .is_none()
+        );
     }
 }

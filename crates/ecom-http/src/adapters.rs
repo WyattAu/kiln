@@ -1708,14 +1708,17 @@ impl RefundAdapter {
 
 #[async_trait]
 impl RefundPort for RefundAdapter {
-    async fn create(
+    async fn create_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
         amount: Decimal,
         reason: &str,
-    ) -> Result<Uuid, sqlx::Error> {
-        self.repo.create(order_id, payment_id, amount, reason).await
+        captured: Decimal,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        self.repo
+            .create_capped(order_id, payment_id, amount, reason, captured)
+            .await
     }
     async fn mark_processing(&self, id: Uuid) -> Result<(), sqlx::Error> {
         self.repo.mark_processing(id).await
@@ -1736,7 +1739,7 @@ impl RefundPort for RefundAdapter {
         self.repo.list_by_order(order_id).await
     }
     #[allow(clippy::too_many_arguments)]
-    async fn request_refund(
+    async fn request_refund_capped(
         &self,
         order_id: Uuid,
         payment_id: Option<Uuid>,
@@ -1744,15 +1747,17 @@ impl RefundPort for RefundAdapter {
         reason_category: &str,
         reason: &str,
         customer_message: Option<&str>,
-    ) -> Result<refund_repo::RefundRow, sqlx::Error> {
+        captured: Decimal,
+    ) -> Result<Option<refund_repo::RefundRow>, sqlx::Error> {
         self.repo
-            .request_refund(
+            .request_refund_capped(
                 order_id,
                 payment_id,
                 amount,
                 reason_category,
                 reason,
                 customer_message,
+                captured,
             )
             .await
     }
