@@ -245,20 +245,67 @@ impl EmailSender {
         // consumer marks it sent/failed; a sweeper re-sends rows still
         // 'queued' after the in-process path should have handled them.
         let outbox_id = if let Some(pool) = &self.pool {
-            sqlx::query_scalar::<_, Uuid>(
-                "INSERT INTO notification_queue (type, recipient, subject, body, status, attempts)
-                 VALUES ('email', $1, $2, $3, 'queued', 0) RETURNING id",
-            )
-            .bind(to)
-            .bind(subject)
-            .bind(html)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, to = %to, "outbox insert failed");
-                e
-            })
-            .ok()
+            // RESEARCH_LOOP cycle 3, iteration 4: the durable row is the
+            // ONLY thing that makes this email recoverable (the sweeper
+            // re-sends rows left 'queued' by a dead process). Swallowing an
+            // insert failure here produces a receipt-less send: delivered
+            // by luck, unrecoverable if the process dies first, and
+            // invisible to the sweeper. Same defect class as the webhook
+            // ack-without-durability fix — retry, then fail loudly.
+            const OUTBOX_ATTEMPTS: u32 = 3;
+            let mut last_err = None;
+            let mut outbox_id = None;
+            for attempt in 1..=OUTBOX_ATTEMPTS {
+                match sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO notification_queue (type, recipient, subject, body, status, attempts)
+                     VALUES ('email', $1, $2, $3, 'queued', 0) RETURNING id",
+                )
+                .bind(to)
+                .bind(subject)
+                .bind(html)
+                .fetch_one(pool)
+                .await
+                {
+                    Ok(id) => {
+                        outbox_id = Some(id);
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            to = %to,
+                            attempt,
+                            "outbox insert failed — retrying",
+                        );
+                        last_err = Some(e);
+                        if attempt < OUTBOX_ATTEMPTS {
+                            tokio::time::sleep(std::time::Duration::from_millis(
+                                200 * u64::from(attempt),
+                            ))
+                            .await;
+                        }
+                    }
+                }
+            }
+            if let Some(id) = outbox_id {
+                Some(id)
+            } else {
+                tracing::error!(
+                    to = %to,
+                    "email WITHOUT a durable receipt: outbox insert failed {} times —                          the sweeper cannot recover this send",
+                    OUTBOX_ATTEMPTS,
+                );
+                // Fail the send: the caller logs an error that is
+                // alertable, instead of a receipt-less enqueue that
+                // looks healthy.
+                let cause: anyhow::Error = last_err.map_or_else(
+                    || anyhow::anyhow!("outbox insert failed"),
+                    anyhow::Error::from,
+                );
+                return Err(
+                    cause.context("email outbox insert failed after retries — send refused")
+                );
+            }
         } else {
             None
         };
