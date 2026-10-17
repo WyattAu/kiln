@@ -1790,3 +1790,68 @@ researched "no" is a result; gate green to land):**
 | 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | queued |
 | 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | queued |
 | 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | queued |
+
+## Cycle 7 — iteration 1 — COMPLETE — AXIS: idempotency keys vs the field
+
+**RESEARCH (banked):** Stripe's design (Brandur Leach, Feb + Oct 2017;
+docs current 2026): key ≤255 chars, retained ≥24h, `unique (scope, key)`,
+fingerprint compared on every replay, in-flight → 409, first
+post-execution response replayed, transient failures never cached
+(`is_transient`). IETF `draft-ietf-httpapi-idempotency-key-header` -07
+(Oct 2025, expired Apr 2026, never an RFC): server MUST publish the
+expiry window; fingerprint SHOULD; 409 while in flight. Adyen 7–14
+days; Checkout.com 72h caching 2xx only; AWS `ClientRequestToken` 10
+minutes; Azure APIM has no native policy (a warning, not a model).
+Known failure modes: expiry collision (day-2 retry executes fresh),
+digest false positives from raw-byte hashing, unbounded store growth,
+caching transient errors poisoning retries.
+
+**AUDIT — the finding is three-layer drift.** The engine's middleware
+(`ecom-http/src/middleware/idempotency.rs`) is field-grade: SHA-256
+fingerprint, 409+mismatch, in-flight 409 with `Retry-After`, 5xx
+releases the key (the transient non-caching doctrine), TTLs. But the
+two layers that survive a restart did not: the route's DashMap
+(`orders.rs`) and the durable `order_idempotency` table replayed
+**without comparing anything** — the table exists precisely because a
+restart/deploy created duplicate orders, and the restart is exactly
+where the mismatch guarantee died. Same key, different payload, after a
+deploy: silent replay of the first order's response. The spec's
+`mismatch_rejects` (the $90 theorem) was unenforced at the durable
+boundary; spec stronger than implementation, the cycle-1 `Money<C>`
+pattern again.
+
+**VERDICT: ADOPT the field's contract — fingerprint at every claiming
+layer + a published retention window.** The middleware's raw-byte
+fingerprint stays (first-party clients retry byte-identical; RFC 8785
+canonicalization queued for the middleware only). Key scoping per
+principal queued (needs the subject at the claim site; belongs with the
+auth-extractor seam).
+
+**LAND:**
+- migration `1790000244_order_idempotency_fingerprint.sql` + boot-patch
+  twin in `apply_schema_patches` (convergence both paths);
+- `orders.rs`: `durable_fingerprint` — SHA-256 over the *typed*
+  re-serialization of the payload (struct field order fixed → client
+  key order erased; the canonicalization the spec module asks for);
+  DashMap entries carry the fingerprint; durable claim stores it; the
+  poll loop refuses mismatch BEFORE replay; legacy NULL-fingerprint
+  rows replay unchecked (fail-open for the one upgrade window, aged out
+  by retention);
+- retention: `delete_expired_order_idempotency` (7 days — Stripe ≥24h,
+  Adyen 7–14, generous for this estate) wired into `data_retention`
+  with its own report field; unprocessed old claims are swept too,
+  deliberately (a dead claimant must not lock a key forever — the
+  contrast with the webhook ledger's processed-only rule is recorded in
+  both files);
+- spec: `Omni/Idempotency.lean` gains `DurableStore` + `sweep` +
+  `sweep_preserves_recent` / `swept_record_absent` — retention stated
+  as the published-window contract; `lake build` clean;
+- +2 tests (`fingerprint_tests`: key-order canonicality, payload
+  discrimination) → `ecom-http` 265 → **267**, workspace 1006 → **1008**;
+- repaired en passant: unused `rust_decimal::Decimal` import in
+  `ecom-db/tests/order_lifecycle.rs` (landed in `ba69f5b`, would fail
+  any clippy `-D warnings` gate run).
+
+**Next axis:** fraud bands vs the detection state of the art (research
+banked: Elkan 2001 cost-derivation, isotonic/beta calibration,
+conformal coverage, evasion literature).

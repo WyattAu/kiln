@@ -18,6 +18,7 @@ use ecom_email::templates::{
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use uuid::Uuid;
 
 use crate::middleware::auth::AuthUser;
@@ -27,7 +28,7 @@ use crate::state::AppState;
 /// Key: idempotency key from the client. Value: (order response, creation time).
 /// Entries expire after 30 minutes to prevent unbounded memory growth.
 static IDEMPOTENCY_CACHE: std::sync::LazyLock<
-    dashmap::DashMap<String, (String, std::time::Instant)>,
+    dashmap::DashMap<String, (String, String, std::time::Instant)>,
 > = std::sync::LazyLock::new(dashmap::DashMap::new);
 
 const IDEMPOTENCY_TTL: std::time::Duration = std::time::Duration::from_mins(30);
@@ -43,7 +44,7 @@ fn ensure_idempotency_janitor() {
             let mut interval = tokio::time::interval(std::time::Duration::from_hours(1));
             loop {
                 interval.tick().await;
-                IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
+                IDEMPOTENCY_CACHE.retain(|_, (_, _, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
             }
         });
     });
@@ -255,6 +256,27 @@ fn within_order_hours(window: &str, now: chrono::DateTime<chrono::Utc>, offset_h
     }
 }
 
+const FINGERPRINT_HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// Canonical durable fingerprint of an order payload: SHA-256 over the
+/// *typed* re-serialization (`serde_json` of the request struct), not the
+/// raw request bytes. The struct's field order is fixed, so the same
+/// logical payload hashes identically no matter how the client ordered
+/// its JSON keys — the canonicalization `Omni.Idempotency` asks for, at
+/// the layer that survives restarts. Generic so the property tests can
+/// exercise the canonicalization on small values.
+fn durable_fingerprint<T: serde::Serialize>(value: &T) -> Result<String, CoreError> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|e| CoreError::Internal(anyhow::anyhow!("order fingerprint failed: {e}")))?;
+    let digest = sha2::Sha256::digest(&bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(FINGERPRINT_HEX[(byte >> 4) as usize] as char);
+        out.push(FINGERPRINT_HEX[(byte & 0xf) as usize] as char);
+    }
+    Ok(out)
+}
+
 #[allow(clippy::too_many_lines, clippy::collapsible_if)]
 async fn create_order_inner(
     state: &AppState,
@@ -283,11 +305,21 @@ async fn create_order_inner(
         .and_then(|v| v.to_str().ok())
         .map(std::string::ToString::to_string)
     {
-        // Memory fast path (same-process sequential retries).
+        // Memory fast path (same-process sequential retries) — checked
+        // against the payload fingerprint like every other layer: a claim
+        // that replays without comparing would silently answer a
+        // DIFFERENT order with the first order's response (the `$90`
+        // window Omni.Idempotency's `mismatch_rejects` exists to close).
+        let fp = durable_fingerprint(&body)?;
         ensure_idempotency_janitor();
-        IDEMPOTENCY_CACHE.retain(|_, (_, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
+        IDEMPOTENCY_CACHE.retain(|_, (_, _, instant)| instant.elapsed() < IDEMPOTENCY_TTL);
         if let Some(entry) = IDEMPOTENCY_CACHE.get(&idempotency_key) {
-            let (cached_response, _) = entry.value();
+            let (cached_response, cached_fp, _) = entry.value();
+            if cached_fp != &fp {
+                return Err(CoreError::Conflict(
+                    "Idempotency-Key was already used for a different request payload".into(),
+                ));
+            }
             tracing::info!(
                 idempotency_key = %idempotency_key,
                 "create_order: idempotency hit (memory) — returning cached response"
@@ -298,11 +330,15 @@ async fn create_order_inner(
         }
 
         // Durable claim: first writer wins; concurrent/restarted retries wait
-        // for the winner's response.
+        // for the winner's response. The claim carries the fingerprint so
+        // the mismatch check survives the restart that kills the
+        // middleware's Redis state (cycle 7 iteration 1).
         let claimed = sqlx::query(
-            "INSERT INTO order_idempotency (key) VALUES ($1) ON CONFLICT (key) DO NOTHING",
+            "INSERT INTO order_idempotency (key, fingerprint) VALUES ($1, $2)
+             ON CONFLICT (key) DO NOTHING",
         )
         .bind(&idempotency_key)
+        .bind(&fp)
         .execute(state.pool())
         .await
         .map_err(|e| CoreError::Internal(anyhow::anyhow!("idempotency claim failed: {e}")))?
@@ -312,14 +348,24 @@ async fn create_order_inner(
             // Another request owns this key: wait briefly for its response.
             for _ in 0..20 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                let (rj,): (Option<serde_json::Value>,) =
-                    sqlx::query_as("SELECT response_json FROM order_idempotency WHERE key = $1")
-                        .bind(&idempotency_key)
-                        .fetch_one(state.pool())
-                        .await
-                        .map_err(|e| {
-                            CoreError::Internal(anyhow::anyhow!("idempotency read failed: {e}"))
-                        })?;
+                let (rj, stored_fp): (Option<serde_json::Value>, Option<String>) = sqlx::query_as(
+                    "SELECT response_json, fingerprint FROM order_idempotency WHERE key = $1",
+                )
+                .bind(&idempotency_key)
+                .fetch_one(state.pool())
+                .await
+                .map_err(|e| {
+                    CoreError::Internal(anyhow::anyhow!("idempotency read failed: {e}"))
+                })?;
+                // Fingerprint mismatch: refuse BEFORE any replay. Legacy
+                // rows (pre-1790000244, fingerprint NULL) replay unchecked
+                // — fail-open for the one upgrade window, aged out by the
+                // 7-day retention sweep.
+                if stored_fp.as_deref().is_some_and(|stored| stored != fp) {
+                    return Err(CoreError::Conflict(
+                        "Idempotency-Key was already used for a different request payload".into(),
+                    ));
+                }
                 if let Some(v) = rj
                     && !v.is_null()
                     && let Ok(order_created) = serde_json::from_value::<OrderCreated>(v.clone())
@@ -1096,15 +1142,20 @@ async fn create_order_uncached(
     };
 
     // Memory cache for same-process fast-path replay (DB persistence is
-    // handled by the create_order_inner wrapper).
+    // handled by the create_order_inner wrapper). The fingerprint rides
+    // with the entry so the fast-path hit can compare payloads too.
     if let Some(idempotency_key) = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(std::string::ToString::to_string)
         && let Ok(response_json) = serde_json::to_string(&order_created)
+        && let Ok(fp) = durable_fingerprint(&body)
     {
         ensure_idempotency_janitor();
-        IDEMPOTENCY_CACHE.insert(idempotency_key, (response_json, std::time::Instant::now()));
+        IDEMPOTENCY_CACHE.insert(
+            idempotency_key,
+            (response_json, fp, std::time::Instant::now()),
+        );
     }
 
     Ok(Json(ApiResponse::ok(order_created)))
@@ -2242,7 +2293,7 @@ pub struct ValidateCartRequest {
     pub items: Vec<CartItem>,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct CartItem {
     pub variant_id: Uuid,
     pub quantity: i32,
@@ -2259,7 +2310,7 @@ pub struct CartItem {
 }
 
 /// One group's selections on a cart line.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct CartModifierSelection {
     pub group_id: Uuid,
     pub option_ids: Vec<Uuid>,
@@ -2306,7 +2357,7 @@ pub struct PriceValidationError {
     pub message: String,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, utoipa::ToSchema)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CreateOrderRequest {
     pub email: String,
@@ -4024,5 +4075,37 @@ mod eta_tests {
         assert!(d > 1.5 && d < 3.5, "unexpected distance {d}");
         // Zero distance.
         assert!(haversine_km(51.5, 0.0, 51.5, 0.0) < 1e-6);
+    }
+}
+
+/// The durable idempotency fingerprint (cycle 7 iteration 1): canonical
+/// under client key order, discriminating across payloads.
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::durable_fingerprint;
+
+    #[test]
+    fn key_order_is_canonical() {
+        // The same logical payload, client key order flipped: raw bytes
+        // differ, the typed re-serialization (and therefore the
+        // fingerprint) must not.
+        let a: serde_json::Value =
+            serde_json::from_str(r#"{"total": 100, "currency": "GBP"}"#).unwrap();
+        let b: serde_json::Value =
+            serde_json::from_str(r#"{"currency": "GBP", "total": 100}"#).unwrap();
+        assert_eq!(
+            durable_fingerprint(&a).unwrap(),
+            durable_fingerprint(&b).unwrap()
+        );
+    }
+
+    #[test]
+    fn different_payloads_hash_differently() {
+        let a = serde_json::json!({"total": 100});
+        let b = serde_json::json!({"total": 101});
+        assert_ne!(
+            durable_fingerprint(&a).unwrap(),
+            durable_fingerprint(&b).unwrap()
+        );
     }
 }

@@ -105,6 +105,9 @@ impl DataRetentionWorker {
         // Processed rows only — an unprocessed claim is a delivery in
         // flight, and deleting it would re-open the replay window.
         let webhook_events_deleted = self.delete_old_webhook_events().await?;
+        // Idempotency claims: the published retry window is 7 days; older
+        // rows only lock keys (cycle 7 iteration 1).
+        let order_idempotency_deleted = self.delete_expired_order_idempotency().await?;
         let audit_archived = self.archive_old_audit_logs().await?;
         let co_purchases_refreshed = self.refresh_co_purchases().await?;
         // Refund quota held by cancelled/expired orders that missed the
@@ -147,6 +150,7 @@ impl DataRetentionWorker {
             orders_anonymized = anonymized,
             notifications_deleted = notifications_deleted,
             webhook_events_deleted = webhook_events_deleted,
+            order_idempotency_deleted = order_idempotency_deleted,
             audit_logs_archived = audit_archived,
             co_purchases_refreshed,
             loyalty_expired,
@@ -184,6 +188,21 @@ impl DataRetentionWorker {
             .purge_email_log_bodies()
             .await
             .context("Failed to purge email log bodies")
+    }
+
+    /// Delete expired idempotency claims (the 7-day published retry
+    /// window) — mirror of the webhook receipt sweep, which keeps
+    /// processed rows for audit instead.
+    async fn delete_expired_order_idempotency(&self) -> Result<u64> {
+        let count = GdprRepo::new(self.pool.clone())
+            .delete_expired_order_idempotency()
+            .await
+            .context("Failed to delete expired idempotency claims")?;
+
+        if count > 0 {
+            tracing::info!(count, "Deleted expired idempotency claims (>7 days)");
+        }
+        Ok(count)
     }
 
     /// Delete processed webhook receipts older than 180 days.

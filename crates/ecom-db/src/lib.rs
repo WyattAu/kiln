@@ -351,6 +351,10 @@ pub const AUTH_PATCH_STATEMENTS: &[&str] = &[
             response_json JSONB NOT NULL DEFAULT 'null'::jsonb,\
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()\
         )",
+    // Boot-patch twin of 1790000244: long-lived databases whose migration
+    // chain stalls create this table via the patch above, without the
+    // fingerprint column the route's mismatch check now requires.
+    "ALTER TABLE public.order_idempotency ADD COLUMN IF NOT EXISTS fingerprint TEXT",
     "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
             balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\

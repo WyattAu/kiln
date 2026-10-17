@@ -284,7 +284,23 @@ impl GdprRepo {
         Ok(result.rows_affected())
     }
 
-    // ── Completeness additions (Art. 15/20): every table holding personal
+    /// Idempotency claims older than 7 days: the retry window the docs
+    /// publish has closed (Stripe documents >=24h; Adyen 7-14; IETF
+    /// idempotency-key draft-07 s2.3 requires the window be published),
+    /// so the row no longer protects anything — it only blocks the key
+    /// forever. Unlike the webhook ledger above there is no
+    /// processed-only filter, deliberately: an unprocessed 7-day-old
+    /// claim is not a delivery in flight, it is a dead claimant, and
+    /// keeping it converts a retention sweep into a permanent key lock.
+    pub async fn delete_expired_order_idempotency(&self) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            "DELETE FROM order_idempotency
+              WHERE created_at < now() - INTERVAL '7 days'",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
     // data must be exportable. Historic export was orders + addresses only.
 
     /// Auth sessions (device list: user agents, IPs, timestamps).
