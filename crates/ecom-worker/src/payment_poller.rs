@@ -423,6 +423,10 @@ impl PaymentPoller {
             }
 
             // Atomic claim: exactly one sweeper/poller revives the row.
+            // Lifecycle: (Expired, Recover) -> Confirming — the WHERE
+            // clause IS the gate (fires only from expired), mirroring
+            // payment_lifecycle::step. The completion below goes through
+            // the ordinary gated confirm.
             let claimed = sqlx::query(
                 "UPDATE payments SET status = 'confirming', updated_at = now()
                  WHERE id = $1 AND status = 'expired'",

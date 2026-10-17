@@ -11,17 +11,20 @@
 //! Before this module, transition rules lived in whatever handler needed
 //! them, and nothing stopped a new handler from inventing an invalid one
 //! (a stale webhook un-paying a completed order, a double refund, an
-//! expired payment self-healing twice). A total function with `Option`
+//! expired payment recovering twice). A total function with `Option`
 //! makes the illegal transitions *unrepresentable as results*: the caller
 //! gets [`None`] and the payment stays where it was.
 //!
-//! ## The self-heal
+//! ## The late-payment recovery
 //!
-//! The 7-day late-payment sweep moves expired-but-actually-paid charges to
-//! [`Status::Completed`] — an edge the enum doesn't advertise but the
-//! operations runbook depends on. It is modelled here so the sweep's
-//! behaviour is a named event ([`Event::SelfHeal`]) rather than a raw SQL
-//! UPDATE.
+//! The 7-day sweep claims expired-but-actually-paid charges with an atomic
+//! `UPDATE ... WHERE status = 'expired'` into `confirming`, then drives the
+//! normal gated confirm. Both physical writes are modelled: the claim is
+//! [`Event::Recover`] (`expired → confirming`), the completion stays the
+//! ordinary [`Event::Confirm`] — so every write the sweep makes has a model
+//! edge, and a stranded claim (explorer error after the claim) is just a
+//! `confirming` payment the regular poller completes when the verdict
+//! re-arrives.
 //!
 //! ## The replay echo
 //!
@@ -64,9 +67,10 @@ pub enum Event {
     Expire,
     /// Money returned to the payer.
     Refund,
-    /// The nightly sweep found an expired payment that had actually been
-    /// paid on chain — the 7-day late-payment self-heal.
-    SelfHeal,
+    /// The late-payment sweep claimed an expired payment whose funds
+    /// arrived anyway: the atomic `WHERE status = 'expired'` claim moves it
+    /// back to `confirming`, and the ordinary gated confirm completes it.
+    Recover,
 }
 
 /// The transition function: **total, fail-closed**.
@@ -85,19 +89,18 @@ pub enum Event {
 /// | confirming | fail / expire | failed / expired |
 /// | completed | confirm | completed (replay echo) |
 /// | completed | refund | refunded |
-/// | expired | selfHeal | completed (the 7-day sweep) |
+/// | expired | recover | confirming (the sweep's atomic claim) |
 ///
 /// Every other combination is [`None`] — including `refund` from
 /// `pending`/`confirming` (nothing to refund before capture), a second
 /// `refund`, and any transition out of `refunded`.
 #[must_use]
 pub const fn step(from: Status, e: Event) -> Option<Status> {
-    use Event::{Confirm, Expire, Fail, Refund, SelfHeal, StartConfirm};
-    // match_same_arms is allowed here deliberately: the three completion
-    // edges (confirm, replay echo, expired self-heal) are semantically
-    // distinct -- different (state, event) pairs, documented and pinned by
-    // the reachability test -- whose destinations coincide. Merging them
-    // into one arm would hide which pairs are legal; the tests pin them.
+    use Event::{Confirm, Expire, Fail, Recover, Refund, StartConfirm};
+    // match_same_arms is allowed deliberately: (Pending, StartConfirm) and
+    // (Expired, Recover) both land on Confirming but mean different things —
+    // a payment entering flight vs the sweep re-opening a lapsed one.
+    // Distinct edges, pinned separately by the tests.
     #[allow(clippy::match_same_arms)]
     match (from, e) {
         (Status::Pending, StartConfirm) => Some(Status::Confirming),
@@ -117,7 +120,10 @@ pub const fn step(from: Status, e: Event) -> Option<Status> {
         // self-transition (same-state re-write legal).
         (Status::Confirming, StartConfirm) => Some(Status::Confirming),
         (Status::Completed, Refund) => Some(Status::Refunded),
-        (Status::Expired, SelfHeal) => Some(Status::Completed),
+        // The sweep's claim: expired -> confirming, one atomic write whose
+        // WHERE clause is the gate (fires only from expired). The completion
+        // is the ordinary Confirm, applied by the gated path.
+        (Status::Expired, Recover) => Some(Status::Confirming),
         _ => None,
     }
 }
@@ -161,7 +167,7 @@ impl Status {
 /// Whether a status accepts no further transitions.
 ///
 /// `Failed` and `Refunded` are terminal. `Expired` is *almost* terminal —
-/// only the 7-day self-heal applies — and `Completed` keeps exactly one
+/// only the sweep's recovery applies — and `Completed` keeps exactly one
 /// event (the replay echo) plus `refund`.
 #[must_use]
 pub const fn is_terminal(s: Status) -> bool {
@@ -189,7 +195,7 @@ mod tests {
         assert_eq!(step(Confirming, Fail), Some(Failed));
         assert_eq!(step(Confirming, Expire), Some(Expired));
         assert_eq!(step(Completed, Refund), Some(Refunded));
-        assert_eq!(step(Expired, SelfHeal), Some(Completed));
+        assert_eq!(step(Expired, Recover), Some(Confirming));
     }
 
     #[test]
@@ -211,7 +217,7 @@ mod tests {
     #[test]
     fn completed_never_goes_backward() {
         // A delayed pending-era webhook cannot un-pay an order.
-        for e in [StartConfirm, Confirm, Fail, Expire, SelfHeal] {
+        for e in [StartConfirm, Confirm, Fail, Expire, Recover] {
             assert_ne!(step(Completed, e), Some(Pending));
             assert_ne!(step(Completed, e), Some(Confirming));
         }
@@ -219,14 +225,14 @@ mod tests {
 
     #[test]
     fn refunded_is_terminal() {
-        for e in [StartConfirm, Confirm, Fail, Expire, Refund, SelfHeal] {
+        for e in [StartConfirm, Confirm, Fail, Expire, Refund, Recover] {
             assert_eq!(step(Refunded, e), None, "refunded must be terminal: {e:?}");
         }
     }
 
     #[test]
     fn failed_is_terminal() {
-        for e in [StartConfirm, Confirm, Fail, Expire, Refund, SelfHeal] {
+        for e in [StartConfirm, Confirm, Fail, Expire, Refund, Recover] {
             assert_eq!(step(Failed, e), None, "failed must be terminal: {e:?}");
         }
     }
@@ -242,23 +248,23 @@ mod tests {
     }
 
     #[test]
-    fn completed_is_reachable_only_via_confirm_or_self_heal() {
+    fn completed_is_reachable_only_via_confirm() {
         // The strongest safety property: enumerate every (state, event) pair
-        // and assert the only edges INTO completed are the three documented
-        // ones (confirm, replay echo, expired self-heal). This is the formal
-        // version of "money never completes without confirmation".
+        // and assert the only edges INTO completed are the confirm edges
+        // (fresh verdict from pending/confirming, replay echo from
+        // completed). The sweep's recover does NOT complete directly — it
+        // re-enters confirming, and the gated confirm does the completing.
+        // This is the formal version of "money never completes without
+        // confirmation".
         let statuses = [Pending, Confirming, Completed, Failed, Expired, Refunded];
-        let events = [StartConfirm, Confirm, Fail, Expire, Refund, SelfHeal];
+        let events = [StartConfirm, Confirm, Fail, Expire, Refund, Recover];
         for s in statuses {
             for e in events {
                 if let Some(next) = step(s, e)
                     && next == Completed
                 {
                     assert!(
-                        matches!(
-                            (s, e),
-                            (Pending | Confirming | Completed, Confirm) | (Expired, SelfHeal)
-                        ),
+                        matches!((s, e), (Pending | Confirming | Completed, Confirm)),
                         "illegal edge into completed: {s:?} + {e:?}"
                     );
                 }
@@ -273,7 +279,7 @@ mod tests {
         assert!(!is_terminal(Confirming));
         assert!(!is_terminal(Completed));
         assert!(is_terminal(Failed));
-        assert!(!is_terminal(Expired)); // self-heal only
+        assert!(!is_terminal(Expired)); // recover keeps it non-terminal
         assert!(is_terminal(Refunded));
     }
 
@@ -293,23 +299,27 @@ mod tests {
     }
 
     #[test]
-    fn self_heal_is_refused_everywhere_but_expired() {
-        // The sweep found an expired-but-paid charge — applying SelfHeal to
-        // any other state would mint a payment from nothing.
+    fn recover_is_refused_everywhere_but_expired() {
+        // The sweep's claim applies only to an expired payment — recovering
+        // any other state would teleport a live payment past its gate or
+        // mint a payment from nothing.
         for s in [Pending, Confirming, Completed, Failed, Refunded] {
-            assert_eq!(step(s, SelfHeal), None, "self-heal from {s:?}");
+            assert_eq!(step(s, Recover), None, "recover from {s:?}");
         }
-        assert_eq!(step(Expired, SelfHeal), Some(Completed));
+        assert_eq!(step(Expired, Recover), Some(Confirming));
     }
 
     #[test]
     fn the_pollers_full_story_is_expressible() {
-        // A chain payment's real life: submitted → in flight → chain
-        // confirms late → the expire timer fires → the sweep self-heals.
+        // A chain payment's real life, exactly as the poller drives it:
+        // in flight → expire timer fires → the sweep's atomic claim moves
+        // expired → confirming → the gated confirm completes it. Both
+        // physical writes have model edges.
         let mut s = Pending;
         s = step(s, StartConfirm).expect("start");
         s = step(s, Expire).expect("timeout");
-        s = step(s, SelfHeal).expect("the 7-day sweep finds it paid");
+        s = step(s, Recover).expect("the 7-day sweep claims it (expired -> confirming)");
+        s = step(s, Confirm).expect("the gated confirm completes it");
         assert_eq!(s, Completed);
     }
 }
