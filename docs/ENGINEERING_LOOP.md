@@ -671,3 +671,22 @@ library, not a property of it. One greppable check ("does core ship
 recorded. When a requirement is deferred on a claimed missing capability,
 the deferral entry should name the exact check that would un-defer it —
 this one now does retroactively.
+
+
+## Iteration 21: the staleness loop closes (2026-10-17)
+
+Iteration 18's honest-scope remainder, shipped: product text changes now
+drop the embedding (one CASE in ProductRepo::update), so the backfill
+worker's resumable NULL-predicate cycle re-embeds exactly what changed.
+The mechanics that make it precise: SET expressions see the pre-update
+row, so `name IS DISTINCT FROM COALESCE($2, name)` compares old against
+incoming; IS DISTINCT FROM carries NULLs for partial updates; a same-text
+update keeps its vector; non-text edits never touch it. Four live tests
+pin both directions, wired into the gate's chain-tests phase.
+
+The design property worth naming: staleness detection lives IN the write
+path, not in a sweep comparing timestamps. No embedding_created_at column,
+no nightly diff, no CDC — the update that invalidates is the same UPDATE
+that changes the text, so the window for a stale vector is exactly zero
+statements wide. Derived-data freshness, achieved by construction rather
+than by monitoring (the pg_trickle thesis, at this system's scale).
