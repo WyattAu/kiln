@@ -554,3 +554,41 @@ ships to BOTH repos in the same session, not "eventually".
 All theorems hold under the corrected model — echo confinement,
 idempotent delivery, never-backward, refunded terminality unchanged.
 make ci green; 243/243 core, 139/139 worker; clippy clean.
+
+
+## Iteration 18: the embedding backfill worker (2026-10-17)
+
+Row 5 of the queue ("bulk embedding backfill worker") — closed. The
+fused-search work proved the RRF arithmetic and wired the route, and the
+semantic leg retrieved from an EMPTY column: `products.embedding` existed
+(migration 1790000137 + boot-patch twin) and nothing populated it except
+`POST /admin/search/backfill`, a repeat-until-0 admin endpoint. The field's
+own framing of the failure ("search still returns results, they're just
+wrong") is why this was worth a worker rather than more docs.
+
+Design grounded in production playbooks rather than invented: pg-raggraph's
+resumable NULL-predicate backfill, the freehire embedder's one-batch-per-wave
+write, pgvector's refusal of wrong-width vectors.
+
+- `ecom-core::embedding` (pure, 8 tests): what text a product is, the 384
+  dimension that matches the column, validate-before-write with a NAMED
+  error (pgvector's own error arrives after the round trip and names only
+  arity), pgvector literal formatting, and the sidecar defaults so three
+  call sites cannot spell them three ways.
+- `ecom-worker::embedding_backfill` (11 tests): resumable by construction
+  (the predicate IS `embedding IS NULL`), one sidecar call + one
+  `UPDATE ... FROM unnest()` per wave, `WHERE embedding IS NULL` so a
+  concurrent run cannot double-write, poison rows isolated to themselves,
+  the remaining count logged every cycle (the monitoring story IS the log
+  line), column-existence guard for deployments without the column.
+- `ecom-http`: the admin endpoint delegates to the same client and the same
+  `split_wave`, deleting a per-row loop that broke on the first embed
+  hiccup and wrote vectors without validating their width; and the
+  duplicated text builder is gone — the query path and the catalog path
+  describe products identically by construction.
+
+Lesson (boring, expensive to learn twice): the first draft of the drain
+predicate contradicted its own test — `max_rows_per_cycle == 0`
+(unlimited) returned false on a full batch. The test caught it because the
+predicate was pure. Pure logic in workers is not a style preference; it is
+the only part of a worker testable without a database.
