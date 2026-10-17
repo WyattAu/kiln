@@ -747,3 +747,31 @@ kp-main is current to within docs):
 
 The next tag number is the release owner's call (v1.99 is taken; the
 scheme's next step is a versioning-policy question, not a loop one).
+
+
+## Iteration 23: the fraud bands join the spec (2026-10-17)
+
+The fraud engine (ecom-http::services::fraud_engine) gated real orders on
+an inline if-else nobody could test in isolation. Omni.Fraud now pins the
+decision machine: total, disjoint bands (29 low / 30 medium / 59 medium /
+60 high), monotone in the score (more evidence never de-escalates), and
+the action gate matching the classification. The RULES stay unmodeled on
+purpose — signal weights are policy, the classification is invariant.
+
+Two spec-side lessons, both the same lesson in different clothes:
+
+1. **Draft, then delete.** The auto-approve iff-theorem was drafted and
+   then removed as FALSE: `band = .low` holds for any rank outside {1,2}
+   (bandOrdOf = 7 takes the low branch too), so band=.low iff rank=0 is
+   not a theorem. The honest content was two directional facts. A proof
+   assistant does not reward attachment to a pretty statement.
+2. **Define for the prover.** Defining the band ordinal arithmetically
+   (`min (score / 30) 2`) instead of matching the enum turned every proof
+   into `omega` — the if-reduction case-bashes that consumed an hour all
+   came from a definition shaped for the reader, not for the prover. Both
+   readings are legitimate; pick the prover's when the file's job is
+   proof.
+
+Rust mirror: `risk_level` extracted as the single classification fn
+(const), boundary quadruple + monotone sweep + auto-approve boundary
+pinned. ecom-http 262 -> 265.
