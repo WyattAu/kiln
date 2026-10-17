@@ -690,3 +690,29 @@ no nightly diff, no CDC — the update that invalidates is the same UPDATE
 that changes the text, so the window for a stale vector is exactly zero
 statements wide. Derived-data freshness, achieved by construction rather
 than by monitoring (the pg_trickle thesis, at this system's scale).
+
+
+## Iteration 22: the estate, verified live (2026-10-17)
+
+The engine loop's "verify" step walked off the engine and onto the
+estate: homebite_mono's launch E2E drives the full marketplace lifecycle
+against the LIVE deployment (fresh e2e-* entities, Stripe test mode), and
+had been stuck at "an active variant exists".
+
+Diagnosis against production, read-only: the first vendor product in
+admin-listing order was sold out — stock 0 on its only variant. Not an
+engine regression; the suite was a stock-level oracle, halting on one
+product's inventory instead of testing the lifecycle. Second finding on
+the way: the scan's next winner carried a REQUIRED modifier group, and
+the plain locker-order payload doesn't select extras — the engine's
+required-group gate refused it, correctly. The picker now prefers a dish
+that is both in stock and plain (one batched variant call, one public
+listing per vendor), and reports what it excluded.
+
+Result: 43/44 steps green live — locker order, door codes, rider CAS
+dispatch, subscriptions, purchase orders, blog. The 44th is the Stripe
+test-mode probe, which needs STRIPE_SECRET_KEY exported (the documented
+user-side pending item); it now reports skipped-with-reason instead of
+masking a lifecycle failure. The engine behaviors this loop built or
+verified — lifecycle gates, CAS claims, the dispatch state machine — all
+passed against production on the first run.
