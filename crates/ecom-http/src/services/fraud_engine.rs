@@ -3,6 +3,21 @@
 //! Evaluates orders at creation time using configurable rules.
 //! Each rule adds points to a risk score. The total score determines
 //! the risk level: low (< 30), medium (30-59), high (>= 60).
+//!
+//! # Threshold policy (`RESEARCH_LOOP` cycle 7, iteration 2)
+//!
+//! The 30/60 boundaries are operations policy, not derived values. The
+//! field's derivation rule (Elkan 2001, *The Foundations of Cost-Sensitive
+//! Learning*): `t* = C_FP / (C_FP + C_FN)` from the labeled-outcome cost
+//! ratio — re-derive when this estate stores chargeback/confirmation
+//! outcomes against scored orders, not before. Calibration
+//! (isotonic/Platt) and conformal anomaly detection are rejected until
+//! that same trigger: points are not probabilities and there is no
+//! labeled calibration set. The thresholds and scores are admin-surface
+//! only (`admin_fraud`); never expose them in customer responses —
+//! unpublished thresholds are the anti-probing posture (Xiao et al.
+//! 2023, Carminati et al. 2023–24 document score-fitting against
+//! exposed values).
 
 use ecom_db::repositories::order_repo::OrderRow;
 use rust_decimal::Decimal;

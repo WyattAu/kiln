@@ -1855,3 +1855,44 @@ auth-extractor seam).
 **Next axis:** fraud bands vs the detection state of the art (research
 banked: Elkan 2001 cost-derivation, isotonic/beta calibration,
 conformal coverage, evasion literature).
+
+## Cycle 7 — iteration 2 — COMPLETE — AXIS: fraud bands vs the detection state of the art
+
+**RESEARCH (banked):** threshold calibration (Platt 1999; isotonic,
+Zadrozny & Elkan 2002; beta, Kull 2017; scikit-learn
+`TunedThresholdClassifierCV` 2023) presupposes probabilistic scores;
+Elkan 2001 derives the optimal threshold as `t* = C_FP/(C_FP+C_FN)` from
+asymmetric costs; conformal anomaly detection (Vovk; Bates et al.,
+Ann. Statist. 2023) adds distribution-free coverage under
+exchangeability; evasion literature (Xiao et al. 2023, Carminati et
+al. 2023–24, tabular transfer attacks 2025) documents score-fitting
+against exposed thresholds; production vendors keep cut-points
+unpublished and rotated (FICO Falcon percentile curves).
+
+**AUDIT:** the engine's machine (`risk_level`, 30/60 boundaries,
+auto-approve <30) is already theorem-mirrored (`Omni.Fraud`: total,
+disjoint, `band_monotone`, `adding_points_never_deescalates`,
+`auto_approve_boundary`) and test-pinned (`risk_band_boundaries_are_exact`,
+`risk_band_is_monotone_in_the_score`, `auto_approval_stops_exactly_at_30`).
+The exposure check came back clean: scores and thresholds exist only on
+the admin surface (`admin_fraud`), never in customer responses or
+OpenAPI — the anti-probing posture is already structural.
+
+**VERDICT: KEEP the machine; researched "no" on calibration and
+conformal, each with its revival condition (labeled outcomes at
+volume).** The thresholds are policy, not derivations — and the honest
+landing is recording exactly that next to the theorems, with the Elkan
+rule for the day derivation becomes possible. Points are not
+probabilities; calibration before an outcome-linked score history
+exists is decoration.
+
+**LAND:** field + policy section in `Omni/Fraud.lean` (module doc);
+threshold-policy section in `fraud_engine.rs` (derivation rule,
+rejection triggers, admin-only exposure invariant). Doc-only by design —
+the machine was already right; what was missing was the written
+boundary between it and the policy that feeds it. `lake build` clean;
+clippy `-D warnings` clean.
+
+**Next axis:** FX freshness made structural — the standing follow-up
+from ledger iteration 25 (the `is_fallback_rate` TTL race; make the
+quote carry its own freshness).
