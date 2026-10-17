@@ -592,3 +592,55 @@ predicate contradicted its own test — `max_rows_per_cycle == 0`
 (unlimited) returned false on a full batch. The test caught it because the
 predicate was pure. Pure logic in workers is not a style preference; it is
 the only part of a worker testable without a database.
+
+
+## Iteration 19: the refund double-spend (2026-10-17)
+
+The over-refund invariant was **check-then-act** in both customer refund
+paths: read the committed refund sum, compare against `order.total`,
+INSERT. Two concurrent requests read the same total, both passed, both
+inserted — refunds on one order could exceed what was captured, and
+neither the comparison nor the repo's bare INSERT could say no. The typed
+ledger from iteration 13 sat unused while the engine relied on that
+read-then-write.
+
+Two authorities now, doing different jobs:
+
+1. **The typed gate** (`ecom_core::refund::admit`): the decision and the
+   customer-facing message. `to_minor_units` is fail-closed — negative
+   amounts, sub-minor-unit precision, and out-of-range values are refused,
+   not coerced — and a corrupt history (already refunded > captured)
+   refuses new requests instead of advertising a negative balance, logged
+   as an incident. `admissible_amount` in the route is pure, so the
+   message a customer sees is a tested decision.
+2. **The transaction** (`RefundRepo::create_capped` /
+   `request_refund_capped`): a per-order `pg_advisory_xact_lock` serializes
+   admission, and the sum is re-checked inside the lock, so under READ
+   COMMITTED the loser sees the winner's committed row and is refused. The
+   isolation-level caveat is documented in code: under REPEATABLE READ this
+   needs a serialization retry, not this lock.
+
+The cap lives in the PORT signature, so no caller can skip it.
+
+**Tested where it matters** — four LIVE tests (`crates/ecom-db/tests/
+refund_caps.rs`) drive the actual race with two connections: concurrent
+60%-of-captured refunds admit exactly one; sequential partials both land;
+the penny after a full refund is refused; a rejected refund frees the
+balance. Wired into the gate's chain-tests phase: a money-safety invariant
+belongs in the authority, not only in a file. GATE PASS (992 lib tests,
+clippy clean, inventory matches, refund_caps green).
+
+## Two operational findings from certifying it
+
+- **The gate can certify itself INVALID.** Two consecutive main-tree runs
+  had all twelve phases green and still refused the verdict, because the
+  parallel session kept editing while the gate measured. The worktree
+  protocol exists for exactly this: an isolated tree at merged HEAD, cold
+  build, `GATE PASS` with a stable fingerprint. The fingerprint guard is
+  right to refuse a moving tree; the worktree is the answer.
+- **`/tmp` is a 16G tmpfs** — a cold workspace build (40G+) cannot fit,
+  and the resulting "No space left on device" cascades into four phases
+  "failing" for no code reason. Isolated gate targets must live on disk.
+  Related: `target/debug/incremental` had grown to **154G** of regenerable
+  cache; purging it reclaimed that (and removed a real disk-pressure risk
+  for the host).
