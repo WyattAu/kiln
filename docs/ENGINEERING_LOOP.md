@@ -530,3 +530,27 @@ migrate_dump is now the first diagnostic for any chain weirdness.
 
 **Gate verdict: PASS** — 952 lib tests, clippy clean, inventory matches
 (16 crates), both chains converge on a fresh scratch pgvector.
+
+
+## Iteration 17: the sweep's claim gets a model edge (2026-10-17)
+
+Reading the late-payment sweep against the lifecycle found the model
+describing an event nobody performs: SelfHeal claimed expired ->
+completed in one step, but the sweep physically does two writes — the
+atomic claim (WHERE status = 'expired' SET confirming) then the gated
+confirm. Model fiction replaced by the real shape: Event::Recover
+(expired -> confirming), the claim's WHERE clause is the gate, and the
+completion stays the ordinary Confirm. Bonus: every edge into Completed
+is now a Confirm edge, so the reachability theorem got STRONGER —
+the sweep shortcut disjunct is gone from both the Rust test and
+Omni.Payment's completed_reachable_only_by.
+
+And the sharper finding: the spec had DRIFTED — it never received the
+iteration-13 corrections (pending + confirm -> completed, confirming +
+startConfirm idempotent). The wiring taught the Rust model twice before
+the Lean model caught up. Loop rule reinforced: a model correction
+ships to BOTH repos in the same session, not "eventually".
+
+All theorems hold under the corrected model — echo confinement,
+idempotent delivery, never-backward, refunded terminality unchanged.
+make ci green; 243/243 core, 139/139 worker; clippy clean.
