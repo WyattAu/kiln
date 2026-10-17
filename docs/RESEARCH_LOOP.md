@@ -687,3 +687,61 @@ evidence the queue was missing — the **consumer**:
 when a vertical's catalog passes ~10k rows, or when a storefront needs
 infinite scroll / stable ordering under concurrent inserts. A designed
 API with no consumer is a liability, not a landing.
+
+## Cycle 3 — iteration 4 — AXIS: the email outbox's residual gap
+
+Cycle 2 iteration 6 recorded an "adapt, queued" verdict for
+order-confirmation emails, phrased as a dual-write gap. Reading the code
+corrected that verdict twice over.
+
+**What the estate already has.** `notification_queue` is a real durable
+outbox with an `OutboxSweeper` that re-sends rows left `queued` after a
+grace window (120s), a `max_attempts` bound, and — per the code
+comment — the Redis email path is *disabled* because it had no consumer
+and was a silent black hole. So "emails are fire-and-forget" was wrong;
+they are queued, retried, and swept.
+
+**What was actually wrong — the same defect class as the webhook fix.**
+`EmailSender::send_meta` wrote the durable row with `.ok()`, swallowing
+insert failures. A transient DB error therefore produced a send with
+**no receipt**: delivered if the in-process channel held, unrecoverable
+if the process died first, and invisible to the sweeper (no row to
+sweep). That is precisely "acknowledge without durability" — the trap
+cycle 3 iteration 1 removed from the webhook rails.
+
+**Landed:** the outbox insert now retries (3 attempts, linear backoff)
+and, on persistent failure, refuses the send with an alertable error
+instead of enqueueing a receipt-less message.
+
+**What remains, and why it stays queued:** the window *before* the
+insert — the order transaction commits, then Phase 8 fetches items and
+renders the template before the row exists. Closing that needs the
+render inside the transaction (or a reconciliation sweep over orders
+with no confirmation receipt), which is a multi-crate change touching
+the checkout hot path. Queued with the trigger: the first lost-email
+incident report, or a storefront that starts depending on email-only
+fulfilment comms.
+
+## Cycle 3 — iteration 5 — AXIS: the fourth rail, and the contrast case
+
+**The poller is structurally immune.** `payment_poller::poll_cycle`
+fetches the pending set and, per payment, logs a failed check and moves
+on — no loss window, because the *next cycle re-queries* the row. Pull
+drives its own retry. That is the contrast that explains the whole
+family: **push rails cannot do this**, because the provider is the retry
+driver, so a swallowed error has no second chance. The claim/release
+protocol is push-side compensation for the absence of a re-query.
+
+**Bacs DD — the fourth rail.** Its money-critical writes already
+propagate (`mark_cleared` is a CAS whose `updated` flag makes replays
+idempotent, and `update_status` uses `?`), but the terminal-failure
+write was `let _ =` — swallowed — and no delivery was recorded, so a
+failed/bounced transition could vanish. Landed: the claim/commit/abort
+protocol keyed `(provider_payment_id, status)`, and `mark_failed` now
+propagates (release + 5xx) instead of being dropped.
+
+**Estate state after cycle 3:** all four push rails (GoCardless, Fena,
+NiftiPay, Bacs DD) share one ledger implementation with the two-phase
+protocol; the pull rail (crypto poller) needs none. The email path's
+equivalent hole is closed for the receipt (iteration 4), with the
+pre-insert window queued.

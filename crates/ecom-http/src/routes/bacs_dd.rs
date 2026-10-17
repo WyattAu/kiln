@@ -106,6 +106,18 @@ pub async fn webhook(
         "Bacs DD webhook received"
     );
 
+    // ── Event receipt (RESEARCH_LOOP cycle 3, iteration 5) ──────────────
+    // Fourth rail to get the claim/commit/abort protocol. Bacs DD's
+    // money-critical writes already propagate (the `mark_cleared` CAS makes
+    // replays idempotent), but the terminal-failure write was swallowed —
+    // and nothing recorded the delivery, so a failed transition could be
+    // dropped silently.
+    let event_id = format!("{}:{}", payload.provider_payment_id, payload.status);
+    if !claim_bacs_event(&state, &event_id, &body).await? {
+        tracing::debug!(event_id = %event_id, "Bacs DD webhook replay — ledger ack, skipping");
+        return Ok(StatusCode::OK);
+    }
+
     match payload.status.as_str() {
         "cleared" | "paid" | "success" => {
             let updated = repo.mark_cleared(&payload.provider_payment_id).await?;
@@ -133,12 +145,25 @@ pub async fn webhook(
             }
         }
         "failed" | "bounced" | "rejected" => {
-            let _ = repo
+            // Was `let _ =` — a swallowed money-adjacent write. Release the
+            // claim and fail the delivery so the provider redelivers.
+            if let Err(e) = repo
                 .mark_failed(
                     &payload.provider_payment_id,
                     payload.failure_reason.as_deref(),
                 )
-                .await;
+                .await
+            {
+                tracing::warn!(
+                    error = %e,
+                    provider_payment_id = %payload.provider_payment_id,
+                    "Bacs DD mark_failed failed — releasing claim for redelivery"
+                );
+                release_bacs_claim(&state, &event_id).await;
+                return Err(CoreError::Internal(anyhow::anyhow!(
+                    "Bacs DD webhook processing failed: {e}"
+                )));
+            }
 
             tracing::warn!(
                 provider_payment_id = %payload.provider_payment_id,
@@ -154,7 +179,55 @@ pub async fn webhook(
         }
     }
 
+    if let Err(e) =
+        crate::routes::webhook_ledger::mark_processed(state.pool(), "bacs_dd", &event_id).await
+    {
+        // The event WAS processed; a 5xx would replay it, and replay is a
+        // ledger no-op — so log rather than fail the delivery.
+        tracing::warn!(error = %e, "Bacs DD webhook processed but mark_processed failed");
+    }
+
     Ok(StatusCode::OK)
+}
+
+/// Claim an inbound Bacs DD event in the durable receipt ledger.
+///
+/// `Ok(true)` means this delivery owns processing; `Ok(false)` means the
+/// event was already claimed (a replay). A ledger failure is an error:
+/// processing without a receipt is the at-most-once failure the ledger
+/// exists to prevent.
+async fn claim_bacs_event(
+    state: &AppState,
+    event_id: &str,
+    body: &[u8],
+) -> Result<bool, CoreError> {
+    match crate::routes::webhook_ledger::claim(
+        state.pool(),
+        "bacs_dd",
+        event_id,
+        std::str::from_utf8(body).unwrap_or_default(),
+    )
+    .await
+    {
+        Ok(crate::routes::webhook_ledger::Claim::Acquired) => Ok(true),
+        Ok(crate::routes::webhook_ledger::Claim::AlreadyClaimed) => Ok(false),
+        Err(e) => {
+            tracing::warn!(error = %e, "Bacs DD webhook ledger unavailable — refusing delivery");
+            Err(CoreError::Internal(anyhow::anyhow!(
+                "webhook ledger unavailable"
+            )))
+        }
+    }
+}
+
+/// Drop a webhook claim after a failed attempt so the provider's
+/// redelivery re-processes the event instead of colliding with its own
+/// receipt.
+async fn release_bacs_claim(state: &AppState, event_id: &str) {
+    if let Err(e) = crate::routes::webhook_ledger::release(state.pool(), "bacs_dd", event_id).await
+    {
+        tracing::error!(error = %e, "failed to release Bacs DD webhook claim");
+    }
 }
 
 fn verify_hmac(secret: &str, payload: &str, signature: &str) -> Result<(), CoreError> {
