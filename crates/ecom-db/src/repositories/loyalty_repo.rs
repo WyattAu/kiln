@@ -256,27 +256,46 @@ impl LoyaltyRepo {
 
     /// Expire points that have passed their expiry date.
     /// Returns the number of transactions expired.
+    ///
+    /// `RESEARCH_LOOP` cycle 4, iteration 1. The award row's own `expires_at`
+    /// is the per-award marker: processing clears it (NULL already means
+    /// "no pending expiry" in this column's semantics), so the sweep is
+    /// idempotent per award and an account's SECOND expiring award is no
+    /// longer suppressed by its first. The previous dedupe — `NOT EXISTS
+    /// (any expiry row for this account)` — meant expiry silently stopped
+    /// for an account after its first expiry event, making every later
+    /// award immortal.
     pub async fn expire_old_points(&self) -> Result<u64, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
 
-        // Find expired transactions that haven't been expired yet
+        // Find expired transactions that haven't been expired yet. No
+        // NOT EXISTS: the marker lives on the award row itself.
         let expired: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
             r"SELECT t.id, t.account_id, t.points FROM loyalty_transactions t
               WHERE t.expires_at IS NOT NULL
                 AND t.expires_at < NOW()
-                AND t.points > 0
-                AND NOT EXISTS (
-                    SELECT 1 FROM loyalty_transactions e
-                    WHERE e.account_id = t.account_id
-                      AND e.reason = 'expiry'
-                      AND e.order_id IS NULL
-                )",
+                AND t.points > 0",
         )
         .fetch_all(&mut *tx)
         .await?;
 
         let mut count = 0u64;
-        for (_tx_id, account_id, points) in &expired {
+        for (tx_id, account_id, points) in &expired {
+            // Re-check under the account lock: a concurrent sweep may have
+            // collected and processed this award between our SELECT and
+            // here — both sweeps' candidates were read before either
+            // committed, so exactly one of them must win this row.
+            let still_pending: Option<(Option<chrono::DateTime<chrono::Utc>>,)> = sqlx::query_as(
+                "SELECT expires_at FROM loyalty_transactions WHERE id = $1 FOR UPDATE",
+            )
+            .bind(tx_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match still_pending {
+                Some((Some(_expires_at),)) => {}
+                _ => continue,
+            }
+
             // Get current balance
             let account: LoyaltyAccountRow =
                 sqlx::query_as("SELECT * FROM loyalty_accounts WHERE id = $1 FOR UPDATE")
@@ -304,6 +323,14 @@ impl LoyaltyRepo {
             .bind(new_balance)
             .execute(&mut *tx)
             .await?;
+
+            // Clear the marker so this award is never expired twice —
+            // under the same transaction as the deduction, so a crash
+            // rolls both back together.
+            sqlx::query("UPDATE loyalty_transactions SET expires_at = NULL WHERE id = $1")
+                .bind(tx_id)
+                .execute(&mut *tx)
+                .await?;
 
             count += 1;
         }

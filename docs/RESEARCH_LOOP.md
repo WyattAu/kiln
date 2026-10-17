@@ -1231,3 +1231,32 @@ what exists, and the outbox refuses sends it could not receipt.
 4. Search cursor landing — only when the trigger fires (iteration 3)
 5. `Omni.Payment` refresh against the current pipeline (the parallel
    session's refund work moved the ground under it)
+
+---
+
+# CYCLE 4 — the loop goes back for the finding it left (2026-10-17)
+
+## Iteration 1 — COMPLETE — AXIS: the expiry sweep, fixed
+
+Cycle 3 iteration 9 recorded the per-account dedupe defect and left the
+fix to F5's owner. Re-reading the schema closed the distance: the award
+row's own `expires_at` column already means "no pending expiry" when
+NULL (the migration's own comment says so, and the partial expiry index
+excludes NULLs) — so the award row IS the per-award marker, and the fix
+needs **no migration at all**.
+
+**Landed:** the sweep now selects any award with a lapsed `expires_at`,
+re-checks the marker under the account lock (two concurrent sweeps'
+candidate lists overlap; the lock serialises them and the re-check makes
+exactly one win), deducts `min(points, balance)`, writes the expiry row,
+and clears the award's marker **in the same transaction** — a crash
+rolls the deduction and the marker back together. The account-scoped
+`NOT EXISTS` is gone.
+
+**The transferable point:** cycle 3 deferred this as "needs F5's owner,"
+and the blocker dissolved on a second reading of the schema — the
+migration I assumed the fix required was never required. Deferrals
+should record *what exactly* blocks them; here the block was an assumed
+migration, and assumptions do not survive a re-read.
+
+Tagged v1.99.0 with no KP chain in flight.
