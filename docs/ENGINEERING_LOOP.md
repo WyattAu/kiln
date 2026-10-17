@@ -831,3 +831,27 @@ admit exactly one, and divergent races get the weaker (still real)
 guarantee: every landed transition was legal at its own write time. The
 live test caught its own spec being wrong — the cheapest place for that
 to happen.
+
+
+## Iteration 24b: the predicates become load-bearing (2026-10-17)
+
+The audit's second finding: canCancel/canRefund/isFinal had ZERO engine
+callers — the spec pinned them to the table, but the engine made live
+decisions from drifted inline duplicates. Two found live:
+
+- refunds route allowed processing-refunds the machine's can_refund
+  refused — AND the table lacked the processing -> refunded EDGE. The
+  route was the de-facto authority; resolved in its favor (kitchen time
+  does not make captured money non-refundable). Table + predicate + Lean
+  def all updated in the same commit, consistency theorem re-proving.
+- admin cancel_order's inline `pending_payment || paid` was narrower
+  than can_cancel (fraud rejection and pre-collection cancels are table
+  edges). Adopted the machine: deliberate policy expansion, pinned.
+
+Plus OrderStatus::parse — the string bridge the gates now use.
+
+After this change the predicates are load-bearing: the spec's
+consistency theorems pin them to the table, and the routes pin themselves
+to the predicates. The three-way drift (table vs predicate vs route) is
+structurally closed — and the consistency theorem caught its first real
+drift within the module's first session, exactly its job.
