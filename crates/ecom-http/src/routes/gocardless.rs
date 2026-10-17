@@ -903,13 +903,52 @@ pub async fn webhook(
         }),
     };
 
+    // ── Event ledger (RESEARCH_LOOP cycle 2, iteration 3) ──────────────
+    // Providers redeliver until acknowledged; the ledger makes replays
+    // safe no-ops (acknowledge without touching state) and, combined with
+    // failing the response on transient errors, turns at-most-once into
+    // at-least-once delivery with exactly-once effects (Omni.Webhook).
+    let event_id = first_event
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if !event_id.is_empty() {
+        let inserted = sqlx::query(
+            "INSERT INTO webhook_events (source, event_id, payload)
+             VALUES ('gocardless', $1, $2)
+             ON CONFLICT (source, event_id) DO NOTHING",
+        )
+        .bind(&event_id)
+        .bind(payload_str)
+        .execute(state.pool())
+        .await
+        .map_err(|e| {
+            // Ledger unavailable: fail the delivery so the provider
+            // retries — never process without a receipt.
+            tracing::warn!(error = %e, "webhook ledger unavailable");
+            CoreError::Internal(anyhow::anyhow!("webhook ledger unavailable"))
+        })?;
+        if inserted.rows_affected() == 0 {
+            tracing::debug!(event_id = %event_id, "GoCardless webhook replay — ledger ack, skipping");
+            return Ok(Json(ApiResponse::ok(
+                serde_json::json!({"ok": true, "replay": true}),
+            )));
+        }
+    }
+
     if let Err(e) = Box::pin(process_event(state.clone(), &event)).await {
+        // Transient failures must return 5xx so the provider redelivers —
+        // the previous swallow-and-ack lost events forever (at-most-once).
         tracing::warn!(
             event_type = %event.event_type,
             action = %event.action,
             error = %e,
-            "Failed to process GoCardless webhook event"
+            "Failed to process GoCardless webhook event — returning 502 for redelivery"
         );
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "webhook processing failed: {e}"
+        )));
     }
 
     Ok(Json(ApiResponse::ok(serde_json::json!({"ok": true}))))

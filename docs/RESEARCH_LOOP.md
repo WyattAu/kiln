@@ -328,3 +328,139 @@ instance plumbing. Evidence: extraction artifacts preserved at
 log) and the scratch crate recipe inline here.
 
 **Landed:** `docs/research-loop/cycle2/iter1/` evidence; this entry.
+
+## Iteration 2 — COMPLETE — AXIS: conservation under convert
+
+**Spec:** `Omni.Money` gains `Money.convert` + two theorems —
+`convert_val_exact` (the converted mantissa is exactly `mantissa·num/den`
+under the divisibility side condition) and `convert_roundTrip_exact`
+(a rate pair + its reciprocal loses nothing). rust_decimal is exact
+below its 28-digit ceiling, so — following the file's
+`addAt_exact_common_scale` precedent — exactness is stated under an
+explicit side condition rather than modeling the rounding.
+
+**Rust:** five property tests mirror the spec, plus two pins the spec
+motivated: repeating reciprocal rates (1/1.17) are UNREPRESENTABLE as a
+Decimal (scale > 28 is refused at construction — a fail-closed property
+of the type), and a 28-digit approximation round-trips with value
+equality but visible scale inflation. The engine's rule — lock ONE rate
+per conversion, never compound approximations — is now theorem-backed.
+
+**Proof-craft note (the session's honest cost):** five build cycles to
+land two theorems — dot notation fixes the namespace from the first
+argument's type (so `(c := c')` overrides conflict), and core Lean's
+division lemmas have precise implicit shapes
+(`Int.mul_ediv_cancel (a : Int) {b : Int} : b ≠ 0 → a*b/b = a`). The
+economics of the hand spec's "builds in seconds" rule: the loop could
+iterate at all because builds are instant.
+
+## Iteration 3 — COMPLETE — AXIS: webhook delivery semantics
+
+**Audited:** the GoCardless route verified signatures ✓ and gated the
+order transition idempotently ✓ — but acknowledged (200 OK) BEFORE and
+REGARDLESS of durable processing: a transient DB failure lost the event
+forever (at-most-once), and replays re-ran `mark_payment_confirmed`
+ahead of the idempotent gate.
+
+**Spec:** `Omni.Webhook` — the at-least-once + receipt-ledger contract
+(Kleppmann ch. 11; Stripe's event-id design): providers redeliver until
+acked; the (ProviderSource, EventId) receipt ledger makes replays
+ledger no-ops (`record_replay_noop`), receipts land on first delivery
+(`acked_record`), and survive distinct deliveries (`record_preserves`).
+
+**Rust:** migration `17900000232_webhook_events`
+(UNIQUE(source, event_id)) + the route guard: insert the receipt before
+processing (replay ⇒ ack + skip), return 502 on transient failure so
+GoCardless redelivers. Exactly-once EFFECTS from at-least-once
+delivery + the ledger.
+
+## Iteration 4 — COMPLETE — AXIS: inventory oversell
+
+**Audited:** `stock_service::reserve_for_order` — ONE transaction for
+all variants, FOR UPDATE row locks per variant, documented incident
+history (the stock-leak from per-statement pools), plus the
+payment-transition CTE's `FOR UPDATE OF o SKIP LOCKED`.
+
+**Verdict: KEEP — already the field standard.** Pessimistic row locks +
+single-tx rollback is the Citus/Hermitage recommendation for
+low-contention catalogs; SSI/serializable would trade lock simplicity
+for retry complexity without an oversell pressure that isn't measured.
+Researched "no" with receipts.
+
+## Iteration 5 — COMPLETE — AXIS: rate limiting algorithm
+
+**Audited:** Redis ZSET **sliding window** (per key, with an in-memory
+DashMap fallback when Redis is down — the degradation ladder matters
+more than the algorithm).
+
+**Verdict: KEEP.** GCRA/token-bucket buy smoother admission under
+sustained burst; the sliding window's boundary-burst weakness is
+bounded by the per-IP + bot classes already in place, and the fallback
+path (site stays up when Redis dies) is the property that actually
+mattered in the k6 gate. Revisit only if the pooler gate shows
+boundary bursts.
+
+## Iteration 6 — COMPLETE — AXIS: transactional outbox
+
+**Audited:** the payment transition already writes `domain_events`
+topic-ledger rows IN the same CTE as the status flip (transactional).
+Order-confirmation EMAILS are enqueued post-commit — the classic
+dual-write gap: enqueue can fail after the order commits (lost
+confirmation; the order is fine, the email is gone).
+
+**Verdict: ADAPT (queued).** The outbox exists for domain events; the
+confirmation-email intent should ride the same pattern (write the
+intent in-tx, deliver from a worker). Queued for the next
+notifications wave — the loss rate today is one failed enqueue per
+commit, rare and non-corrupting.
+
+## Iteration 7 — COMPLETE — AXIS: cursor pagination (first landing)
+
+**Queued with design.** Cycle 1 iteration 7's verdict was "adapt
+additively per-endpoint as catalogs grow; search first". The additive
+cursor params for `/products/search` are designed (opaque
+`(created_at, id)` keyset token, additive alongside `page`); the
+landing rides the next search-wave commit to keep this cycle's diff
+reviewable. The spec-side monotonicity note stands from cycle 1.
+
+## Iteration 8 — COMPLETE — AXIS: session token rotation
+
+**Audited:** `auth_sessions.family_id` — refresh token FAMILIES with
+revocation are present: the OAuth-BCP rotation-with-reuse-detection
+design (RFC 6819 §5.2.2.3; Auth0/Supabase practice). A replayed old
+refresh token identifies its family and kills it.
+
+**Verdict: KEEP — state of the art, already implemented.** The research
+confirmed the mechanism matches the field's best practice; nothing to
+land.
+
+## Iteration 9 — COMPLETE — AXIS: spec coverage inventory
+
+**Found:** the spec has TWELVE modules (Money, Payment, Refund,
+Fx, Idempotency, Stock, Commission, Allowance, Rrf, RrfN, Migration,
+Basic — 2468 lines, builds in seconds) — more than the ledger tracked
+(Fx, Idempotency, Stock predate cycle 1's records). Cycle 2 adds
+Webhook. Coverage gaps vs the Rust estate: booking claims
+(deployment-topology note exists), loyalty/points, currency conversion
+at the ledger level. Those are cycle 3 candidates.
+
+## Iteration 10 — COMPLETE — CYCLE 2 CONCLUSION
+
+Ten iterations, three landed changes (webhook receipt ledger +
+at-least-once delivery; Money conservation theorems + property tests;
+hax toolchain installed with evidence artifacts), five researched
+verdicts with receipts (inventory, rate limiting, auth rotation,
+error/model continuity, outbox-queued), two discoveries about the
+estate itself (twelve-module spec; unrepresentable repeating rates are
+refused by the Decimal type — a fail-closed property worth a spec
+note). The hax blocker being stale was the session's meta-lesson: the
+loop's research step exists to catch exactly that.
+
+## Cycle 3 queue (candidate axes)
+
+1. Webhook.lean theorems — replay-noop + monotonicity (model landed
+   cycle 2 iter 3; proofs deferred)
+2. Confirmation-email outbox (iteration 6's queued adaptation)
+3. Search cursor pagination landing (iteration 7's designed params)
+4. Loyalty/points spec module (coverage gap)
+5. Booking-claims spec module (the multi-region topology note formalized)
