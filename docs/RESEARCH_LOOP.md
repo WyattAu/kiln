@@ -1629,3 +1629,42 @@ session over the two-phase ledger.
 **Proof-craft:** the ledger's tuple structure made `unfold`+`split`
 split the wrong matcher twice; destructuring via `obtain` before
 `simp only [claim]` is the idiom.
+
+## Cycle 6 — iteration 6 — COMPLETE — AXIS: are the big OSS platforms ahead? (Medusa, Saleor, commercetools)
+
+The comparative ask, answered per durability axis:
+
+**Inventory oversell.** Medusa makes the reservation a first-class,
+admin-visible entity (`stocked − reserved = available`, released on
+cancel/fulfilment/timeout, multi-warehouse). The engine's answer is
+stricter at the mechanism level (single-transaction `FOR UPDATE` row
+locks serialising per-variant reservation, timeout worker for leaks) but
+weaker at observability: reservations are rows in a private table, not a
+queryable surface. **Adoptable: an admin reservations view — an
+observability feature, not a locking-model change.**
+
+**Webhook reliability (outbound).** Saleor tracks delivery attempts as
+queryable objects with retry history exposed through its GraphQL API.
+The engine's outbound surface is small, but the same observability
+pattern (delivery-attempt objects) is the right shape if outbound grows.
+The engine is AHEAD on the consumer side: the claim/commit/abort receipt
+ledger (cycles 3/5) has no equivalent in Medusa's or Saleor's inbound
+webhook handlers, which acknowledge before durable processing — the
+exact at-most-once trap cycle 3 removed.
+
+**Idempotency.** Medusa v2 builds its entire workflow engine on an
+IdempotencyKey state machine (pending → started → finished/failed with
+step retry); commercetools documents idempotency keys with a ~9-day
+retention window. The engine's four-state contract + fingerprint match
+(cycle 6 iteration 4's lease closes In-flight) is at parity with
+Medusa's design and matches Stripe's fingerprint refinement.
+
+**Money.** Medusa uses floats in parts of its pricing math; Saleor uses
+Python Decimal. The engine's rust_decimal + type-level currency + Lean
+conservation theorems are ahead of everything in this set — no
+comparison repo has PROOFS.
+
+**Verdict: the durability math is at parity or ahead; the gap is
+admin observability of the mechanisms (reservations view, delivery
+attempts) — an admin-surface roadmap, not spec changes. No other repo
+solves what the spec solves, because none of them prove anything.**
