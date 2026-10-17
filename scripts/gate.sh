@@ -96,6 +96,7 @@ PHASES=(
   "commerce-only"
   "tests"
   "inventory"
+  "spec"
   "chain-tests"
   "teardown"
   "verdict"
@@ -109,7 +110,7 @@ usage: scripts/gate.sh [--fast] [--from PHASE] [--list]
   --from PHASE   resume at PHASE
   --list         print the phase order and exit
 
-phases: fingerprint fmt clippy commerce-only tests inventory chain-tests teardown verdict
+phases: fingerprint fmt clippy commerce-only tests inventory spec chain-tests teardown verdict
 EOF
 }
 
@@ -357,6 +358,36 @@ PYEOF
       record_fail inventory "$AGENTS_MD test inventory is stale — fix the table, do not ignore this"
     else
       record_fail inventory "$AGENTS_MD test inventory is incomplete — add the missing crates"
+    fi
+  fi
+fi
+
+# ── 6b. the Lean spec builds ────────────────────────────────────────────────
+#
+# The Lean spec (Kiln/ecom-engine-spec, checked out beside this repo) is
+# load-bearing: the research loop lands spec-side statements alongside every
+# engine change, and a spec that does not build is not a spec. `lake build`
+# is seconds warm and catches docstring-syntax breaks that already broke the
+# spec repo's HEAD once (a `##` heading inside a `/--` docstring parses as a
+# Lean command). Skipped — loudly — when the spec repo is not checked out
+# beside the engine or elan is absent, so brand checkouts and Lean-less
+# machines still pass the gate.
+
+if activate spec; then
+  phase "spec"
+  SPEC_DIR="${GATE_SPEC_DIR:-$ROOT/../ecom-engine-spec}"
+  if [[ ! -f "$SPEC_DIR/lakefile.toml" ]]; then
+    warn "spec repo not found at $SPEC_DIR — skipping (set GATE_SPEC_DIR to override)"
+    SKIPPED_PHASES+=("spec")
+  elif ! command -v lake >/dev/null 2>&1 && [[ ! -x "$HOME/.elan/bin/lake" ]]; then
+    warn "elan/lake not installed — skipping the spec build"
+    SKIPPED_PHASES+=("spec")
+  else
+    export PATH="$HOME/.elan/bin:$PATH"
+    if (cd "$SPEC_DIR" && lake build); then
+      pass "spec builds ($SPEC_DIR)"
+    else
+      record_fail "spec" "lake build failed in $SPEC_DIR — a spec that does not build is not a spec"
     fi
   fi
 fi
