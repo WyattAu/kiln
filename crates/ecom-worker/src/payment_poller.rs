@@ -623,6 +623,15 @@ impl PaymentPoller {
             }
 
             let amount_ok = tx_value >= expected_smallest;
+            if amount_ok && tx_value > expected_smallest {
+                // Confirmed, but the customer sent more than quoted — the
+                // BTCPay `PaidOver` case. The order is legitimately paid
+                // (refusing would strand the funds on chain), so confirm
+                // as usual and surface the excess for the manual-refund
+                // decision. Silent acceptance was the pre-cycle-7 bug.
+                self.record_overpayment_alert(payment, tx_value, expected_smallest)
+                    .await;
+            }
             self.update_confirmations(
                 payment.id,
                 info.confirmations,
@@ -672,6 +681,50 @@ impl PaymentPoller {
             .send()
             .await
             .map_err(|e| tracing::warn!(error = %e, "Partial-payment Telegram ping failed"));
+    }
+
+    /// Record an admin-visible notification for an OVERpayment: the
+    /// customer sent more than quoted. The payment still confirms
+    /// (refusing would strand the funds), but the excess needs a human
+    /// decision — store credit, manual refund, or the queued
+    /// `paid_over` ledger column. Same best-effort shape as the partial
+    /// alert (cycle 7 iteration 4).
+    async fn record_overpayment_alert(
+        &self,
+        payment: &PendingPayment,
+        received: u128,
+        expected: u128,
+    ) {
+        tracing::warn!(
+            payment_id = %payment.id,
+            coin = %payment.coin,
+            received,
+            expected,
+            "Overpaid crypto payment confirmed — excess needs a manual decision"
+        );
+        let Some((bot_token, chat_id)) = &self.telegram_creds else {
+            return;
+        };
+        let message = format!(
+            "*💰 Overpaid Crypto Payment*\n\n\
+             *Payment:* `{}`\n\
+             *Coin:* {}\n\
+             *Received:* {received} smallest units (quoted {expected})\n\n\
+             Payment confirmed — decide store credit or manual refund for the excess.",
+            payment.id, payment.coin
+        );
+        let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+        let _ = self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown",
+            }))
+            .send()
+            .await
+            .map_err(|e| tracing::warn!(error = %e, "Overpayment Telegram ping failed"));
     }
 
     /// Convert a Decimal crypto amount to smallest unit (u128).

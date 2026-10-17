@@ -1946,3 +1946,45 @@ policy; failure is recoverable (retry in minutes), mispricing is not.
 **Next axis:** `Omni.Payment` refresh against the current pipeline
 (research banked: Stripe PaymentIntent lifecycle, ISO 20022 pacs.002
 status codes, BitPay/BTCPay crypto doctrine).
+
+## Cycle 7 — iteration 4 — COMPLETE — AXIS: `Omni.Payment` refresh (the queued cycle-4 item)
+
+**RESEARCH (banked):** Stripe's lifecycle — `succeeded`/`canceled`
+terminal, failure NON-terminal (returns to
+`requires_payment_method`), `processing` non-terminal and long-lived,
+`requires_action` for SCA; ISO 20022 pacs.002 — `ACSP`
+(accepted-for-execution, non-final) vs `ACSC` (settled), `PATC` (partially
+authenticated = SCA analogue), `RJCT` final-negative; BitPay —
+`paid → confirmed → complete` with RECOVERABLE `invalid` (paid but
+unconfirmed) and `paidPartial`/`paidOver` exceptions; BTCPay —
+`Processing` + `additionalStatus: PaidOver/PaidPartial/PaidLate`.
+
+**AUDIT:** the machine is more current than its queue entry —
+`confirming` IS the non-terminal processing state; `expired →
+confirming` via the sweep's atomic `recover` is BitPay's recoverable
+`invalid` made transactional; failed rows are terminal per-row with
+order-level retry (Stripe's shape, one abstraction up); `requires_action`
+is deliberately out of boundary (PSPs own SCA — the estate sees only
+webhook outcomes). **The real gap: overpayment.** Underpayment had the
+full treatment (partial alerts, multi-tx aggregation, `amount_ok`
+gate) — overpayment (`tx_value > expected`) confirmed **silently**: no
+alert, no record, the excess just vanishes into the sale (the BTCPay
+`PaidOver` case).
+
+**VERDICT: KEEP the machine (it matches the field's mandatory shape);
+LAND the overpayment signal.** Confirming stays correct — refusing an
+overpayment strands the customer's funds on chain; the excess is a
+human decision (store credit vs manual refund), so ops gets the signal.
+
+**LAND:**
+- `payment_poller.rs`: `record_overpayment_alert` (warn log + ops
+  Telegram, mirroring the partial-alert shape) fired when
+  `amount_ok && tx_value > expected`; queued follow-up recorded: a
+  persisted `paid_over` record, blocked on the refund-policy decision;
+- `Omni/Payment.lean`: the field-mapping section — five shapes checked
+  against the machine, three matched, two deliberately absent with
+  reasons written down; `lake build` clean; 152/152 worker tests green;
+  clippy `-D warnings` clean.
+
+**Next axis:** allowance/ACP delegation vs GNAP (research banked:
+RFC 9635, RFC 8693/9068, RAR spend-caps, macaroons/Biscuit).
