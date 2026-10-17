@@ -96,6 +96,51 @@ impl JobStatus {
             ],
         }
     }
+    /// Is `from → self` a legal CAS edge?
+    ///
+    /// Match-based rather than `predecessors().contains(&from)`, and the
+    /// two are kept in lockstep by `transition_predicate_matches_sql_array`
+    /// below. The reason is the hax audit (`docs/RESEARCH_LOOP.md`, cycle 2
+    /// iteration 1): aeneas extracts a `&'static [Self]` lookup as an
+    /// unprovable `sorry`, but a `match`-shaped predicate extracts as a
+    /// real, decidable Lean function. Edge *logic* is provable; edge
+    /// *data* is not. [`Self::predecessors`] stays the source for the SQL
+    /// `status = ANY($1)` clause in [`crate::schema`].
+    #[must_use]
+    pub const fn accepts_transition_from(self, from: Self) -> bool {
+        matches!(
+            (self, from),
+            (Self::Scheduled, Self::Accepted | Self::AwaitingMaterials)
+                | (Self::AwaitingMaterials | Self::InProgress, Self::Scheduled)
+                | (Self::Completed, Self::InProgress)
+                | (Self::Invoiced, Self::Completed)
+                | (Self::Closed, Self::Invoiced)
+                | (
+                    Self::Cancelled,
+                    Self::Accepted
+                        | Self::Scheduled
+                        | Self::AwaitingMaterials
+                        | Self::InProgress
+                        | Self::Completed
+                )
+        )
+    }
+
+    /// Apply a transition, or reject it — the pure form of the
+    /// repository's `UPDATE … WHERE status = ANY($1)` guard.
+    ///
+    /// [`None`] means the CAS would match no rows. Callers that already
+    /// issued the `UPDATE` treat `rows_affected == 0` as the same
+    /// rejection; this function exists so the decision can be made (and
+    /// proved) without a database round-trip.
+    #[must_use]
+    pub const fn transition(self, to: Self) -> Option<Self> {
+        if to.accepts_transition_from(self) {
+            Some(to)
+        } else {
+            None
+        }
+    }
 }
 
 /// A trade-services job row (the billing + scheduling unit).
@@ -203,6 +248,63 @@ mod tests {
                 !status.is_terminal() && status != JobStatus::Invoiced,
                 "cancellation reachability wrong for {status:?}"
             );
+        }
+    }
+
+    #[test]
+    fn transition_predicate_matches_sql_array() {
+        // The match-based `accepts_transition_from` (provable) and the
+        // slice-based `predecessors` (which feeds `status = ANY($1)`)
+        // must agree on all 64 pairs — see the hax audit in
+        // docs/RESEARCH_LOOP.md, cycle 2 iteration 1.
+        for to in ALL {
+            for from in ALL {
+                assert_eq!(
+                    to.accepts_transition_from(from),
+                    to.predecessors().contains(&from),
+                    "predicate disagrees with predecessors for {from:?} → {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn transition_is_exactly_the_predicate() {
+        for from in ALL {
+            for to in ALL {
+                assert_eq!(
+                    from.transition(to),
+                    if to.accepts_transition_from(from) {
+                        Some(to)
+                    } else {
+                        None
+                    },
+                    "transition disagrees with predicate for {from:?} → {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_statuses_have_no_successors() {
+        for from in [JobStatus::Closed, JobStatus::Cancelled] {
+            assert!(from.is_terminal());
+            for to in ALL {
+                assert_eq!(
+                    from.transition(to),
+                    None,
+                    "{from:?} must not transition to {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_transitions_into_accepted() {
+        // `Accepted` is the initial status: its predecessor set is empty,
+        // so every `from → accepted` must be rejected.
+        for from in ALL {
+            assert_eq!(from.transition(JobStatus::Accepted), None);
         }
     }
 

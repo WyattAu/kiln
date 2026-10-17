@@ -1,6 +1,125 @@
 # Spec Research Loop — papers → solutions → spec → proofs
 
-## Cycle 2 — iteration 1 (in progress): the hax trial
+## Iteration 19 — 2026-10-17 — AXIS: hax trial (closes cycle 2 iteration 1)
+
+**Setup (the blocker from the section above is resolved).** hax 0.4.2 has
+prebuilt bundles — no opam needed. `cryspen/hax` release
+`cargo-hax-v0.4.2` ships `cargo-hax-x86_64-unknown-linux-gnu.tar.zst`
+(4.6 MB compressed, self-contained 19 MB binary, no toolchain pin
+enforced at run time). `cargo hax tools install` then fetches **charon
+`nightly-2026.09.02`** and **aeneas `build-183e4f0`** with checksum
+verification. The Lean backend is `hax into lean` = charon → aeneas →
+`.lean` proof project (emitted without Lean installed; building it needs
+elan — still not installed, so this iteration audits *emitted code*, not
+built proofs).
+
+**Scope decision.** Translating all of `ecom-core` means compiling
+sqlx + axum + tokio under charon; the compile kept losing to server
+restarts and the machine was at load 21/16 cores. The audit question is
+narrower than the crate: *how does the Lean backend encode `Money`?* So
+the trial ran against a **faithful extraction** of the type
+(`~/.local/state/hax/money-trial`, 6 tests green, no engine deps beyond
+`rust_decimal` + `serde`) — the same reasoning cycle 1 used for
+`selfHeal`. Extraction is not the crate; it is the subject.
+
+### Result 1 — money: the audit's answer is a hard NO
+
+`cargo hax into lean` on the extraction: **exit 1, 30 × "Arrow types are
+not supported yet"**, and the emitted `proofs/lean/` is not a proof of
+money at all:
+
+| Rust | Emitted Lean |
+|---|---|
+| `trait Currency { const CODE }` | `structure Currency (Self : Type) where CODE : RustM Str` ✓ |
+| `struct Gbp/Usd/Eur` | `def Gbp := Unit` (reducible) ✓ |
+| `struct Amounted<C>(Decimal, PhantomData<fn() -> C>)` | **absent — no structure at all** ✗ |
+| `checked_add` / `checked_sub` / `checked_mul` / `convert` | **`axiom Amounted.checked_add`** in `FunsExternal_Template.lean` ✗ |
+| `is_positive` / `is_zero` / `percentage_of` / `to_pence` | not emitted ✗ |
+| `.map(\|d\| …)` closures | `Unit`, one error each ✗ |
+
+aeneas's design is explicit, and this is the finding: **any function
+whose type mentions a foreign type is emitted as an `axiom` in a
+template file the human is meant to fill in**, and the run fails.
+`rust_decimal::Decimal` appears as `→ RustM` — a hole, not a model. So
+the pipeline is *sound* (it never emits wrong code) but it verifies
+**nothing** about money: the one thing we wanted audited is exactly
+what gets stubbed.
+
+A follow-up experiment tested the obvious escape (rewrite the three
+`checked_*` bodies closure-free, since every arrow error was a
+`.map(closure)`): arrow errors fell 30 → 27 but `checked_add` **stayed
+an axiom**. The closure was a secondary loss; the driver is foreign-type
+opacity.
+
+**Verdict: reject hax for money.** Hand-written `Omni/Money.lean` (rational
++ `powTen` integer representation, chosen for build speed over Mathlib
+`Rat`) remains the tool. Modelling `Decimal` by hand for aeneas to
+consume would be the same spec written by hand, with more tooling and a
+CI dependency on a charon/aeneas toolchain we don't otherwise need.
+
+**Two behavioural findings from writing the extraction** (both are
+candidates for the next spec iteration, neither is a bug report yet):
+
+1. `Money::to_pence` **truncates** a fractional penny rather than
+   refusing it — it delegates to `ToPrimitive::to_i64`, so
+   `Money::from_decimal(4.995).to_pence() == Some(499)`. The doc comment
+   promises `None` only when the value doesn't fit `i64`, which is true
+   but narrower than a reader assumes. If `Omni.Money` states pence as an
+   exact integrality check, spec and Rust disagree here.
+2. `checked_add` returning `None` is much rarer than "money gets big":
+   `Decimal::MAX + 1.00` **succeeds** (scale grows, magnitude doesn't),
+   so overflow needs a genuine mantissa squeeze — `checked_mul` against
+   `Decimal::MAX` is what actually returns `None`. Any spec statement of
+   the form "addition can overflow" should say *when*, or it is
+   vacuously true and proves nothing.
+
+### Result 2 — state machines: hax earns its keep here
+
+Control experiment in the same crate: `JobStatus`, the trade-services
+CAS lifecycle, copied verbatim from `ops-service/src/job.rs` — all types
+engine-owned. Extracted **as real Lean**:
+
+- `is_terminal` — fully expanded `match` over all 8 constructors
+  (`Closed => ok true`, …) — no stub
+- `transition` — real body: `let b ← accepts_transition_from «to» self;
+  if b then ok (Some «to») else ok None`
+- `ALL_STATUSES` — an `Array … 8#usize` literal
+- trait impls (`Clone`/`PartialEq`/`Ord`/`Hash`/`Debug`/`Add`/`Sub`/`Mul`)
+  as `impl_def`s parameterised by the `Currency C` **dictionary** — the
+  type-level currency survives the trip
+
+Gaps: `as_str`, `predecessors` and `accepts_transition_from` were
+`sorry` — everything touching `Str` or `Slice` is stubbed.
+
+### Result 3 — the change this produced (landed)
+
+The gap names a real design rule: **edge logic is provable, edge data is
+not.** The CAS relation was expressed as *data* (`predecessors() ->
+&'static [Self]``, fed to `status = ANY($1)`), which is exactly the
+shape aeneas cannot verify. Landed in `ops-service/src/job.rs`:
+
+- `JobStatus::accepts_transition_from(from) -> bool` — match-based
+  (`const fn`), the provable form of the edge relation
+- `JobStatus::transition(to) -> Option<Self>` — the pure decision,
+  callable without a DB round-trip; `None` is what a CAS matching zero
+  rows means
+- 4 tests: `transition_predicate_matches_sql_array` (all 64 pairs must
+  agree with `predecessors()`, so SQL parity can't drift),
+  `transition_is_exactly_the_predicate`, `terminal_statuses_have_no_successors`,
+  `nothing_transitions_into_accepted`
+
+`predecessors()` stays — it is the SQL source. 41 lib tests in
+`ops-service` (was 37); workspace 975.
+
+**Verdict: adopt hax for engine-owned state machines; reject it for
+foreign-typed arithmetic.** Next: apply the same predicate shape to
+`QuoteStatus` (same `predecessors()` pattern), then the cycle-3 candidate
+is to extract `ops-service`'s machine and *prove* terminality — which
+needs elan + Lean, still ungated.
+
+---
+
+## Cycle 2 — iteration 1 (setup notes, superseded by iteration 18 above)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
 `hax` v0.0.0 is an unrelated memory-hacking library; the genuine

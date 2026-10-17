@@ -177,9 +177,9 @@ catch you.
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
-| `ops-service` | 37 | | |
+| `ops-service` | 41 | | |
 
-**971 lib tests total** (re-measured 2026-10-15, post-merge + Money<C>, per-crate verified by the
+**975 lib tests total** (re-measured 2026-10-15, post-merge + Money<C>, per-crate verified by the
 gate's inventory phase), plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
