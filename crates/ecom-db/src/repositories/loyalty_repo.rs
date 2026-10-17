@@ -183,14 +183,28 @@ impl LoyaltyRepo {
         .fetch_one(&mut *tx)
         .await?;
 
-        if account.points_balance < points {
+        // The overdraw guard is `ecom_core::loyalty::PointsLedger::redeem`
+        // — the same decision the spec proves (Omni.Loyalty) and the same
+        // one the property tests exercise. It used to be the bare
+        // comparison below, duplicated from the spec with nothing able to
+        // reach it; the row lock above is what makes calling a pure guard
+        // sufficient under concurrency.
+        // A negative column (corrupt data) or a negative request is mapped
+        // to zero rather than reinterpreted: the old bare comparison let a
+        // negative request *credit* points (`balance - (-n)`), and
+        // `unsigned_abs` would have turned a corrupt balance into a huge
+        // one. Both now fail closed.
+        let balance = u64::try_from(account.points_balance).unwrap_or(0);
+        let spend = u64::try_from(points).unwrap_or(0);
+        let ledger = ecom_core::loyalty::PointsLedger::new(balance);
+        let Some(accepted) = ledger.redeem(spend) else {
             tx.rollback().await?;
             return Err(sqlx::Error::Protocol(
                 "Insufficient loyalty points for redemption".into(),
             ));
-        }
+        };
 
-        let new_balance = account.points_balance - points;
+        let new_balance = i32::try_from(accepted.balance()).unwrap_or(i32::MAX);
 
         sqlx::query("UPDATE loyalty_accounts SET points_balance = $2, updated_at = NOW() WHERE user_id = $1")
             .bind(user_id)
