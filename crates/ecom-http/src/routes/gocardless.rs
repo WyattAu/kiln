@@ -903,13 +903,73 @@ pub async fn webhook(
         }),
     };
 
+    // ── Event ledger (RESEARCH_LOOP cycle 2 iter 3; claim/release
+    //    protocol from cycle 3 iter 1) ──────────────────────────────────
+    // Providers redeliver until acknowledged. The receipt ledger makes
+    // replays safe no-ops; claiming the receipt BEFORE processing and
+    // RELEASING it on failure is what makes redelivery actually work —
+    // a receipt left behind by a failed attempt would suppress the very
+    // retry that recovers the event (Omni.Webhook).
+    let event_id = first_event
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let claimed = !event_id.is_empty();
+    if claimed
+        && matches!(
+            crate::routes::webhook_ledger::claim(
+                state.pool(),
+                "gocardless",
+                &event_id,
+                payload_str,
+            )
+            .await
+            .map_err(|e| {
+                // Ledger unavailable: fail the delivery so the provider
+                // retries — never process without a receipt.
+                tracing::warn!(error = %e, "webhook ledger unavailable");
+                CoreError::Internal(anyhow::anyhow!("webhook ledger unavailable"))
+            })?,
+            crate::routes::webhook_ledger::Claim::AlreadyClaimed
+        )
+    {
+        tracing::debug!(event_id = %event_id, "GoCardless webhook replay — ledger ack, skipping");
+        return Ok(Json(ApiResponse::ok(
+            serde_json::json!({"ok": true, "replay": true}),
+        )));
+    }
+
     if let Err(e) = Box::pin(process_event(state.clone(), &event)).await {
+        // Transient failures must return 5xx so the provider redelivers —
+        // the previous swallow-and-ack lost events forever (at-most-once).
         tracing::warn!(
             event_type = %event.event_type,
             action = %event.action,
             error = %e,
-            "Failed to process GoCardless webhook event"
+            "Failed to process GoCardless webhook event — returning 502 for redelivery"
         );
+        if claimed {
+            // Release the claim so the retry re-processes instead of
+            // colliding with its own stale receipt.
+            if let Err(release_err) =
+                crate::routes::webhook_ledger::release(state.pool(), "gocardless", &event_id).await
+            {
+                tracing::error!(error = %release_err, "failed to release webhook claim");
+            }
+        }
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "webhook processing failed: {e}"
+        )));
+    }
+    if claimed
+        && let Err(e) =
+            crate::routes::webhook_ledger::mark_processed(state.pool(), "gocardless", &event_id)
+                .await
+    {
+        // The event WAS processed; failing the response would replay it,
+        // and replay is a ledger no-op — so log rather than 5xx.
+        tracing::warn!(error = %e, "webhook processed but mark_processed failed");
     }
 
     Ok(Json(ApiResponse::ok(serde_json::json!({"ok": true}))))

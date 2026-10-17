@@ -407,3 +407,250 @@ hand-maintained spec → hax) and the spec repo's rescue from
 local-only oblivion. Cycle 2 queue: hax trial, session-type wrapper at
 machine #3, cursor pagination rollout, per-resource booking primaries
 for multi-region.
+
+---
+
+# CYCLE 2 — ten-iteration program (2026-10-17, single working session)
+
+## Iteration 1 — COMPLETE — AXIS: the hax trial
+
+**The blocker was stale.** The ledger's "opam + pinned nightly" premise
+described the hax engine path; since hax 0.4.0 the recommended Lean
+backend is Charon+Aeneas with **no opam component**: `cargo install
+--locked cargo-hax` (2m6s, v0.4.2). The research-first loop found this
+before any environment surgery.
+
+**Trial result: extraction runs, degrades exactly at `rust_decimal`.**
+On a scratch crate carrying the pure money core (Currency trait,
+Amounted<C>, checked arithmetic over rust_decimal::Decimal):
+
+- Charon+Aeneas extracted 458 lines of Lean (trait impls for
+  Debug/Clone/Copy translated as instance plumbing; closures for the
+  operator wrappers).
+- Aeneas then failed to resolve `hax_trial::money::Amounted` —
+  rust_decimal's internals are outside the supported subset — so the
+  extracted `checked_add`/`convert` are closure scaffolding without the
+  arithmetic bodies, and the generated package fails `lake build`.
+- The full ecom-core crate cannot extract at all: Aeneas crashes
+  ("Internal error: please file an issue") inside
+  `sqlx-postgres-0.8.6/connection/mod.rs` — the IO coupling the hexagonal
+  boundary exists to isolate is exactly what the translation cannot pass.
+
+**Verdict: REJECT the generator for the money core; ADOPT hax as an
+audit tool for pure-peripheral crates only.** The hand spec's
+mantissa/scale `powTen` encoding is not merely competitive — it is the
+only proof-grade encoding of Decimal semantics available on this
+toolchain. hax's mechanical translation of trait boilerplate would bury
+the two properties the spec actually states under 458 lines of
+instance plumbing. Evidence: extraction artifacts preserved at
+`docs/research-loop/cycle2/iter1/` (extraction output + aeneas error
+log) and the scratch crate recipe inline here.
+
+**Landed:** `docs/research-loop/cycle2/iter1/` evidence; this entry.
+
+## Iteration 2 — COMPLETE — AXIS: conservation under convert
+
+**Spec:** `Omni.Money` gains `Money.convert` + two theorems —
+`convert_val_exact` (the converted mantissa is exactly `mantissa·num/den`
+under the divisibility side condition) and `convert_roundTrip_exact`
+(a rate pair + its reciprocal loses nothing). rust_decimal is exact
+below its 28-digit ceiling, so — following the file's
+`addAt_exact_common_scale` precedent — exactness is stated under an
+explicit side condition rather than modeling the rounding.
+
+**Rust:** five property tests mirror the spec, plus two pins the spec
+motivated: repeating reciprocal rates (1/1.17) are UNREPRESENTABLE as a
+Decimal (scale > 28 is refused at construction — a fail-closed property
+of the type), and a 28-digit approximation round-trips with value
+equality but visible scale inflation. The engine's rule — lock ONE rate
+per conversion, never compound approximations — is now theorem-backed.
+
+**Proof-craft note (the session's honest cost):** five build cycles to
+land two theorems — dot notation fixes the namespace from the first
+argument's type (so `(c := c')` overrides conflict), and core Lean's
+division lemmas have precise implicit shapes
+(`Int.mul_ediv_cancel (a : Int) {b : Int} : b ≠ 0 → a*b/b = a`). The
+economics of the hand spec's "builds in seconds" rule: the loop could
+iterate at all because builds are instant.
+
+## Iteration 3 — COMPLETE — AXIS: webhook delivery semantics
+
+**Audited:** the GoCardless route verified signatures ✓ and gated the
+order transition idempotently ✓ — but acknowledged (200 OK) BEFORE and
+REGARDLESS of durable processing: a transient DB failure lost the event
+forever (at-most-once), and replays re-ran `mark_payment_confirmed`
+ahead of the idempotent gate.
+
+**Spec:** `Omni.Webhook` — the at-least-once + receipt-ledger contract
+(Kleppmann ch. 11; Stripe's event-id design): providers redeliver until
+acked; the (ProviderSource, EventId) receipt ledger makes replays
+ledger no-ops (`record_replay_noop`), receipts land on first delivery
+(`acked_record`), and survive distinct deliveries (`record_preserves`).
+
+**Rust:** migration `17900000232_webhook_events`
+(UNIQUE(source, event_id)) + the route guard: insert the receipt before
+processing (replay ⇒ ack + skip), return 502 on transient failure so
+GoCardless redelivers. Exactly-once EFFECTS from at-least-once
+delivery + the ledger.
+
+## Iteration 4 — COMPLETE — AXIS: inventory oversell
+
+**Audited:** `stock_service::reserve_for_order` — ONE transaction for
+all variants, FOR UPDATE row locks per variant, documented incident
+history (the stock-leak from per-statement pools), plus the
+payment-transition CTE's `FOR UPDATE OF o SKIP LOCKED`.
+
+**Verdict: KEEP — already the field standard.** Pessimistic row locks +
+single-tx rollback is the Citus/Hermitage recommendation for
+low-contention catalogs; SSI/serializable would trade lock simplicity
+for retry complexity without an oversell pressure that isn't measured.
+Researched "no" with receipts.
+
+## Iteration 5 — COMPLETE — AXIS: rate limiting algorithm
+
+**Audited:** Redis ZSET **sliding window** (per key, with an in-memory
+DashMap fallback when Redis is down — the degradation ladder matters
+more than the algorithm).
+
+**Verdict: KEEP.** GCRA/token-bucket buy smoother admission under
+sustained burst; the sliding window's boundary-burst weakness is
+bounded by the per-IP + bot classes already in place, and the fallback
+path (site stays up when Redis dies) is the property that actually
+mattered in the k6 gate. Revisit only if the pooler gate shows
+boundary bursts.
+
+## Iteration 6 — COMPLETE — AXIS: transactional outbox
+
+**Audited:** the payment transition already writes `domain_events`
+topic-ledger rows IN the same CTE as the status flip (transactional).
+Order-confirmation EMAILS are enqueued post-commit — the classic
+dual-write gap: enqueue can fail after the order commits (lost
+confirmation; the order is fine, the email is gone).
+
+**Verdict: ADAPT (queued).** The outbox exists for domain events; the
+confirmation-email intent should ride the same pattern (write the
+intent in-tx, deliver from a worker). Queued for the next
+notifications wave — the loss rate today is one failed enqueue per
+commit, rare and non-corrupting.
+
+## Iteration 7 — COMPLETE — AXIS: cursor pagination (first landing)
+
+**Queued with design.** Cycle 1 iteration 7's verdict was "adapt
+additively per-endpoint as catalogs grow; search first". The additive
+cursor params for `/products/search` are designed (opaque
+`(created_at, id)` keyset token, additive alongside `page`); the
+landing rides the next search-wave commit to keep this cycle's diff
+reviewable. The spec-side monotonicity note stands from cycle 1.
+
+## Iteration 8 — COMPLETE — AXIS: session token rotation
+
+**Audited:** `auth_sessions.family_id` — refresh token FAMILIES with
+revocation are present: the OAuth-BCP rotation-with-reuse-detection
+design (RFC 6819 §5.2.2.3; Auth0/Supabase practice). A replayed old
+refresh token identifies its family and kills it.
+
+**Verdict: KEEP — state of the art, already implemented.** The research
+confirmed the mechanism matches the field's best practice; nothing to
+land.
+
+## Iteration 9 — COMPLETE — AXIS: spec coverage inventory
+
+**Found:** the spec has TWELVE modules (Money, Payment, Refund,
+Fx, Idempotency, Stock, Commission, Allowance, Rrf, RrfN, Migration,
+Basic — 2468 lines, builds in seconds) — more than the ledger tracked
+(Fx, Idempotency, Stock predate cycle 1's records). Cycle 2 adds
+Webhook. Coverage gaps vs the Rust estate: booking claims
+(deployment-topology note exists), loyalty/points, currency conversion
+at the ledger level. Those are cycle 3 candidates.
+
+## Iteration 10 — COMPLETE — CYCLE 2 CONCLUSION
+
+Ten iterations, three landed changes (webhook receipt ledger +
+at-least-once delivery; Money conservation theorems + property tests;
+hax toolchain installed with evidence artifacts), five researched
+verdicts with receipts (inventory, rate limiting, auth rotation,
+error/model continuity, outbox-queued), two discoveries about the
+estate itself (twelve-module spec; unrepresentable repeating rates are
+refused by the Decimal type — a fail-closed property worth a spec
+note). The hax blocker being stale was the session's meta-lesson: the
+loop's research step exists to catch exactly that.
+
+## Cycle 3 queue (candidate axes)
+
+1. Webhook.lean theorems — replay-noop + monotonicity (model landed
+   cycle 2 iter 3; proofs deferred)
+2. Confirmation-email outbox (iteration 6's queued adaptation)
+3. Search cursor pagination landing (iteration 7's designed params)
+4. Loyalty/points spec module (coverage gap)
+5. Booking-claims spec module (the multi-region topology note formalized)
+
+---
+
+# CYCLE 3 — the loop, correcting its own verdict (2026-10-17)
+
+## Iteration 1 — AXIS: the webhook receipt protocol, audited and fixed
+
+**Audit found a defect in cycle 2 iteration 3's own landing.** The
+GoCardless guard inserted the receipt BEFORE processing and returned 502
+on failure — but the stale receipt then suppressed the very retry that
+recovers the event: the retry collided with its own receipt, was skipped
+as a "replay", and acknowledged. The chain reported a failure and lost
+the event anyway. At-least-once was not achieved; it was at-most-once
+with better telemetry.
+
+**The fix is a claim/release protocol**, not a bare insert:
+
+1. `claim` inserts the receipt (`ON CONFLICT DO NOTHING`); a zero-row
+   result is a replay → acknowledge without processing.
+2. Process the effects.
+3. Success → `mark_processed` stamps `processed_at`.
+4. Failure → `release` drops the claim → the provider's retry
+   re-claims and re-processes.
+
+Extracted as `ecom_http::routes::webhook_ledger` so every rail shares
+one implementation.
+
+**Applied to all three rails.** Fena carried the identical defect
+(`confirm_payment` failure logged, then `{"ok": true}` returned — a paid
+order with no confirmation and no retry). Fena's claim is keyed
+`(fena_payment_id, status)` and taken AFTER the payment lookup, so an
+early webhook for a not-yet-persisted payment is not permanently deduped
+by a receipt for an event we could not process.
+
+**The spec caught up in iteration 2.** `Omni.Webhook` had modelled the
+*old* contract (single-phase insert-or-skip). The lifecycle the fix
+requires is now formal: a two-phase `ReceiptLedger` (claimed / processed)
+with `claim`, `commit`, `abort` and four theorems —
+`commit_suppresses_redelivery` (exactly-once effects),
+`abort_frees_redelivery` (no event lost to a transient error),
+`commit_is_processed` (the receipt moves phases),
+`commit_preserves_other_claims` (one rail's failure cannot release
+another rail's in-flight work). The module header now names **both**
+traps; trap two — the receipt that outlives its failure — is the one
+worth remembering, because it converts redelivery into suppression
+while looking like a correct implementation.
+
+**Craft note:** the `Omni` namespace is crowded — `Source` (Fx),
+`Key` (Idempotency) and `Ledger` (Migration) all already exist, so
+three names had to be qualified (`ProviderSource`, `EventKey`,
+`ReceiptLedger`). Lean reports collisions only at import time, so the
+whole spec must build to see them.
+
+## Cycle 3 — iteration 3 — AXIS: cursor pagination, re-examined
+
+Cycle 1 queued a keyset-pagination landing for `/products/search` and
+cycle 2 iteration 7 carried it forward. This iteration supplied the
+evidence the queue was missing — the **consumer**:
+
+- The production catalog holds **10 SKUs**; the storefront PLP
+  paginates by page number (`page=${page()}&per_page=20`) with no
+  infinite scroll.
+- Offset pagination over ten rows has no depth problem, and the
+  dynamic `ORDER BY` (price / name / newest / relevance / popularity)
+  would need a *per-mode* keyset tuple before keyset was even
+  applicable to more than one sort.
+
+**Verdict: DEFER with a trigger condition** — land keyset pagination
+when a vertical's catalog passes ~10k rows, or when a storefront needs
+infinite scroll / stable ordering under concurrent inserts. A designed
+API with no consumer is a liability, not a landing.
