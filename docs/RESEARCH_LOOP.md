@@ -1494,3 +1494,31 @@ and a bounded worst case. The transferable rules so far:
   blind spots
 - cycle 5: a recovery path that is not wired is not a recovery path —
   audit for orphans, and give every deferral a precise block
+
+## Cycle 5 — iteration 5 — COMPLETE — AXIS: the flake in the gate
+
+The full-workspace run (first time this session assembled every crate's
+suite in one process) tripped `tenancy::configured_domains_flow_into_fragment`
+— and re-running reproduced it ~40% of the time. Two tenancy tests mutate
+the same `TEST_EMAIL_DOMAINS` variable while `cargo test` runs them on
+parallel threads; the module comment knew the mutation was racy but the
+tests still raced *each other*. The engine's CI runs this suite, so the
+flake was a random CI failure waiting for a busy day.
+
+**Landed:** a test-only `env_lock()` mutex serialising the four
+env-mutating tests. Six consecutive green runs; full workspace green
+(749 tests across crates).
+
+## Cycle 5 — iteration 5 — COMPLETE — AXIS: the worker-spawn audit
+
+The orphan audit extended from repository methods to the worker layer:
+27 worker modules carry a `run()`; the KP binary spawns 23. The four
+unspawned — `embedding_backfill`, `scheduled_order_releaser`,
+`stock_batch_refill`, `temp_monitor` — are **vertical-scoped**, not
+orphans: order-ahead/slots and batch refill are food-marketplace ops,
+the temperature monitor is the heated-locker FSMS vertical, and
+embedding backfill has a manual admin endpoint as its deliberate
+alternative. The engine lib keeps vertical workers optional; the brand
+binary spawns its domain. Correct as built — the audit's value is that
+the answer is now written down, and the spawn list is the checklist if
+Kingston ever adds lockers, scheduled orders, or semantic search.

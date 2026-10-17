@@ -68,15 +68,28 @@ pub fn local_utc_offset_hours() -> i32 {
 }
 
 // Test-only env mutation: `set_var`/`remove_var` are `unsafe` since
-// edition 2024 (racy global state). nextest isolates each test in its
-// own process, so the mutation is single-threaded here.
+// edition 2024 (racy global state). These tests mutate the SAME variable,
+// and `cargo test` runs them on parallel threads — without a lock the
+// assertions race each other's mutations (~40% flake under the workspace
+// suite). The mutex serialises the mutation; `cargo-nextest` users get
+// process isolation on top.
 #[cfg(test)]
 #[allow(unsafe_code)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    fn env_lock() -> MutexGuard<'static, ()> {
+        static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        match ENV_LOCK.get_or_init(|| Mutex::new(())).lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
 
     #[test]
     fn default_domains_are_synthetic_only() {
+        let _env = env_lock();
         unsafe { std::env::remove_var("TEST_EMAIL_DOMAINS") };
         let frag = sql_test_email_exclude("email");
         assert!(!frag.contains("kingstonpeptides"));
@@ -86,6 +99,7 @@ mod tests {
 
     #[test]
     fn configured_domains_flow_into_fragment() {
+        let _env = env_lock();
         unsafe { std::env::set_var("TEST_EMAIL_DOMAINS", "@acme.test, @example.org") };
         let frag = sql_test_email_exclude("o.email");
         assert!(frag.contains("o.email NOT ILIKE '%@acme.test'"));
@@ -95,6 +109,7 @@ mod tests {
 
     #[test]
     fn bare_conditions_have_no_leading_and() {
+        let _env = env_lock();
         // Regression: join-style sites (email log, checkout sessions,
         // order-filter cond!) prepend their own WHERE/AND — a leading
         // AND here produced `WHERE AND …` SQL errors (500s).
@@ -107,6 +122,7 @@ mod tests {
 
     #[test]
     fn empty_fragment_when_unset_and_no_defaults() {
+        let _env = env_lock();
         // Column naming flows through.
         unsafe { std::env::set_var("TEST_EMAIL_DOMAINS", "@one.test") };
         let frag = sql_test_email_exclude("recipient");
