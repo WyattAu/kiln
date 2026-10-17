@@ -73,6 +73,39 @@ impl QuoteStatus {
             Self::Accepted | Self::Rejected | Self::Expired | Self::Superseded => &[Self::Sent],
         }
     }
+
+    /// Is `from → self` a legal CAS edge?
+    ///
+    /// Match-based rather than `predecessors().contains(&from)`, kept in
+    /// lockstep by `transition_predicate_matches_sql_array` below, for
+    /// the reason recorded on [`crate::job::JobStatus::accepts_transition_from`]:
+    /// aeneas extracts a slice lookup as an unprovable `sorry` but a
+    /// `match`-shaped predicate as a real, decidable function. Edge logic
+    /// is provable; edge data is not. [`Self::predecessors`] stays the
+    /// source for the SQL `status = ANY($1)` clause.
+    #[must_use]
+    pub const fn accepts_transition_from(self, from: Self) -> bool {
+        matches!(
+            (self, from),
+            (Self::Sent, Self::Draft)
+                | (
+                    Self::Accepted | Self::Rejected | Self::Expired | Self::Superseded,
+                    Self::Sent
+                )
+        )
+    }
+
+    /// Apply a transition, or reject it — the pure form of the
+    /// repository's `UPDATE … WHERE status = ANY($1)` guard. [`None`] is
+    /// what a CAS matching zero rows means.
+    #[must_use]
+    pub const fn transition(self, to: Self) -> Option<Self> {
+        if to.accepts_transition_from(self) {
+            Some(to)
+        } else {
+            None
+        }
+    }
 }
 
 /// What a quote line charges for.
@@ -187,6 +220,16 @@ mod tests {
     use super::*;
     use rust_decimal::Decimal;
 
+    /// Every quote status — the universe the transition guards range over.
+    const ALL: [QuoteStatus; 6] = [
+        QuoteStatus::Draft,
+        QuoteStatus::Sent,
+        QuoteStatus::Accepted,
+        QuoteStatus::Rejected,
+        QuoteStatus::Expired,
+        QuoteStatus::Superseded,
+    ];
+
     fn money(units: &str) -> Money {
         Money::from_decimal(units.parse().expect("valid decimal"))
     }
@@ -245,6 +288,73 @@ mod tests {
         }
         assert!(!QuoteStatus::Draft.is_terminal());
         assert!(!QuoteStatus::Sent.is_terminal());
+    }
+
+    #[test]
+    fn transition_predicate_matches_sql_array() {
+        // Same lockstep contract as the job machine: the match-based
+        // predicate must agree with `predecessors()` on every pair.
+        for to in ALL {
+            for from in ALL {
+                assert_eq!(
+                    to.accepts_transition_from(from),
+                    to.predecessors().contains(&from),
+                    "predicate disagrees with predecessors for {from:?} → {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn transition_is_exactly_the_predicate() {
+        for from in ALL {
+            for to in ALL {
+                assert_eq!(
+                    from.transition(to),
+                    if to.accepts_transition_from(from) {
+                        Some(to)
+                    } else {
+                        None
+                    },
+                    "transition disagrees with predicate for {from:?} → {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_quotes_have_no_successors() {
+        for from in [
+            QuoteStatus::Accepted,
+            QuoteStatus::Rejected,
+            QuoteStatus::Expired,
+            QuoteStatus::Superseded,
+        ] {
+            for to in ALL {
+                assert_eq!(
+                    from.transition(to),
+                    None,
+                    "{from:?} must not transition to {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sent_quote_has_exactly_four_outcomes() {
+        let outcomes: Vec<QuoteStatus> = ALL
+            .into_iter()
+            .filter(|to| QuoteStatus::Sent.transition(*to).is_some())
+            .collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                QuoteStatus::Accepted,
+                QuoteStatus::Rejected,
+                QuoteStatus::Expired,
+                QuoteStatus::Superseded
+            ]
+        );
     }
 
     #[test]

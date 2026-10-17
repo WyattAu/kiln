@@ -177,10 +177,11 @@ catch you.
 | `ecom-email` | 60 | `ops-vendor` | 7 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
-| `ops-service` | 41 | | |
+| `ops-service` | 45 | | |
 
-**975 lib tests total** (re-measured 2026-10-15, post-merge + Money<C>, per-crate verified by the
-gate's inventory phase), plus the 12-test MCP protocol suite
+**992 lib tests total** (re-measured 2026-10-17 — post-merge, `Money<C>`,
+and the two match-based CAS predicates), per-crate verified by the
+gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, and the homebite E2E suite (43/44).

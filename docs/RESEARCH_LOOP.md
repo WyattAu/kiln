@@ -119,7 +119,40 @@ needs elan + Lean, still ungated.
 
 ---
 
-## Cycle 2 — iteration 1 (setup notes, superseded by iteration 18 above)
+## Iteration 20 — 2026-10-17 — AXIS: the same rule, applied twice
+
+Iteration 19's rule ("edge logic is provable, edge data is not") was
+landed on `JobStatus`. `QuoteStatus` has the identical
+`predecessors() -> &'static [Self]` shape, so the same treatment:
+
+- `QuoteStatus::accepts_transition_from(from) -> bool` — match-based,
+  `const fn`
+- `QuoteStatus::transition(to) -> Option<Self>` — pure CAS decision
+- 4 tests: parity across all 36 status pairs, `transition` == predicate,
+  terminal quotes have no successors, and `sent` has exactly four
+  outcomes (accepted / rejected / expired / superseded)
+
+The parity tests are the load-bearing part: they are what lets the SQL
+`status = ANY($1)` array keep coming from `predecessors()` while the
+*provable* form of the edge relation lives in the predicate. Two
+representations of one relation is a drift hazard, and the hax audit is
+what justified the split — without it, the obvious move is to delete one
+of them.
+
+ops-service 41 → 45 lib tests; workspace 992 (ecom-core 264 as measured
+on the same tree).
+
+**Next axis:** the refund ledger's double-entry conservation invariants
+(`Omni/Refund.lean`) are the remaining hand-proof in the spec that is
+*not* foreign-typed — `Decimal` appears, but conservation is a statement
+about sums over ledger entries, which is where a hand-written spec and a
+generator could actually meet. Also queued: cycle-3 candidate is to
+extract the job machine and *prove* terminality, which needs elan + Lean
+installed (still ungated).
+
+---
+
+## Cycle 2 — iteration 1 (setup notes, superseded by iteration 19 above)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
 `hax` v0.0.0 is an unrelated memory-hacking library; the genuine
