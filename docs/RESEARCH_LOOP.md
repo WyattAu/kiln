@@ -1522,3 +1522,36 @@ alternative. The engine lib keeps vertical workers optional; the brand
 binary spawns its domain. Correct as built — the audit's value is that
 the answer is now written down, and the spawn list is the checklist if
 Kingston ever adds lockers, scheduled orders, or semantic search.
+
+---
+
+# CYCLE 6 — freshness audits of the old modules (2026-10-17)
+
+## Iteration 1 — COMPLETE — AXIS: Commission, the three-feature estate
+
+The freshness audit found the commission name covers **three**
+features, and the spec modelled only one of them:
+
+1. **Vendor split** — `Omni.Commission` models it (bps, floor); the
+   schema stores `commission_percent NUMERIC(5,2)` (percent, CHECK 0-100);
+   the order-time **calculation is not built** — the spec file is that
+   feature's contract, and the bps↔percent correspondence (×100) is now
+   documented in it.
+2. **Creator earnings** — implemented (`creator_repo::issue_commission`):
+   `base × percent / 100` at 2dp half-even, idempotent per
+   (creator, order) transactionally. Unmodelled — and its rounding drifts
+   from the spec's floor: half-even can round **up** ≤ half a minor unit,
+   creator-favourable.
+3. **Affiliate lifecycle** — DB-enforced (`1790000016`), no arithmetic to
+   model.
+
+**Landed (spec):** the correspondence section + the **payout-direction
+rule** — money out floors or is refused; money in records exactly; a
+counterparty-favouring rounding is a business choice made once and
+written down. Both the spec's floor and the implementation's half-even
+are instances of that rule, not accidents to converge.
+
+**Queued (not landed):** when the vendor split calculation is built, it
+must floor (or the discrepancy becomes a documented product choice); the
+creator path could gain a spec module mirroring its idempotency
+`Omni.Idempotency`-style if it ever grows beyond one function.
