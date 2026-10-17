@@ -1782,7 +1782,7 @@ impl PaymentPoller {
 ///
 /// `locale` is the customer's preferred language (from `orders.locale`).
 /// Used for both the body render and the subject line.
-async fn send_invoice_async(
+pub(crate) async fn send_invoice_async(
     invoice_sender: &Arc<crate::InvoiceSender>,
     order_id: Uuid,
     locale: &str,

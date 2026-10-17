@@ -1355,3 +1355,142 @@ checkout path's render-input assembly (items, token, totals, locale)
 and drift from it — the same reasoning that deferred the in-tx intent.
 The extraction is the real fix; detection is the safety net that costs
 one query and one hour of delay.
+
+## Cycle 4 — iteration 3 — CYCLE 4 CONCLUSION (a short, pointed cycle)
+
+Three iterations, both landings closing windows the durability
+machinery cannot see:
+
+1. **Points expiry** — the award row's own `expires_at` was the per-award
+   marker all along; the account-scoped dedupe (which made awards
+   immortal after a first expiry) is gone, with a re-check under the
+   account lock for concurrent sweeps.
+2. **Confirmation watchdog** — hourly detection of orders whose
+   confirmation email never entered any queue (the commit→enqueue window
+   the outbox sweeper cannot see), alerting ops with the sample.
+   Investigated shipping-claims as a spec axis and skipped it: workflow
+   prose, not invariants — the spec's value concentrates where arithmetic
+   and concurrency live.
+
+The cycle's rule, sibling to cycle 3's: **detection and recovery are
+separate mechanisms, and the detector must not share the recovery's
+blind spot.** The sweeper cannot see what never entered; the watchdog
+cannot heal what it sees. Together they cover the window; neither alone
+does.
+
+## Cycle 5 queue (candidate axes)
+
+1. Confirmation-email auto-heal — extract the render-input assembly out
+   of the checkout path into a shared module (the watchdog then upgrades
+   from alert to re-send; the pre-insert window closes in the same
+   refactor)
+2. `Omni.Payment` refresh — after the parallel session's refund-ledger
+   changes settle
+3. Booking-claims spec module — only if the exclusion constraint resurfaces
+   as load-bearing
+
+## Cycle 5 — iteration 1 — COMPLETE — AXIS: the confirmation auto-heal
+
+The queue's top item, landed: `ecom_worker::confirmation_reconciler`
+re-sends confirmation emails for orders the checkout path lost between
+commit and enqueue — the pre-insert window cycle 3 iteration 4 sized.
+
+**Why it can rebuild from persisted state, faithfully:** every input the
+confirmation needs is on the order row (totals, locale, FX display
+snapshot, gift fields, `secure_token`, shipping address) and the item
+rows (name, variant, price, quantity, image, notes, and the **extras
+snapshot** as JSON). Nothing is taken from the checkout request, so the
+rebuild cannot diverge from what the customer ordered.
+
+**Safety properties:**
+- **Grace 24h** (vs the watchdog's 2h alert) — a healthy queue has a day
+  to deliver before re-sending is considered.
+- **Self-converging** — the re-send flows through the normal outbox, and
+  its `email_log` row is the very marker the detection query checks; a
+  healed order never heals twice.
+- **Additive only** — the checkout hot path is untouched. Worst case is
+  a duplicate delivery of identical content, visible in the audit trail.
+
+Wired in the brand binary beside the watchdog (which stays: it alerts at
+2h, the reconciler heals at 24h — fast signal, then automatic repair).
+
+## Cycle 5 — iteration 2 — COMPLETE — AXIS: the two-tier signal
+
+Shipping the reconciler exposed an ops-noise flaw in the pair I had
+just built: the watchdog alerted at **2h** while the reconciler heals at
+**24h** — so between hours two and twenty-four, ops would be paged for
+orders the system was about to fix automatically. A detector that fires
+on work in flight trains people to ignore it.
+
+**Landed:** the watchdog's grace moved to **26h** — past the reconciler's
+healing window, plus margin. The two tiers now have disjoint jobs:
+
+- 0–24h: the reconciler owns the order (heal, silently).
+- 26h+: the watchdog owns the alert — and its question changed. It no
+  longer asks "is an email missing?" but **"did the reconciler fail?"**,
+  which is the actionable question: a miss past 26h means the healing
+  mechanism itself is broken, not that one enqueue was unlucky.
+
+Fast signal was the casualty, and it was the right one — the reconciler
+runs hourly, so the worst case for a healable order is 25 hours of
+silence, not a lost email.
+
+## Cycle 5 — iteration 3 — COMPLETE — AXIS: the invoice sweeper that existed but was never called
+
+Auditing the invoice path (money-adjacent: the tax document) found the
+strongest kind of finding: **recovery machinery that was written and
+never wired.** `OrderRepo::find_paid_uninvoiced` — the sweep that finds
+paid orders with no invoice — had zero callers. Every invoice send site
+(pipeline, poller, Bacs DD, PayPal) swallows failures with
+`if let Err(e)` + a warn, and the webhook replay path is now
+idempotent-by-skip (cycle 2/3), so nothing ever re-enters the send: a
+lost invoice was permanent.
+
+The claim lease (`claim_invoice_delivery`, ten-minute, re-claimable)
+WAS wired into the send path — the concurrency guard shipped, the retry
+loop that motivates it did not.
+
+**Landed:** `ecom_worker::invoice_sweeper` — hourly, lock-guarded,
+`find_paid_uninvoiced(cap, 24h-grace)` → claim → `send_invoice_async`
+(the poller's own idempotent sender, made `pub(crate)`) → on failure
+release the claim for the next cycle. 24h grace, so the send path's own
+retries get their window before the sweeper treats the invoice as lost.
+
+**The pattern, now complete across both value documents:** the
+confirmation reconciler (cycle 5 iteration 1) and the invoice sweeper
+share one shape — detection over the audit trail, claim before send,
+marker or claim cleared on failure. Two mechanisms, one protocol.
+
+## Cycle 5 — iteration 4 — COMPLETE — AXIS: the orphaned-machinery sweep
+
+Iteration 3's lesson generalised: a recovery method with no callers is a
+silent gap dressed as a feature. So this iteration audited the recovery
+family for orphans — every "find the lost ones and retry" path:
+
+- `expire_old_points` — **wired** (data_retention cycle; my per-award fix
+  from v1.99.0 is live in it)
+- `sweep_dead_credit`, `expire_older_than_5_years` — **wired**
+  (data_retention)
+- abandoned-cart + subscription workers — **wired** (supervised spawns)
+- invoice claim/clear — **wired** (invoice.rs + the new sweeper)
+- webhook receipts retention — **wired** (cycle 3 iteration 6, mine)
+- `find_paid_uninvoiced` — was the only orphan; wired in iteration 3
+
+**Verdict: the recovery family is fully wired.** No new orphans. The
+audit is cheap (one grep per method, callers or bust) and worth repeating
+whenever a recovery-shaped method appears — the failure mode is
+invisible precisely because the code reads as if it runs.
+
+## Cycle 5 conclusion — three iterations
+
+The reconciler + disjoint two-tier signal + the invoice sweeper complete
+the durability story for the estate's two value documents (confirmations
+and invoices): each now has a fast alert tier, an automatic heal tier,
+and a bounded worst case. The transferable rules so far:
+
+- cycle 3: a durability mechanism must un-do its own bookkeeping on
+  failure
+- cycle 4: detection and recovery are separate mechanisms with disjoint
+  blind spots
+- cycle 5: a recovery path that is not wired is not a recovery path —
+  audit for orphans, and give every deferral a precise block
