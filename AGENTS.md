@@ -272,10 +272,14 @@ Schema reaches databases via TWO paths and both must produce the same objects:
   brand.toml; SOL/TRON checkers exist but create_payment rejects them
   (honest gating, not stubs).
 - The poller confirms payments itself (mark_paid_by_payment_id_if_pending)
-  and owns the crypto side-effect set: loyalty, referral mint, creator
-  commission, AND the 10% crypto cashback (award_crypto_cashback — parity
-  with payment_pipeline, which only fires on admin manual confirmations).
-  Keep the two side-effect sets in sync when adding new post-payment perks.
+  and fires the crypto side-effect set: loyalty, referral mint, creator
+  commission, AND the 10% crypto cashback. As of the hook registry, that
+  set is **structurally shared, not copy-pasted**: both the poller and
+  payment_pipeline iterate the same `PaymentConfirmedHook` list (brands
+  register via `AppState::set_payment_hooks` / `PaymentPoller::
+  with_payment_hooks`) — adding a perk means adding one hook, never
+  editing two call sites. The spec's `Omni.Payment::effectsFor` is the
+  model of this registry.
 - FX quoting is worker-first (`fetch_rate_from_worker`, Cloudflare —
   reachable from every deployment); CoinGecko/Binance/Kraken are fallbacks.
   `is_fallback_rate` makes payment creation FAIL CLOSED when only the
