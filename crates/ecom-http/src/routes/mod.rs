@@ -775,6 +775,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(admin_batches::get_batch_stock),
         )
         .route(
+            "/admin/batches/{id}/reservations",
+            get(admin_batches::get_batch_reservations),
+        )
+        .route(
             "/admin/batches/{id}/coa",
             post(admin_batches::upload_coa).get(admin_batches::download_coa),
         )

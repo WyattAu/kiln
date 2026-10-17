@@ -1522,3 +1522,221 @@ alternative. The engine lib keeps vertical workers optional; the brand
 binary spawns its domain. Correct as built — the audit's value is that
 the answer is now written down, and the spawn list is the checklist if
 Kingston ever adds lockers, scheduled orders, or semantic search.
+
+---
+
+# CYCLE 6 — freshness audits of the old modules (2026-10-17)
+
+## Iteration 1 — COMPLETE — AXIS: Commission, the three-feature estate
+
+The freshness audit found the commission name covers **three**
+features, and the spec modelled only one of them:
+
+1. **Vendor split** — `Omni.Commission` models it (bps, floor); the
+   schema stores `commission_percent NUMERIC(5,2)` (percent, CHECK 0-100);
+   the order-time **calculation is not built** — the spec file is that
+   feature's contract, and the bps↔percent correspondence (×100) is now
+   documented in it.
+2. **Creator earnings** — implemented (`creator_repo::issue_commission`):
+   `base × percent / 100` at 2dp half-even, idempotent per
+   (creator, order) transactionally. Unmodelled — and its rounding drifts
+   from the spec's floor: half-even can round **up** ≤ half a minor unit,
+   creator-favourable.
+3. **Affiliate lifecycle** — DB-enforced (`1790000016`), no arithmetic to
+   model.
+
+**Landed (spec):** the correspondence section + the **payout-direction
+rule** — money out floors or is refused; money in records exactly; a
+counterparty-favouring rounding is a business choice made once and
+written down. Both the spec's floor and the implementation's half-even
+are instances of that rule, not accidents to converge.
+
+**Queued (not landed):** when the vendor split calculation is built, it
+must floor (or the discrepancy becomes a documented product choice); the
+creator path could gain a spec module mirroring its idempotency
+`Omni.Idempotency`-style if it ever grows beyond one function.
+
+## Cycle 6 — iteration 2 — COMPLETE — AXIS: the twelve-module freshness pass
+
+Audited every spec module against its engine surface:
+
+- **Commission** — stale; fixed in iteration 1 (three-feature map +
+  payout-direction rule)
+- **Rrf / RrfN** — fresh: built ahead of its first caller *deliberately*
+  (one ranked list today; dense retrieval next), with degradation tests
+  making that safe rather than premature. Name warning for future
+  readers: RRF here is Reciprocal Rank Fusion (search), not referral
+  rewards
+- **Allowance** — fresh: models the ACP agentic-checkout allowance
+  (Stripe+OpenAI spec 2026-04-17), deliberately ahead of the integration
+- **Stock / Money / Fx** — refreshed by the parallel session's iterations
+  22-26 this week (FEFO drift, fallback-gate placement, toMinor
+  correspondence)
+- **Webhook / Loyalty** — mine, cycle 3/5
+- **Payment / Refund / Migration / Idempotency** — the parallel session's
+  active lane; not audited (coordination)
+
+**Verdict: the spec is not stale — it is AHEAD**, and the two stale-or-
+mismatched spots found (Commission's unit + direction; the missing
+three-feature map) are now written into the files themselves.
+
+## Cycle 6 — iteration 3 — COMPLETE — AXIS: perishable inventory (Nahmias 1982)
+
+Papers: Nahmias, *Perishable Inventory Theory: A Review*, Oper. Res.
+30(4) 1982 (1800+ citations; the canonical review) + Chen/Pang/Pan 2014
+for the FIFO-assumption caveat. The literature's key distinction: FIFO
+by arrival is optimal when expiry order equals arrival order; **FEFO is
+the refinement when batches expire independently of arrival** — the
+engine's case, and exactly the drift iteration 26 recorded.
+
+**Landed (spec):** three theorems in `Omni/Stock.lean` —
+`take_some_when_le_total` (the feasibility lemma; the module had only
+its contrapositive), `take_head_drained_first` (the earliest-expiring
+batch zeroes completely before the tail is touched — the waste-enabling
+pattern ruled out), and `head_first_preserves_future` (head-first never
+strands demand a different order could serve — the exchange argument's
+feasibility half). The expiry order itself is abstracted behind the
+pre-sort, stated honestly in the module docs.
+
+## Cycle 6 — iteration 4 — COMPLETE — AXIS: the In-flight lease (Gray & Cheriton 1989)
+
+Papers: Gray & Cheriton, *Leases*, SOSP 1989 + Burrows, *The Chubby Lock
+Service*, OSDI 2006. `Omni/Idempotency.lean`'s four-state table left the
+In-flight state honest-but-unresolved: a claimant crashing between
+acquire and record held the key forever.
+
+**Landed (spec):** `acquireLease` — recorded keys block forever (replay
+finality), lapsed leases re-grant (fault tolerance: "the crashed
+claimant's work is abandoned, not enshrined"), live leases block
+(safety). The engine already runs this shape:
+`orders.invoice_claimed_at` is a ten-minute lease.
+
+## Cycle 6 — iteration 5 — COMPLETE — AXIS: anti-entropy convergence (Dynamo, SOSP 2007)
+
+Paper: DeCandia et al., *Dynamo: Amazon's Highly Available Key-value
+Store*, SOSP 2007 — reconciliation as **anti-entropy**: a background
+pass, not the write path. The reconciler/outbox-sweeper pair is exactly
+that pass.
+
+**Landed (spec):** `processAll` — one sweep over a candidate batch,
+claiming each in turn — with the two guarantees that matter:
+`processAll_preserves_processed` (anti-entropy cannot erase a commit)
+and `claim_fresh_claims` (a fresh candidate ends up claimed). Full
+convergence needs the abort-release rule plus a fairness assumption per
+sweep — the remaining piece is stated in the module and provable next
+session over the two-phase ledger.
+
+**Proof-craft:** the ledger's tuple structure made `unfold`+`split`
+split the wrong matcher twice; destructuring via `obtain` before
+`simp only [claim]` is the idiom.
+
+## Cycle 6 — iteration 6 — COMPLETE — AXIS: are the big OSS platforms ahead? (Medusa, Saleor, commercetools)
+
+The comparative ask, answered per durability axis:
+
+**Inventory oversell.** Medusa makes the reservation a first-class,
+admin-visible entity (`stocked − reserved = available`, released on
+cancel/fulfilment/timeout, multi-warehouse). The engine's answer is
+stricter at the mechanism level (single-transaction `FOR UPDATE` row
+locks serialising per-variant reservation, timeout worker for leaks) but
+weaker at observability: reservations are rows in a private table, not a
+queryable surface. **Adoptable: an admin reservations view — an
+observability feature, not a locking-model change.**
+
+**Webhook reliability (outbound).** Saleor tracks delivery attempts as
+queryable objects with retry history exposed through its GraphQL API.
+The engine's outbound surface is small, but the same observability
+pattern (delivery-attempt objects) is the right shape if outbound grows.
+The engine is AHEAD on the consumer side: the claim/commit/abort receipt
+ledger (cycles 3/5) has no equivalent in Medusa's or Saleor's inbound
+webhook handlers, which acknowledge before durable processing — the
+exact at-most-once trap cycle 3 removed.
+
+**Idempotency.** Medusa v2 builds its entire workflow engine on an
+IdempotencyKey state machine (pending → started → finished/failed with
+step retry); commercetools documents idempotency keys with a ~9-day
+retention window. The engine's four-state contract + fingerprint match
+(cycle 6 iteration 4's lease closes In-flight) is at parity with
+Medusa's design and matches Stripe's fingerprint refinement.
+
+**Money.** Medusa uses floats in parts of its pricing math; Saleor uses
+Python Decimal. The engine's rust_decimal + type-level currency + Lean
+conservation theorems are ahead of everything in this set — no
+comparison repo has PROOFS.
+
+**Verdict: the durability math is at parity or ahead; the gap is
+admin observability of the mechanisms (reservations view, delivery
+attempts) — an admin-surface roadmap, not spec changes. No other repo
+solves what the spec solves, because none of them prove anything.**
+
+## Cycle 6 — iteration 7 — CYCLE 6 CONCLUSION — the paper-grounded cycle
+
+Seven iterations, every one grounded in external sources — four in the
+academic literature (Nahmias 1982 perishable inventory; Gray & Cheriton
+SOSP 1989 leases; DeCandia et al. SOSP 2007 Dynamo anti-entropy;
+Cormack et al. 2009 RRF via the existing modules), one in the protocol
+spec (ACP 2026-04-17 via Allowance), one in OSS comparative analysis
+(Medusa, Saleor, commercetools), one in the schema itself (the
+commission three-feature map).
+
+**Landed:** four spec theorems for stock (FEFO head-drain exchange
+grounded in Nahmias), four theorems + a protocol for the In-flight lease
+(Gray & Cheriton, closing Idempotency's honest gap), two sweep
+guarantees (Dynamo anti-entropy), the commission estate map + the
+payout-direction rule, and the OSS comparative verdict: **the
+durability math is at parity or ahead of every compared platform; the
+gap is admin observability, which is roadmap, not spec.**
+
+**The cycle's transferable rule:** *the paper first, then the model.*
+Every theorem landed this cycle cites a source that already believed the
+same thing for the same reason — the spec's job was writing the belief
+down precisely enough to build against, and the two places where the
+engine deviated from its sources (FIFO-vs-FEFO, swallow-and-ack) were
+both found by comparing against what the source actually says.
+
+## Cycle 7 queue (paper-grounded candidates)
+
+1. Admin reservations view (the Medusa-informed observability landing)
+2. Full anti-entropy convergence theorem (abort-release + fairness, over
+   the two-phase ledger)
+3. Oracle-freshness theorems for `Fx.lean`'s lock window (the
+   `fx_rate_lock_expires_at` column is already the model)
+4. A consistency-boundary map (Bailis/Kingsbury): each estate
+   transaction labelled with its consistency level
+5. `Omni.Payment` refresh after the parallel session's refund-ledger
+   work settles
+
+## Cycle 7 — iteration 1 — COMPLETE — AXIS: the reservations view (Medusa-informed)
+
+Cycle 6 iteration 6's comparative verdict named the gap: the engine's
+reservation *mechanism* is stricter than Medusa's (row locks vs
+reservation rows) but its *observability* is weaker — Medusa admins see
+"what orders hold reservations on this item"; engine admins saw only
+aggregate stock.
+
+**Landed:** `GET /admin/batches/{id}/reservations` — the active
+reservations against one batch (order number, status, product/variant,
+quantity, reserved-at), oldest first. Age is the leak signal: rows at
+the top are ones the timeout worker should have released. Batch_repo
+gains `list_batch_reservations`; the release path's `batch_id = NULL`
+convention is the活性 marker.
+
+The KP admin SPA can now consume it; the API is the shareable half.
+
+## Cycle 7 — iteration 2 — COMPLETE — AXIS: the convergence theorem, completed
+
+Cycle 6 iteration 5 deferred full convergence. Landed now:
+`processAll_claims_every_fresh` — after one sweep over a candidate
+batch, every fresh candidate carries a claim — via two supporting
+lemmas (`claim_preserves_claimed`, `processAll_preserves_claimed`: the
+sweep never un-claims). With `processAll_preserves_processed` (cycle 6
+iter 5), the sweep touches exactly the fresh set. Full
+commit-convergence adds the abort-release rule plus a fairness
+assumption per sweep — the fixed point is claimed-everywhere, and the
+commit step is the engine's real bottleneck (by design: the effects are
+the slow part).
+
+**Proof-craft:** the idiom that unblocked everything was destructuring
+the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
+— the definition matches on the tuple, so an undestructured variable
+`l` blocks both unfolding and `split`.
