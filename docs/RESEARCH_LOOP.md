@@ -1321,3 +1321,36 @@ checkout path's render-input assembly (items, token, totals, locale)
 and drift from it — the same reasoning that deferred the in-tx intent.
 The extraction is the real fix; detection is the safety net that costs
 one query and one hour of delay.
+
+## Cycle 4 — iteration 3 — CYCLE 4 CONCLUSION (a short, pointed cycle)
+
+Three iterations, both landings closing windows the durability
+machinery cannot see:
+
+1. **Points expiry** — the award row's own `expires_at` was the per-award
+   marker all along; the account-scoped dedupe (which made awards
+   immortal after a first expiry) is gone, with a re-check under the
+   account lock for concurrent sweeps.
+2. **Confirmation watchdog** — hourly detection of orders whose
+   confirmation email never entered any queue (the commit→enqueue window
+   the outbox sweeper cannot see), alerting ops with the sample.
+   Investigated shipping-claims as a spec axis and skipped it: workflow
+   prose, not invariants — the spec's value concentrates where arithmetic
+   and concurrency live.
+
+The cycle's rule, sibling to cycle 3's: **detection and recovery are
+separate mechanisms, and the detector must not share the recovery's
+blind spot.** The sweeper cannot see what never entered; the watchdog
+cannot heal what it sees. Together they cover the window; neither alone
+does.
+
+## Cycle 5 queue (candidate axes)
+
+1. Confirmation-email auto-heal — extract the render-input assembly out
+   of the checkout path into a shared module (the watchdog then upgrades
+   from alert to re-send; the pre-insert window closes in the same
+   refactor)
+2. `Omni.Payment` refresh — after the parallel session's refund-ledger
+   changes settle
+3. Booking-claims spec module — only if the exclusion constraint resurfaces
+   as load-bearing
