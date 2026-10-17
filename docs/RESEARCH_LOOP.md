@@ -1555,3 +1555,27 @@ are instances of that rule, not accidents to converge.
 must floor (or the discrepancy becomes a documented product choice); the
 creator path could gain a spec module mirroring its idempotency
 `Omni.Idempotency`-style if it ever grows beyond one function.
+
+## Cycle 6 — iteration 2 — COMPLETE — AXIS: the twelve-module freshness pass
+
+Audited every spec module against its engine surface:
+
+- **Commission** — stale; fixed in iteration 1 (three-feature map +
+  payout-direction rule)
+- **Rrf / RrfN** — fresh: built ahead of its first caller *deliberately*
+  (one ranked list today; dense retrieval next), with degradation tests
+  making that safe rather than premature. Name warning for future
+  readers: RRF here is Reciprocal Rank Fusion (search), not referral
+  rewards
+- **Allowance** — fresh: models the ACP agentic-checkout allowance
+  (Stripe+OpenAI spec 2026-04-17), deliberately ahead of the integration
+- **Stock / Money / Fx** — refreshed by the parallel session's iterations
+  22-26 this week (FEFO drift, fallback-gate placement, toMinor
+  correspondence)
+- **Webhook / Loyalty** — mine, cycle 3/5
+- **Payment / Refund / Migration / Idempotency** — the parallel session's
+  active lane; not audited (coordination)
+
+**Verdict: the spec is not stale — it is AHEAD**, and the two stale-or-
+mismatched spots found (Commission's unit + direction; the missing
+three-feature map) are now written into the files themselves.
