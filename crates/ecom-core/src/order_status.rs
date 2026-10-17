@@ -93,7 +93,10 @@ impl OrderStatus {
                 )
                 | (
                     Self::Processing,
-                    Self::Shipped | Self::Cancelled | Self::ReadyForCollection
+                    Self::Shipped
+                        | Self::Cancelled
+                        | Self::Refunded
+                        | Self::ReadyForCollection
                 )
                 | (Self::Shipped, Self::Delivered | Self::Refunded)
                 | (Self::Delivered, Self::Refunded)
