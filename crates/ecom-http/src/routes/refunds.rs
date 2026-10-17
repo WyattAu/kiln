@@ -78,10 +78,11 @@ pub async fn create_refund(
         .find_by_id(body.order_id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
-    if !matches!(
-        order.status.as_str(),
-        "paid" | "processing" | "shipped" | "delivered"
-    ) {
+    // The refundability gate is the machine's predicate, not an inline
+    // match — the single source (this route's processing-refund policy is
+    // now IN the predicate, where the spec consistency theorems pin it).
+    let current = ecom_core::order_status::OrderStatus::parse(&order.status);
+    if !current.is_some_and(ecom_core::order_status::OrderStatus::can_refund) {
         return Err(CoreError::Conflict(format!(
             "Cannot refund an order with status {}",
             order.status

@@ -527,7 +527,13 @@ pub async fn cancel_order(
         .await?
         .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
 
-    let cancellable = order.status == "pending_payment" || order.status == "paid";
+    // The cancel gate is the machine's `can_cancel` predicate — previously
+    // a drifted inline duplicate that refused processing/under_review/
+    // ready_for_collection cancels the lifecycle allows (fraud rejection
+    // and pre-collection cancels are table edges). Adopting the machine is
+    // a deliberate policy expansion, pinned by Omni.OrderStatus.
+    let cancellable = ecom_core::order_status::OrderStatus::parse(&order.status)
+        .is_some_and(ecom_core::order_status::OrderStatus::can_cancel);
     if !cancellable {
         return Err(CoreError::BadRequest(format!(
             "Order cannot be cancelled: status is {}",

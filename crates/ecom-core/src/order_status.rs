@@ -46,6 +46,28 @@ pub struct TransitionError {
 }
 
 impl OrderStatus {
+    /// The string bridge: `status::text` from the database to the enum.
+    ///
+    /// Returns `None` for strings the Postgres `order_status` enum does
+    /// not contain — callers skip rather than guess (same discipline as
+    /// `payment_lifecycle::Status::parse`).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending_payment" => Some(Self::PendingPayment),
+            "paid" => Some(Self::Paid),
+            "processing" => Some(Self::Processing),
+            "shipped" => Some(Self::Shipped),
+            "delivered" => Some(Self::Delivered),
+            "cancelled" => Some(Self::Cancelled),
+            "refunded" => Some(Self::Refunded),
+            "under_review" => Some(Self::UnderReview),
+            "ready_for_collection" => Some(Self::ReadyForCollection),
+            "collected" => Some(Self::Collected),
+            _ => None,
+        }
+    }
+
     /// Attempt a state transition. Returns the new status if valid.
     ///
     /// # Errors
@@ -98,11 +120,22 @@ impl OrderStatus {
     }
 
     /// Can this order be refunded?
+    ///
+    /// `Processing` is refundable: the money is captured and the
+    /// customer's claim does not depend on shipment. (The refunds route
+    /// historically allowed exactly this while this predicate omitted it —
+    /// a live predicate/route divergence, resolved in favor of the route:
+    /// kitchen time does not make captured money non-refundable.)
     #[must_use]
     pub const fn can_refund(self) -> bool {
         matches!(
             self,
-            Self::Paid | Self::Shipped | Self::Delivered | Self::Collected
+            Self::Paid
+                | Self::Processing
+                | Self::Shipped
+                | Self::Delivered
+                | Self::Collected
+                | Self::ReadyForCollection
         )
     }
 
