@@ -1,0 +1,25 @@
+     Running charon
+   Compiling money-trial v0.1.0 (/home/wyatt/.local/state/hax/money-trial)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.28s
+     Running aeneas on /home/wyatt/.local/state/hax/money-trial/proofs/lean/llbc/money_trial.llbc
+      aeneas > [[92mInfo[39m ] Imported: /home/wyatt/.local/state/hax/money-trial/proofs/lean/llbc/money_trial.llbc
+      aeneas > [[91mError[39m] Arrow types are not supported yet
+      aeneas > Source: 'src/lib.rs', lines 51:0-51:70
+      aeneas > [[93mWarn[39m ] Could not translate type decl 'money_trial::Amounted because of previous error
+      aeneas > Name pattern: 'money_trial::Amounted'
+      aeneas > Source: 'src/lib.rs', lines 51:0-51:70
+      aeneas > Compiler source: symbolic/SymbolicToPure.ml, line 146
+      aeneas > [[91mError[39m] Arrow types are not supported yet
+      aeneas > Source: 'src/lib.rs', lines 144:4-146:5
+      aeneas > [[91mError[39m] Arrow types are not supported yet
+      aeneas > ... (225 more lines, full output in /home/wyatt/.local/state/hax/money-trial/proofs/lean/aeneas-error.log)
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/MoneyTrial/Extraction/TypesExternal_Template.lean[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/MoneyTrial/Extraction/Types.lean[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/MoneyTrial/Extraction/FunsExternal_Template.lean[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/MoneyTrial/Extraction/Funs.lean[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/lakefile.toml[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/lean-toolchain[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/.gitignore[0m
+[1m[94minfo[0m: [1mhax: wrote file ./proofs/lean/MoneyTrial/Verification/ProofObligations.lean[0m
+[1m[91merror[0m: [1mhax: aeneas exited with non-zero code 1[0m
+EXIT=1

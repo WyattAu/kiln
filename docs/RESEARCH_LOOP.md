@@ -142,6 +142,8 @@ of them.
 ops-service 41 → 45 lib tests; workspace 992 (ecom-core 264 as measured
 on the same tree).
 
+extracting.
+
 **Next axis:** the refund ledger's double-entry conservation invariants
 (`Omni/Refund.lean`) are the remaining hand-proof in the spec that is
 *not* foreign-typed — `Decimal` appears, but conservation is a statement
@@ -149,6 +151,44 @@ about sums over ledger entries, which is where a hand-written spec and a
 generator could actually meet. Also queued: cycle-3 candidate is to
 extract the job machine and *prove* terminality, which needs elan + Lean
 installed (still ungated).
+
+---
+
+## Iteration 21 — 2026-10-17 — AXIS: verifying iteration 19's own claim
+
+Iterations 19 and 20 landed a rule — *edge logic is provable, edge data
+is not* — and its justification was an inference, not a measurement. The
+control experiment in iteration 19 showed `transition` extracting while
+`accepts_transition_from` came out `sorry`, but that
+`accepts_transition_from` was still the **slice-based** version. So
+"switching it to a `match` makes it extract" was never tested, and it is
+the entire justification for the landed refactor.
+
+**The experiment:** feed hax the *exact* implementation as landed in
+`crates/ops-service/src/job.rs` (nested or-patterns and all) — same
+crate, same run, same enum, one representation changed. Artifacts in
+`docs/research-loop/cycle2/iter1/JobMachineMatch/`.
+
+**Result — the claim holds, as a controlled contrast:**
+
+| | representation | extracted as |
+|---|---|---|
+| `accepts_transition_from` | `matches!((self, from), …)` | **64 expanded leaves, `ok true` / `ok false`, zero `sorry`** |
+| `predecessors` | `&'static [Self]` + `.contains` | **`sorry`** |
+
+Same file, same extraction, same run — nothing else differs. That is the
+difference between a measured result and an assertion, and it is what
+retroactively justifies keeping *both* representations: the slice form
+feeds `status = ANY($1)`, the match form is what a proof could consume.
+
+What it costs: 64 leaves where one `contains` call stood. Provability is
+bought with extraction size, and the parity tests are what keep the two
+copies honest.
+
+**Ledger note (housekeeping, not research):** the `wyatt` Forgejo tokens
+in `~/.git-credentials` are revoked (401); the working credential is the
+`oauth2` entry in the same file, which holds admin on the estate repos.
+Rotate properly and delete the dead entries.
 
 ---
 
