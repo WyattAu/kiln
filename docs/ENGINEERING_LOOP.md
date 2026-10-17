@@ -716,3 +716,34 @@ user-side pending item); it now reports skipped-with-reason instead of
 masking a lifecycle failure. The engine behaviors this loop built or
 verified — lifecycle gates, CAS claims, the dispatch state machine — all
 passed against production on the first run.
+
+
+## Release contract for the next tag (2026-10-17)
+
+Tag audit against v1.99.0 (current tip of the tag scheme):
+
+- **Already tagged** (in v1.99.0): the embedding backfill worker (2ee1289),
+  the refund double-spend fix + its gate phase (3c10bd2), the refund test
+  pinning, the REQ-E-052 Rust mirror (76c6808). Brands pinning v1.99.0 get
+  the money-safety and backfill work.
+- **Awaiting the next tag**: the embedding staleness rule (effe1bf) + its
+  four live tests + the gate's embedding_staleness phase, and the
+  reconciled inventory. Search-freshness work, not money-safety.
+
+**Upgrade contract for brand repos** (homebite pins v1.86.1 — far behind;
+kp-main is current to within docs):
+
+1. Bumping past the staleness fix REQUIRES spawning
+   `EmbeddingBackfillWorker` in the composition root — otherwise text
+   changes NULL vectors that nothing re-embeds, a search regression by
+   deployment config. The worker is additive; forgetting it degrades
+   search instead of breaking the build, which is exactly the kind of
+   silent failure the loop exists to prevent. Spawn it or accept manual
+   `POST /admin/search/backfill` runs.
+2. `RefundPort::create_capped`/`request_refund_capped` are port-signature
+   changes — any brand-side mock or implementation breaks at compile time.
+   This is deliberate: a money-safety change should be impossible to
+   merge unaware.
+
+The next tag number is the release owner's call (v1.99 is taken; the
+scheme's next step is a versioning-policy question, not a loop one).
