@@ -872,3 +872,42 @@ NULL` rows. Two reasons for both numbers:
 That second clause is the kind of invariant the loop exists to catch:
 the retention job and the delivery protocol are the same table viewed
 from opposite ends, and each has to know about the other.
+
+## Cycle 3 — iteration 7 — AXIS: the second value ledger (loyalty)
+
+Cycle 2 iteration 9 named loyalty/points as a spec coverage gap. The
+estate indeed runs a *second* value ledger beside money — points the
+customer has earned and the house has recognised as deferred revenue —
+with no module, while money has eleven.
+
+**Why it needs one.** The arithmetic is integer addition and cannot
+break. The dangerous property is **overdraw under concurrency**: two
+simultaneous redemptions both reading a balance of 100 and both
+spending it. The engine's answer is `SELECT ... FOR UPDATE` on the
+account row *inside* the redemption transaction, then the balance
+check, then the write, then the ledger row with `balance_after`
+(`loyalty_repo::redeem`). That design is correct only because the check
+and the write share the lock — which is exactly the kind of coupling a
+future "let me just read the balance first" refactor breaks.
+
+**Landed:** `Omni.Loyalty` — `Points := Nat` (a negative balance is
+unrepresentable, so overdraw is a *refusal*, not a state), `accrue`,
+`redeem : Account → Points → Bool × Account`, and the theorems
+`redeem_never_overdraws`, `refused_redeem_is_identity`,
+`accrue_monotone`, `history_head_matches_balance` (which is what makes
+the SQL's `balance_after` load-bearing rather than decorative), and
+`sequential_redemptions_consistent`. Concurrency itself is explicitly
+out of scope for a sequential model and is noted as such — the row lock
+is the implementation's answer, and the spec pins what the lock buys.
+
+**Research note:** targeted row locks beat serialisable-SSI here. The
+redemption is a single-row read-modify-write; two-phase locking on one
+object serialises it exactly, and escalating to SSI would buy retry
+complexity for contention the design does not have (Citus *Hermitage*:
+prefer targeted locks; escalate when a transaction spans many rows).
+
+**Incidental repair.** The spec build was broken at HEAD when this
+iteration started — `Omni/Refund.lean` had a module docstring closed
+early and a stray `/--` block between `namespace Omni` and the first
+declaration (a docstring with nothing to document). Repaired as its own
+commit: prose folded back into the module comment, no theorem touched.
