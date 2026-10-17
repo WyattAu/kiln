@@ -569,3 +569,27 @@ with no confirmation receipt), which is a multi-crate change touching
 the checkout hot path. Queued with the trigger: the first lost-email
 incident report, or a storefront that starts depending on email-only
 fulfilment comms.
+
+## Cycle 3 — iteration 5 — AXIS: the fourth rail, and the contrast case
+
+**The poller is structurally immune.** `payment_poller::poll_cycle`
+fetches the pending set and, per payment, logs a failed check and moves
+on — no loss window, because the *next cycle re-queries* the row. Pull
+drives its own retry. That is the contrast that explains the whole
+family: **push rails cannot do this**, because the provider is the retry
+driver, so a swallowed error has no second chance. The claim/release
+protocol is push-side compensation for the absence of a re-query.
+
+**Bacs DD — the fourth rail.** Its money-critical writes already
+propagate (`mark_cleared` is a CAS whose `updated` flag makes replays
+idempotent, and `update_status` uses `?`), but the terminal-failure
+write was `let _ =` — swallowed — and no delivery was recorded, so a
+failed/bounced transition could vanish. Landed: the claim/commit/abort
+protocol keyed `(provider_payment_id, status)`, and `mark_failed` now
+propagates (release + 5xx) instead of being dropped.
+
+**Estate state after cycle 3:** all four push rails (GoCardless, Fena,
+NiftiPay, Bacs DD) share one ledger implementation with the two-phase
+protocol; the pull rail (crypto poller) needs none. The email path's
+equivalent hole is closed for the receipt (iteration 4), with the
+pre-insert window queued.
