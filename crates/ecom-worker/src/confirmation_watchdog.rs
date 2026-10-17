@@ -24,9 +24,13 @@ use sqlx::PgPool;
 
 use crate::worker_lock::WorkerLock;
 
-/// Orders older than this are eligible for the check (the queue + sweeper
-/// get a generous window to deliver before we call it missed).
-const GRACE_HOURS: i64 = 2;
+/// Orders older than this are eligible for the check. The number is the
+/// RECONCILER's healing window (24h) plus margin: an order between 2h and
+/// 24h is inside the reconciler's territory and will be healed
+/// automatically — alerting about it would page ops for work the system
+/// is about to do. This watchdog now answers one question: "did the
+/// reconciler fail?" (cycle 5, iteration 2).
+const GRACE_HOURS: i64 = 26;
 /// Do not chase ghosts forever: beyond this age an order's history is
 /// closed and a missed confirmation is a permanent record, not a live
 /// incident.
@@ -144,9 +148,9 @@ impl ConfirmationWatchdog {
             .map(|(_, _, created)| created.format("%Y-%m-%d %H:%M UTC").to_string())
             .unwrap_or_default();
         let text = format!(
-            "⚠️ {} order(s) have no order_confirmation email (grace {GRACE_HOURS}h, \
-             lookback {LOOKBACK_DAYS}d; oldest: {oldest}). Sample: {}. \
-             The enqueue was lost before the durable outbox — re-send from the admin order view.",
+            "🚨 {} order(s) STILL have no order_confirmation email past the reconciler's \
+             healing window (grace {GRACE_HOURS}h, lookback {LOOKBACK_DAYS}d; oldest: {oldest}). \
+             Sample: {}. The reconciler should have re-sent these — investigate why it did not.",
             missed.len(),
             sample.join(", "),
         );

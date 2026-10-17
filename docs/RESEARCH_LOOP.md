@@ -1379,3 +1379,24 @@ rebuild cannot diverge from what the customer ordered.
 
 Wired in the brand binary beside the watchdog (which stays: it alerts at
 2h, the reconciler heals at 24h — fast signal, then automatic repair).
+
+## Cycle 5 — iteration 2 — COMPLETE — AXIS: the two-tier signal
+
+Shipping the reconciler exposed an ops-noise flaw in the pair I had
+just built: the watchdog alerted at **2h** while the reconciler heals at
+**24h** — so between hours two and twenty-four, ops would be paged for
+orders the system was about to fix automatically. A detector that fires
+on work in flight trains people to ignore it.
+
+**Landed:** the watchdog's grace moved to **26h** — past the reconciler's
+healing window, plus margin. The two tiers now have disjoint jobs:
+
+- 0–24h: the reconciler owns the order (heal, silently).
+- 26h+: the watchdog owns the alert — and its question changed. It no
+  longer asks "is an email missing?" but **"did the reconciler fail?"**,
+  which is the actionable question: a miss past 26h means the healing
+  mechanism itself is broken, not that one enqueue was unlucky.
+
+Fast signal was the casualty, and it was the right one — the reconciler
+runs hourly, so the worst case for a healable order is 25 hours of
+silence, not a lost email.
