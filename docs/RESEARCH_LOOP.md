@@ -1786,9 +1786,9 @@ researched "no" is a result; gate green to land):**
 | 4 | `Omni.Payment` refresh (queued cycle-4 item 5) | ISO 20022 / Stripe PaymentIntent lifecycle | researching |
 | 5 | allowance/ACP delegation | GNAP (RFC 9635), OAuth token exchange (RFC 8693) | researching |
 | 6 | job-queue/DLQ semantics spec module | river/Sidekiq/Temporal retry+DLQ doctrine | researching |
-| 7 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | queued |
-| 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | queued |
-| 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | queued |
+| 7 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | **landed (iter 7)** |
+| 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | **landed (iter 8)** |
+| 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | **landed (iter 9, partial)** |
 | 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | queued |
 
 ## Cycle 7 — iteration 1 — COMPLETE — AXIS: idempotency keys vs the field
@@ -1988,3 +1988,142 @@ human decision (store credit vs manual refund), so ops gets the signal.
 
 **Next axis:** allowance/ACP delegation vs GNAP (research banked:
 RFC 9635, RFC 8693/9068, RAR spend-caps, macaroons/Biscuit).
+
+## Cycle 7 — iteration 5 — COMPLETE — AXIS: allowance/ACP vs the delegation field
+
+**RESEARCH (banked):** ACP allowance fields unchanged through the 2026
+revisions (2026-04-17 stable); GNAP is RFC 9635 (October 2024, not
+2022) and standardizes NO spend-cap; caps are RAR (RFC 9396)
+`authorization_details` at mint time; the 2026 IETF agent drafts
+(`draft-chen-oauth-rar-agent-extensions`,
+`draft-coetzee-oauth-spt-txn-tokens`) are the field converging on
+exactly this value shape; macaroons/Biscuit can express the caveats
+but have no payment-deployment.
+
+**VERDICT: KEEP** — the passive value + total fail-closed gate is at
+parity with ACP and ahead of the OAuth/GNAP cores. **Researched "no"
+on capability-conversion** (Biscuit/macaroons): no payment deployment
+exists and the estate has no capability plumbing to convert.
+
+**LAND:** field-mapping section in `Omni/Allowance.lean` — ACP parity
+stated field-for-field, the GNAP/RAR gap named, and the two
+field-standard properties deliberately absent (server-side single-use
+consumption; revocation channel) recorded as prerequisites of the
+first live allowance-wired payment path, which the engine's own rule
+gates behind a fraud posture. Doc-only; no engine change. `lake build`
+clean.
+
+**Next axis:** job-queue/DLQ semantics as a spec module (research
+banked: Sidekiq/River/Oban states, SQS redrive, Newcombe CACM 2015).
+
+## Cycle 7 — iteration 7 — COMPLETE — AXIS: the dual schema path as a convergence contract
+
+**RESEARCH (banked):** parallel change (Sato, martinfowler.com 2014,
+expand→migrate→contract); drift detect-and-fail (`sqitch-check`,
+Stripe `pg-schema-diff` 2023 with its hazards system); the sqlx
+checksum-stall class (launchbadge/sqlx#3794; CRLF variants bricking
+working DBs); sanctioned escapes (Flyway `repair`, dbmate's
+checksum-less version table).
+
+**VERDICT: KEEP the dual path** — the boot patches ARE the estate's
+answer to the checksum stall, and the discipline that makes them safe
+is exactly two clauses: **idempotent** and **additive-only**. The
+convergence contract ("patches on a fresh chain-migrated DB are
+no-ops") is what `fresh_chain` already enforces mechanically; the
+upgrade path if ever needed is a schema-diff tool in CI, not a deeper
+proof — DDL strings are not a type language.
+
+**LAND:** the convergence contract section in `Omni/Migration.lean`
+(receipts + the two-clause discipline + the fresh_chain tie-in).
+Doc-only by design. `lake build` clean.
+
+**Next axis:** order-status acyclicity (research banked: Harel 1987,
+Newcombe CACM 2015, the chart-as-data practice).
+
+## Cycle 7 — iteration 8 — COMPLETE — AXIS: order-status acyclicity
+
+**RESEARCH (banked):** Harel 1987's hierarchy/orthogonality pay off
+only when behavior factors into independent dimensions (not here —
+sub-status is data, not states); TLA+/P/IronFleet check interleavings
+and refinement, but "every order reaches a terminal" is liveness UNDER
+FAIRNESS — an operational assumption the table cannot supply honestly
+(Newcombe CACM 2015). The one property a validated flat table can
+still lack: **no non-terminal cycles** (the `refund ↔ dispute`
+ping-pong where every edge is legal and nothing lands).
+
+**VERDICT: prove acyclicity by rank; skip hierarchy, refinement, and
+fairness-liveness as overkill** for a 10-state machine.
+
+**LAND:** `rank : OrderStatus → Nat` (steps-to-terminal bound) +
+`rank_decreases_on_admitted_edge` — an exhaustive check over all 100
+state pairs; adding a table row without updating `rank` turns the
+theorem red, so the acyclicity guarantee is load-bearing against future
+policy edits, not decorative. `lake build` clean, one proof cycle.
+
+**Next axis:** hybrid-search fusion verdict (research banked: Cormack
+2009 through the 2026 vector-DB defaults).
+
+## Cycle 7 — iteration 9 — PARTIAL — AXIS: hybrid-search fusion verdict
+
+**RESEARCH (banked):** RRF is Cormack/Clarke/Buettcher SIGIR 2009 —
+k=60 an unturned robust default, MAP flat over k ∈ 0..500; Qdrant 2025
+retunes k per relevant-docs-per-query (2–5 for singleton relevance);
+Elastic GA'd RRF in 8.16 (Nov 2024, rank_constant 60); OpenSearch held
+out for min-max until 2.19; Weaviate defaults to
+`relativeScoreFusion` (α-blend, ~6% FIQA gain over its RRF); the
+analysis of record is Bruch/Gai/Ingber ACM TOIS 2023 — normalized
+convex combination beats RRF GIVEN an eval set. At ~10 SKUs no
+published eval applies (BEIR ≥5k docs) and fusion degenerates to
+tie-breaking.
+
+**VERDICT: wire RRF k=60 unchanged behind a catalog-size gate; skip
+score-normalization infrastructure until an eval set exists.**
+
+**LAND (spec-side):** `rank_weight_monotone` (better rank never lowers
+the weight — order preservation per list) and `rank_weight_ceiling`
+(every term ≤ 1/(k+1) — the bound the N-list dominance theorem
+consumes) in `Omni/RrfN.lean`, next to the named dominance follow-up.
+Route wiring stays cycle-4 feature work, per the existing gate. `lake
+build` clean.
+
+**Also chased (the `hfeas` lead):** the unused hypothesis warning at
+`Stock.lean:232` belongs to cycle 6's FEFO landing territory — left
+for the module's owner rather than touched across lanes.
+
+**Next axis:** Money spec-to-code oracle (iteration 10, queued — the
+only remaining axis; methodology: generate Rust property-test vectors
+from Lean `#eval`).
+
+## Cycle 7 — iteration 6 — COMPLETE — AXIS: the job-queue module, written spec-first
+
+**RESEARCH (banked):** retry/backoff doctrine (Brooker full jitter
+2015/2023; Finagle retry budgets); DLQ semantics across Sidekiq (dead
+set preserves payload + error), SQS (maxReceiveCount, no error
+metadata), River/Oban (distinct retryable/discarded/cancelled +
+per-attempt error arrays), Temporal (no DLQ; event history); formal
+side: Newcombe et al. CACM 2015 — liveness claims hold under fairness;
+no published formal retry+DLQ spec exists. It's a gap, and it is ours
+to fill.
+
+**VERDICT: ADOPT spec-first** (the `Omni.Allowance` precedent): the
+three field-loading properties become theorems; jitter/budgets/retention
+are documented policy, not theorems. Effect-at-most-once is explicitly
+NOT claimed — it is `Omni.Idempotency`'s lease contract, and the
+pointer is written into the module.
+
+**LAND:** new `Omni.JobQueue` (spec worktree; re-exported from the
+root): `Job`/`Outcome`/`Disposition` + `stepJob`, and four theorems —
+`dead_carries_last_error` (the DLQ row's receipt is the LAST failed
+attempt's), `dead_record_exhausted` (dead ⇒ `attempts = max_attempts`,
+derived from constructor disjointness), `retry_advances_and_preserves`
+(counter strictly advances, identity preserved — constructive
+termination), `success_is_final`. The engine's Redis `job_queue` is
+NOT yet wired to a shared decision function — that is the queued next
+step and the module says so honestly. `lake build` clean (proof
+iterations: two — the lesson recorded in the ledger is that
+structure-injectivity simp is brittle where constructor disjointness
+is exact).
+
+**Next axis:** migration/boot-patch dual path (research banked:
+parallel-change doctrine, pg-schema-diff, sqlx checksum-stall
+issue #3794).
