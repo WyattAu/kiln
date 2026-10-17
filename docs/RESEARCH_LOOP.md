@@ -1400,3 +1400,29 @@ healing window, plus margin. The two tiers now have disjoint jobs:
 Fast signal was the casualty, and it was the right one — the reconciler
 runs hourly, so the worst case for a healable order is 25 hours of
 silence, not a lost email.
+
+## Cycle 5 — iteration 3 — COMPLETE — AXIS: the invoice sweeper that existed but was never called
+
+Auditing the invoice path (money-adjacent: the tax document) found the
+strongest kind of finding: **recovery machinery that was written and
+never wired.** `OrderRepo::find_paid_uninvoiced` — the sweep that finds
+paid orders with no invoice — had zero callers. Every invoice send site
+(pipeline, poller, Bacs DD, PayPal) swallows failures with
+`if let Err(e)` + a warn, and the webhook replay path is now
+idempotent-by-skip (cycle 2/3), so nothing ever re-enters the send: a
+lost invoice was permanent.
+
+The claim lease (`claim_invoice_delivery`, ten-minute, re-claimable)
+WAS wired into the send path — the concurrency guard shipped, the retry
+loop that motivates it did not.
+
+**Landed:** `ecom_worker::invoice_sweeper` — hourly, lock-guarded,
+`find_paid_uninvoiced(cap, 24h-grace)` → claim → `send_invoice_async`
+(the poller's own idempotent sender, made `pub(crate)`) → on failure
+release the claim for the next cycle. 24h grace, so the send path's own
+retries get their window before the sweeper treats the invoice as lost.
+
+**The pattern, now complete across both value documents:** the
+confirmation reconciler (cycle 5 iteration 1) and the invoice sweeper
+share one shape — detection over the audit trail, claim before send,
+marker or claim cleared on failure. Two mechanisms, one protocol.

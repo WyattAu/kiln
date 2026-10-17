@@ -1660,7 +1660,9 @@ impl OrderRepo {
             .map(Option::flatten)
     }
 
-    /// Find orders that have been paid but not yet invoiced.
+    /// Find orders that have been paid but not yet invoiced, older than
+    /// `grace_hours` (the send path's own retries get that window before
+    /// the sweeper treats the invoice as lost).
     ///
     /// Returns `(id, order_number, email, first_name, locale)` for each candidate.
     /// The locale is used by the invoice sender to render the email in the
@@ -1668,16 +1670,19 @@ impl OrderRepo {
     pub async fn find_paid_uninvoiced(
         &self,
         limit: i64,
+        grace_hours: i64,
     ) -> Result<Vec<(Uuid, String, String, String, String)>, sqlx::Error> {
         sqlx::query_as::<_, (Uuid, String, String, String, String)>(
             r"SELECT id, order_number, email, user_id, first_name, locale
                 FROM orders
                WHERE status = 'paid'::order_status
                  AND invoice_sent_at IS NULL
+                 AND updated_at < now() - make_interval(hours => $2)
                ORDER BY updated_at ASC
                LIMIT $1",
         )
         .bind(limit)
+        .bind(grace_hours)
         .fetch_all(&self.pool)
         .await
     }

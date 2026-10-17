@@ -19,6 +19,7 @@ pub mod fulfilment_adapters;
 pub mod fx_rate_refresh;
 pub mod invoice_generator;
 pub mod invoice_sender;
+pub mod invoice_sweeper;
 pub mod job_queue;
 pub mod notifications;
 pub mod ops_alerts;
