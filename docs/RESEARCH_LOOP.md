@@ -1668,3 +1668,40 @@ comparison repo has PROOFS.
 admin observability of the mechanisms (reservations view, delivery
 attempts) — an admin-surface roadmap, not spec changes. No other repo
 solves what the spec solves, because none of them prove anything.**
+
+## Cycle 6 — iteration 7 — CYCLE 6 CONCLUSION — the paper-grounded cycle
+
+Seven iterations, every one grounded in external sources — four in the
+academic literature (Nahmias 1982 perishable inventory; Gray & Cheriton
+SOSP 1989 leases; DeCandia et al. SOSP 2007 Dynamo anti-entropy;
+Cormack et al. 2009 RRF via the existing modules), one in the protocol
+spec (ACP 2026-04-17 via Allowance), one in OSS comparative analysis
+(Medusa, Saleor, commercetools), one in the schema itself (the
+commission three-feature map).
+
+**Landed:** four spec theorems for stock (FEFO head-drain exchange
+grounded in Nahmias), four theorems + a protocol for the In-flight lease
+(Gray & Cheriton, closing Idempotency's honest gap), two sweep
+guarantees (Dynamo anti-entropy), the commission estate map + the
+payout-direction rule, and the OSS comparative verdict: **the
+durability math is at parity or ahead of every compared platform; the
+gap is admin observability, which is roadmap, not spec.**
+
+**The cycle's transferable rule:** *the paper first, then the model.*
+Every theorem landed this cycle cites a source that already believed the
+same thing for the same reason — the spec's job was writing the belief
+down precisely enough to build against, and the two places where the
+engine deviated from its sources (FIFO-vs-FEFO, swallow-and-ack) were
+both found by comparing against what the source actually says.
+
+## Cycle 7 queue (paper-grounded candidates)
+
+1. Admin reservations view (the Medusa-informed observability landing)
+2. Full anti-entropy convergence theorem (abort-release + fairness, over
+   the two-phase ledger)
+3. Oracle-freshness theorems for `Fx.lean`'s lock window (the
+   `fx_rate_lock_expires_at` column is already the model)
+4. A consistency-boundary map (Bailis/Kingsbury): each estate
+   transaction labelled with its consistency level
+5. `Omni.Payment` refresh after the parallel session's refund-ledger
+   work settles
