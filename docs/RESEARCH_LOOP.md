@@ -1054,3 +1054,52 @@ Both were latent in the old comparison; delegating to the typed guard is
 what made them visible. That is the argument for spec-driven extraction
 in one sentence: the spec was not decoration, it was the thing that made
 two real bugs findable in a five-line SQL gate.
+
+## Cycle 3 — iteration 9 — AXIS: points expiry (a finding, deliberately not landed)
+
+Auditing the last uncovered points path (`expire_old_points`) found a
+real defect in the sweep's dedupe — and the file is the parallel
+session's active wave (F5, rewards + vouchers), so this iteration's
+output is the finding and its fix design, not a landing.
+
+**The defect.** The sweep selects expiring awards with:
+
+```sql
+AND NOT EXISTS (
+    SELECT 1 FROM loyalty_transactions e
+    WHERE e.account_id = t.account_id
+      AND e.reason = 'expiry'
+      AND e.order_id IS NULL)
+```
+
+The subquery is keyed on the *account*, not the *award*: once an account
+has one expiry row in its history, every future expired award for that
+account is filtered out — **expiry silently stops for that account
+forever after its first expiry event**. `award_for_order` stamps
+`expires_at = now() + 365 days` on every award, so this is live: after a
+customer's first expiry, their later awards become immortal and the
+house's points liability inflates without bound. Mild severity (customers
+gain, nothing overdraws, the `min(points, balance)` clamp keeps the
+invariant), but it is a business rule that quietly stops being true.
+
+**The invariant it violates is one iteration 7 just pinned.** The sweep's
+dedupe wants "each award expires at most once" but expresses "each
+account expires at most once". The fix needs a per-award marker, in
+escalating order of cleanliness:
+
+1. no migration — write the expiry row with `reason = 'expiry:' ||
+   t.id` and dedupe on that (explicit, but `reason` becomes a composite);
+2. migration — add `expired_at timestamptz` to `loyalty_transactions`,
+   `UPDATE ... SET expired_at = now()` on the award row, and the select
+   becomes `WHERE expired_at IS NULL` (cleanest; the award row carries
+   its own lifecycle);
+3. rebuild — expiry as a derived balance (sum of unexpired awards), which
+   deletes the sweep entirely but rewrites every balance read.
+
+Option 2 is the recommendation; it belongs to whoever owns F5.
+
+**What the sweep gets right, for the record:** the `min(points, balance)`
+clamp never overdraws (consistent with `Omni.Loyalty`), the account row
+is locked `FOR UPDATE` inside the transaction, and candidates are
+collected before the inserts so multiple same-account awards expiring in
+one sweep are all processed.
