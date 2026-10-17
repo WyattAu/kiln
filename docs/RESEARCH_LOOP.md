@@ -1494,3 +1494,17 @@ and a bounded worst case. The transferable rules so far:
   blind spots
 - cycle 5: a recovery path that is not wired is not a recovery path —
   audit for orphans, and give every deferral a precise block
+
+## Cycle 5 — iteration 5 — COMPLETE — AXIS: the flake in the gate
+
+The full-workspace run (first time this session assembled every crate's
+suite in one process) tripped `tenancy::configured_domains_flow_into_fragment`
+— and re-running reproduced it ~40% of the time. Two tenancy tests mutate
+the same `TEST_EMAIL_DOMAINS` variable while `cargo test` runs them on
+parallel threads; the module comment knew the mutation was racy but the
+tests still raced *each other*. The engine's CI runs this suite, so the
+flake was a random CI failure waiting for a busy day.
+
+**Landed:** a test-only `env_lock()` mutex serialising the four
+env-mutating tests. Six consecutive green runs; full workspace green
+(749 tests across crates).
