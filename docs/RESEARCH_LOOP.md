@@ -112,7 +112,10 @@ shape aeneas cannot verify. Landed in `ops-service/src/job.rs`:
 `ops-service` (was 37); workspace 975.
 
 **Verdict: adopt hax for engine-owned state machines; reject it for
-foreign-typed arithmetic.** Next: apply the same predicate shape to
+foreign-typed arithmetic.** (Iteration 24 downgrades the "adopt" half:
+the emitted project does not build without hand-fixing three separate
+scaffolding faults, so hax is a review aid here, not a verification
+pipeline.) Next: apply the same predicate shape to
 `QuoteStatus` (same `predecessors()` pattern), then the cycle-3 candidate
 is to extract `ops-service`'s machine and *prove* terminality — which
 needs elan + Lean, still ungated.
@@ -312,6 +315,57 @@ consumed as an edit anchor in iteration 22 and left its block orphaned.
 `Omni/Fx.lean` — the largest un-mirrored module (269 lines), and FX is
 where the engine's `is_fallback_rate` fail-closed policy lives, which
 deserves the same spec-vs-code treatment.
+
+---
+
+## Iteration 24 — 2026-10-17 — AXIS: does hax's emitted Lean actually *build*?
+
+Iterations 19–21 answered that at the source level (what is emitted).
+This one answers it at the build level, and the answer downgrades
+iteration 19's verdict.
+
+`lake build` on the generated projects fails — for the `MoneyTrial`
+extraction *and* for a purpose-built `pure-trial` crate containing nothing
+but the local `JobStatus` lifecycle, no foreign types at all. Three
+independent blockers, each of which a human must fix by hand:
+
+1. **The emitted code uses syntax its own pinned toolchain rejects.**
+   `Types.lean` contains `open Aeneas.Std hiding namespace core alloc`;
+   Lean 4.31.0 (the version `lean-toolchain` pins) rejects it —
+   `unexpected token 'namespace'; expected identifier`. The extraction
+   targets a Lean the project does not use.
+2. **It opens namespaces that do not exist.** `open RustM ControlFlow
+   Error` against the `CoreModels` package gives `unknown namespace
+   RustM`. `import Std.Do` is fine, so this is a name mismatch, not a
+   missing dependency.
+3. **It imports modules it never writes.** `Types.lean` imports
+   `PureTrial.Extraction.TypesExternal`; aeneas emits only
+   `TypesExternal_Template.lean` — and that template is a bare header with
+   no declarations in it. Copying it to the expected name (I tried)
+   changes nothing, because blockers 1 and 2 remain.
+
+Building the toolchain libraries by hand does work — `lake build Aeneas
+CoreModels` completes 1728 jobs — so the packages are real and the failure
+is in the generated project, not the environment.
+
+**Corrected verdict: hax 0.4.2's Lean backend emits a proof *sketch*, not
+a proof project.** Iteration 19's "adopt for engine-owned state machines"
+stands for what the extraction is *worth* (the 64-leaf predicate is real,
+readable Lean that a reviewer can check by eye), but not as a pipeline:
+nothing verifies anything until someone rewrites the scaffolding, and at
+that point the generator has saved only the bodies. Combined with
+iteration 19's foreign-type result, the honest summary is that hax is a
+**review aid for state machines** in this estate, not a verification tool —
+and the hand-written spec stays the thing that actually proves anything.
+
+Artifacts: the failing build log and the pure-trial source are worth
+keeping; the `lake build` of the extraction is reproducible with
+`cargo hax into lean && lake build` in a scratch crate.
+
+**Next axis:** `Omni/Fx.lean` — the largest un-mirrored module, and where
+the engine's `is_fallback_rate` fail-closed policy lives. A policy that
+"never quote the fallback rate" is exactly the kind of rule that deserves
+a spec statement rather than a comment.
 
 ---
 
