@@ -288,3 +288,43 @@ hand-maintained spec → hax) and the spec repo's rescue from
 local-only oblivion. Cycle 2 queue: hax trial, session-type wrapper at
 machine #3, cursor pagination rollout, per-resource booking primaries
 for multi-region.
+
+---
+
+# CYCLE 2 — ten-iteration program (2026-10-17, single working session)
+
+## Iteration 1 — COMPLETE — AXIS: the hax trial
+
+**The blocker was stale.** The ledger's "opam + pinned nightly" premise
+described the hax engine path; since hax 0.4.0 the recommended Lean
+backend is Charon+Aeneas with **no opam component**: `cargo install
+--locked cargo-hax` (2m6s, v0.4.2). The research-first loop found this
+before any environment surgery.
+
+**Trial result: extraction runs, degrades exactly at `rust_decimal`.**
+On a scratch crate carrying the pure money core (Currency trait,
+Amounted<C>, checked arithmetic over rust_decimal::Decimal):
+
+- Charon+Aeneas extracted 458 lines of Lean (trait impls for
+  Debug/Clone/Copy translated as instance plumbing; closures for the
+  operator wrappers).
+- Aeneas then failed to resolve `hax_trial::money::Amounted` —
+  rust_decimal's internals are outside the supported subset — so the
+  extracted `checked_add`/`convert` are closure scaffolding without the
+  arithmetic bodies, and the generated package fails `lake build`.
+- The full ecom-core crate cannot extract at all: Aeneas crashes
+  ("Internal error: please file an issue") inside
+  `sqlx-postgres-0.8.6/connection/mod.rs` — the IO coupling the hexagonal
+  boundary exists to isolate is exactly what the translation cannot pass.
+
+**Verdict: REJECT the generator for the money core; ADOPT hax as an
+audit tool for pure-peripheral crates only.** The hand spec's
+mantissa/scale `powTen` encoding is not merely competitive — it is the
+only proof-grade encoding of Decimal semantics available on this
+toolchain. hax's mechanical translation of trait boilerplate would bury
+the two properties the spec actually states under 458 lines of
+instance plumbing. Evidence: extraction artifacts preserved at
+`docs/research-loop/cycle2/iter1/` (extraction output + aeneas error
+log) and the scratch crate recipe inline here.
+
+**Landed:** `docs/research-loop/cycle2/iter1/` evidence; this entry.

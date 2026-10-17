@@ -1,0 +1,126 @@
+[[92mInfo[39m ] Imported: /tmp/opencode/hax-trial/proofs/lean/llbc/hax_trial.llbc
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 57:0-57:70
+[[93mWarn[39m ] Could not translate type decl 'hax_trial::money::Amounted because of previous error
+Name pattern: 'hax_trial::money::Amounted'
+Source: 'src/money.rs', lines 57:0-57:70
+Compiler source: symbolic/SymbolicToPure.ml, line 146
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 124:40-124:64
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 131:39-131:63
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 110:4-112:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 106:4-106:60
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 118:40-118:64
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 130:4-132:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 136:4-138:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 117:4-119:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 123:4-125:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 71:4-73:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 142:4-144:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 85:4-87:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 91:4-93:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/money.rs', lines 97:4-101:5
+[[91mError[39m] Unreachable
+Source: 'src/money.rs', lines 20:9-20:14
+[[91mError[39m] Unreachable
+Source: 'src/money.rs', lines 12:9-12:14
+[[91mError[39m] Unreachable
+Source: 'src/money.rs', lines 28:9-28:14
+[[92mInfo[39m ] Aeneas__HaxProducer.produce, line 182:
+hax-specs: produced 0 FunctionSpec entries
+[[92mInfo[39m ] Generated the partial file (because of 18 errors, including 3 unique errors): /tmp/opencode/hax-trial/proofs/lean/HaxTrial/Extraction/TypesExternal_Template.lean
+[[92mInfo[39m ] Generated the partial file (because of 18 errors, including 3 unique errors): /tmp/opencode/hax-trial/proofs/lean/HaxTrial/Extraction/Types.lean
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 71:4-73:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 71:4-73:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 85:4-87:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 85:4-87:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 91:4-93:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 97:4-101:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 106:4-106:60
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 110:4-112:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 118:40-118:64
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 117:4-119:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 117:4-119:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 117:4-119:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 124:40-124:64
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 123:4-125:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 123:4-125:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 123:4-125:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 131:39-131:63
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 130:4-132:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 130:4-132:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 136:4-138:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 136:4-138:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 142:4-144:5
+[[92mInfo[39m ] Generated the partial file (because of 40 errors, including 4 unique errors): /tmp/opencode/hax-trial/proofs/lean/HaxTrial/Extraction/FunsExternal_Template.lean
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 63:4-65:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 63:4-65:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 62:0-66:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 68:0-68:41
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 70:0-74:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 70:0-74:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 76:0-76:39
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 79:4-81:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 79:4-81:5
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 78:0-82:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 78:0-82:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 84:0-88:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 90:0-94:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 96:0-102:1
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 118:40-118:64
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 124:40-124:64
+[[91mError[39m] Could not find: type name: hax_trial::money::Amounted
+Source: 'src/money.rs', lines 131:39-131:63
+[[92mInfo[39m ] Generated the partial file (because of 57 errors, including 4 unique errors): /tmp/opencode/hax-trial/proofs/lean/HaxTrial/Extraction/Funs.lean
+[[92mInfo[39m ] Total execution time: 0.577707 seconds
