@@ -464,3 +464,36 @@ loop's research step exists to catch exactly that.
 3. Search cursor pagination landing (iteration 7's designed params)
 4. Loyalty/points spec module (coverage gap)
 5. Booking-claims spec module (the multi-region topology note formalized)
+
+---
+
+# CYCLE 3 — the loop, correcting its own verdict (2026-10-17)
+
+## Iteration 1 — AXIS: the webhook receipt protocol, audited and fixed
+
+**Audit found a defect in cycle 2 iteration 3's own landing.** The
+GoCardless guard inserted the receipt BEFORE processing and returned 502
+on failure — but the stale receipt then suppressed the very retry that
+recovers the event: the retry collided with its own receipt, was skipped
+as a "replay", and acknowledged. The chain reported a failure and lost
+the event anyway. At-least-once was not achieved; it was at-most-once
+with better telemetry.
+
+**The fix is a claim/release protocol**, not a bare insert:
+
+1. `claim` inserts the receipt (`ON CONFLICT DO NOTHING`); a zero-row
+   result is a replay → acknowledge without processing.
+2. Process the effects.
+3. Success → `mark_processed` stamps `processed_at`.
+4. Failure → `release` drops the claim → the provider's retry
+   re-claims and re-processes.
+
+Extracted as `ecom_http::routes::webhook_ledger` so every rail shares
+one implementation.
+
+**Applied to all three rails.** Fena carried the identical defect
+(`confirm_payment` failure logged, then `{"ok": true}` returned — a paid
+order with no confirmation and no retry). Fena's claim is keyed
+`(fena_payment_id, status)` and taken AFTER the payment lookup, so an
+early webhook for a not-yet-persisted payment is not permanently deduped
+by a receipt for an event we could not process.

@@ -358,15 +358,19 @@ pub async fn webhook(
         return Err(CoreError::Unauthorized);
     }
 
+    let payload_str = std::str::from_utf8(&body_bytes)
+        .map_err(|_| CoreError::BadRequest("Invalid webhook payload".into()))?
+        .to_string();
     let body: WebhookPayload = serde_json::from_slice(&body_bytes)
         .map_err(|_| CoreError::BadRequest("Invalid webhook payload".into()))?;
 
-    Box::pin(process_webhook(state, body)).await
+    Box::pin(process_webhook(state, body, &payload_str)).await
 }
 
 async fn process_webhook(
     state: AppState,
     body: WebhookPayload,
+    payload_str: &str,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
     let repo = state.fena_repo();
 
@@ -374,6 +378,29 @@ async fn process_webhook(
         .find_by_fena_payment_id(&body.fena_payment_id)
         .await?
         .ok_or_else(|| CoreError::NotFound("Fena payment not found".into()))?;
+
+    // ── Event receipt (RESEARCH_LOOP cycle 3, iteration 1) ──────────────
+    // Claimed AFTER the payment lookup so an early webhook for a payment
+    // we have not persisted yet is not permanently deduped, and BEFORE the
+    // effects so a replay cannot double-run them. Released on failure so
+    // Fena's retry re-processes the event (Omni.Webhook).
+    let event_id = format!("{}:{}", body.fena_payment_id, body.status);
+    match crate::routes::webhook_ledger::claim(state.pool(), "fena", &event_id, payload_str).await {
+        Ok(crate::routes::webhook_ledger::Claim::AlreadyClaimed) => {
+            tracing::debug!(event_id = %event_id, "Fena webhook replay — ledger ack, skipping");
+            return Ok(Json(ApiResponse::ok(serde_json::json!({
+                "ok": true,
+                "replay": true,
+            }))));
+        }
+        Ok(crate::routes::webhook_ledger::Claim::Acquired) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "Fena webhook ledger unavailable — refusing delivery");
+            return Err(CoreError::Internal(anyhow::anyhow!(
+                "webhook ledger unavailable"
+            )));
+        }
+    }
 
     repo.update_payment_status(payment_id, &body.status, body.paid_at)
         .await?;
@@ -384,6 +411,12 @@ async fn process_webhook(
             crate::services::payment_pipeline::confirm_payment(&state, order_id, "Fena").await
         {
             tracing::error!(error = %e, order_id = %order_id, "Fena webhook confirm_payment failed");
+            // Release the claim and fail the delivery: a customer paid and
+            // the order is still unpaid — Fena must redeliver.
+            release_claim(&state, &event_id).await;
+            return Err(CoreError::Internal(anyhow::anyhow!(
+                "Fena webhook processing failed: {e}"
+            )));
         }
     } else if fena_status_is_terminal_failure(&body.status) {
         // Release stock reservation on payment failure.
@@ -395,9 +428,25 @@ async fn process_webhook(
         tracing::debug!(status = %body.status, order_id = %order_id, "Fena webhook: non-final status");
     }
 
+    if let Err(e) =
+        crate::routes::webhook_ledger::mark_processed(state.pool(), "fena", &event_id).await
+    {
+        // The event WAS processed; a 5xx would replay it, and replay is a
+        // ledger no-op — so log rather than fail the delivery.
+        tracing::warn!(error = %e, "Fena webhook processed but mark_processed failed");
+    }
+
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "ok": true,
     }))))
+}
+
+/// Drop a webhook claim after a failed attempt so the provider's retry
+/// re-processes the event instead of colliding with its own receipt.
+async fn release_claim(state: &AppState, event_id: &str) {
+    if let Err(e) = crate::routes::webhook_ledger::release(state.pool(), "fena", event_id).await {
+        tracing::error!(error = %e, "failed to release Fena webhook claim");
+    }
 }
 
 #[cfg(test)]

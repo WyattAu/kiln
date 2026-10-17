@@ -96,6 +96,7 @@ mod tier_pricing_calc;
 mod trust;
 mod vendor_portal;
 mod wallid;
+pub mod webhook_ledger;
 mod wishlist;
 mod workflows;
 
