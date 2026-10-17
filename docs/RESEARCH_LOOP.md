@@ -456,6 +456,41 @@ landed so far.
 
 ---
 
+## Iteration 27 — 2026-10-17 — AXIS: closing the to_pence lead
+
+Iteration 19's extraction surfaced that `Money::to_pence` truncated
+fractional pennies (`£4.995 → 499`) and moved on. Chased now, because it
+was the loop's only finding that could be live money loss.
+
+**Verdict: latent, not live.** `to_pence` has zero production callers —
+tests only. Both fractional-`Money` producers already contain the value at
+their own boundary (`commission::split` and `billing::payment_schedule`
+both `round_dp_with_strategy(2, MidpointAwayFromZero)` before flowing on,
+the latter via a residual balance that reconciles exactly). So no money
+was ever lost; the trap was for the *first future caller* who assumed
+"to_pence" meant "how many whole pence is this".
+
+**Closed fail-closed.** `to_pence` now returns `None` on a fractional
+penny: the caller decides rounding explicitly
+(`round_dp_with_strategy`) before converting, which is the estate's
+whole pattern — conversions explicit, auditable, at named call sites.
+There were no callers to break. One test pins the new behaviour,
+including the explicit-round-then-convert path.
+
+The spec's `Money.toMinor` got the correspondence note: the Lean
+projection is total (returns the mantissa, whatever the scale); the
+engine's is partial. They agree on everything persisted (`decimal(10,2)`)
+and diverge exactly where the engine now demands a rounding decision.
+
+This also closes the research vein as scheduled: the loop found its last
+latent defect, and what remains (`Omni/Allowance.lean`) is the final
+scheduled mirror. Next: the brand-deployment path — the four verticals
+are real businesses per the estate owner, so "deploy" means hosting,
+domains, TLS, seeds, and backups, which is a different kind of work than
+spec mirrors.
+
+---
+
 ## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io

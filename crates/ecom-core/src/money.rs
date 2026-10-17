@@ -243,13 +243,24 @@ impl Amounted<Gbp> {
 
     /// Convert to pence (integer minor units).
     ///
-    /// Returns `None` if the scaled value does not fit in `i64` —
-    /// impossible for `decimal(10,2)` column values but defended
-    /// against for programmatic inputs.
+    /// Returns `None` if the amount carries a fractional penny — this is a
+    /// **fail-closed** conversion, not a rounding one. A caller holding
+    /// £19.998 (say, from `percentage_of`) must decide the rounding itself
+    /// (`round_dp_with_strategy`) before asking for pence; silently
+    /// truncating here would move money without anyone choosing to.
+    /// Also `None` when the value does not fit `i64`.
+    ///
+    /// Historically this truncated (via `ToPrimitive::to_i64`), which the
+    /// hax-trial extraction surfaced (research loop iteration 19) and
+    /// iteration 27 closed — there were no callers to break.
     #[must_use]
     pub fn to_pence(self) -> Option<i64> {
         use rust_decimal::prelude::ToPrimitive;
-        (self.0 * Decimal::from(100)).to_i64()
+        let scaled = self.0 * Decimal::from(100);
+        if scaled != scaled.trunc() {
+            return None;
+        }
+        scaled.to_i64()
     }
 
     /// Format with GBP symbol via `decimal-money` (e.g. "£19.99").
@@ -444,6 +455,21 @@ mod tests {
         let subtotal = Money::from_pence(10000); // £100.00
         let discount = subtotal.percentage_of(Decimal::from(10)); // 10%
         assert_eq!(discount.to_pence().expect("valid pence"), 1000); // £10.00
+    }
+
+    #[test]
+    fn fractional_penny_is_refused_not_truncated() {
+        // Iteration 27: `to_pence` used to truncate via `ToPrimitive`,
+        // silently dropping the fraction (4.995 → 499). Fail closed now —
+        // the caller decides the rounding, explicitly.
+        let m = Money::from_decimal(Decimal::new(4995, 3)); // £4.995
+        assert_eq!(m.to_pence(), None);
+        // Rounding is the caller's explicit choice, and then it converts.
+        let rounded = Money::from_decimal(
+            m.as_decimal()
+                .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero),
+        );
+        assert_eq!(rounded.to_pence(), Some(500)); // £5.00 — away from zero
     }
 
     #[test]
