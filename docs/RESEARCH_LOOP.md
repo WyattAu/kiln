@@ -1705,3 +1705,20 @@ both found by comparing against what the source actually says.
    transaction labelled with its consistency level
 5. `Omni.Payment` refresh after the parallel session's refund-ledger
    work settles
+
+## Cycle 7 — iteration 1 — COMPLETE — AXIS: the reservations view (Medusa-informed)
+
+Cycle 6 iteration 6's comparative verdict named the gap: the engine's
+reservation *mechanism* is stricter than Medusa's (row locks vs
+reservation rows) but its *observability* is weaker — Medusa admins see
+"what orders hold reservations on this item"; engine admins saw only
+aggregate stock.
+
+**Landed:** `GET /admin/batches/{id}/reservations` — the active
+reservations against one batch (order number, status, product/variant,
+quantity, reserved-at), oldest first. Age is the leak signal: rows at
+the top are ones the timeout worker should have released. Batch_repo
+gains `list_batch_reservations`; the release path's `batch_id = NULL`
+convention is the活性 marker.
+
+The KP admin SPA can now consume it; the API is the shareable half.

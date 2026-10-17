@@ -209,6 +209,21 @@ pub async fn get_batch_stock(
     Ok(Json(ApiResponse::ok(stock)))
 }
 
+/// GET /admin/batches/{id}/reservations — the active reservations against
+/// one batch, oldest first. Age is the leak signal: reservations the
+/// timeout worker should have released sit at the top (`RESEARCH_LOOP`
+/// cycle 7, iteration 1).
+pub async fn get_batch_reservations(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Vec<ecom_db::repositories::batch_repo::BatchReservationRow>>>, CoreError>
+{
+    let reservations =
+        ecom_db::repositories::batch_repo::list_batch_reservations(state.pool(), id, 200).await?;
+    Ok(Json(ApiResponse::ok(reservations)))
+}
+
 pub async fn recalculate_stock(
     _auth: RequireAdminOrManager,
     State(state): State<AppState>,

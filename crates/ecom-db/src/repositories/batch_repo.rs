@@ -904,3 +904,43 @@ pub struct BatchLookupRow {
     /// Batch status.
     pub status: String,
 }
+
+/// One active stock reservation: an order item assigned to a batch and
+/// not yet released (released items have `batch_id` cleared).
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct BatchReservationRow {
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub order_status: String,
+    pub product_name: String,
+    pub variant_name: String,
+    pub quantity: i32,
+    pub reserved_at: DateTime<Utc>,
+}
+
+/// List the active reservations against one batch — the "which orders
+/// hold reservations on this item?" view (`RESEARCH_LOOP` cycle 7,
+/// iteration 1; the Medusa-informed observability landing).
+///
+/// Ordered by reservation age: the oldest rows are the ones the timeout
+/// worker should have released, so age is the leak signal.
+pub async fn list_batch_reservations(
+    pool: &sqlx::PgPool,
+    batch_id: Uuid,
+    limit: i64,
+) -> Result<Vec<BatchReservationRow>, sqlx::Error> {
+    sqlx::query_as::<_, BatchReservationRow>(
+        r"SELECT oi.order_id, o.order_number, o.status::text AS order_status,
+                  oi.product_name, oi.variant_name, oi.quantity,
+                  oi.created_at AS reserved_at
+             FROM order_items oi
+             JOIN orders o ON o.id = oi.order_id
+            WHERE oi.batch_id = $1
+            ORDER BY oi.created_at DESC
+            LIMIT $2",
+    )
+    .bind(batch_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
