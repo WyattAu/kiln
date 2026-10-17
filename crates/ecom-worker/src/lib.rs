@@ -5,6 +5,7 @@ pub mod affiliate_worker;
 pub mod alert_evaluator;
 pub mod batch_expiry_worker;
 pub mod capi_worker;
+pub mod confirmation_reconciler;
 pub mod confirmation_watchdog;
 pub mod data_retention;
 pub mod dynamic_pricing;

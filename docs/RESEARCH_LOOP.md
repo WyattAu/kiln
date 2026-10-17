@@ -1354,3 +1354,28 @@ does.
    changes settle
 3. Booking-claims spec module — only if the exclusion constraint resurfaces
    as load-bearing
+
+## Cycle 5 — iteration 1 — COMPLETE — AXIS: the confirmation auto-heal
+
+The queue's top item, landed: `ecom_worker::confirmation_reconciler`
+re-sends confirmation emails for orders the checkout path lost between
+commit and enqueue — the pre-insert window cycle 3 iteration 4 sized.
+
+**Why it can rebuild from persisted state, faithfully:** every input the
+confirmation needs is on the order row (totals, locale, FX display
+snapshot, gift fields, `secure_token`, shipping address) and the item
+rows (name, variant, price, quantity, image, notes, and the **extras
+snapshot** as JSON). Nothing is taken from the checkout request, so the
+rebuild cannot diverge from what the customer ordered.
+
+**Safety properties:**
+- **Grace 24h** (vs the watchdog's 2h alert) — a healthy queue has a day
+  to deliver before re-sending is considered.
+- **Self-converging** — the re-send flows through the normal outbox, and
+  its `email_log` row is the very marker the detection query checks; a
+  healed order never heals twice.
+- **Additive only** — the checkout hot path is untouched. Worst case is
+  a duplicate delivery of identical content, visible in the audit trail.
+
+Wired in the brand binary beside the watchdog (which stays: it alerts at
+2h, the reconciler heals at 24h — fast signal, then automatic repair).
