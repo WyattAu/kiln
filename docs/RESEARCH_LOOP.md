@@ -258,6 +258,65 @@ the question iterations 19 and 21 could only answer at the source level
 
 ---
 
+## Iteration 23 — 2026-10-17 — AXIS: commission splits — where spec and engine disagree
+
+Same method as iteration 22, different axis: `Omni/Commission.lean` (7
+theorems) versus `ops_vendor::commission::split`. The module doc proudly
+says the rounding remainder goes to the **vendor**, with the platform
+share as `floor(subtotal × bps / 10000)`.
+
+The engine rounds `MidpointAwayFromZero` — the workspace money law — so
+the platform keeps the half penny instead. **At subtotal 3p with a 50%
+rate: the spec says 1p/2p, the engine says 2p/1p.** Not a reading
+artifact: it is pinned by `rounding_policy_is_half_away_from_zero` in the
+new property suite, and it only shows on exact halves (5p at 10% is 0.5p —
+engine rounds up, spec truncates to 0).
+
+Two conclusions, and only one is a bug:
+
+1. **Conservation is unaffected, and that is the theorem's real value.**
+   `split_conserves` holds under *either* policy precisely because the
+   vendor share is defined as the residual rather than computed
+   independently. The spec had this right for the wrong stated reason: it
+   presented "remainder to the vendor" as a fairness choice, when what it
+   actually buys is robustness to the rounding policy. Worth knowing before
+   anyone "fixes" either side.
+2. **The half penny is still real money** at order volume, so it is a
+   policy decision. The engine's choice matches every other rounding in the
+   estate, so the *spec* is the outlier. The divergence is now written down
+   in both places rather than silently resolved: a "Where the engine
+   disagrees" section in the spec's module doc, and a note in
+   `commission.rs` pointing at the test that pins it.
+
+Also found, smaller: `BpsRate` is proof-carrying and unconstructible above
+10000, while the engine takes a `Decimal` percent and range-checks at
+runtime. Both total, different mechanisms — and the engine admits
+fractional basis points (12.345%) the spec cannot even name, so the
+spec's rate domain is the narrower of the two.
+
+**Landed:**
+
+- `crates/ops-vendor/tests/commission_props.rs` — 5 properties mirroring
+  `split_conserves`, `platform_le_subtotal`, `zero_rate_all_to_vendor` /
+  `full_rate_all_to_platform`, `rate_ctor_refuses_overrange` and
+  `remainder_goes_to_the_vendor`, over arbitrary pence × percent, plus the
+  test that pins the divergence.
+- `Omni/Commission.lean` — the divergence section; `lake build` clean.
+- `proptest` as an ops-vendor dev-dependency: one lockfile line, no version
+  movement (checked, per the "never regen a lockfile blind" rule).
+
+**Also repaired:** the "Cycle 2 — iteration 1" setup-notes heading was
+consumed as an edit anchor in iteration 22 and left its block orphaned.
+
+**Next axis:** the hax-generated proof build (still fetching Mathlib); then
+`Omni/Fx.lean` — the largest un-mirrored module (269 lines), and FX is
+where the engine's `is_fallback_rate` fail-closed policy lives, which
+deserves the same spec-vs-code treatment.
+
+---
+
+## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
+
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
 `hax` v0.0.0 is an unrelated memory-hacking library; the genuine
 components (`hax-subcommands`, `hax-cli-options`, `0.1.0-pre.1`) are

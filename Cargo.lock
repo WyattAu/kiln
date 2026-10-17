@@ -6436,6 +6436,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "ecom-core",
+ "proptest",
  "rust_decimal",
  "sqlx",
  "tracing",

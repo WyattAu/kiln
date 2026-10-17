@@ -4,6 +4,19 @@
 //! minor units with `MidpointAwayFromZero`, and splits that conserve
 //! the input exactly — `vendor_amount + platform_amount == subtotal`
 //! in every case. The platform side absorbs the rounding remainder.
+//!
+//! **Rounding policy vs. the spec.** `Omni/Commission.lean` defines the
+//! platform share as `floor(subtotal × bps / 10000)`, so under the spec
+//! the vendor keeps a half penny; this module rounds
+//! `MidpointAwayFromZero` instead, per the workspace money law above, so
+//! the platform keeps it. At 3p with a 50% rate: spec 1p/2p, engine
+//! 2p/1p. Conservation is unaffected either way — `split_conserves` holds
+//! because the vendor share is *defined* as the residual, which is why
+//! this is a money decision rather than a correctness bug — but it is
+//! real money at order volume, so it is pinned by
+//! `tests/commission_props.rs::rounding_policy_is_half_away_from_zero`
+//! rather than left to whichever rounding a refactor happens to pick.
+//! (Research loop iteration 23.)
 
 use chrono::{DateTime, Utc};
 use ecom_core::Money;
