@@ -1722,3 +1722,21 @@ gains `list_batch_reservations`; the release path's `batch_id = NULL`
 convention is the活性 marker.
 
 The KP admin SPA can now consume it; the API is the shareable half.
+
+## Cycle 7 — iteration 2 — COMPLETE — AXIS: the convergence theorem, completed
+
+Cycle 6 iteration 5 deferred full convergence. Landed now:
+`processAll_claims_every_fresh` — after one sweep over a candidate
+batch, every fresh candidate carries a claim — via two supporting
+lemmas (`claim_preserves_claimed`, `processAll_preserves_claimed`: the
+sweep never un-claims). With `processAll_preserves_processed` (cycle 6
+iter 5), the sweep touches exactly the fresh set. Full
+commit-convergence adds the abort-release rule plus a fairness
+assumption per sweep — the fixed point is claimed-everywhere, and the
+commit step is the engine's real bottleneck (by design: the effects are
+the slow part).
+
+**Proof-craft:** the idiom that unblocked everything was destructuring
+the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
+— the definition matches on the tuple, so an undestructured variable
+`l` blocks both unfolding and `split`.
