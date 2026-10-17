@@ -644,3 +644,30 @@ clippy clean, inventory matches, refund_caps green).
   Related: `target/debug/incremental` had grown to **154G** of regenerable
   cache; purging it reclaimed that (and removed a real disk-pressure risk
   for the host).
+
+
+## Iteration 20: REQ-E-052 closed — the block was a belief, not a property (2026-10-17)
+
+The last open requirement, open since iteration 12: rate monotonicity was
+deferred because divisibility monotonicity was believed to live only in
+Batteries/Mathlib. It was never missing: core Lean ships
+`Nat.div_mul_le_self` and `Nat.le_div_iff_mul_le`, and the "master lemma"
+is the two of them plus `Nat.le_trans`:
+
+    div_monotone k x y (h : x <= y) : x / k <= y / k
+
+Two theorems fall out: `split_monotone_in_rate` (the platform share is
+monotone in the rate — monotonicity through two order-preserving maps, the
+formal content of "rounding cannot invert a comparison") and
+`vendor_never_rises_with_rate` (the residual never rises — the two shares
+cannot both rise). The engine's MidpointAwayFromZero policy gets its own
+Rust mirror test, since the engine's rounding deliberately diverges from
+the spec's floor (recorded, not silently resolved) — a monotonicity
+theorem about a policy nobody runs would be decoration.
+
+**The lesson is the expensive kind**: the block was a belief about the
+library, not a property of it. One greppable check ("does core ship
+`le_div_iff_mul_le`?") closes what six iterations of honest deferral
+recorded. When a requirement is deferred on a claimed missing capability,
+the deferral entry should name the exact check that would un-defer it —
+this one now does retroactively.
