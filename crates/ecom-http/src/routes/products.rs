@@ -724,18 +724,30 @@ const fn default_backfill_batch() -> i64 {
 
 /// `POST /admin/search/backfill` — embed products where
 /// `embedding IS NULL` (incremental; repeat until it reports 0).
-/// Requires the local embeddings sidecar; 503 when unavailable.
+///
+/// The same batching and validation the background worker uses
+/// (`ecom_worker::embedding_backfill`): one sidecar call and one
+/// `UPDATE` per wave, vectors checked against `vector(384)` before they
+/// are stored, and a poisoned row costs itself alone rather than
+/// aborting the run. Requires the local embeddings sidecar; 503 when
+/// unavailable.
 pub async fn backfill_embeddings(
     _auth: crate::middleware::auth::RequireAdminOrManager,
     State(state): State<AppState>,
     Query(params): Query<BackfillQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
-    let client = crate::http_client::build_http_client();
+    use ecom_worker::embedding_backfill::{
+        BackfillConfig, BatchResult, EmbeddingClient, PendingProduct, split_wave,
+    };
+
+    let config = BackfillConfig::from_env();
+    let client = EmbeddingClient::new(
+        &config.sidecar_url,
+        &config.model,
+        Duration::from_secs(config.timeout_secs),
+    );
     // Probe the sidecar once — fail fast with an honest status.
-    if crate::services::semantic_search::embed(&client, "probe")
-        .await
-        .is_none()
-    {
+    if client.embed("probe").await.is_none() {
         return Err(CoreError::Internal(anyhow::anyhow!(
             "Embeddings sidecar unavailable (EMBEDDINGS_URL)"
         )));
@@ -748,34 +760,68 @@ pub async fn backfill_embeddings(
     .fetch_all(state.pool())
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
-    let mut embedded = 0usize;
-    for (id, name, category, description) in &rows {
-        let text = crate::services::semantic_search::product_embedding_text(
+
+    let products: Vec<PendingProduct> = rows
+        .into_iter()
+        .map(|(id, name, category, description)| PendingProduct {
+            id,
             name,
-            category.as_deref(),
-            description.as_deref(),
-        );
-        let Some(vec) = crate::services::semantic_search::embed(&client, &text).await else {
-            break;
+            category,
+            description,
+        })
+        .collect();
+    let texts: Vec<String> = products
+        .iter()
+        .map(PendingProduct::embedding_text)
+        .collect();
+
+    let mut refused = 0usize;
+    let mut embedded = 0usize;
+    if !products.is_empty() {
+        let vectors = match client.embed_batch(&texts).await {
+            Ok(BatchResult::Vectors(v)) if v.len() == products.len() => v,
+            Ok(BatchResult::Unavailable) => {
+                return Err(CoreError::Internal(anyhow::anyhow!(
+                    "Embeddings sidecar became unavailable mid-run"
+                )));
+            }
+            // Wrong vector count: nothing is written — a vector aligned to
+            // the wrong product is worse than no vector at all.
+            Ok(_) => {
+                return Err(CoreError::Internal(anyhow::anyhow!(
+                    "Embeddings sidecar returned an unexpected number of vectors"
+                )));
+            }
+            Err(e) => {
+                return Err(CoreError::Internal(e.into()));
+            }
         };
-        let lit = format!(
-            "[{}]",
-            vec.iter()
-                .map(std::string::ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        if let Err(e) = sqlx::query("UPDATE products SET embedding = $2::vector WHERE id = $1")
-            .bind(id)
-            .bind(&lit)
-            .execute(state.pool())
-            .await
-        {
-            tracing::error!(error = %e, product = %id, "embedding update failed");
-            break;
+
+        let split = split_wave(&products, &vectors);
+        for (id, reason) in &split.refused {
+            tracing::warn!(product = %id, reason, "embedding refused — product left unembedded");
         }
-        embedded += 1;
+        refused = split.refused.len();
+        if !split.storable.is_empty() {
+            let ids: Vec<Uuid> = split.storable.iter().map(|(id, _)| *id).collect();
+            let lits: Vec<String> = split.storable.iter().map(|(_, l)| l.clone()).collect();
+            embedded = usize::try_from(
+                sqlx::query(
+                    "UPDATE products p SET embedding = v.vec::vector, updated_at = now()
+                       FROM unnest($1::uuid[], $2::text[]) AS v(id, vec)
+                      WHERE p.id = v.id AND p.embedding IS NULL",
+                )
+                .bind(&ids)
+                .bind(&lits)
+                .execute(state.pool())
+                .await
+                .map_err(|e| CoreError::Internal(e.into()))?
+                .rows_affected(),
+            )
+            .unwrap_or(0);
+        }
     }
+
     let remaining: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM products WHERE is_active = true AND embedding IS NULL",
     )
@@ -784,6 +830,7 @@ pub async fn backfill_embeddings(
     .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "embedded": embedded,
+        "refused": refused,
         "remaining": remaining.0,
     }))))
 }

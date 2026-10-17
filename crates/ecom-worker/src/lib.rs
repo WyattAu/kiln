@@ -10,6 +10,7 @@ pub mod dynamic_pricing;
 pub mod email_log_writer;
 pub mod email_marketing_worker;
 pub mod email_queue;
+pub mod embedding_backfill;
 pub mod event_publisher;
 pub mod feature_check;
 pub mod fulfilment_adapters;

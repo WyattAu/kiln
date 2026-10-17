@@ -18,6 +18,7 @@ pub mod api;
 pub mod brand_config;
 pub mod business_days;
 pub mod countries;
+pub mod embedding;
 pub mod enums;
 pub mod errors;
 pub mod filter;
