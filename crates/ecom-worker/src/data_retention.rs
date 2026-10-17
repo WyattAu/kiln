@@ -101,6 +101,10 @@ impl DataRetentionWorker {
 
         let anonymized = self.anonymize_old_orders().await?;
         let notifications_deleted = self.delete_old_notifications().await?;
+        // Webhook receipts: the payment-event audit trail (cycle 3 iter 6).
+        // Processed rows only — an unprocessed claim is a delivery in
+        // flight, and deleting it would re-open the replay window.
+        let webhook_events_deleted = self.delete_old_webhook_events().await?;
         let audit_archived = self.archive_old_audit_logs().await?;
         let co_purchases_refreshed = self.refresh_co_purchases().await?;
         // Refund quota held by cancelled/expired orders that missed the
@@ -142,6 +146,7 @@ impl DataRetentionWorker {
         tracing::info!(
             orders_anonymized = anonymized,
             notifications_deleted = notifications_deleted,
+            webhook_events_deleted = webhook_events_deleted,
             audit_logs_archived = audit_archived,
             co_purchases_refreshed,
             loyalty_expired,
@@ -179,6 +184,23 @@ impl DataRetentionWorker {
             .purge_email_log_bodies()
             .await
             .context("Failed to purge email log bodies")
+    }
+
+    /// Delete processed webhook receipts older than 180 days.
+    async fn delete_old_webhook_events(&self) -> Result<u64> {
+        let count = GdprRepo::new(self.pool.clone())
+            .delete_old_webhook_events()
+            .await
+            .context("Failed to delete old webhook receipts")?;
+
+        if count > 0 {
+            tracing::info!(
+                count,
+                "Deleted old webhook receipts (>180 days, processed only)"
+            );
+        }
+
+        Ok(count)
     }
 
     /// Delete notification queue entries older than 30 days.

@@ -832,3 +832,26 @@ NiftiPay, Bacs DD) share one ledger implementation with the two-phase
 protocol; the pull rail (crypto poller) needs none. The email path's
 equivalent hole is closed for the receipt (iteration 4), with the
 pre-insert window queued.
+
+## Cycle 3 — iteration 6 — AXIS: the table my own landing created
+
+Iteration 3's migration added `webhook_events` with no retention rule.
+Every provider event on every rail now writes a row forever: the ledger
+that fixes a lost-payment class slowly becomes the growth problem. The
+`data_retention` worker already sweeps `notification_queue` at 30 days,
+so the shape of the fix was known.
+
+**Landed:** retention at **180 days**, and only for `processed_at IS NOT
+NULL` rows. Two reasons for both numbers:
+
+- 180 days, not 30 — the receipt ledger is the audit trail for *payment*
+  webhooks (who was told what, when, and whether we acknowledged it),
+  which outlives the email outbox it now shares a worker with.
+- Processed rows only — an unprocessed claim is a delivery in flight.
+  Deleting one would re-open exactly the replay window the claim
+  exists to close, turning a retention sweep into an at-least-once
+  violation.
+
+That second clause is the kind of invariant the loop exists to catch:
+the retention job and the delivery protocol are the same table viewed
+from opposite ends, and each has to know about the other.
