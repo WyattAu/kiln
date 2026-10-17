@@ -10,6 +10,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use ecom_core::order_status::OrderStatus;
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::stripe_repo::CreateStripePayment;
 use rust_decimal::Decimal;
@@ -324,7 +325,26 @@ pub async fn webhook(
                 if let Err(e) = state.stock_service().restore_stock(order_id).await {
                     tracing::warn!(error = %e, order_id = %order_id, "Failed to restore stock on Stripe refund");
                 }
-                let _ = state.order_repo().update_status(order_id, "refunded").await;
+                // Lifecycle-checked: a refund can only land on a status
+                // that actually holds captured money.
+                match state
+                    .order_repo()
+                    .update_status_checked(order_id, OrderStatus::Refunded)
+                    .await
+                {
+                    Ok(true) => {
+                        tracing::info!(order_id = %order_id, "Stripe refund — order marked refunded");
+                    }
+                    Ok(false) => {
+                        tracing::warn!(
+                            order_id = %order_id,
+                            "Stripe refund refused by the order lifecycle — status holds no captured money or order already refunded"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, order_id = %order_id, "Stripe refunded-marking failed");
+                    }
+                }
             }
             tracing::info!("Stripe charge refunded event processed");
         }

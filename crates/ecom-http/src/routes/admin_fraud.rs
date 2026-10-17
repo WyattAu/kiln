@@ -8,6 +8,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use ecom_core::order_status::OrderStatus;
 use ecom_core::{ApiResponse, CoreError, PaginatedResponse, PaginationParams};
 use ecom_db::repositories::fraud_repo::FraudScoreRow;
 use serde::Deserialize;
@@ -89,7 +90,7 @@ pub async fn resolve_fraud(
     if body.decision == "rejected"
         && let Err(e) = state
             .order_repo()
-            .update_status(order_id, "cancelled")
+            .update_status_checked(order_id, OrderStatus::Cancelled)
             .await
     {
         tracing::warn!(error = %e, order_id = %order_id, "Failed to cancel rejected order");

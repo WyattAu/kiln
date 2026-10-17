@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use ecom_core::order_status::OrderStatus;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
@@ -287,6 +288,52 @@ impl OrderRepo {
         .bind(status)
         .fetch_one(&self.pool)
         .await
+    }
+
+    /// Atomically apply a **lifecycle-validated** status transition.
+    ///
+    /// Reads the current status under a row lock, validates the move
+    /// against the order lifecycle (`OrderStatus::transition_to`), and
+    /// claims the write with `WHERE status = $current` — the same
+    /// check-under-lock shape as `mark_paid_if_unpaid`. Returns `false`
+    /// when the transition is illegal for the current state (or the order
+    /// is gone): the caller logs and moves on instead of writing a
+    /// backward or fabricated transition.
+    ///
+    /// The unguarded [`Self::update_status`] stays for the admin escape
+    /// hatch, which validates through `transition_to` at the route layer
+    /// and deliberately allows every legal jump an operator may need.
+    pub async fn update_status_checked(
+        &self,
+        id: Uuid,
+        to: OrderStatus,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let current: Option<(OrderStatus,)> =
+            sqlx::query_as("SELECT status FROM orders WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some((from,)) = current else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let Ok(next) = from.transition_to(to) else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let updated = sqlx::query(
+            "UPDATE orders SET status = $2, updated_at = now()
+              WHERE id = $1 AND status = $3",
+        )
+        .bind(id)
+        .bind(next)
+        .bind(from)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(updated > 0)
     }
 
     /// Atomically claim a pending order for payment confirmation.

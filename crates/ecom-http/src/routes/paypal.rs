@@ -8,6 +8,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use ecom_core::order_status::OrderStatus;
 use ecom_core::{ApiResponse, CoreError};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -220,12 +221,31 @@ pub async fn capture_order(
         .find_by_paypal_id(&body.paypal_order_id)
         .await?
     {
-        state
+        // Lifecycle-checked: a captured PayPal payment on an order that
+        // already moved on must not drag it backward to `paid`.
+        match state
             .order_repo()
-            .update_status(payment.order_id, "paid")
-            .await?;
-
-        tracing::info!(order_id = %payment.order_id, "PayPal payment captured — order marked paid");
+            .update_status_checked(payment.order_id, OrderStatus::Paid)
+            .await
+        {
+            Ok(true) => {
+                tracing::info!(order_id = %payment.order_id, "PayPal payment captured — order marked paid");
+            }
+            Ok(false) => {
+                tracing::warn!(
+                    order_id = %payment.order_id,
+                    "PayPal capture refused by the order lifecycle — order already moved on; skipping paid-marking"
+                );
+                return Ok(Json(ApiResponse::ok(serde_json::json!({
+                    "status": "skipped",
+                    "reason": "order lifecycle refused the transition",
+                }))));
+            }
+            Err(e) => {
+                tracing::error!(error = %e, order_id = %payment.order_id, "PayPal paid-marking failed");
+                return Err(CoreError::Internal(e.into()));
+            }
+        }
 
         // Send invoice (idempotent)
         if let Err(e) = crate::invoice::send_invoice_for_order(&state, payment.order_id).await {

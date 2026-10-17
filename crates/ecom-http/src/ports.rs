@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ecom_core::order_status::OrderStatus;
 use ecom_db::repositories::product_repo::VariantRow;
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -311,6 +312,9 @@ pub trait OrderPort: Send + Sync {
         id: Uuid,
         status: &str,
     ) -> Result<order_repo::OrderRow, sqlx::Error>;
+    /// Lifecycle-validated, atomically claimed transition (see
+    /// `OrderRepo::update_status_checked`). `Ok(false)` = refused.
+    async fn update_status_checked(&self, id: Uuid, to: OrderStatus) -> Result<bool, sqlx::Error>;
     /// Record that the customer reported their wire transfer as sent
     /// (idempotent — `false` when already reported).
     async fn mark_wire_payment_reported(

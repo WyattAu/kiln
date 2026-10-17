@@ -12,6 +12,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use ecom_core::order_status::OrderStatus;
 use ecom_core::{ApiResponse, CoreError};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,34 @@ pub struct BacsDdWebhookPayload {
 /// - `failure_reason`: optional reason for failure
 ///
 /// HMAC-SHA256 signature verification via BACS_DD_WEBHOOK_SECRET.
+/// Lifecycle-checked paid-marking for a bank-rail webhook: a late
+/// confirmation after the order moved on (shipped, refunded) must not drag
+/// the order backward to `paid`. `Ok(false)` = the lifecycle refused (the
+/// caller skips dependent side effects); `Err` = infrastructure failure.
+async fn mark_order_paid_checked(state: &AppState, order_id: Uuid) -> Result<bool, CoreError> {
+    match state
+        .order_repo()
+        .update_status_checked(order_id, OrderStatus::Paid)
+        .await
+    {
+        Ok(true) => {
+            tracing::info!(order_id = %order_id, "Bacs DD payment cleared — order marked paid");
+            Ok(true)
+        }
+        Ok(false) => {
+            tracing::warn!(
+                order_id = %order_id,
+                "Bacs DD confirmation refused by the order lifecycle — order already moved on; skipping paid-marking"
+            );
+            Ok(false)
+        }
+        Err(e) => {
+            tracing::error!(error = %e, order_id = %order_id, "Bacs DD paid-marking failed");
+            Err(CoreError::Internal(e.into()))
+        }
+    }
+}
+
 pub async fn webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -128,18 +157,17 @@ pub async fn webhook(
                     .find_by_provider_id(&payload.provider_payment_id)
                     .await?
                 {
-                    state
-                        .order_repo()
-                        .update_status(payment.order_id, "paid")
-                        .await?;
-
-                    tracing::info!(order_id = %payment.order_id, "Bacs DD payment cleared — order marked paid");
-
-                    // Send branded invoice (idempotent)
-                    if let Err(e) =
-                        crate::invoice::send_invoice_for_order(&state, payment.order_id).await
-                    {
-                        tracing::warn!(error = %e, "Failed to send invoice after Bacs DD clearance");
+                    // Lifecycle-checked: a late Bacs confirmation after the
+                    // order moved on (shipped, refunded) must not drag the
+                    // order backward to `paid`. The invoice only sends when
+                    // the transition actually landed.
+                    if mark_order_paid_checked(&state, payment.order_id).await? {
+                        // Send branded invoice (idempotent)
+                        if let Err(e) =
+                            crate::invoice::send_invoice_for_order(&state, payment.order_id).await
+                        {
+                            tracing::warn!(error = %e, "Failed to send invoice after Bacs DD clearance");
+                        }
                     }
                 }
             }

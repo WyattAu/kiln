@@ -17,6 +17,7 @@ use crate::ports::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use ecom_core::filter::ListBatchesFilter;
+use ecom_core::order_status::OrderStatus;
 use ecom_core::pagination::PaginationParams;
 use ecom_db::repositories::product_repo::VariantRow;
 use ecom_db::repositories::{
@@ -496,6 +497,9 @@ impl OrderPort for OrderAdapter {
         status: &str,
     ) -> Result<order_repo::OrderRow, sqlx::Error> {
         self.repo.update_status(id, status).await
+    }
+    async fn update_status_checked(&self, id: Uuid, to: OrderStatus) -> Result<bool, sqlx::Error> {
+        self.repo.update_status_checked(id, to).await
     }
     async fn mark_wire_payment_reported(
         &self,
