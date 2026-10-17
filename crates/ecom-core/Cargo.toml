@@ -22,6 +22,9 @@ anyhow.workspace = true
 
 [dev-dependencies]
 proptest = "1"
+# Integration tests share the runtime dep (no version movement — same
+# workspace pin); the vector mirror builds Decimal literals with it.
+rust_decimal = { workspace = true }
 
 [lints]
 workspace = true

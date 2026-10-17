@@ -1789,7 +1789,7 @@ researched "no" is a result; gate green to land):**
 | 7 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | **landed (iter 7)** |
 | 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | **landed (iter 8)** |
 | 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | **landed (iter 9, partial)** |
-| 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | queued |
+| 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | **landed (iter 10)** |
 
 ## Cycle 7 — iteration 1 — COMPLETE — AXIS: idempotency keys vs the field
 
@@ -2093,6 +2093,50 @@ for the module's owner rather than touched across lanes.
 **Next axis:** Money spec-to-code oracle (iteration 10, queued — the
 only remaining axis; methodology: generate Rust property-test vectors
 from Lean `#eval`).
+
+## Cycle 7 — iteration 10 — COMPLETE — AXIS: the Money spec-to-code oracle
+
+**RESEARCH:** the queued methodology was "Lean `#eval`-generated
+vectors cross-checking Rust property mirrors". Landing it needed no
+codegen: the spec's functions are computable, so the vector table is
+pinned as `rfl` facts in `Omni/Money.lean` (kernel-checked on every
+build) and mirrored as asserts in
+`crates/ecom-core/tests/money_vector_mirror.rs` — the same numbers
+under two gates. Drift either side turns a gate red; no generator, no
+script, no ADR.
+
+**The five vectors:** same-scale addition (£4.99 + £2.50 = £7.49);
+cross-scale addition aligning up (£1.250 + £2.50 = £3.750, value-exact);
+exact conversion (£100 → $117.00 at 117/100, the divisibility side
+condition holding); and the two DOCUMENTED divergences pinned rather
+than hidden — `convert`'s integer-rate truncation (spec 11701) vs the
+engine's exact Decimal product (117.0117), and total `toMinor` (4995)
+vs the iteration-27 fail-closed `to_pence` (None).
+
+**VERDICT: ADOPT as the standing pattern** — the vector mirror is the
+cheapest honest coupling of spec and code: no extraction pipeline
+(cycle 2's hax verdict stands), no new tooling, and the divergences
+stay visible in both directions. `lake build` clean; 5/5 mirror tests
+green; `rust_decimal` added to ecom-core dev-dependencies (same
+workspace pin, no lockfile movement).
+
+# CYCLE 7 CONCLUSION
+
+Nine of ten axes landed, one queued with methodology attached. The
+cycle's findings, in severity order: the durable idempotency layer
+replayed without comparing payloads (the mismatch guarantee died on
+the restart it was built for); the TRX fallback rate was cached
+unflagged and stablecoins priced through a silent-fallback alias; and
+overpaid crypto payments confirmed without any signal. The cycle's
+transferable rule, sibling to cycles 3–5: **every layer that claims
+must also check, and the check must travel with the value it guards** —
+a flag in a side channel, a fingerprint in one layer of three, an
+allowance checked at a gate the PSP never sees, are all the same
+shape: protection that stops at a process boundary. All nine
+landings are in the worktree branch `research-cycle7`; merge order:
+rebase on the parallel session's landings, full gate (chain-tests
+included — iteration 1's boot-patch twin needs `fresh_chain`), then
+push.
 
 ## Cycle 7 — iteration 6 — COMPLETE — AXIS: the job-queue module, written spec-first
 
