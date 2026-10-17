@@ -775,3 +775,41 @@ Two spec-side lessons, both the same lesson in different clothes:
 Rust mirror: `risk_level` extracted as the single classification fn
 (const), boundary quadruple + monotone sweep + auto-approve boundary
 pinned. ecom-http 262 -> 265.
+
+
+## Iteration 24: the enforcement audit — a machine is not a guarantee until every caller uses it (2026-10-17)
+
+The premise looked like iteration-13 redux: order statuses were raw
+strings, transitions sprawled. Wrong — a full lifecycle machine ALREADY
+existed (ecom-core::order_status, 10 states, validated table, tested).
+The actual finding was an ENFORCEMENT audit: exactly one call site (the
+admin PATCH route) used it; four webhook paths wrote status UNGUARDED
+through the repo's raw update. A machine with bypassed call sites is a
+code-review artifact, not a guarantee.
+
+- bacs_dd / paypal capture: late confirmations dragged orders BACKWARD
+  to paid (the poller's own fixed bug, in two more rails)
+- stripe charge.refunded: `let _ =` — refund onto any status, even one
+  with nothing captured
+- admin_fraud rejection: cancelled from an unvalidated state
+
+Fix: OrderRepo::update_status_checked — current status under a row lock,
+transition_to validation, WHERE-claimed write. In the port signature
+(unskippable). Refused transitions become warn-logs plus skipped side
+effects (Bacs invoice no longer sends on a refused paid-marking; PayPal
+answers `skipped` with a reason instead of lying about success). The
+unguarded raw update remains solely for the admin escape hatch, which
+validates at the route layer by design.
+
+Spec: Omni.OrderStatus pins the machine, and — the load-bearing part —
+pins the three convenience predicates (canCancel/canRefund/isFinal) to
+the table, so callers and writers can never drift. All four theorems are
+decide/simp-checked over the finite table: the machine is small enough
+that exhaustiveness is a fact, not a review.
+
+Lesson: grep the CALLERS, not the module. `transition_to` existing made
+the code look safe; the audit (who calls the raw path?) was the work.
+
+Follow-up: live-DB test for update_status_checked's refusal path (the
+refund_caps pattern), and the admin escape-hatch's raw path deserves an
+aggregated warn-metric.
