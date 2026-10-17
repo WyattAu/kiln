@@ -25,6 +25,7 @@ pub mod filter;
 pub mod fx;
 pub mod hooks;
 pub mod ids;
+pub mod loyalty;
 pub mod money;
 pub mod order_status;
 pub mod pagination;

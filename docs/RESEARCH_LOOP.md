@@ -1024,3 +1024,33 @@ iteration started — `Omni/Refund.lean` had a module docstring closed
 early and a stray `/--` block between `namespace Omni` and the first
 declaration (a docstring with nothing to document). Repaired as its own
 commit: prose folded back into the module comment, no theorem touched.
+
+## Cycle 3 — iteration 8 — AXIS: making the spec's guard the shipped one
+
+Iteration 7 wrote `Omni.Loyalty` and closed the *spec* gap. Reading the
+implementation afterwards exposed the larger gap: **the loyalty ledger
+has no pure arithmetic in Rust at all.** The whole ledger lives in SQL
+inside `loyalty_repo::redeem` — read the balance `FOR UPDATE`, compare,
+write. Correct, but the overdraw guard is a comparison inside a string
+literal that no test can reach and the spec cannot audit.
+
+**Landed:** `ecom_core::loyalty::PointsLedger` — `u64` points, immutable
+operations (`accrue`, `redeem -> Option`, `can_redeem`), the API shape of
+`refund::RefundLedger` for consistency. `loyalty_repo::redeem` now calls
+it for the decision and keeps only what genuinely needs the database: the
+row lock. The spec's theorem and the shipped code are now the same
+function, and `tests/loyalty_points_props.rs` states the five spec
+theorems as properties over arbitrary inputs (plus zero-redemption
+idempotence, gate/decode agreement, and a mixed 40-movement history).
+
+**Two behaviour changes, both fail-closed, found while wiring:**
+- a negative `points_balance` column (corrupt data) mapped to zero
+  instead of `unsigned_abs` — the latter would have turned a corrupt
+  balance into a huge one and *allowed* redemptions;
+- a negative `points` request mapped to zero — the old bare comparison
+  let `redeem(-100)` *credit* 100 points (`balance - (-n)`).
+
+Both were latent in the old comparison; delegating to the typed guard is
+what made them visible. That is the argument for spec-driven extraction
+in one sentence: the spec was not decoration, it was the thing that made
+two real bugs findable in a five-line SQL gate.
