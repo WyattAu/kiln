@@ -127,7 +127,14 @@ async fn run_locked(conn: &mut sqlx::PgConnection, dir: &str) -> Result<()> {
                     .begin()
                     .await
                     .context("brand migrations: begin failed")?;
-                sqlx::query(&migration.sql)
+                // `raw_sql`, not `query`: a prepared statement is limited to
+                // ONE command, so any migration file with more than one
+                // statement (the demo-catalog removal, batched inserts,
+                // table-plus-index) fails with "cannot insert multiple
+                // commands into a prepared statement". `raw_sql` executes
+                // the script the way psql does. Found by the first real
+                // Render deployment of the tutoring vertical.
+                sqlx::raw_sql(&migration.sql)
                     .execute(&mut *tx)
                     .await
                     .with_context(|| {
@@ -254,12 +261,32 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS brand_lock_probe (id INT);",
         )
         .expect("write migration");
+        // Multi-command file: prepared statements reject more than one
+        // command, so this pins the `raw_sql` execution path (the demo-
+        // catalog removal migration is exactly this shape).
+        std::fs::write(
+            dir.join("0002_multi_command.sql"),
+            "CREATE TABLE IF NOT EXISTS brand_multi_probe (id INT, label TEXT);\
+             INSERT INTO brand_multi_probe (id, label) VALUES (1, 'first');\
+             INSERT INTO brand_multi_probe (id, label) VALUES (2, 'second');",
+        )
+        .expect("write migration");
 
         for attempt in 1..=3 {
             run_brand_migrations(&pool, &dir_str)
                 .await
                 .unwrap_or_else(|e| panic!("attempt {attempt} must not see a stale lock: {e}"));
         }
+
+        // Both commands of the multi-command file landed.
+        let rows: Vec<(i32, Option<String>)> =
+            sqlx::query_as("SELECT id, label FROM brand_multi_probe ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("multi-command migration effects");
+        assert_eq!(rows.len(), 2, "both INSERTs must have run: {rows:?}");
+        assert_eq!(rows[0].1.as_deref(), Some("first"));
+        assert_eq!(rows[1].1.as_deref(), Some("second"));
 
         // The invariant: no backend anywhere holds our advisory lock key.
         // A leaked session lock shows up here as a row, even though an
