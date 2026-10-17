@@ -1103,3 +1103,44 @@ clamp never overdraws (consistent with `Omni.Loyalty`), the account row
 is locked `FOR UPDATE` inside the transaction, and candidates are
 collected before the inserts so multiple same-account awards expiring in
 one sweep are all processed.
+
+## Cycle 3 — iteration 10 — CYCLE 3 CONCLUSION
+
+Ten iterations. The cycle's theme was **auditing our own landings**, and
+it paid twice:
+
+1. Cycle 2's webhook receipt was written before processing, which made
+   the provider's retry collide with its own receipt — at-least-once was
+   never achieved until cycle 3 replaced insert-or-skip with
+   claim/commit/abort and rolled it across all four push rails
+   (GoCardless, Fena, NiftiPay, Bacs DD), each of which carried some
+   form of the at-most-once defect.
+2. Cycle 2's outbox verdict ("adapt, queued") was wrong in both
+   directions: the estate already had a durable outbox + sweeper (so
+   nothing needed building), and the real hole was a swallowed insert
+   error producing receipt-less sends (so something needed *removing*).
+
+Also landed: `Omni.Loyalty` + `PointsLedger` (the spec's guard is now the
+shipped code, and the delegation exposed two latent fail-open paths in a
+five-line SQL gate), webhook receipt retention, and a researched
+deferral of cursor pagination backed by consumer evidence (10 SKUs,
+page-numbered PLP). One finding recorded for F5's owner: the expiry
+sweep's dedupe is per-account, so expiry silently stops after an
+account's first expiry event.
+
+The cycle's transferable rule: **a durability mechanism must have a
+failure path that un-does its own bookkeeping** — a receipt that
+outlives its failure, an email row that never lands, a claim that
+survives its crash — each converts a retry into a suppression. Every
+such mechanism now has one: the ledger releases, the sweeper sweeps only
+what exists, and the outbox refuses sends it could not receipt.
+
+## Cycle 4 queue (candidate axes)
+
+1. Points expiry fix — option 2 (`expired_at` marker column); owner F5
+2. Confirmation-email intent inside the order transaction (the pre-insert
+   window iteration 4 sized)
+3. Booking-claims spec module (the multi-region topology note)
+4. Search cursor landing — only when the trigger fires (iteration 3)
+5. `Omni.Payment` refresh against the current pipeline (the parallel
+   session's refund work moved the ground under it)
