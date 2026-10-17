@@ -414,6 +414,48 @@ cycle 3's queue; whichever the session after this one picks.
 
 ---
 
+## Iteration 26 — 2026-10-17 — AXIS: stock — FIFO in the spec, FEFO in the engine
+
+`Omni/Stock.lean` models stock as `List Nat` and proves five theorems about
+a recursive `take`: accepted takes stay within the total (`take_le_total`),
+conserve it (`take_conserves`), refuse shortfalls outright
+(`take_none_when_insufficient`), treat zero as a no-op (`take_zero`), and
+cover-from-the-head (`fifo_head_covers`). The engine's
+`reserve_single_variant_tx` is that same function in SQL: batches locked
+`FOR UPDATE`, an up-front total refusal (`InsufficientStock`), then a loop
+taking `min(batch, remaining)` per batch with the vendor-facing order rows
+stamped per batch.
+
+**One divergence, and it is the interesting one: the spec's FIFO is
+positional, the engine's is FEFO.** Batches are selected
+`ORDER BY expiry_date ASC NULLS LAST, created_at ASC`, so the list handed
+to the drain is sorted by expiry — an early-expiring batch is consumed even
+when a bigger, longer-lived one sits "in front" positionally. The spec is
+accurate about the drain and silent about the sort; together they are
+first-expiring-first-out, which is the point for perishable stock. Now
+stated in the spec's module doc, with the corollary that
+`fifo_head_covers` holds *post-sort* — the sort key, not row order, is
+what makes concurrent runs agree.
+
+Also recorded: the idempotency layer (skip variants whose order rows
+already carry a `batch_id`) sits above the model — request deduplication,
+not stock arithmetic — and the `Nat`/`i32` correspondence is `Omni.Refund`'s
+remark again.
+
+**Landed:** `crates/ecom-core/tests/stock_fifo_props.rs` — all five
+theorems as properties over arbitrary batch lists, plus a test asserting
+the engine's loop shape (up-front refusal + repeated `min`) computes the
+same function as the recursive `take`. 6 tests. Spec: the FEFO section.
+`lake build` clean.
+
+**Next axis:** `Omni/Allowance.lean` (ACP delegated-payment allowances —
+the fail-closed `check`) or wiring the spec repo's `lake build` into the
+engine's gate so a broken spec fails CI rather than waiting for a human to
+run it. The gate wiring is the smaller change and protects everything
+landed so far.
+
+---
+
 ## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io

@@ -184,8 +184,9 @@ the two match-based CAS predicates, and the FX drift boundary tests), per-crate 
 gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
-`brand_chain`, `refund_ledger_props` + `property_tests` (property mirrors
-of `Omni/Refund.lean`), and the homebite E2E suite (43/44).
+`brand_chain`, the property-mirror suites (`refund_ledger_props`,
+`commission_props`, `stock_fifo_props`, `property_tests`), and the homebite
+E2E suite (43/44).
 
 Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
 expected, not alarming. `ecom-http` carries the integration surface.
