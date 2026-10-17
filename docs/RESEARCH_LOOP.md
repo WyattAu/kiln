@@ -239,6 +239,23 @@ changed — but it is unverified by Lean, which still needs elan.
 split conservation), which has the same shape as refunds and the same
 missing property mirror.
 
+**Verification closed the same day.** `lake build` exists after all —
+`elan`, `lake` and four Lean toolchains were already on this machine, so
+the "unverified by Lean" caveat above was closable immediately. It also
+caught a real defect: a `##` heading at the start of a line inside a
+`/--` docstring is parsed by Lean 4.16 as a *command*, and the error
+points at the comment's closing `-/`, so it reads as a malformed comment
+rather than a heading. That broke `lake build` at HEAD; the fix landed
+(`9e8575d`) and the spec now **builds clean** with the remark in place.
+The trap is recorded in the spec repo's `AGENTS.md`, because it will bite
+again.
+
+Also in flight: whether hax's *generated* proof project compiles. The
+extraction needs Lean 4.31.0 plus `aeneas`'s Lean backend (which pulls
+Mathlib), so this is minutes-to-an-hour rather than a turn — it settles
+the question iterations 19 and 21 could only answer at the source level
+("does the emitted Lean actually build?").
+
 ---
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
