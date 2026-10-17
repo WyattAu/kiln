@@ -39,6 +39,32 @@ struct CachedRate {
     is_fallback: bool,
 }
 
+/// A quoted FX rate carrying its provenance (`Omni.Fx`'s shape): the
+/// freshness flag travels WITH the value, so nothing can price from a
+/// rate without knowing whether it is the hardcoded fallback.
+///
+/// This replaces the old process-global `is_fallback_rate` lookup, whose
+/// cache-entry TTL could expire between fetching the rate and checking
+/// the flag — structurally reopening the 24%-misprice window the flag
+/// exists to close.
+#[derive(Debug, Clone, Copy)]
+pub struct FxQuote {
+    /// The quoted rate.
+    pub rate: f64,
+    /// True when every live source failed and this is the hardcoded
+    /// fallback. Fail closed on these for money paths.
+    pub is_fallback: bool,
+}
+
+impl FxQuote {
+    /// The rate, if it came from a live source. The fail-closed door:
+    /// fallback quotes return `None`.
+    #[must_use]
+    pub fn checked(self) -> Option<f64> {
+        (!self.is_fallback).then_some(self.rate)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CachedAllRates {
     rate_json: serde_json::Value,
@@ -125,6 +151,8 @@ async fn fetch_rate_from_worker() -> Result<serde_json::Value, anyhow::Error> {
 }
 
 /// Fetch a rate from cache, CF Worker, CoinGecko, Binance, then Kraken.
+/// The returned quote carries its provenance — `is_fallback` is true
+/// only when every live source failed.
 #[allow(clippy::too_many_arguments)]
 async fn fetch_rate(
     cache_key: &str,
@@ -134,11 +162,14 @@ async fn fetch_rate(
     binance_pair: &str,
     kraken_pair: Option<&str>,
     fallback: f64,
-) -> Result<f64, anyhow::Error> {
+) -> Result<FxQuote, anyhow::Error> {
     if let Some(cached) = RATES_CACHE.get(cache_key)
         && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
     {
-        return Ok(cached.rate);
+        return Ok(FxQuote {
+            rate: cached.rate,
+            is_fallback: cached.is_fallback,
+        });
     }
 
     // Source 1: CF Worker proxy (single Cloudflare endpoint, reachable from
@@ -151,7 +182,10 @@ async fn fetch_rate(
             .and_then(serde_json::Value::as_f64)
     {
         cache_rate(cache_key, rate);
-        return Ok(rate);
+        return Ok(FxQuote {
+            rate,
+            is_fallback: false,
+        });
     }
 
     // Source 2: CoinGecko
@@ -169,7 +203,10 @@ async fn fetch_rate(
     .await;
     if let Some(rate) = coingecko {
         cache_rate(cache_key, rate);
-        return Ok(rate);
+        return Ok(FxQuote {
+            rate,
+            is_fallback: false,
+        });
     }
 
     // Source 3: Binance (no auth required for public ticker)
@@ -185,7 +222,10 @@ async fn fetch_rate(
     if let Some(rate) = binance {
         tracing::info!(cache_key, rate, "Binance rate fetched");
         cache_rate(cache_key, rate);
-        return Ok(rate);
+        return Ok(FxQuote {
+            rate,
+            is_fallback: false,
+        });
     }
 
     // Source 4: Kraken (public API, no auth required)
@@ -206,14 +246,20 @@ async fn fetch_rate(
         if let Some(price) = kraken {
             tracing::info!(cache_key, price, "Kraken rate fetched");
             cache_rate(cache_key, price);
-            return Ok(price);
+            return Ok(FxQuote {
+                rate: price,
+                is_fallback: false,
+            });
         }
     }
 
-    // Source 4: Hardcoded fallback
+    // Source 5: Hardcoded fallback
     tracing::warn!(cache_key, fallback, "All sources failed, using fallback");
     cache_rate_flagged(cache_key, fallback, true);
-    Ok(fallback)
+    Ok(FxQuote {
+        rate: fallback,
+        is_fallback: true,
+    })
 }
 
 fn cache_rate(key: &str, rate: f64) {
@@ -231,15 +277,13 @@ fn cache_rate_flagged(key: &str, rate: f64, is_fallback: bool) {
     );
 }
 
-/// Whether the cached rate for `key` is the hardcoded fallback (all live
-/// sources failed). Missing entry → false (the caller is about to fetch).
-#[must_use]
-pub fn is_fallback_rate(key: &str) -> bool {
-    RATES_CACHE.get(key).is_some_and(|c| c.is_fallback)
-}
+// `is_fallback_rate` removed (cycle 7 iteration 3): the flag now
+// travels with the quote (`FxQuote`), which removes the TTL race
+// between fetching the rate and checking the flag. Consumers
+// pattern-match on `FxQuote.is_fallback`.
 
 /// Fetch BTC/GBP exchange rate.
-pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_btc_gbp_rate() -> Result<FxQuote, anyhow::Error> {
     fetch_rate(
         "btc_gbp",
         "BTC_GBP",
@@ -253,7 +297,7 @@ pub async fn fetch_btc_gbp_rate() -> Result<f64, anyhow::Error> {
 }
 
 /// Fetch ETH/GBP exchange rate.
-pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_eth_gbp_rate() -> Result<FxQuote, anyhow::Error> {
     fetch_rate(
         "eth_gbp",
         "ETH_GBP",
@@ -267,7 +311,7 @@ pub async fn fetch_eth_gbp_rate() -> Result<f64, anyhow::Error> {
 }
 
 /// Fetch SOL/GBP exchange rate.
-pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_sol_gbp_rate() -> Result<FxQuote, anyhow::Error> {
     fetch_rate(
         "sol_gbp",
         "SOL_GBP",
@@ -281,7 +325,7 @@ pub async fn fetch_sol_gbp_rate() -> Result<f64, anyhow::Error> {
 }
 
 /// Fetch BNB/GBP exchange rate.
-pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_bnb_gbp_rate() -> Result<FxQuote, anyhow::Error> {
     fetch_rate(
         "bnb_gbp",
         "BNB_GBP",
@@ -296,11 +340,14 @@ pub async fn fetch_bnb_gbp_rate() -> Result<f64, anyhow::Error> {
 
 /// Fetch TRX/GBP exchange rate.
 /// TRXGBP doesn't exist on Binance, so we derive from TRXBTC * BTCGBP.
-pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_trx_gbp_rate() -> Result<FxQuote, anyhow::Error> {
     if let Some(cached) = RATES_CACHE.get("trx_gbp")
         && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
     {
-        return Ok(cached.rate);
+        return Ok(FxQuote {
+            rate: cached.rate,
+            is_fallback: cached.is_fallback,
+        });
     }
 
     // Source 1: CF Worker (reachable from every deployment)
@@ -311,7 +358,10 @@ pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
             .and_then(serde_json::Value::as_f64)
     {
         cache_rate("trx_gbp", rate);
-        return Ok(rate);
+        return Ok(FxQuote {
+            rate,
+            is_fallback: false,
+        });
     }
 
     // Source 2: CoinGecko
@@ -325,7 +375,10 @@ pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
                     .and_then(serde_json::Value::as_f64)
             {
                 cache_rate("trx_gbp", rate);
-                return Ok(rate);
+                return Ok(FxQuote {
+                    rate,
+                    is_fallback: false,
+                });
             }
         }
         Err(e) => {
@@ -339,21 +392,32 @@ pub async fn fetch_trx_gbp_rate() -> Result<f64, anyhow::Error> {
     if let (Some(trx_btc), Some(btc_gbp)) = (trxbtc, btcgbp) {
         let rate = trx_btc * btc_gbp;
         cache_rate("trx_gbp", rate);
-        return Ok(rate);
+        return Ok(FxQuote {
+            rate,
+            is_fallback: false,
+        });
     }
 
     tracing::warn!(fallback = FALLBACK_TRX_GBP, "All TRX/GBP sources failed");
-    cache_rate("trx_gbp", FALLBACK_TRX_GBP);
-    Ok(FALLBACK_TRX_GBP)
+    // Flagged, unlike the pre-cycle-7 tail which cached the fallback as
+    // if it were live (the flag layer missed this fetcher entirely).
+    cache_rate_flagged("trx_gbp", FALLBACK_TRX_GBP, true);
+    Ok(FxQuote {
+        rate: FALLBACK_TRX_GBP,
+        is_fallback: true,
+    })
 }
 
 /// Fetch GBP/USD exchange rate (used for stablecoin pricing).
 /// Derives from CoinGecko BTC/GBP and BTC/USD (same-source ratio = accurate).
-pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
+pub async fn fetch_gbp_usd_rate() -> Result<FxQuote, anyhow::Error> {
     if let Some(cached) = RATES_CACHE.get("gbp_usd_direct")
         && Utc::now() - cached.fetched_at < chrono::Duration::seconds(CACHE_TTL_SECS)
     {
-        return Ok(cached.rate);
+        return Ok(FxQuote {
+            rate: cached.rate,
+            is_fallback: cached.is_fallback,
+        });
     }
 
     // CoinGecko: derive from BTC in both currencies (same source = accurate ratio)
@@ -372,7 +436,10 @@ pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
                 {
                     let rate = usd / gbp;
                     cache_rate("gbp_usd_direct", rate);
-                    return Ok(rate);
+                    return Ok(FxQuote {
+                        rate,
+                        is_fallback: false,
+                    });
                 }
             }
         }
@@ -382,7 +449,10 @@ pub async fn fetch_gbp_usd_rate() -> Result<f64, anyhow::Error> {
     }
 
     cache_rate_flagged("gbp_usd_direct", FALLBACK_GBP_USD, true);
-    Ok(FALLBACK_GBP_USD)
+    Ok(FxQuote {
+        rate: FALLBACK_GBP_USD,
+        is_fallback: true,
+    })
 }
 
 /// Helper: fetch a single price from Binance public ticker.
@@ -427,13 +497,27 @@ pub async fn get_all_rates() -> serde_json::Value {
         }
     }
 
-    // Source 2: Direct APIs (fallback if CF Worker is down)
-    let btc = fetch_btc_gbp_rate().await.unwrap_or(FALLBACK_BTC_GBP);
-    let eth = fetch_eth_gbp_rate().await.unwrap_or(FALLBACK_ETH_GBP);
-    let sol = fetch_sol_gbp_rate().await.unwrap_or(FALLBACK_SOL_GBP);
-    let bnb = fetch_bnb_gbp_rate().await.unwrap_or(FALLBACK_BNB_GBP);
-    let trx = fetch_trx_gbp_rate().await.unwrap_or(FALLBACK_TRX_GBP);
-    let gbp_usd = fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD);
+    // Source 2: Direct APIs (fallback if CF Worker is down). Display
+    // aggregate — the bare rate is fine here; money paths go through
+    // `live_rate` and refuse fallback quotes.
+    let btc = fetch_btc_gbp_rate()
+        .await
+        .map_or(FALLBACK_BTC_GBP, |quote| quote.rate);
+    let eth = fetch_eth_gbp_rate()
+        .await
+        .map_or(FALLBACK_ETH_GBP, |quote| quote.rate);
+    let sol = fetch_sol_gbp_rate()
+        .await
+        .map_or(FALLBACK_SOL_GBP, |quote| quote.rate);
+    let bnb = fetch_bnb_gbp_rate()
+        .await
+        .map_or(FALLBACK_BNB_GBP, |quote| quote.rate);
+    let trx = fetch_trx_gbp_rate()
+        .await
+        .map_or(FALLBACK_TRX_GBP, |quote| quote.rate);
+    let gbp_usd = fetch_gbp_usd_rate()
+        .await
+        .map_or(FALLBACK_GBP_USD, |quote| quote.rate);
     let stable_gbp = if gbp_usd > 0.0 {
         1.0 / gbp_usd
     } else {
@@ -468,12 +552,16 @@ pub async fn get_all_rates() -> serde_json::Value {
 /// Legacy constant for backward compatibility (used in payments.rs).
 /// Prefer `fetch_gbp_usd_rate()` for live rates.
 pub async fn gbp_to_usd_rate() -> f64 {
-    fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD)
+    fetch_gbp_usd_rate()
+        .await
+        .map_or(FALLBACK_GBP_USD, |quote| quote.rate)
 }
 
-/// Compatibility alias for `fetch_gbp_usd_rate()` (used in payments.rs import).
+/// Compatibility alias for `fetch_gbp_usd_rate()` — returns the bare
+/// rate and SILENTLY falls back, so it must never price money (the
+/// stablecoin path uses `fetch_gbp_usd_rate` + fail-closed `live_rate`).
 pub async fn gbp_to_usd() -> f64 {
-    fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD)
+    gbp_to_usd_rate().await
 }
 
 #[cfg(test)]
@@ -513,8 +601,41 @@ mod tests {
 
     #[tokio::test]
     async fn gbp_to_usd_is_reasonable() {
-        let rate = fetch_gbp_usd_rate().await.unwrap_or(FALLBACK_GBP_USD);
+        let rate = fetch_gbp_usd_rate()
+            .await
+            .map_or(FALLBACK_GBP_USD, |quote| quote.rate);
         assert!(rate > 1.0, "GBP/USD should be > 1.0");
         assert!(rate < 2.0, "GBP/USD should be < 2.0");
+    }
+
+    #[test]
+    fn checked_refuses_fallback_quotes() {
+        let live = FxQuote {
+            rate: 1820.0,
+            is_fallback: false,
+        };
+        let fallback = FxQuote {
+            rate: 1460.0,
+            is_fallback: true,
+        };
+        assert_eq!(live.checked(), Some(1820.0));
+        assert_eq!(fallback.checked(), None);
+    }
+
+    #[tokio::test]
+    async fn cache_hit_carries_the_fallback_flag() {
+        // The structural property the TTL race violated: the quote a
+        // cache hit returns knows it is the fallback, with no separate
+        // flag lookup that can miss. Seed the cache flagged and fresh,
+        // then fetch — the cache hit short-circuits before any network.
+        cache_rate_flagged("btc_gbp", 1460.0, true);
+        let quote = fetch_btc_gbp_rate().await.expect("cache hit");
+        assert!(quote.is_fallback, "flagged cache entry must stay flagged");
+        assert!((quote.rate - 1460.0).abs() < f64::EPSILON);
+
+        cache_rate_flagged("btc_gbp", 1820.0, false);
+        let quote = fetch_btc_gbp_rate().await.expect("cache hit");
+        assert!(!quote.is_fallback, "live cache entry must stay live");
+        assert!((quote.rate - 1820.0).abs() < f64::EPSILON);
     }
 }

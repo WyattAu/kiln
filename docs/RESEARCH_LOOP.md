@@ -1896,3 +1896,53 @@ clippy `-D warnings` clean.
 **Next axis:** FX freshness made structural — the standing follow-up
 from ledger iteration 25 (the `is_fallback_rate` TTL race; make the
 quote carry its own freshness).
+
+## Cycle 7 — iteration 3 — COMPLETE — AXIS: FX freshness made structural
+
+**RESEARCH:** the standing follow-up from ledger iteration 25, plus the
+spec module's own statement (`Omni.Fx`: fail-closed inside the quote —
+`quoted?` refuses non-fresh rates, so a fallback price is
+*unrepresentable*). Field analogues: oracle staleness bounds are
+per-source by construction (Chainlink/Sherlock findings already cited
+in the module); the "make invalid states unrepresentable" discipline is
+the type-level version of the same rule.
+
+**AUDIT — the convention had two holes, not one.** (1) The known TTL
+race: fetch returns `Ok(fallback)`, enforcement is a separate
+process-global `is_fallback_rate(key)` lookup that reads `false` when
+the cache entry has expired — fallback prices the payment. (2) Found
+while restructuring: the TRX fetcher's fallback tail cached via
+`cache_rate` (unflagged) — the side-channel **never knew** TRX fell
+back, so TRX payments were refusable-by-nobody; and the legacy
+`gbp_to_usd()` alias `unwrap_or(FALLBACK)`'d while pricing stablecoins.
+
+**VERDICT: ADOPT the spec's shape.** `FxQuote { rate, is_fallback }`
+with `checked() -> Option` is the model's `quoted?` in Rust; the
+side-channel is deleted, not augmented.
+
+**LAND:**
+- `exchange_rates.rs`: `FxQuote` + `checked()`; `fetch_rate` and all
+  six public fetchers (+ `fetch_gbp_usd_rate`) return provenance; every
+  fallback tail now flags (TRX's included); `is_fallback_rate` removed;
+  `get_all_rates` (display aggregate) maps to bare rates, documented as
+  display-only; `gbp_to_usd*` compat aliases kept for downstream brand
+  repos, with a must-never-price-money doc.
+- `routes/payments.rs`: `live_rate(quote, label)` — fetch error and
+  fallback both fail closed with the same customer message, at the
+  fetch site; the racy `rate_key` match + flag consult deleted.
+- tests: `checked_refuses_fallback_quotes`,
+  `cache_hit_carries_the_fallback_flag` (seeds the cache flagged and
+  proves the quote keeps the flag through a cache hit — the race's
+  regression guard, no network needed). `ecom-http` 267 → **269**,
+  workspace 1008 → **1010**. 269/269 green; clippy `-D warnings` clean.
+- spec: `Omni/Fx.lean` race section records the landing + the two
+  surfaced defects; `lake build` clean.
+
+**Behavior change, deliberate:** stablecoin creation now REFUSES when
+only the fallback GBP/USD is available (previously race-permitting
+priced anyway) — consistent with the documented never-quote-fallback
+policy; failure is recoverable (retry in minutes), mispricing is not.
+
+**Next axis:** `Omni.Payment` refresh against the current pipeline
+(research banked: Stripe PaymentIntent lifecycle, ISO 20022 pacs.002
+status codes, BitPay/BTCPay crypto doctrine).

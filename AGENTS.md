@@ -170,7 +170,7 @@ catch you.
 
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 267 | `ops-devices` | 16 |
+| `ecom-http` | 269 | `ops-devices` | 16 |
 | `ecom-core` | 272 | `ecom-wallet` | 17 |
 | `ecom-worker` | 152 | `ops-dispatch` | 10 |
 | `ecom-db` | 76 | `ecom-realtime` | 7 |
@@ -179,8 +179,8 @@ catch you.
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 45 | | |
 
-**1008 lib tests total** (re-measured 2026-10-17 — cycle 7 iteration 1 adds
-the two idempotency-fingerprint tests), per-crate verified by the
+**1010 lib tests total** (re-measured 2026-10-17 — cycle 7 iterations 1
+and 3 add the idempotency-fingerprint and FxQuote provenance tests), per-crate verified by the
 gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,

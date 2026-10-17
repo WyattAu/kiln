@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::interval;
 use uuid::Uuid;
 
-use crate::exchange_rates::{self, gbp_to_usd};
+use crate::exchange_rates;
 use crate::state::AppState;
 
 /// Payment expiry window in minutes.
@@ -40,6 +40,33 @@ fn rate_to_decimal(rate: Result<f64, anyhow::Error>, label: &str) -> Result<Deci
             tracing::error!(pair = label, rate = raw, "{}", error);
             CoreError::Internal(error)
         })
+}
+
+/// Fail-closed FX for money paths: a quote that came from the hardcoded
+/// fallback refuses to price a payment (the double-digit-percent misprice
+/// guard). The flag travels with the quote itself (`FxQuote`), so there
+/// is no window between fetching and checking — the old
+/// `is_fallback_rate` global lookup could miss after its cache TTL
+/// expired and price a payment at the fallback (cycle 7 iteration 3).
+fn live_rate(
+    quote: Result<exchange_rates::FxQuote, anyhow::Error>,
+    label: &str,
+) -> Result<Decimal, CoreError> {
+    let quote = quote.map_err(|error| {
+        tracing::error!(%error, pair = label, "exchange rate fetch failed");
+        CoreError::Internal(error)
+    })?;
+    let rate = quote.checked().ok_or_else(|| {
+        tracing::warn!(
+            pair = label,
+            "Rejecting crypto payment creation — only fallback rate available"
+        );
+        CoreError::BadRequest(
+            "Live exchange rates are temporarily unavailable. Please try again in a few minutes."
+                .into(),
+        )
+    })?;
+    rate_to_decimal(Ok(rate), label)
 }
 
 /// Divide a GBP total by a coin rate, quantized to `dp` decimal places.
@@ -184,37 +211,37 @@ pub async fn create_payment(
     let (crypto_amount, exchange_rate) = match coin {
         // EVM native tokens
         CryptoCoin::Eth => {
-            let rate = rate_to_decimal(exchange_rates::fetch_eth_gbp_rate().await, "ETH")?;
+            let rate = live_rate(exchange_rates::fetch_eth_gbp_rate().await, "ETH")?;
             let amount = convert(total, rate, 8);
             (amount, rate)
         }
         CryptoCoin::Bnb => {
-            let rate = rate_to_decimal(exchange_rates::fetch_bnb_gbp_rate().await, "BNB")?;
+            let rate = live_rate(exchange_rates::fetch_bnb_gbp_rate().await, "BNB")?;
             let amount = convert(total, rate, 8);
             (amount, rate)
         }
         // Stablecoins: 1:1 with USD
         CryptoCoin::Usdt | CryptoCoin::Usdc | CryptoCoin::Dai | CryptoCoin::Lusdt => {
-            let gbp_usd = rate_to_decimal(Ok(gbp_to_usd().await), "GBP/USD")?;
+            let gbp_usd = live_rate(exchange_rates::fetch_gbp_usd_rate().await, "GBP/USD")?;
             let amount =
                 (total * gbp_usd).round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
             (amount, Decimal::from(1))
         }
         // Bitcoin family
         CryptoCoin::Btc | CryptoCoin::Lbtc => {
-            let rate = rate_to_decimal(exchange_rates::fetch_btc_gbp_rate().await, "BTC")?;
+            let rate = live_rate(exchange_rates::fetch_btc_gbp_rate().await, "BTC")?;
             let amount = convert(total, rate, 8);
             (amount, rate)
         }
         // Solana family
         CryptoCoin::Sol | CryptoCoin::Spl => {
-            let rate = rate_to_decimal(exchange_rates::fetch_sol_gbp_rate().await, "SOL")?;
+            let rate = live_rate(exchange_rates::fetch_sol_gbp_rate().await, "SOL")?;
             let amount = convert(total, rate, 8);
             (amount, rate)
         }
         // Tron family
         CryptoCoin::Trx | CryptoCoin::Trc20 => {
-            let rate = rate_to_decimal(exchange_rates::fetch_trx_gbp_rate().await, "TRX")?;
+            let rate = live_rate(exchange_rates::fetch_trx_gbp_rate().await, "TRX")?;
             let amount = convert(total, rate, 8);
             (amount, rate)
         }
@@ -235,29 +262,6 @@ pub async fn create_payment(
     // payment by double-digit percent (observed: ETH £1460 fallback vs
     // ~£1820 live). Refusing creation is recoverable for the customer
     // (retry in minutes); mispricing is not.
-    let rate_key = match coin {
-        CryptoCoin::Eth => "eth_gbp",
-        CryptoCoin::Bnb => "bnb_gbp",
-        CryptoCoin::Usdt | CryptoCoin::Usdc | CryptoCoin::Dai | CryptoCoin::Lusdt => {
-            "gbp_usd_direct"
-        }
-        CryptoCoin::Btc | CryptoCoin::Lbtc => "btc_gbp",
-        CryptoCoin::Sol | CryptoCoin::Spl => "sol_gbp",
-        CryptoCoin::Trx | CryptoCoin::Trc20 => "trx_gbp",
-        other => {
-            return Err(CoreError::BadRequest(format!(
-                "{other} payments are not currently supported."
-            )));
-        }
-    };
-    if exchange_rates::is_fallback_rate(rate_key) {
-        tracing::warn!(rate_key, coin = %coin, "Rejecting crypto payment creation — only fallback rate available");
-        return Err(CoreError::BadRequest(
-            "Live exchange rates are temporarily unavailable. Please try again in a few minutes."
-                .into(),
-        ));
-    }
-
     // wallet_address is the merchant's master wallet identifier; payment_address
     // is the unique HD-derived address for this specific payment.
     let wallet_addr = state
