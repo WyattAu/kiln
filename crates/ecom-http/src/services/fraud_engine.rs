@@ -45,6 +45,23 @@ pub struct FraudContext<'a> {
     pub previous_avg_order_value: Decimal,
 }
 
+/// The risk band for a score: low (< 30), medium (30–59), high (≥ 60).
+///
+/// Extracted from `assess` so the classification is testable in
+/// isolation — and so the boundary numbers live in exactly one place.
+/// Proven in the Lean spec (`Omni.Fraud`): total, disjoint, and monotone
+/// in the score.
+#[must_use]
+pub const fn risk_level(score: i32) -> &'static str {
+    if score >= 60 {
+        "high"
+    } else if score >= 30 {
+        "medium"
+    } else {
+        "low"
+    }
+}
+
 /// Evaluate an order for fraud risk.
 ///
 /// Each rule is evaluated independently. The total score is the sum
@@ -104,13 +121,7 @@ pub fn assess(ctx: &FraudContext) -> FraudAssessment {
     }
 
     let score: i32 = rules.iter().map(|r| r.points).sum();
-    let level = if score >= 60 {
-        "high"
-    } else if score >= 30 {
-        "medium"
-    } else {
-        "low"
-    };
+    let level = risk_level(score);
 
     FraudAssessment {
         risk_score: score,
@@ -249,5 +260,52 @@ mod tests {
             triggered_rules: vec![],
         };
         assert!(!should_auto_approve(&assessment));
+    }
+
+    // ── the classification machine (Omni.Fraud's Rust mirror) ────────
+
+    #[test]
+    fn risk_band_boundaries_are_exact() {
+        // The boundary quadruple from Omni.Fraud::band_boundaries: the four
+        // scores a maintainer will accidentally break first.
+        assert_eq!(risk_level(29), "low");
+        assert_eq!(risk_level(30), "medium");
+        assert_eq!(risk_level(59), "medium");
+        assert_eq!(risk_level(60), "high");
+    }
+
+    #[test]
+    fn risk_band_is_monotone_in_the_score() {
+        // A higher score never lands in a strictly lower band — the
+        // property that makes the additive rule design safe (more evidence
+        // cannot de-escalate). Sweep past every boundary.
+        let rank = |level: &str| match level {
+            "low" => 0,
+            "medium" => 1,
+            _ => 2,
+        };
+        let mut prev = risk_level(0);
+        for score in 0..=200i32 {
+            let level = risk_level(score);
+            assert!(
+                rank(level) >= rank(prev),
+                "band de-escalated at score {score}: {prev} -> {level}"
+            );
+            prev = level;
+        }
+        assert_eq!(prev, "high", "the sweep must end high");
+    }
+
+    #[test]
+    fn auto_approval_stops_exactly_at_30() {
+        // The action gate matches the classification: auto-approve iff low,
+        // with the boundary at 30 exactly.
+        let assessment = |score: i32| FraudAssessment {
+            risk_score: score,
+            risk_level: risk_level(score),
+            triggered_rules: Vec::new(),
+        };
+        assert!(should_auto_approve(&assessment(29)));
+        assert!(!should_auto_approve(&assessment(30)));
     }
 }
