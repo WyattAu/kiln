@@ -1579,3 +1579,34 @@ Audited every spec module against its engine surface:
 **Verdict: the spec is not stale — it is AHEAD**, and the two stale-or-
 mismatched spots found (Commission's unit + direction; the missing
 three-feature map) are now written into the files themselves.
+
+## Cycle 6 — iteration 3 — COMPLETE — AXIS: perishable inventory (Nahmias 1982)
+
+Papers: Nahmias, *Perishable Inventory Theory: A Review*, Oper. Res.
+30(4) 1982 (1800+ citations; the canonical review) + Chen/Pang/Pan 2014
+for the FIFO-assumption caveat. The literature's key distinction: FIFO
+by arrival is optimal when expiry order equals arrival order; **FEFO is
+the refinement when batches expire independently of arrival** — the
+engine's case, and exactly the drift iteration 26 recorded.
+
+**Landed (spec):** three theorems in `Omni/Stock.lean` —
+`take_some_when_le_total` (the feasibility lemma; the module had only
+its contrapositive), `take_head_drained_first` (the earliest-expiring
+batch zeroes completely before the tail is touched — the waste-enabling
+pattern ruled out), and `head_first_preserves_future` (head-first never
+strands demand a different order could serve — the exchange argument's
+feasibility half). The expiry order itself is abstracted behind the
+pre-sort, stated honestly in the module docs.
+
+## Cycle 6 — iteration 4 — COMPLETE — AXIS: the In-flight lease (Gray & Cheriton 1989)
+
+Papers: Gray & Cheriton, *Leases*, SOSP 1989 + Burrows, *The Chubby Lock
+Service*, OSDI 2006. `Omni/Idempotency.lean`'s four-state table left the
+In-flight state honest-but-unresolved: a claimant crashing between
+acquire and record held the key forever.
+
+**Landed (spec):** `acquireLease` — recorded keys block forever (replay
+finality), lapsed leases re-grant (fault tolerance: "the crashed
+claimant's work is abandoned, not enshrined"), live leases block
+(safety). The engine already runs this shape:
+`orders.invoice_claimed_at` is a ten-minute lease.
