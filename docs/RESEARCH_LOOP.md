@@ -1610,3 +1610,22 @@ finality), lapsed leases re-grant (fault tolerance: "the crashed
 claimant's work is abandoned, not enshrined"), live leases block
 (safety). The engine already runs this shape:
 `orders.invoice_claimed_at` is a ten-minute lease.
+
+## Cycle 6 — iteration 5 — COMPLETE — AXIS: anti-entropy convergence (Dynamo, SOSP 2007)
+
+Paper: DeCandia et al., *Dynamo: Amazon's Highly Available Key-value
+Store*, SOSP 2007 — reconciliation as **anti-entropy**: a background
+pass, not the write path. The reconciler/outbox-sweeper pair is exactly
+that pass.
+
+**Landed (spec):** `processAll` — one sweep over a candidate batch,
+claiming each in turn — with the two guarantees that matter:
+`processAll_preserves_processed` (anti-entropy cannot erase a commit)
+and `claim_fresh_claims` (a fresh candidate ends up claimed). Full
+convergence needs the abort-release rule plus a fairness assumption per
+sweep — the remaining piece is stated in the module and provable next
+session over the two-phase ledger.
+
+**Proof-craft:** the ledger's tuple structure made `unfold`+`split`
+split the wrong matcher twice; destructuring via `obtain` before
+`simp only [claim]` is the idiom.
