@@ -132,6 +132,39 @@ mod tests {
     }
 
     #[test]
+    fn platform_share_is_monotone_in_the_rate() {
+        // REQ-E-052's Rust mirror: a higher commission rate never pays the
+        // platform less. The Lean spec proves it for the floor policy
+        // (Omni.Commission::split_monotone_in_rate); this pins it for the
+        // ENGINE's policy — MidpointAwayFromZero — because that is the
+        // rounding the estate actually runs. Rounding is monotone, scale
+        // multiplication is monotone, so the composition must be: any
+        // inversion here would mean a vendor was billed for the platform's
+        // gain.
+        for (units, pence) in [(3i64, 0i64), (10, 99), (9999, 1), (7, 77), (0, 1)] {
+            let subtotal = money(units, pence);
+            let rates = [
+                Decimal::ZERO,
+                Decimal::new(1, 2),    // 0.5% — a half-penny case
+                Decimal::new(3333, 2), // 33.33%
+                Decimal::from(50),
+                Decimal::new(9999, 2), // 99.99%
+                Decimal::from(100),
+            ];
+            for (i, rate) in rates.iter().enumerate() {
+                for later in &rates[i..] {
+                    let lower = split(subtotal, *rate).expect("valid rate");
+                    let higher = split(subtotal, *later).expect("valid rate");
+                    assert!(
+                        lower.platform_amount.as_decimal() <= higher.platform_amount.as_decimal(),
+                        "platform share inverted: {subtotal:?} @ {rate} paid more than @ {later}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn split_conserves_subtotal_exactly() {
         for (units, pence, rate) in [
             (10, 99, Decimal::from(15)),

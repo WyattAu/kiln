@@ -174,7 +174,7 @@ catch you.
 | `ecom-core` | 264 | `ecom-wallet` | 17 |
 | `ecom-worker` | 150 | `ops-dispatch` | 10 |
 | `ecom-db` | 76 | `ecom-realtime` | 7 |
-| `ecom-email` | 60 | `ops-vendor` | 7 |
+| `ecom-email` | 60 | `ops-vendor` | 8 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 45 | | |
