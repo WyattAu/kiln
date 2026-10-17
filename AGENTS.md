@@ -187,7 +187,9 @@ feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, `refund_caps` + `embedding_staleness` (live money- and
 search-safety invariants, run in the gate's chain-tests phase), the
 property-mirror suites (`refund_ledger_props`, `commission_props`,
-`stock_fifo_props`, `property_tests`), and the homebite E2E suite (43/44).
+`stock_fifo_props`, `property_tests`), and the homebite E2E suite (43
+pass; the Stripe test-mode probe needs `STRIPE_SECRET_KEY` exported — the
+documented user-side pending item).
 
 Weakest coverage: `ecom-identity` (M2, young) and the one-liner port crates —
 expected, not alarming. `ecom-http` carries the integration surface.
