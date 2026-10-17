@@ -266,6 +266,24 @@ impl GdprRepo {
         Ok(result.rows_affected())
     }
 
+    /// Delete processed webhook receipts older than 180 days.
+    ///
+    /// The receipt ledger (cycle 2/3 iterations 3-5) is the audit trail for
+    /// payment webhooks, so it keeps a far longer window than the 30-day
+    /// email outbox. Only *processed* rows are eligible: an unprocessed
+    /// claim is an in-flight delivery, and deleting one would let a replay
+    /// through.
+    pub async fn delete_old_webhook_events(&self) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            "DELETE FROM webhook_events
+              WHERE processed_at IS NOT NULL
+                AND processed_at < now() - INTERVAL '180 days'",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     // ── Completeness additions (Art. 15/20): every table holding personal
     // data must be exportable. Historic export was orders + addresses only.
 
