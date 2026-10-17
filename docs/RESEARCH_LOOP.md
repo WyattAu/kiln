@@ -497,3 +497,41 @@ order with no confirmation and no retry). Fena's claim is keyed
 `(fena_payment_id, status)` and taken AFTER the payment lookup, so an
 early webhook for a not-yet-persisted payment is not permanently deduped
 by a receipt for an event we could not process.
+
+**The spec caught up in iteration 2.** `Omni.Webhook` had modelled the
+*old* contract (single-phase insert-or-skip). The lifecycle the fix
+requires is now formal: a two-phase `ReceiptLedger` (claimed / processed)
+with `claim`, `commit`, `abort` and four theorems —
+`commit_suppresses_redelivery` (exactly-once effects),
+`abort_frees_redelivery` (no event lost to a transient error),
+`commit_is_processed` (the receipt moves phases),
+`commit_preserves_other_claims` (one rail's failure cannot release
+another rail's in-flight work). The module header now names **both**
+traps; trap two — the receipt that outlives its failure — is the one
+worth remembering, because it converts redelivery into suppression
+while looking like a correct implementation.
+
+**Craft note:** the `Omni` namespace is crowded — `Source` (Fx),
+`Key` (Idempotency) and `Ledger` (Migration) all already exist, so
+three names had to be qualified (`ProviderSource`, `EventKey`,
+`ReceiptLedger`). Lean reports collisions only at import time, so the
+whole spec must build to see them.
+
+## Cycle 3 — iteration 3 — AXIS: cursor pagination, re-examined
+
+Cycle 1 queued a keyset-pagination landing for `/products/search` and
+cycle 2 iteration 7 carried it forward. This iteration supplied the
+evidence the queue was missing — the **consumer**:
+
+- The production catalog holds **10 SKUs**; the storefront PLP
+  paginates by page number (`page=${page()}&per_page=20`) with no
+  infinite scroll.
+- Offset pagination over ten rows has no depth problem, and the
+  dynamic `ORDER BY` (price / name / newest / relevance / popularity)
+  would need a *per-mode* keyset tuple before keyset was even
+  applicable to more than one sort.
+
+**Verdict: DEFER with a trigger condition** — land keyset pagination
+when a vertical's catalog passes ~10k rows, or when a storefront needs
+infinite scroll / stable ordering under concurrent inserts. A designed
+API with no consumer is a liability, not a landing.
