@@ -1426,3 +1426,37 @@ retries get their window before the sweeper treats the invoice as lost.
 confirmation reconciler (cycle 5 iteration 1) and the invoice sweeper
 share one shape — detection over the audit trail, claim before send,
 marker or claim cleared on failure. Two mechanisms, one protocol.
+
+## Cycle 5 — iteration 4 — COMPLETE — AXIS: the orphaned-machinery sweep
+
+Iteration 3's lesson generalised: a recovery method with no callers is a
+silent gap dressed as a feature. So this iteration audited the recovery
+family for orphans — every "find the lost ones and retry" path:
+
+- `expire_old_points` — **wired** (data_retention cycle; my per-award fix
+  from v1.99.0 is live in it)
+- `sweep_dead_credit`, `expire_older_than_5_years` — **wired**
+  (data_retention)
+- abandoned-cart + subscription workers — **wired** (supervised spawns)
+- invoice claim/clear — **wired** (invoice.rs + the new sweeper)
+- webhook receipts retention — **wired** (cycle 3 iteration 6, mine)
+- `find_paid_uninvoiced` — was the only orphan; wired in iteration 3
+
+**Verdict: the recovery family is fully wired.** No new orphans. The
+audit is cheap (one grep per method, callers or bust) and worth repeating
+whenever a recovery-shaped method appears — the failure mode is
+invisible precisely because the code reads as if it runs.
+
+## Cycle 5 conclusion — three iterations
+
+The reconciler + disjoint two-tier signal + the invoice sweeper complete
+the durability story for the estate's two value documents (confirmations
+and invoices): each now has a fast alert tier, an automatic heal tier,
+and a bounded worst case. The transferable rules so far:
+
+- cycle 3: a durability mechanism must un-do its own bookkeeping on
+  failure
+- cycle 4: detection and recovery are separate mechanisms with disjoint
+  blind spots
+- cycle 5: a recovery path that is not wired is not a recovery path —
+  audit for orphans, and give every deferral a precise block
