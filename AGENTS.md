@@ -171,7 +171,7 @@ catch you.
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
 | `ecom-http` | 262 | `ops-devices` | 16 |
-| `ecom-core` | 271 | `ecom-wallet` | 17 |
+| `ecom-core` | 272 | `ecom-wallet` | 17 |
 | `ecom-worker` | 150 | `ops-dispatch` | 10 |
 | `ecom-db` | 76 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 8 |
@@ -179,7 +179,7 @@ catch you.
 | `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 45 | | |
 
-**1000 lib tests total** (re-measured 2026-10-17 — post-merge, `Money<C>`,
+**1001 lib tests total** (re-measured 2026-10-17 — post-merge, `Money<C>`,
 the two match-based CAS predicates, and the FX drift boundary tests), per-crate verified by the
 gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
