@@ -1508,3 +1508,17 @@ flake was a random CI failure waiting for a busy day.
 **Landed:** a test-only `env_lock()` mutex serialising the four
 env-mutating tests. Six consecutive green runs; full workspace green
 (749 tests across crates).
+
+## Cycle 5 — iteration 5 — COMPLETE — AXIS: the worker-spawn audit
+
+The orphan audit extended from repository methods to the worker layer:
+27 worker modules carry a `run()`; the KP binary spawns 23. The four
+unspawned — `embedding_backfill`, `scheduled_order_releaser`,
+`stock_batch_refill`, `temp_monitor` — are **vertical-scoped**, not
+orphans: order-ahead/slots and batch refill are food-marketplace ops,
+the temperature monitor is the heated-locker FSMS vertical, and
+embedding backfill has a manual admin endpoint as its deliberate
+alternative. The engine lib keeps vertical workers optional; the brand
+binary spawns its domain. Correct as built — the audit's value is that
+the answer is now written down, and the spawn list is the checklist if
+Kingston ever adds lockers, scheduled orders, or semantic search.
