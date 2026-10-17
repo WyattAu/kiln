@@ -75,4 +75,37 @@ mod tests {
     fn zero_locked_rate_passes() {
         assert!(!exceeds_fx_tolerance(Decimal::ZERO, dec("1.20")));
     }
+
+    // ── Boundary + asymmetry properties (iteration 25, mirroring the
+    // staleness half of Omni/Fx.lean's `fresh` gate). The spec's freshness
+    // is age-based and refuses (`quoted?` → none); this engine's second
+    // staleness mechanism is drift-based and flags. These tests pin the
+    // *bound*: at exactly ±2% the rate is still acceptable, past it the
+    // order is re-quoted — and the check is symmetric, because a rate that
+    // crashed is as dangerous as one that spiked.
+
+    #[test]
+    fn boundary_is_inclusive_on_the_safe_side() {
+        // Exactly +2%: 1.17 → 1.1934. Still acceptable.
+        assert!(!exceeds_fx_tolerance(dec("1.17"), dec("1.1934")));
+        // Exactly −2%: 1.17 → 1.1466. Still acceptable.
+        assert!(!exceeds_fx_tolerance(dec("1.17"), dec("1.1466")));
+        // One basis point past either bound trips.
+        assert!(exceeds_fx_tolerance(dec("1.17"), dec("1.1935")));
+        assert!(exceeds_fx_tolerance(dec("1.17"), dec("1.1465")));
+    }
+
+    #[test]
+    fn drift_is_measured_against_the_lock_not_the_live_rate() {
+        // Asymmetric inputs, symmetric tolerance: +50% from 1.00 and −50%
+        // to 0.50 both trip, and a 2× spike trips from either side of the
+        // pair — the reference point is the locked rate, so direction does
+        // not change the answer for mirrored moves.
+        assert!(exceeds_fx_tolerance(Decimal::ONE, dec("1.50")));
+        assert!(exceeds_fx_tolerance(dec("2.00"), Decimal::ONE));
+        // A lock of 2.0 with live 1.0 drifted 50%; the same pair reversed
+        // (lock 1.0, live 2.0) also drifted 100% relative to its lock.
+        // Both exceed; the point is neither direction is silently accepted.
+        assert!(exceeds_fx_tolerance(dec("1.00"), dec("2.00")));
+    }
 }

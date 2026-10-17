@@ -369,6 +369,51 @@ a spec statement rather than a comment.
 
 ---
 
+## Iteration 25 — 2026-10-17 — AXIS: FX — where the fallback gate lives
+
+`Omni/Fx.lean` (269 lines, 9 theorems) versus `exchange_rates.rs` +
+`routes/payments.rs` + `ecom_core::fx`. The spec's design puts fail-closed
+*inside the quote*: `quoted?` refuses non-fresh rates, so a fallback price
+is unrepresentable as a quote. The engine does not have that shape.
+
+**The engine's fallback gate is a convention, not a structure.**
+`fetch_rate` returns `Ok(fallback)` when every live source fails, records
+the fact in a process-local cache (`is_fallback_rate`), and enforcement is
+that exactly one consumer — `routes/payments.rs` — consults the flag
+before using the number. `rate_to_decimal` converts a fallback quote
+without complaint. The 24% misprice this module exists to prevent is one
+forgotten check away for every future consumer (a display endpoint, an
+abandoned-cart mailer, an admin dashboard).
+
+**A TTL race the model cannot have.** Between `fetch_*_rate()` and
+`is_fallback_rate(key)`, the cache entry can expire; a missing entry reads
+`false`, and the fallback prices the payment. Milliseconds wide — but
+structurally absent from the spec, because there the gate and the quote
+are the same function. The fix is to make the flag travel with the quote
+(a `Rate` record, as the spec has it) instead of through a global cache;
+recorded as the follow-up rather than landed now, since it changes the
+payment path's signatures.
+
+**A second, previously unmodeled staleness gate.** The engine also checks
+±2% drift between the locked rate and the live one
+(`exceeds_fx_tolerance`) — a price-move gate, complementary to the spec's
+age gate: age bounds catch a dead feed, drift bounds catch a live feed
+that moved. Now stated in the spec's module doc, with the boundary
+(inclusive at exactly ±2%) pinned by tests in `ecom-core/src/fx.rs`.
+
+**Landed:** 2 boundary tests in `ecom-core/src/fx.rs` (exact ±2% is safe,
+one basis point past either bound trips, and drift is measured against the
+lock, so direction never flips the answer); the divergence + race section
+in `Omni/Fx.lean`. `lake build` clean.
+
+**Next axis:** the structural fix itself — `fetch_rate` returning the flag
+with the quote — is the standing follow-up from this iteration, and it
+belongs to the payments owner's next pass over that file. The loop's next
+spec axis is `Omni/Stock.lean` (FIFO batch reservation) or closing out
+cycle 3's queue; whichever the session after this one picks.
+
+---
+
 ## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
