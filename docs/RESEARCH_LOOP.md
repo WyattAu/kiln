@@ -1,16 +1,16 @@
-# Spec Research Loop — papers → solutions → spec → proofs
+# Spec Research Loop: papers → solutions → spec → proofs
 
-## Iteration 19 — 2026-10-17 — AXIS: hax trial (closes cycle 2 iteration 1)
+## Iteration 19: 2026-10-17: AXIS: hax trial (closes cycle 2 iteration 1)
 
 **Setup (the blocker from the section above is resolved).** hax 0.4.2 has
-prebuilt bundles — no opam needed. `cryspen/hax` release
+prebuilt bundles: no opam needed. `cryspen/hax` release
 `cargo-hax-v0.4.2` ships `cargo-hax-x86_64-unknown-linux-gnu.tar.zst`
 (4.6 MB compressed, self-contained 19 MB binary, no toolchain pin
 enforced at run time). `cargo hax tools install` then fetches **charon
 `nightly-2026.09.02`** and **aeneas `build-183e4f0`** with checksum
 verification. The Lean backend is `hax into lean` = charon → aeneas →
 `.lean` proof project (emitted without Lean installed; building it needs
-elan — still not installed, so this iteration audits *emitted code*, not
+elan: still not installed, so this iteration audits *emitted code*, not
 built proofs).
 
 **Scope decision.** Translating all of `ecom-core` means compiling
@@ -19,10 +19,10 @@ restarts and the machine was at load 21/16 cores. The audit question is
 narrower than the crate: *how does the Lean backend encode `Money`?* So
 the trial ran against a **faithful extraction** of the type
 (`~/.local/state/hax/money-trial`, 6 tests green, no engine deps beyond
-`rust_decimal` + `serde`) — the same reasoning cycle 1 used for
+`rust_decimal` + `serde`): the same reasoning cycle 1 used for
 `selfHeal`. Extraction is not the crate; it is the subject.
 
-### Result 1 — money: the audit's answer is a hard NO
+### Result 1: money: the audit's answer is a hard NO
 
 `cargo hax into lean` on the extraction: **exit 1, 30 × "Arrow types are
 not supported yet"**, and the emitted `proofs/lean/` is not a proof of
@@ -32,7 +32,7 @@ money at all:
 |---|---|
 | `trait Currency { const CODE }` | `structure Currency (Self : Type) where CODE : RustM Str` ✓ |
 | `struct Gbp/Usd/Eur` | `def Gbp := Unit` (reducible) ✓ |
-| `struct Amounted<C>(Decimal, PhantomData<fn() -> C>)` | **absent — no structure at all** ✗ |
+| `struct Amounted<C>(Decimal, PhantomData<fn() -> C>)` | **absent: no structure at all** ✗ |
 | `checked_add` / `checked_sub` / `checked_mul` / `convert` | **`axiom Amounted.checked_add`** in `FunsExternal_Template.lean` ✗ |
 | `is_positive` / `is_zero` / `percentage_of` / `to_pence` | not emitted ✗ |
 | `.map(\|d\| …)` closures | `Unit`, one error each ✗ |
@@ -40,7 +40,7 @@ money at all:
 aeneas's design is explicit, and this is the finding: **any function
 whose type mentions a foreign type is emitted as an `axiom` in a
 template file the human is meant to fill in**, and the run fails.
-`rust_decimal::Decimal` appears as `→ RustM` — a hole, not a model. So
+`rust_decimal::Decimal` appears as `→ RustM`: a hole, not a model. So
 the pipeline is *sound* (it never emits wrong code) but it verifies
 **nothing** about money: the one thing we wanted audited is exactly
 what gets stubbed.
@@ -61,46 +61,46 @@ CI dependency on a charon/aeneas toolchain we don't otherwise need.
 candidates for the next spec iteration, neither is a bug report yet):
 
 1. `Money::to_pence` **truncates** a fractional penny rather than
-   refusing it — it delegates to `ToPrimitive::to_i64`, so
+   refusing it: it delegates to `ToPrimitive::to_i64`, so
    `Money::from_decimal(4.995).to_pence() == Some(499)`. The doc comment
    promises `None` only when the value doesn't fit `i64`, which is true
    but narrower than a reader assumes. If `Omni.Money` states pence as an
    exact integrality check, spec and Rust disagree here.
 2. `checked_add` returning `None` is much rarer than "money gets big":
    `Decimal::MAX + 1.00` **succeeds** (scale grows, magnitude doesn't),
-   so overflow needs a genuine mantissa squeeze — `checked_mul` against
+   so overflow needs a genuine mantissa squeeze: `checked_mul` against
    `Decimal::MAX` is what actually returns `None`. Any spec statement of
    the form "addition can overflow" should say *when*, or it is
    vacuously true and proves nothing.
 
-### Result 2 — state machines: hax earns its keep here
+### Result 2: state machines: hax earns its keep here
 
 Control experiment in the same crate: `JobStatus`, the trade-services
-CAS lifecycle, copied verbatim from `ops-service/src/job.rs` — all types
+CAS lifecycle, copied verbatim from `ops-service/src/job.rs`: all types
 engine-owned. Extracted **as real Lean**:
 
-- `is_terminal` — fully expanded `match` over all 8 constructors
-  (`Closed => ok true`, …) — no stub
-- `transition` — real body: `let b ← accepts_transition_from «to» self;
+- `is_terminal`: fully expanded `match` over all 8 constructors
+  (`Closed => ok true`, …): no stub
+- `transition`: real body: `let b ← accepts_transition_from «to» self;
   if b then ok (Some «to») else ok None`
-- `ALL_STATUSES` — an `Array … 8#usize` literal
+- `ALL_STATUSES`: an `Array … 8#usize` literal
 - trait impls (`Clone`/`PartialEq`/`Ord`/`Hash`/`Debug`/`Add`/`Sub`/`Mul`)
-  as `impl_def`s parameterised by the `Currency C` **dictionary** — the
+  as `impl_def`s parameterised by the `Currency C` **dictionary**: the
   type-level currency survives the trip
 
 Gaps: `as_str`, `predecessors` and `accepts_transition_from` were
-`sorry` — everything touching `Str` or `Slice` is stubbed.
+`sorry`: everything touching `Str` or `Slice` is stubbed.
 
-### Result 3 — the change this produced (landed)
+### Result 3: the change this produced (landed)
 
 The gap names a real design rule: **edge logic is provable, edge data is
 not.** The CAS relation was expressed as *data* (`predecessors() ->
 &'static [Self]``, fed to `status = ANY($1)`), which is exactly the
 shape aeneas cannot verify. Landed in `ops-service/src/job.rs`:
 
-- `JobStatus::accepts_transition_from(from) -> bool` — match-based
+- `JobStatus::accepts_transition_from(from) -> bool`: match-based
   (`const fn`), the provable form of the edge relation
-- `JobStatus::transition(to) -> Option<Self>` — the pure decision,
+- `JobStatus::transition(to) -> Option<Self>`: the pure decision,
   callable without a DB round-trip; `None` is what a CAS matching zero
   rows means
 - 4 tests: `transition_predicate_matches_sql_array` (all 64 pairs must
@@ -108,7 +108,7 @@ shape aeneas cannot verify. Landed in `ops-service/src/job.rs`:
   `transition_is_exactly_the_predicate`, `terminal_statuses_have_no_successors`,
   `nothing_transitions_into_accepted`
 
-`predecessors()` stays — it is the SQL source. 41 lib tests in
+`predecessors()` stays: it is the SQL source. 41 lib tests in
 `ops-service` (was 37); workspace 975.
 
 **Verdict: adopt hax for engine-owned state machines; reject it for
@@ -117,20 +117,20 @@ the emitted project does not build without hand-fixing three separate
 scaffolding faults, so hax is a review aid here, not a verification
 pipeline.) Next: apply the same predicate shape to
 `QuoteStatus` (same `predecessors()` pattern), then the cycle-3 candidate
-is to extract `ops-service`'s machine and *prove* terminality — which
+is to extract `ops-service`'s machine and *prove* terminality: which
 needs elan + Lean, still ungated.
 
 ---
 
-## Iteration 20 — 2026-10-17 — AXIS: the same rule, applied twice
+## Iteration 20: 2026-10-17: AXIS: the same rule, applied twice
 
 Iteration 19's rule ("edge logic is provable, edge data is not") was
 landed on `JobStatus`. `QuoteStatus` has the identical
 `predecessors() -> &'static [Self]` shape, so the same treatment:
 
-- `QuoteStatus::accepts_transition_from(from) -> bool` — match-based,
+- `QuoteStatus::accepts_transition_from(from) -> bool`: match-based,
   `const fn`
-- `QuoteStatus::transition(to) -> Option<Self>` — pure CAS decision
+- `QuoteStatus::transition(to) -> Option<Self>`: pure CAS decision
 - 4 tests: parity across all 36 status pairs, `transition` == predicate,
   terminal quotes have no successors, and `sent` has exactly four
   outcomes (accepted / rejected / expired / superseded)
@@ -139,7 +139,7 @@ The parity tests are the load-bearing part: they are what lets the SQL
 `status = ANY($1)` array keep coming from `predecessors()` while the
 *provable* form of the edge relation lives in the predicate. Two
 representations of one relation is a drift hazard, and the hax audit is
-what justified the split — without it, the obvious move is to delete one
+what justified the split: without it, the obvious move is to delete one
 of them.
 
 ops-service 41 → 45 lib tests; workspace 992 (ecom-core 264 as measured
@@ -149,7 +149,7 @@ extracting.
 
 **Next axis:** the refund ledger's double-entry conservation invariants
 (`Omni/Refund.lean`) are the remaining hand-proof in the spec that is
-*not* foreign-typed — `Decimal` appears, but conservation is a statement
+*not* foreign-typed: `Decimal` appears, but conservation is a statement
 about sums over ledger entries, which is where a hand-written spec and a
 generator could actually meet. Also queued: cycle-3 candidate is to
 extract the job machine and *prove* terminality, which needs elan + Lean
@@ -157,10 +157,10 @@ installed (still ungated).
 
 ---
 
-## Iteration 21 — 2026-10-17 — AXIS: verifying iteration 19's own claim
+## Iteration 21: 2026-10-17: AXIS: verifying iteration 19's own claim
 
-Iterations 19 and 20 landed a rule — *edge logic is provable, edge data
-is not* — and its justification was an inference, not a measurement. The
+Iterations 19 and 20 landed a rule: *edge logic is provable, edge data
+is not*: and its justification was an inference, not a measurement. The
 control experiment in iteration 19 showed `transition` extracting while
 `accepts_transition_from` came out `sorry`, but that
 `accepts_transition_from` was still the **slice-based** version. So
@@ -168,18 +168,18 @@ control experiment in iteration 19 showed `transition` extracting while
 the entire justification for the landed refactor.
 
 **The experiment:** feed hax the *exact* implementation as landed in
-`crates/ops-service/src/job.rs` (nested or-patterns and all) — same
+`crates/ops-service/src/job.rs` (nested or-patterns and all): same
 crate, same run, same enum, one representation changed. Artifacts in
 `docs/research-loop/cycle2/iter1/JobMachineMatch/`.
 
-**Result — the claim holds, as a controlled contrast:**
+**Result: the claim holds, as a controlled contrast:**
 
 | | representation | extracted as |
 |---|---|---|
 | `accepts_transition_from` | `matches!((self, from), …)` | **64 expanded leaves, `ok true` / `ok false`, zero `sorry`** |
 | `predecessors` | `&'static [Self]` + `.contains` | **`sorry`** |
 
-Same file, same extraction, same run — nothing else differs. That is the
+Same file, same extraction, same run: nothing else differs. That is the
 difference between a measured result and an assertion, and it is what
 retroactively justifies keeping *both* representations: the slice form
 feeds `status = ANY($1)`, the match form is what a proof could consume.
@@ -195,13 +195,13 @@ Rotate properly and delete the dead entries.
 
 ---
 
-## Iteration 22 — 2026-10-17 — AXIS: refund conservation, spec ↔ Rust
+## Iteration 22: 2026-10-17: AXIS: refund conservation, spec ↔ Rust
 
 `Omni/Refund.lean` proves 25 theorems; `ecom-core/src/refund.rs` mirrors
 every function (`refund`, `release`, `admit`, `refund_step`,
 `refund_release_roundtrip`) and checks the load-bearing ones against
 hand-picked examples. There was no spec-ahead gap and no missing function
-— the gap was in what the correspondence *claims*.
+ the gap was in what the correspondence *claims*.
 
 **Two things were unstated.**
 
@@ -215,14 +215,14 @@ hand-picked examples. There was no spec-ahead gap and no missing function
 2. **The invariant is a memory-safety property, not just arithmetic.**
    `refund` computes `refunded + n` in `u64`, which wraps in release
    builds were it reachable. It isn't reachable *because* the gate plus
-   the invariant bound the sum by `captured` — so
+   the invariant bound the sum by `captured`: so
    `refund_preserves_invariant` is the theorem standing between the code
    and a wrapped balance. The spec stated it as a ledger fact; it is also
    the reason the ledger can be trusted under `overflow-checks = false`.
 
 **Landed:**
 
-- `crates/ecom-core/tests/refund_ledger_props.rs` — 7 properties named
+- `crates/ecom-core/tests/refund_ledger_props.rs`: 7 properties named
   after the theorems they mirror (`refund_preserves_invariant`,
   `refund_none_when_over`, `refund_conserves`, `two_refunds_conserve`,
   `refund_zero_noop`, `release_restores_refundable`,
@@ -231,18 +231,18 @@ hand-picked examples. There was no spec-ahead gap and no missing function
   after every accepted operation, plus one plain test pinning
   `u64::MAX`: a full-balance refund lands exactly on zero and one more
   minor unit is *refused, not wrapped*.
-- `Omni/Refund.lean` — a `Nat` ↔ `u64` remark carrying both points above.
+- `Omni/Refund.lean`: a `Nat` ↔ `u64` remark carrying both points above.
 
 The property tests are integration tests, not `--lib`, so the enforced
 inventory is unchanged (they are listed with the other integration
-suites). Note the spec edit is doc-comment only — no proof obligation
-changed — but it is unverified by Lean, which still needs elan.
+suites). Note the spec edit is doc-comment only: no proof obligation
+changed: but it is unverified by Lean, which still needs elan.
 
 **Next axis:** the same treatment for `Omni/Commission.lean` (exact-decimal
 split conservation), which has the same shape as refunds and the same
 missing property mirror.
 
-**Verification closed the same day.** `lake build` exists after all —
+**Verification closed the same day.** `lake build` exists after all 
 `elan`, `lake` and four Lean toolchains were already on this machine, so
 the "unverified by Lean" caveat above was closable immediately. It also
 caught a real defect: a `##` heading at the start of a line inside a
@@ -255,24 +255,24 @@ again.
 
 Also in flight: whether hax's *generated* proof project compiles. The
 extraction needs Lean 4.31.0 plus `aeneas`'s Lean backend (which pulls
-Mathlib), so this is minutes-to-an-hour rather than a turn — it settles
+Mathlib), so this is minutes-to-an-hour rather than a turn: it settles
 the question iterations 19 and 21 could only answer at the source level
 ("does the emitted Lean actually build?").
 
 ---
 
-## Iteration 23 — 2026-10-17 — AXIS: commission splits — where spec and engine disagree
+## Iteration 23: 2026-10-17: AXIS: commission splits: where spec and engine disagree
 
 Same method as iteration 22, different axis: `Omni/Commission.lean` (7
 theorems) versus `ops_vendor::commission::split`. The module doc proudly
 says the rounding remainder goes to the **vendor**, with the platform
 share as `floor(subtotal × bps / 10000)`.
 
-The engine rounds `MidpointAwayFromZero` — the workspace money law — so
+The engine rounds `MidpointAwayFromZero`: the workspace money law: so
 the platform keeps the half penny instead. **At subtotal 3p with a 50%
 rate: the spec says 1p/2p, the engine says 2p/1p.** Not a reading
 artifact: it is pinned by `rounding_policy_is_half_away_from_zero` in the
-new property suite, and it only shows on exact halves (5p at 10% is 0.5p —
+new property suite, and it only shows on exact halves (5p at 10% is 0.5p 
 engine rounds up, spec truncates to 0).
 
 Two conclusions, and only one is a bug:
@@ -293,45 +293,45 @@ Two conclusions, and only one is a bug:
 
 Also found, smaller: `BpsRate` is proof-carrying and unconstructible above
 10000, while the engine takes a `Decimal` percent and range-checks at
-runtime. Both total, different mechanisms — and the engine admits
+runtime. Both total, different mechanisms: and the engine admits
 fractional basis points (12.345%) the spec cannot even name, so the
 spec's rate domain is the narrower of the two.
 
 **Landed:**
 
-- `crates/ops-vendor/tests/commission_props.rs` — 5 properties mirroring
+- `crates/ops-vendor/tests/commission_props.rs`: 5 properties mirroring
   `split_conserves`, `platform_le_subtotal`, `zero_rate_all_to_vendor` /
   `full_rate_all_to_platform`, `rate_ctor_refuses_overrange` and
   `remainder_goes_to_the_vendor`, over arbitrary pence × percent, plus the
   test that pins the divergence.
-- `Omni/Commission.lean` — the divergence section; `lake build` clean.
+- `Omni/Commission.lean`: the divergence section; `lake build` clean.
 - `proptest` as an ops-vendor dev-dependency: one lockfile line, no version
   movement (checked, per the "never regen a lockfile blind" rule).
 
-**Also repaired:** the "Cycle 2 — iteration 1" setup-notes heading was
+**Also repaired:** the "Cycle 2: iteration 1" setup-notes heading was
 consumed as an edit anchor in iteration 22 and left its block orphaned.
 
 **Next axis:** the hax-generated proof build (still fetching Mathlib); then
-`Omni/Fx.lean` — the largest un-mirrored module (269 lines), and FX is
+`Omni/Fx.lean`: the largest un-mirrored module (269 lines), and FX is
 where the engine's `is_fallback_rate` fail-closed policy lives, which
 deserves the same spec-vs-code treatment.
 
 ---
 
-## Iteration 24 — 2026-10-17 — AXIS: does hax's emitted Lean actually *build*?
+## Iteration 24: 2026-10-17: AXIS: does hax's emitted Lean actually *build*?
 
 Iterations 19–21 answered that at the source level (what is emitted).
 This one answers it at the build level, and the answer downgrades
 iteration 19's verdict.
 
-`lake build` on the generated projects fails — for the `MoneyTrial`
+`lake build` on the generated projects fails: for the `MoneyTrial`
 extraction *and* for a purpose-built `pure-trial` crate containing nothing
 but the local `JobStatus` lifecycle, no foreign types at all. Three
 independent blockers, each of which a human must fix by hand:
 
 1. **The emitted code uses syntax its own pinned toolchain rejects.**
    `Types.lean` contains `open Aeneas.Std hiding namespace core alloc`;
-   Lean 4.31.0 (the version `lean-toolchain` pins) rejects it —
+   Lean 4.31.0 (the version `lean-toolchain` pins) rejects it 
    `unexpected token 'namespace'; expected identifier`. The extraction
    targets a Lean the project does not use.
 2. **It opens namespaces that do not exist.** `open RustM ControlFlow
@@ -340,12 +340,12 @@ independent blockers, each of which a human must fix by hand:
    missing dependency.
 3. **It imports modules it never writes.** `Types.lean` imports
    `PureTrial.Extraction.TypesExternal`; aeneas emits only
-   `TypesExternal_Template.lean` — and that template is a bare header with
+   `TypesExternal_Template.lean`: and that template is a bare header with
    no declarations in it. Copying it to the expected name (I tried)
    changes nothing, because blockers 1 and 2 remain.
 
-Building the toolchain libraries by hand does work — `lake build Aeneas
-CoreModels` completes 1728 jobs — so the packages are real and the failure
+Building the toolchain libraries by hand does work: `lake build Aeneas
+CoreModels` completes 1728 jobs: so the packages are real and the failure
 is in the generated project, not the environment.
 
 **Corrected verdict: hax 0.4.2's Lean backend emits a proof *sketch*, not
@@ -355,21 +355,21 @@ readable Lean that a reviewer can check by eye), but not as a pipeline:
 nothing verifies anything until someone rewrites the scaffolding, and at
 that point the generator has saved only the bodies. Combined with
 iteration 19's foreign-type result, the honest summary is that hax is a
-**review aid for state machines** in this estate, not a verification tool —
+**review aid for state machines** in this estate, not a verification tool 
 and the hand-written spec stays the thing that actually proves anything.
 
 Artifacts: the failing build log and the pure-trial source are worth
 keeping; the `lake build` of the extraction is reproducible with
 `cargo hax into lean && lake build` in a scratch crate.
 
-**Next axis:** `Omni/Fx.lean` — the largest un-mirrored module, and where
+**Next axis:** `Omni/Fx.lean`: the largest un-mirrored module, and where
 the engine's `is_fallback_rate` fail-closed policy lives. A policy that
 "never quote the fallback rate" is exactly the kind of rule that deserves
 a spec statement rather than a comment.
 
 ---
 
-## Iteration 25 — 2026-10-17 — AXIS: FX — where the fallback gate lives
+## Iteration 25: 2026-10-17: AXIS: FX: where the fallback gate lives
 
 `Omni/Fx.lean` (269 lines, 9 theorems) versus `exchange_rates.rs` +
 `routes/payments.rs` + `ecom_core::fx`. The spec's design puts fail-closed
@@ -379,7 +379,7 @@ is unrepresentable as a quote. The engine does not have that shape.
 **The engine's fallback gate is a convention, not a structure.**
 `fetch_rate` returns `Ok(fallback)` when every live source fails, records
 the fact in a process-local cache (`is_fallback_rate`), and enforcement is
-that exactly one consumer — `routes/payments.rs` — consults the flag
+that exactly one consumer: `routes/payments.rs`: consults the flag
 before using the number. `rate_to_decimal` converts a fallback quote
 without complaint. The 24% misprice this module exists to prevent is one
 forgotten check away for every future consumer (a display endpoint, an
@@ -387,7 +387,7 @@ abandoned-cart mailer, an admin dashboard).
 
 **A TTL race the model cannot have.** Between `fetch_*_rate()` and
 `is_fallback_rate(key)`, the cache entry can expire; a missing entry reads
-`false`, and the fallback prices the payment. Milliseconds wide — but
+`false`, and the fallback prices the payment. Milliseconds wide: but
 structurally absent from the spec, because there the gate and the quote
 are the same function. The fix is to make the flag travel with the quote
 (a `Rate` record, as the spec has it) instead of through a global cache;
@@ -396,7 +396,7 @@ payment path's signatures.
 
 **A second, previously unmodeled staleness gate.** The engine also checks
 ±2% drift between the locked rate and the live one
-(`exceeds_fx_tolerance`) — a price-move gate, complementary to the spec's
+(`exceeds_fx_tolerance`): a price-move gate, complementary to the spec's
 age gate: age bounds catch a dead feed, drift bounds catch a live feed
 that moved. Now stated in the spec's module doc, with the boundary
 (inclusive at exactly ±2%) pinned by tests in `ecom-core/src/fx.rs`.
@@ -406,15 +406,15 @@ one basis point past either bound trips, and drift is measured against the
 lock, so direction never flips the answer); the divergence + race section
 in `Omni/Fx.lean`. `lake build` clean.
 
-**Next axis:** the structural fix itself — `fetch_rate` returning the flag
-with the quote — is the standing follow-up from this iteration, and it
+**Next axis:** the structural fix itself: `fetch_rate` returning the flag
+with the quote: is the standing follow-up from this iteration, and it
 belongs to the payments owner's next pass over that file. The loop's next
 spec axis is `Omni/Stock.lean` (FIFO batch reservation) or closing out
 cycle 3's queue; whichever the session after this one picks.
 
 ---
 
-## Iteration 26 — 2026-10-17 — AXIS: stock — FIFO in the spec, FEFO in the engine
+## Iteration 26: 2026-10-17: AXIS: stock: FIFO in the spec, FEFO in the engine
 
 `Omni/Stock.lean` models stock as `List Nat` and proves five theorems about
 a recursive `take`: accepted takes stay within the total (`take_le_total`),
@@ -429,26 +429,26 @@ stamped per batch.
 **One divergence, and it is the interesting one: the spec's FIFO is
 positional, the engine's is FEFO.** Batches are selected
 `ORDER BY expiry_date ASC NULLS LAST, created_at ASC`, so the list handed
-to the drain is sorted by expiry — an early-expiring batch is consumed even
+to the drain is sorted by expiry: an early-expiring batch is consumed even
 when a bigger, longer-lived one sits "in front" positionally. The spec is
 accurate about the drain and silent about the sort; together they are
 first-expiring-first-out, which is the point for perishable stock. Now
 stated in the spec's module doc, with the corollary that
-`fifo_head_covers` holds *post-sort* — the sort key, not row order, is
+`fifo_head_covers` holds *post-sort*: the sort key, not row order, is
 what makes concurrent runs agree.
 
 Also recorded: the idempotency layer (skip variants whose order rows
-already carry a `batch_id`) sits above the model — request deduplication,
-not stock arithmetic — and the `Nat`/`i32` correspondence is `Omni.Refund`'s
+already carry a `batch_id`) sits above the model: request deduplication,
+not stock arithmetic: and the `Nat`/`i32` correspondence is `Omni.Refund`'s
 remark again.
 
-**Landed:** `crates/ecom-core/tests/stock_fifo_props.rs` — all five
+**Landed:** `crates/ecom-core/tests/stock_fifo_props.rs`: all five
 theorems as properties over arbitrary batch lists, plus a test asserting
 the engine's loop shape (up-front refusal + repeated `min`) computes the
 same function as the recursive `take`. 6 tests. Spec: the FEFO section.
 `lake build` clean.
 
-**Next axis:** `Omni/Allowance.lean` (ACP delegated-payment allowances —
+**Next axis:** `Omni/Allowance.lean` (ACP delegated-payment allowances 
 the fail-closed `check`) or wiring the spec repo's `lake build` into the
 engine's gate so a broken spec fails CI rather than waiting for a human to
 run it. The gate wiring is the smaller change and protects everything
@@ -456,13 +456,13 @@ landed so far.
 
 ---
 
-## Iteration 27 — 2026-10-17 — AXIS: closing the to_pence lead
+## Iteration 27: 2026-10-17: AXIS: closing the to_pence lead
 
 Iteration 19's extraction surfaced that `Money::to_pence` truncated
 fractional pennies (`£4.995 → 499`) and moved on. Chased now, because it
 was the loop's only finding that could be live money loss.
 
-**Verdict: latent, not live.** `to_pence` has zero production callers —
+**Verdict: latent, not live.** `to_pence` has zero production callers 
 tests only. Both fractional-`Money` producers already contain the value at
 their own boundary (`commission::split` and `billing::payment_schedule`
 both `round_dp_with_strategy(2, MidpointAwayFromZero)` before flowing on,
@@ -473,7 +473,7 @@ was ever lost; the trap was for the *first future caller* who assumed
 **Closed fail-closed.** `to_pence` now returns `None` on a fractional
 penny: the caller decides rounding explicitly
 (`round_dp_with_strategy`) before converting, which is the estate's
-whole pattern — conversions explicit, auditable, at named call sites.
+whole pattern: conversions explicit, auditable, at named call sites.
 There were no callers to break. One test pins the new behaviour,
 including the explicit-round-then-convert path.
 
@@ -484,14 +484,14 @@ and diverge exactly where the engine now demands a rounding decision.
 
 This also closes the research vein as scheduled: the loop found its last
 latent defect, and what remains (`Omni/Allowance.lean`) is the final
-scheduled mirror. Next: the brand-deployment path — the four verticals
+scheduled mirror. Next: the brand-deployment path: the four verticals
 are real businesses per the estate owner, so "deploy" means hosting,
 domains, TLS, seeds, and backups, which is a different kind of work than
 spec mirrors.
 
 ---
 
-## Iteration 28 — 2026-10-17 — AXIS: allowances — the control case
+## Iteration 28: 2026-10-17: AXIS: allowances: the control case
 
 `Omni/Allowance.lean` versus `ecom_core::allowance`: gate ordering
 (malformed → expired → session → merchant → cap), the
@@ -501,7 +501,7 @@ holds in both, and the scale semantics match term-for-term once you see
 that `Decimal::new(m, s)` *is* the spec's `m × 10^(minorDigits − scale)`
 pence.
 
-That is not a boring result — it is the control case. Allowance is the
+That is not a boring result: it is the control case. Allowance is the
 estate's youngest money module and the only one written **spec-first**
 (the theorem names were the test names before the code existed). The four
 earlier divergences (rounding policy, `Nat`/`u64`, FEFO, gate placement)
@@ -516,7 +516,7 @@ theorems as properties (at-cap allowed, over-cap refused with named
 numbers, wrong session, wrong merchant, expired-first under simultaneous
 violations), malformed-before-expiry (including a value mutated past the
 constructor, caught by `check`'s leading `validate()`), and the ACP scale
-semantics pinned at both readings — (4200, 2) is 4200 pence, (4200, 0) is
+semantics pinned at both readings: (4200, 2) is 4200 pence, (4200, 0) is
 420000 pence, negative refused. 7 tests.
 
 The scheduled research program closes here. The loop continues
@@ -525,68 +525,68 @@ mirror, and any new module starts from its spec.
 
 ---
 
-## Cycle 2 — iteration 1 (setup notes — superseded by iterations 19–21)
+## Cycle 2: iteration 1 (setup notes: superseded by iterations 19–21)
 
 **Blocker found, precisely:** hax is NOT cargo-installable. crates.io
 `hax` v0.0.0 is an unrelated memory-hacking library; the genuine
 components (`hax-subcommands`, `hax-cli-options`, `0.1.0-pre.1`) are
 pre-release support crates without a `cargo-hax` binary. Official
-distribution: **opam** (`opam install hax`) or pinned prebuilt bundles —
+distribution: **opam** (`opam install hax`) or pinned prebuilt bundles 
 and the toolchain requirement is real: hax drives `rustc` internals, so
 it pairs with specific nightly versions, not our pinned stable 1.96
 (`rust-toolchain.toml`). The translation itself emits `.lean` without
 Lean installed; only *building* the output needs Lean (elan).
 
 **Next session's setup (this machine is Arch/CachyOS):**
-1. `opam install hax` (opam is not on the fleet yet — install it first)
+1. `opam install hax` (opam is not on the fleet yet: install it first)
    OR grab the prebuilt release bundle pinned to a nightly.
 2. `rustup toolchain install <hax's pinned nightly>` alongside 1.96
    (rust-toolchain.toml stays authoritative for normal builds).
 3. `cargo +<nightly> hax into lean -i '--**'` inside ecom-core; diff the
    generated `Money` encoding against `Omni/Money.lean`'s powTen style
-   (build-speed was the spec's stated reason for avoiding Mathlib —
+   (build-speed was the spec's stated reason for avoiding Mathlib 
    the audit question is whether hax's output preserves that).
 
 A 10-iteration research program for the estate's formal spec
 (`ecom-core` ↔ Lean): pull the cutting edge, compare against other
 languages' solutions, land improvements in spec + Rust, adjust proofs,
-repeat. Runs one iteration per session — genuine research doesn't fit
+repeat. Runs one iteration per session: genuine research doesn't fit
 a dying context.
 
 ## Method (every iteration)
 
-1. **AXIS** — one part of the repo (money, refunds, ledger, scheduling,
+1. **AXIS**: one part of the repo (money, refunds, ledger, scheduling,
    booking claims, pagination…). One per iteration.
-2. **RESEARCH** — papers + tools + other languages (how does
+2. **RESEARCH**: papers + tools + other languages (how does
    Erlang/OTP, Pony, Unison, F*, Idris, Move, or CADENCE solve this?
    are they solving a problem we don't have, or solving ours better?).
-3. **VERDICT** — adopt / adapt / reject, with the rejection reason
+3. **VERDICT**: adopt / adapt / reject, with the rejection reason
    written down (a researched "no" is a result).
-4. **LAND** — spec change + Rust change + proof adjustment, gate-green.
-5. **RECORD** — append to the ledger below; name the next axis.
+4. **LAND**: spec change + Rust change + proof adjustment, gate-green.
+5. **RECORD**: append to the ledger below; name the next axis.
 
-## Iteration 1 — 2026-10-14 — AXIS: spec/proof maintenance itself
+## Iteration 1: 2026-10-14: AXIS: spec/proof maintenance itself
 
 **Finding (high confidence):** the estate hand-maintains a Lean spec
 parallel to hand-written Rust. The state of the art is **machine
 translation**:
 
-- **hax** (Cryspen, https://hax.cryspen.com) — translates a large
+- **hax** (Cryspen, https://hax.cryspen.com): translates a large
   subset of Rust **directly into Lean 4**, F*, or Rocq. Browser
   playground. This replaces hand-porting and kills spec drift at the
   root: the Lean types are *generated from* `ecom-core`.
-- **Aeneas** (INRIA, github.com/AeneasVerif/Aeneas) — Rust → pure
+- **Aeneas** (INRIA, github.com/AeneasVerif/Aeneas): Rust → pure
   functional model (Lean/F*/Coq/HOL4) + proof obligations; the
   research-grade complement for verifying function *bodies*, not just
   types.
-- **Verus** (verus-lang.org) — SMT-based, Rust-native specs; no Lean,
+- **Verus** (verus-lang.org): SMT-based, Rust-native specs; no Lean,
   but the pragmatic near-term alternative where hax's subset doesn't
   reach.
 
 **Verdict: ADOPT hax for spec generation** (trial on `money.rs` and
-`refund.rs` — the two modules already mirrored in Lean). Other
+`refund.rs`: the two modules already mirrored in Lean). Other
 languages' lesson: Move/Cadence put money *in the type system* via
-linear types — our `Money: Copy` is the exact anti-pattern they forbid;
+linear types: our `Money: Copy` is the exact anti-pattern they forbid;
 a hax-generated spec can *prove* conservation properties our tests only
 sample.
 
@@ -594,24 +594,24 @@ sample.
 under Kiln; candidate `QuestHive/Ayos`), trial `hax translate` on
 `money.rs`, compare generated types against the hand spec.
 
-## Iteration 2 — 2026-10-14 — AXIS: locating + backing up the spec
+## Iteration 2: 2026-10-14: AXIS: locating + backing up the spec
 
-**Found:** the spec is `Kiln/ecom-engine-spec` — LOCAL-ONLY until today
+**Found:** the spec is `Kiln/ecom-engine-spec`: LOCAL-ONLY until today
 (no origin remote; invisible to the Forgejo search). Twelve iterations
-of Lean proofs (`Omni.Money`, `Omni.Payment`, `Omni.Refund` — "iteration
-12" in the RefundLedger commit — plus commission, allowance, rrf), each
+of Lean proofs (`Omni.Money`, `Omni.Payment`, `Omni.Refund`: "iteration
+12" in the RefundLedger commit: plus commission, allowance, rrf), each
 matching the Rust port commits. Now pushed: `Kiln/ecom-engine-spec`,
 branch `master`.
 
 **Drift verdict (the loop's first real one): the spec is STRONGER than
 the implementation.** `Omni/Money.lean` puts currency at the type level
-(`Money c` — GBP/USD mixing does not typecheck; the safe-money design,
+(`Money c`: GBP/USD mixing does not typecheck; the safe-money design,
 Rene de Groot 2017). Rust `ecom_core::Money` has currency OUTSIDE the
-type — `decimal_money::CurrencyAmount` checks at runtime. The spec doc
+type: `decimal_money::CurrencyAmount` checks at runtime. The spec doc
 says so itself, in exactly the loop's vocabulary: "the first entry in
 the problems-other-languages-could-not-fix ledger".
 
-**Verdict: ADOPT (spec-driven refactor)** — `Money` gains a
+**Verdict: ADOPT (spec-driven refactor)**: `Money` gains a
 `PhantomData<C>` currency parameter with `type Money = Money<Gbp>` as
 the workspace alias: source-compatible with every existing call site,
 and cross-currency arithmetic becomes unrepresentable. That is
@@ -619,26 +619,26 @@ iteration 3's axis (a full-session refactor: ecom-core first, then
 fix-forward the workspace, gate, and align the proof's relationship
 note from "deliberately stronger" to "now stronger *and* implemented").
 
-hax trial deferred one iteration — the spec is Lean 4 with Mathlib-free
+hax trial deferred one iteration: the spec is Lean 4 with Mathlib-free
 `powTen` cross-multiplication; hax's generated encoding should be
 diffed against this hand design (which is already better-shaped for
 fast builds) rather than adopted blind.
 
-## Iteration 4 — 2026-10-15 — AXIS: refund double-entry invariants
+## Iteration 4: 2026-10-15: AXIS: refund double-entry invariants
 
 **Consumed.** The parallel session landed the full refund machine while
 this loop was building the money refactor: `6ffdf39` (refund-record
 lifecycle + ledger release), `dda2964` (RefundLedger, ported from Lean
 iteration 12), `d4ba365` (8 pinning tests: reachability count, round-
-trip sweep). The invariant this iteration would have proven —
+trip sweep). The invariant this iteration would have proven 
 `captured = refunded + refundable`, conservation under partial refunds
-— is already implemented AND pinned. No action; recorded as the loop's
+ is already implemented AND pinned. No action; recorded as the loop's
 first "another agent consumed the axis" case.
 
-## Iteration 5 — 2026-10-15 — AXIS: booking serialization — CRDTs vs. the exclusion constraint
+## Iteration 5: 2026-10-15: AXIS: booking serialization: CRDTs vs. the exclusion constraint
 
 **Research:** Bailis et al., *Coordination Avoidance in Database
-Systems* (arXiv:1402.2237) — invariant confluence gives a necessary and
+Systems* (arXiv:1402.2237): invariant confluence gives a necessary and
 sufficient condition for coordination-free execution: if merging two
 states that each satisfy the invariant can produce a state that violates
 it, coordination is REQUIRED.
@@ -647,14 +647,14 @@ it, coordination is REQUIRED.
 window holds one job) and seat-capacity. Overlap-freedom is **not
 invariant-confluent**: two coordination-free replicas can each book
 locally-valid windows and merge into a double-booking. Convergence (what
-CRDTs guarantee) is not invariant preservation — a two-party OR-Set of
+CRDTs guarantee) is not invariant preservation: a two-party OR-Set of
 bookings converges to a state containing BOTH conflicting bookings.
 
 **Verdict: KEEP the exclusion constraint; researched "no" on CRDTs for
 claims.** CRDTs solve availability of *mergeable* state; claims are not
 mergeable without violating the invariant. The paper names the correct
 future structure: coordinate ONLY on the claims (per-resource primary
-ownership — every booking for resource X routes to one node), keep
+ownership: every booking for resource X routes to one node), keep
 everything else coordination-free. That is a deployment-topology note
 for a multi-region wave, not a code change today. The seat-count
 `FOR UPDATE` claim is the same class and also stays.
@@ -664,7 +664,7 @@ capabilities, errors, hax audit).
 
 ## Queue (iterations 3–10, one per session)
 
-3. Money: type-level currency in Rust (`Money<C>` phantom parameter) —
+3. Money: type-level currency in Rust (`Money<C>` phantom parameter) 
    the drift verdict above, source-compatible alias for GBP
 5. Scheduling/booking: linear-capacity claims vs. CRDT availability
    (research: Shi, Antidote); is the exclusion constraint the right
@@ -688,7 +688,7 @@ capabilities, errors, hax audit).
 ## Iteration 3 design (pre-drafted for the next session)
 
 ```rust
-// ecom-core/src/money.rs — currency at the type level (spec Omni.Money)
+// ecom-core/src/money.rs: currency at the type level (spec Omni.Money)
 pub trait Currency { const CODE: &'static str; }
 pub struct Gbp; pub struct Usd; pub struct Eur;   // …extensible
 impl Currency for Gbp { const CODE: &'static str = "GBP"; }
@@ -700,7 +700,7 @@ pub type Money = Money<Gbp>;   // source-compat: every existing call site
 impl<C: Currency> Money<C> {
     pub fn checked_add(self, o: Self) -> Option<Self>;  // same C or no-op
     pub fn convert<C2: Currency>(self, rate: Decimal) -> Money<C2>;
-    // NO cross-currency checked_add — unrepresentable, per Omni.Money
+    // NO cross-currency checked_add: unrepresentable, per Omni.Money
 }
 ```
 
@@ -708,22 +708,22 @@ Rules: `Money` alias keeps all 90+ existing call sites compiling;
 `PhantomData<fn() -> C>` keeps `Copy`; `convert` is the ONLY door
 between currencies and it takes an explicit rate (auditable). The
 property the Lean spec already proves (`no mixing`) becomes a compile
-error in Rust — spec and implementation finally make the same promise
+error in Rust: spec and implementation finally make the same promise
 in the same strength. Gate + inventory update + proof-relationship
 note edit (`deliberately stronger` → `implemented`) all in the same
 commit.
 
-## Iteration 6 — 2026-10-15 — AXIS: payment idempotency as session types
+## Iteration 6: 2026-10-15: AXIS: payment idempotency as session types
 
 **Research:** Rust session-type crates (mpst-three lineage, sesh,
-ferrite) are academic — mpst-seq is deprecated, pointing at a research
+ferrite) are academic: mpst-seq is deprecated, pointing at a research
 successor. Nothing production-viable. The language-native answer is the
 **typestate pattern**: affine types (each state value consumed once)
 ARE the session-type discipline, minus channel polarity.
 
 **Verdict: ADAPT (already partially done), reject the crates.** The
 payment machine enforces transitions with CAS SQL (`WHERE status = …`)
-— runtime-legal, racy-safe — and the ops-service job machine went
+ runtime-legal, racy-safe: and the ops-service job machine went
 further this cycle: `JobStatus::predecessors()` is a `const fn` the
 compiler checks against the DDL CHECK set, making the legal-edge graph
 a first-class value. Landing full typestate (one type per status,
@@ -733,13 +733,13 @@ jobs) both have CAS + test-pinned edges; the wrapper earns its keep
 only when a third machine appears or an edge bug escapes the tests.
 Revisit at machine #3.
 
-## Iteration 7 — 2026-10-15 — AXIS: pagination — keyset vs. page/offset
+## Iteration 7: 2026-10-15: AXIS: pagination: keyset vs. page/offset
 
 **Research:** the estate uses page/offset (`PaginationParams { page,
 per_page }`, 1-based, clamped). The industry standard for large/live
 catalogs is keyset/cursor pagination (use-the-index-luke; Shopify,
 Stripe cursors): offset pagination degrades linearly with depth and
-skips/duplicates rows when rows insert mid-scan — its anomaly is
+skips/duplicates rows when rows insert mid-scan: its anomaly is
 unbounded under concurrent writes.
 
 **Verdict: ADAPT incrementally; big-bang rejected.** The KP/Homebite
@@ -747,12 +747,12 @@ frontends and the admin UI consume the page model; every list endpoint
 would break under a swap. The monotonicity proof the queue wanted is
 trivial for keyset (`WHERE (created_at, id) < (cursor)` is total and
 stable) and UNPROVABLE for offset (page N is undefined when the
-underlying multiset changes) — that is the honest spec statement. Land
+underlying multiset changes): that is the honest spec statement. Land
 cursor params ADDITIVELY per-endpoint as catalogs grow (search first,
 admin lists last); document the offset anomaly per endpoint in the
 OpenAPI descriptions.
 
-## Iteration 8 — 2026-10-15 — AXIS: auth/policy — capability systems
+## Iteration 8: 2026-10-15: AXIS: auth/policy: capability systems
 
 **Research:** object capabilities (Pony's reference capabilities, E's
 vats, Ocaps in object languages) replace ambient authority ("check the
@@ -760,7 +760,7 @@ role at the boundary") with unforgeable handles whose POSSESSION is the
 permission. Rust's type system is already capability-shaped: `&mut`,
 `Arc`, and sealed traits are unforgeable.
 
-**Verdict: ADAPT — the estate already does this more than it admits.**
+**Verdict: ADAPT: the estate already does this more than it admits.**
 The hexagonal ports (`Arc<dyn OrderPort>` on `AppState`) are
 capabilities: a route handler can do exactly what its port surface
 names. The two hook traits are capabilities. What is NOT
@@ -770,26 +770,26 @@ four brands with one admin UI each. Land the principle instead: NEW
 surfaces must be port-scoped (no ambient re-checks beyond the
 extractor), which the service vertical already follows.
 
-## Iteration 9 — 2026-10-15 — AXIS: error model
+## Iteration 9: 2026-10-15: AXIS: error model
 
 **Research:** the spectrum runs from closed error enums (Rust
 `thiserror`, the engine's `CoreError` + `IntoResponse`) through
 open sums (`anyhow`, boxed), to typed-effect hierarchies (Swift typed
 throws, Koka effects). The Lean spec prefers total functions returning
-`Option`/`Result` with machine-checkable failure modes — `Omni.Money`
+`Option`/`Result` with machine-checkable failure modes: `Omni.Money`
 operations are total by design.
 
 **Verdict: KEEP `CoreError`, align the Lean side.** `CoreError` is a
-closed sum with a single mapping to HTTP — the Rust idiom, exactly what
+closed sum with a single mapping to HTTP: the Rust idiom, exactly what
 the spec's totality discipline wants on the boundary. The gap worth
 recording: the spec's operations return `Option` (total), while Rust
-operations return `Option` too (checked_* family) — the two already
+operations return `Option` too (checked_* family): the two already
 match shape-for-shape. No change; the model is the state of the art it
 was being compared against.
 
-## Iteration 10 — 2026-10-15 — AXIS: hax-generated vs. hand spec audit
+## Iteration 10: 2026-10-15: AXIS: hax-generated vs. hand spec audit
 
-**Verdict: DEFERRED with cause — and the hand spec wins the interim.**
+**Verdict: DEFERRED with cause: and the hand spec wins the interim.**
 hax requires a toolchain install (hax-cli + opam/Lean backend) that did
 not fit any session this cycle, and the trial target moved under us:
 iteration 3 put the currency into the Rust type system, making the
@@ -798,7 +798,7 @@ type") no longer *stronger than* the implementation but *equal to* it.
 The audit question is now sharper and better asked against a stable
 Rust: does hax's generated encoding preserve the `powTen`
 cross-multiplication equality style, or force Mathlib `Rat` (which the
-spec rejected for build speed — a spec that builds in seconds runs
+spec rejected for build speed: a spec that builds in seconds runs
 after every change)? Queued as the first iteration of cycle 2.
 
 ## Cycle 1 conclusion
@@ -807,7 +807,7 @@ Ten iterations, five landed code/spec changes (consent gate, Money<C>,
 inventory reconciliation), three researched rejections with written
 reasons (CRDTs, session-type crates, error-model churn), one consumed
 axis, one deferred with cause. The loop's own lesson: the estate was
-already at or near the state of the art on most axes — the real wins
+already at or near the state of the art on most axes: the real wins
 were the drift verdicts (spec stronger than impl → `Money<C>`;
 hand-maintained spec → hax) and the spec repo's rescue from
 local-only oblivion. Cycle 2 queue: hax trial, session-type wrapper at
@@ -816,9 +816,9 @@ for multi-region.
 
 ---
 
-# CYCLE 2 — ten-iteration program (2026-10-17, single working session)
+# CYCLE 2: ten-iteration program (2026-10-17, single working session)
 
-## Iteration 1 — COMPLETE — AXIS: the hax trial
+## Iteration 1: COMPLETE: AXIS: the hax trial
 
 **The blocker was stale.** The ledger's "opam + pinned nightly" premise
 described the hax engine path; since hax 0.4.0 the recommended Lean
@@ -833,18 +833,18 @@ Amounted<C>, checked arithmetic over rust_decimal::Decimal):
 - Charon+Aeneas extracted 458 lines of Lean (trait impls for
   Debug/Clone/Copy translated as instance plumbing; closures for the
   operator wrappers).
-- Aeneas then failed to resolve `hax_trial::money::Amounted` —
-  rust_decimal's internals are outside the supported subset — so the
+- Aeneas then failed to resolve `hax_trial::money::Amounted` 
+  rust_decimal's internals are outside the supported subset: so the
   extracted `checked_add`/`convert` are closure scaffolding without the
   arithmetic bodies, and the generated package fails `lake build`.
 - The full ecom-core crate cannot extract at all: Aeneas crashes
   ("Internal error: please file an issue") inside
-  `sqlx-postgres-0.8.6/connection/mod.rs` — the IO coupling the hexagonal
+  `sqlx-postgres-0.8.6/connection/mod.rs`: the IO coupling the hexagonal
   boundary exists to isolate is exactly what the translation cannot pass.
 
 **Verdict: REJECT the generator for the money core; ADOPT hax as an
 audit tool for pure-peripheral crates only.** The hand spec's
-mantissa/scale `powTen` encoding is not merely competitive — it is the
+mantissa/scale `powTen` encoding is not merely competitive: it is the
 only proof-grade encoding of Decimal semantics available on this
 toolchain. hax's mechanical translation of trait boilerplate would bury
 the two properties the spec actually states under 458 lines of
@@ -854,40 +854,40 @@ log) and the scratch crate recipe inline here.
 
 **Landed:** `docs/research-loop/cycle2/iter1/` evidence; this entry.
 
-## Iteration 2 — COMPLETE — AXIS: conservation under convert
+## Iteration 2: COMPLETE: AXIS: conservation under convert
 
-**Spec:** `Omni.Money` gains `Money.convert` + two theorems —
+**Spec:** `Omni.Money` gains `Money.convert` + two theorems 
 `convert_val_exact` (the converted mantissa is exactly `mantissa·num/den`
 under the divisibility side condition) and `convert_roundTrip_exact`
 (a rate pair + its reciprocal loses nothing). rust_decimal is exact
-below its 28-digit ceiling, so — following the file's
-`addAt_exact_common_scale` precedent — exactness is stated under an
+below its 28-digit ceiling, so: following the file's
+`addAt_exact_common_scale` precedent: exactness is stated under an
 explicit side condition rather than modeling the rounding.
 
 **Rust:** five property tests mirror the spec, plus two pins the spec
 motivated: repeating reciprocal rates (1/1.17) are UNREPRESENTABLE as a
-Decimal (scale > 28 is refused at construction — a fail-closed property
+Decimal (scale > 28 is refused at construction: a fail-closed property
 of the type), and a 28-digit approximation round-trips with value
-equality but visible scale inflation. The engine's rule — lock ONE rate
-per conversion, never compound approximations — is now theorem-backed.
+equality but visible scale inflation. The engine's rule: lock ONE rate
+per conversion, never compound approximations: is now theorem-backed.
 
 **Proof-craft note (the session's honest cost):** five build cycles to
-land two theorems — dot notation fixes the namespace from the first
+land two theorems: dot notation fixes the namespace from the first
 argument's type (so `(c := c')` overrides conflict), and core Lean's
 division lemmas have precise implicit shapes
 (`Int.mul_ediv_cancel (a : Int) {b : Int} : b ≠ 0 → a*b/b = a`). The
 economics of the hand spec's "builds in seconds" rule: the loop could
 iterate at all because builds are instant.
 
-## Iteration 3 — COMPLETE — AXIS: webhook delivery semantics
+## Iteration 3: COMPLETE: AXIS: webhook delivery semantics
 
 **Audited:** the GoCardless route verified signatures ✓ and gated the
-order transition idempotently ✓ — but acknowledged (200 OK) BEFORE and
+order transition idempotently ✓: but acknowledged (200 OK) BEFORE and
 REGARDLESS of durable processing: a transient DB failure lost the event
 forever (at-most-once), and replays re-ran `mark_payment_confirmed`
 ahead of the idempotent gate.
 
-**Spec:** `Omni.Webhook` — the at-least-once + receipt-ledger contract
+**Spec:** `Omni.Webhook`: the at-least-once + receipt-ledger contract
 (Kleppmann ch. 11; Stripe's event-id design): providers redeliver until
 acked; the (ProviderSource, EventId) receipt ledger makes replays
 ledger no-ops (`record_replay_noop`), receipts land on first delivery
@@ -899,23 +899,23 @@ processing (replay ⇒ ack + skip), return 502 on transient failure so
 GoCardless redelivers. Exactly-once EFFECTS from at-least-once
 delivery + the ledger.
 
-## Iteration 4 — COMPLETE — AXIS: inventory oversell
+## Iteration 4: COMPLETE: AXIS: inventory oversell
 
-**Audited:** `stock_service::reserve_for_order` — ONE transaction for
+**Audited:** `stock_service::reserve_for_order`: ONE transaction for
 all variants, FOR UPDATE row locks per variant, documented incident
 history (the stock-leak from per-statement pools), plus the
 payment-transition CTE's `FOR UPDATE OF o SKIP LOCKED`.
 
-**Verdict: KEEP — already the field standard.** Pessimistic row locks +
+**Verdict: KEEP: already the field standard.** Pessimistic row locks +
 single-tx rollback is the Citus/Hermitage recommendation for
 low-contention catalogs; SSI/serializable would trade lock simplicity
 for retry complexity without an oversell pressure that isn't measured.
 Researched "no" with receipts.
 
-## Iteration 5 — COMPLETE — AXIS: rate limiting algorithm
+## Iteration 5: COMPLETE: AXIS: rate limiting algorithm
 
 **Audited:** Redis ZSET **sliding window** (per key, with an in-memory
-DashMap fallback when Redis is down — the degradation ladder matters
+DashMap fallback when Redis is down: the degradation ladder matters
 more than the algorithm).
 
 **Verdict: KEEP.** GCRA/token-bucket buy smoother admission under
@@ -925,21 +925,21 @@ path (site stays up when Redis dies) is the property that actually
 mattered in the k6 gate. Revisit only if the pooler gate shows
 boundary bursts.
 
-## Iteration 6 — COMPLETE — AXIS: transactional outbox
+## Iteration 6: COMPLETE: AXIS: transactional outbox
 
 **Audited:** the payment transition already writes `domain_events`
 topic-ledger rows IN the same CTE as the status flip (transactional).
-Order-confirmation EMAILS are enqueued post-commit — the classic
+Order-confirmation EMAILS are enqueued post-commit: the classic
 dual-write gap: enqueue can fail after the order commits (lost
 confirmation; the order is fine, the email is gone).
 
 **Verdict: ADAPT (queued).** The outbox exists for domain events; the
 confirmation-email intent should ride the same pattern (write the
 intent in-tx, deliver from a worker). Queued for the next
-notifications wave — the loss rate today is one failed enqueue per
+notifications wave: the loss rate today is one failed enqueue per
 commit, rare and non-corrupting.
 
-## Iteration 7 — COMPLETE — AXIS: cursor pagination (first landing)
+## Iteration 7: COMPLETE: AXIS: cursor pagination (first landing)
 
 **Queued with design.** Cycle 1 iteration 7's verdict was "adapt
 additively per-endpoint as catalogs grow; search first". The additive
@@ -948,28 +948,28 @@ cursor params for `/products/search` are designed (opaque
 landing rides the next search-wave commit to keep this cycle's diff
 reviewable. The spec-side monotonicity note stands from cycle 1.
 
-## Iteration 8 — COMPLETE — AXIS: session token rotation
+## Iteration 8: COMPLETE: AXIS: session token rotation
 
-**Audited:** `auth_sessions.family_id` — refresh token FAMILIES with
+**Audited:** `auth_sessions.family_id`: refresh token FAMILIES with
 revocation are present: the OAuth-BCP rotation-with-reuse-detection
 design (RFC 6819 §5.2.2.3; Auth0/Supabase practice). A replayed old
 refresh token identifies its family and kills it.
 
-**Verdict: KEEP — state of the art, already implemented.** The research
+**Verdict: KEEP: state of the art, already implemented.** The research
 confirmed the mechanism matches the field's best practice; nothing to
 land.
 
-## Iteration 9 — COMPLETE — AXIS: spec coverage inventory
+## Iteration 9: COMPLETE: AXIS: spec coverage inventory
 
 **Found:** the spec has TWELVE modules (Money, Payment, Refund,
 Fx, Idempotency, Stock, Commission, Allowance, Rrf, RrfN, Migration,
-Basic — 2468 lines, builds in seconds) — more than the ledger tracked
+Basic: 2468 lines, builds in seconds): more than the ledger tracked
 (Fx, Idempotency, Stock predate cycle 1's records). Cycle 2 adds
 Webhook. Coverage gaps vs the Rust estate: booking claims
 (deployment-topology note exists), loyalty/points, currency conversion
 at the ledger level. Those are cycle 3 candidates.
 
-## Iteration 10 — COMPLETE — CYCLE 2 CONCLUSION
+## Iteration 10: COMPLETE: CYCLE 2 CONCLUSION
 
 Ten iterations, three landed changes (webhook receipt ledger +
 at-least-once delivery; Money conservation theorems + property tests;
@@ -977,13 +977,13 @@ hax toolchain installed with evidence artifacts), five researched
 verdicts with receipts (inventory, rate limiting, auth rotation,
 error/model continuity, outbox-queued), two discoveries about the
 estate itself (twelve-module spec; unrepresentable repeating rates are
-refused by the Decimal type — a fail-closed property worth a spec
+refused by the Decimal type: a fail-closed property worth a spec
 note). The hax blocker being stale was the session's meta-lesson: the
 loop's research step exists to catch exactly that.
 
 ## Cycle 3 queue (candidate axes)
 
-1. Webhook.lean theorems — replay-noop + monotonicity (model landed
+1. Webhook.lean theorems: replay-noop + monotonicity (model landed
    cycle 2 iter 3; proofs deferred)
 2. Confirmation-email outbox (iteration 6's queued adaptation)
 3. Search cursor pagination landing (iteration 7's designed params)
@@ -992,13 +992,13 @@ loop's research step exists to catch exactly that.
 
 ---
 
-# CYCLE 3 — the loop, correcting its own verdict (2026-10-17)
+# CYCLE 3: the loop, correcting its own verdict (2026-10-17)
 
-## Iteration 1 — AXIS: the webhook receipt protocol, audited and fixed
+## Iteration 1: AXIS: the webhook receipt protocol, audited and fixed
 
 **Audit found a defect in cycle 2 iteration 3's own landing.** The
 GoCardless guard inserted the receipt BEFORE processing and returned 502
-on failure — but the stale receipt then suppressed the very retry that
+on failure: but the stale receipt then suppressed the very retry that
 recovers the event: the retry collided with its own receipt, was skipped
 as a "replay", and acknowledged. The chain reported a failure and lost
 the event anyway. At-least-once was not achieved; it was at-most-once
@@ -1017,7 +1017,7 @@ Extracted as `ecom_http::routes::webhook_ledger` so every rail shares
 one implementation.
 
 **Applied to all three rails.** Fena carried the identical defect
-(`confirm_payment` failure logged, then `{"ok": true}` returned — a paid
+(`confirm_payment` failure logged, then `{"ok": true}` returned: a paid
 order with no confirmation and no retry). Fena's claim is keyed
 `(fena_payment_id, status)` and taken AFTER the payment lookup, so an
 early webhook for a not-yet-persisted payment is not permanently deduped
@@ -1026,27 +1026,27 @@ by a receipt for an event we could not process.
 **The spec caught up in iteration 2.** `Omni.Webhook` had modelled the
 *old* contract (single-phase insert-or-skip). The lifecycle the fix
 requires is now formal: a two-phase `ReceiptLedger` (claimed / processed)
-with `claim`, `commit`, `abort` and four theorems —
+with `claim`, `commit`, `abort` and four theorems 
 `commit_suppresses_redelivery` (exactly-once effects),
 `abort_frees_redelivery` (no event lost to a transient error),
 `commit_is_processed` (the receipt moves phases),
 `commit_preserves_other_claims` (one rail's failure cannot release
 another rail's in-flight work). The module header now names **both**
-traps; trap two — the receipt that outlives its failure — is the one
+traps; trap two: the receipt that outlives its failure: is the one
 worth remembering, because it converts redelivery into suppression
 while looking like a correct implementation.
 
-**Craft note:** the `Omni` namespace is crowded — `Source` (Fx),
+**Craft note:** the `Omni` namespace is crowded: `Source` (Fx),
 `Key` (Idempotency) and `Ledger` (Migration) all already exist, so
 three names had to be qualified (`ProviderSource`, `EventKey`,
 `ReceiptLedger`). Lean reports collisions only at import time, so the
 whole spec must build to see them.
 
-## Cycle 3 — iteration 3 — AXIS: cursor pagination, re-examined
+## Cycle 3: iteration 3: AXIS: cursor pagination, re-examined
 
 Cycle 1 queued a keyset-pagination landing for `/products/search` and
 cycle 2 iteration 7 carried it forward. This iteration supplied the
-evidence the queue was missing — the **consumer**:
+evidence the queue was missing: the **consumer**:
 
 - The production catalog holds **10 SKUs**; the storefront PLP
   paginates by page number (`page=${page()}&per_page=20`) with no
@@ -1056,12 +1056,12 @@ evidence the queue was missing — the **consumer**:
   would need a *per-mode* keyset tuple before keyset was even
   applicable to more than one sort.
 
-**Verdict: DEFER with a trigger condition** — land keyset pagination
+**Verdict: DEFER with a trigger condition**: land keyset pagination
 when a vertical's catalog passes ~10k rows, or when a storefront needs
 infinite scroll / stable ordering under concurrent inserts. A designed
 API with no consumer is a liability, not a landing.
 
-## Cycle 3 — iteration 4 — AXIS: the email outbox's residual gap
+## Cycle 3: iteration 4: AXIS: the email outbox's residual gap
 
 Cycle 2 iteration 6 recorded an "adapt, queued" verdict for
 order-confirmation emails, phrased as a dual-write gap. Reading the code
@@ -1069,17 +1069,17 @@ corrected that verdict twice over.
 
 **What the estate already has.** `notification_queue` is a real durable
 outbox with an `OutboxSweeper` that re-sends rows left `queued` after a
-grace window (120s), a `max_attempts` bound, and — per the code
-comment — the Redis email path is *disabled* because it had no consumer
+grace window (120s), a `max_attempts` bound, and: per the code
+comment: the Redis email path is *disabled* because it had no consumer
 and was a silent black hole. So "emails are fire-and-forget" was wrong;
 they are queued, retried, and swept.
 
-**What was actually wrong — the same defect class as the webhook fix.**
+**What was actually wrong: the same defect class as the webhook fix.**
 `EmailSender::send_meta` wrote the durable row with `.ok()`, swallowing
 insert failures. A transient DB error therefore produced a send with
 **no receipt**: delivered if the in-process channel held, unrecoverable
 if the process died first, and invisible to the sweeper (no row to
-sweep). That is precisely "acknowledge without durability" — the trap
+sweep). That is precisely "acknowledge without durability": the trap
 cycle 3 iteration 1 removed from the webhook rails.
 
 **Landed:** the outbox insert now retries (3 attempts, linear backoff)
@@ -1087,7 +1087,7 @@ and, on persistent failure, refuses the send with an alertable error
 instead of enqueueing a receipt-less message.
 
 **What remains, and why it stays queued:** the window *before* the
-insert — the order transaction commits, then Phase 8 fetches items and
+insert: the order transaction commits, then Phase 8 fetches items and
 renders the template before the row exists. Closing that needs the
 render inside the transaction (or a reconciliation sweep over orders
 with no confirmation receipt), which is a multi-crate change touching
@@ -1095,20 +1095,20 @@ the checkout hot path. Queued with the trigger: the first lost-email
 incident report, or a storefront that starts depending on email-only
 fulfilment comms.
 
-## Cycle 3 — iteration 5 — AXIS: the fourth rail, and the contrast case
+## Cycle 3: iteration 5: AXIS: the fourth rail, and the contrast case
 
 **The poller is structurally immune.** `payment_poller::poll_cycle`
 fetches the pending set and, per payment, logs a failed check and moves
-on — no loss window, because the *next cycle re-queries* the row. Pull
+on: no loss window, because the *next cycle re-queries* the row. Pull
 drives its own retry. That is the contrast that explains the whole
 family: **push rails cannot do this**, because the provider is the retry
 driver, so a swallowed error has no second chance. The claim/release
 protocol is push-side compensation for the absence of a re-query.
 
-**Bacs DD — the fourth rail.** Its money-critical writes already
+**Bacs DD: the fourth rail.** Its money-critical writes already
 propagate (`mark_cleared` is a CAS whose `updated` flag makes replays
 idempotent, and `update_status` uses `?`), but the terminal-failure
-write was `let _ =` — swallowed — and no delivery was recorded, so a
+write was `let _ =`: swallowed: and no delivery was recorded, so a
 failed/bounced transition could vanish. Landed: the claim/commit/abort
 protocol keyed `(provider_payment_id, status)`, and `mark_failed` now
 propagates (release + 5xx) instead of being dropped.
@@ -1119,7 +1119,7 @@ protocol; the pull rail (crypto poller) needs none. The email path's
 equivalent hole is closed for the receipt (iteration 4), with the
 pre-insert window queued.
 
-## Cycle 3 — iteration 6 — AXIS: the table my own landing created
+## Cycle 3: iteration 6: AXIS: the table my own landing created
 
 Iteration 3's migration added `webhook_events` with no retention rule.
 Every provider event on every rail now writes a row forever: the ledger
@@ -1130,10 +1130,10 @@ so the shape of the fix was known.
 **Landed:** retention at **180 days**, and only for `processed_at IS NOT
 NULL` rows. Two reasons for both numbers:
 
-- 180 days, not 30 — the receipt ledger is the audit trail for *payment*
+- 180 days, not 30: the receipt ledger is the audit trail for *payment*
   webhooks (who was told what, when, and whether we acknowledged it),
   which outlives the email outbox it now shares a worker with.
-- Processed rows only — an unprocessed claim is a delivery in flight.
+- Processed rows only: an unprocessed claim is a delivery in flight.
   Deleting one would re-open exactly the replay window the claim
   exists to close, turning a retention sweep into an at-least-once
   violation.
@@ -1142,11 +1142,11 @@ That second clause is the kind of invariant the loop exists to catch:
 the retention job and the delivery protocol are the same table viewed
 from opposite ends, and each has to know about the other.
 
-## Cycle 3 — iteration 7 — AXIS: the second value ledger (loyalty)
+## Cycle 3: iteration 7: AXIS: the second value ledger (loyalty)
 
 Cycle 2 iteration 9 named loyalty/points as a spec coverage gap. The
-estate indeed runs a *second* value ledger beside money — points the
-customer has earned and the house has recognised as deferred revenue —
+estate indeed runs a *second* value ledger beside money: points the
+customer has earned and the house has recognised as deferred revenue 
 with no module, while money has eleven.
 
 **Why it needs one.** The arithmetic is integer addition and cannot
@@ -1156,17 +1156,17 @@ spending it. The engine's answer is `SELECT ... FOR UPDATE` on the
 account row *inside* the redemption transaction, then the balance
 check, then the write, then the ledger row with `balance_after`
 (`loyalty_repo::redeem`). That design is correct only because the check
-and the write share the lock — which is exactly the kind of coupling a
+and the write share the lock: which is exactly the kind of coupling a
 future "let me just read the balance first" refactor breaks.
 
-**Landed:** `Omni.Loyalty` — `Points := Nat` (a negative balance is
+**Landed:** `Omni.Loyalty`: `Points := Nat` (a negative balance is
 unrepresentable, so overdraw is a *refusal*, not a state), `accrue`,
 `redeem : Account → Points → Bool × Account`, and the theorems
 `redeem_never_overdraws`, `refused_redeem_is_identity`,
 `accrue_monotone`, `history_head_matches_balance` (which is what makes
 the SQL's `balance_after` load-bearing rather than decorative), and
 `sequential_redemptions_consistent`. Concurrency itself is explicitly
-out of scope for a sequential model and is noted as such — the row lock
+out of scope for a sequential model and is noted as such: the row lock
 is the implementation's answer, and the spec pins what the lock buys.
 
 **Research note:** targeted row locks beat serialisable-SSI here. The
@@ -1176,21 +1176,21 @@ complexity for contention the design does not have (Citus *Hermitage*:
 prefer targeted locks; escalate when a transaction spans many rows).
 
 **Incidental repair.** The spec build was broken at HEAD when this
-iteration started — `Omni/Refund.lean` had a module docstring closed
+iteration started: `Omni/Refund.lean` had a module docstring closed
 early and a stray `/--` block between `namespace Omni` and the first
 declaration (a docstring with nothing to document). Repaired as its own
 commit: prose folded back into the module comment, no theorem touched.
 
-## Cycle 3 — iteration 8 — AXIS: making the spec's guard the shipped one
+## Cycle 3: iteration 8: AXIS: making the spec's guard the shipped one
 
 Iteration 7 wrote `Omni.Loyalty` and closed the *spec* gap. Reading the
 implementation afterwards exposed the larger gap: **the loyalty ledger
 has no pure arithmetic in Rust at all.** The whole ledger lives in SQL
-inside `loyalty_repo::redeem` — read the balance `FOR UPDATE`, compare,
+inside `loyalty_repo::redeem`: read the balance `FOR UPDATE`, compare,
 write. Correct, but the overdraw guard is a comparison inside a string
 literal that no test can reach and the spec cannot audit.
 
-**Landed:** `ecom_core::loyalty::PointsLedger` — `u64` points, immutable
+**Landed:** `ecom_core::loyalty::PointsLedger`: `u64` points, immutable
 operations (`accrue`, `redeem -> Option`, `can_redeem`), the API shape of
 `refund::RefundLedger` for consistency. `loyalty_repo::redeem` now calls
 it for the decision and keeps only what genuinely needs the database: the
@@ -1201,9 +1201,9 @@ idempotence, gate/decode agreement, and a mixed 40-movement history).
 
 **Two behaviour changes, both fail-closed, found while wiring:**
 - a negative `points_balance` column (corrupt data) mapped to zero
-  instead of `unsigned_abs` — the latter would have turned a corrupt
+  instead of `unsigned_abs`: the latter would have turned a corrupt
   balance into a huge one and *allowed* redemptions;
-- a negative `points` request mapped to zero — the old bare comparison
+- a negative `points` request mapped to zero: the old bare comparison
   let `redeem(-100)` *credit* 100 points (`balance - (-n)`).
 
 Both were latent in the old comparison; delegating to the typed guard is
@@ -1211,10 +1211,10 @@ what made them visible. That is the argument for spec-driven extraction
 in one sentence: the spec was not decoration, it was the thing that made
 two real bugs findable in a five-line SQL gate.
 
-## Cycle 3 — iteration 9 — AXIS: points expiry (a finding, deliberately not landed)
+## Cycle 3: iteration 9: AXIS: points expiry (a finding, deliberately not landed)
 
 Auditing the last uncovered points path (`expire_old_points`) found a
-real defect in the sweep's dedupe — and the file is the parallel
+real defect in the sweep's dedupe: and the file is the parallel
 session's active wave (F5, rewards + vouchers), so this iteration's
 output is the finding and its fix design, not a landing.
 
@@ -1230,7 +1230,7 @@ AND NOT EXISTS (
 
 The subquery is keyed on the *account*, not the *award*: once an account
 has one expiry row in its history, every future expired award for that
-account is filtered out — **expiry silently stops for that account
+account is filtered out: **expiry silently stops for that account
 forever after its first expiry event**. `award_for_order` stamps
 `expires_at = now() + 365 days` on every award, so this is live: after a
 customer's first expiry, their later awards become immortal and the
@@ -1243,13 +1243,13 @@ dedupe wants "each award expires at most once" but expresses "each
 account expires at most once". The fix needs a per-award marker, in
 escalating order of cleanliness:
 
-1. no migration — write the expiry row with `reason = 'expiry:' ||
+1. no migration: write the expiry row with `reason = 'expiry:' ||
    t.id` and dedupe on that (explicit, but `reason` becomes a composite);
-2. migration — add `expired_at timestamptz` to `loyalty_transactions`,
+2. migration: add `expired_at timestamptz` to `loyalty_transactions`,
    `UPDATE ... SET expired_at = now()` on the award row, and the select
    becomes `WHERE expired_at IS NULL` (cleanest; the award row carries
    its own lifecycle);
-3. rebuild — expiry as a derived balance (sum of unexpired awards), which
+3. rebuild: expiry as a derived balance (sum of unexpired awards), which
    deletes the sweep entirely but rewrites every balance read.
 
 Option 2 is the recommendation; it belongs to whoever owns F5.
@@ -1260,13 +1260,13 @@ is locked `FOR UPDATE` inside the transaction, and candidates are
 collected before the inserts so multiple same-account awards expiring in
 one sweep are all processed.
 
-## Cycle 3 — iteration 10 — CYCLE 3 CONCLUSION
+## Cycle 3: iteration 10: CYCLE 3 CONCLUSION
 
 Ten iterations. The cycle's theme was **auditing our own landings**, and
 it paid twice:
 
 1. Cycle 2's webhook receipt was written before processing, which made
-   the provider's retry collide with its own receipt — at-least-once was
+   the provider's retry collide with its own receipt: at-least-once was
    never achieved until cycle 3 replaced insert-or-skip with
    claim/commit/abort and rolled it across all four push rails
    (GoCardless, Fena, NiftiPay, Bacs DD), each of which carried some
@@ -1285,45 +1285,45 @@ sweep's dedupe is per-account, so expiry silently stops after an
 account's first expiry event.
 
 The cycle's transferable rule: **a durability mechanism must have a
-failure path that un-does its own bookkeeping** — a receipt that
+failure path that un-does its own bookkeeping**: a receipt that
 outlives its failure, an email row that never lands, a claim that
-survives its crash — each converts a retry into a suppression. Every
+survives its crash: each converts a retry into a suppression. Every
 such mechanism now has one: the ledger releases, the sweeper sweeps only
 what exists, and the outbox refuses sends it could not receipt.
 
 ## Cycle 4 queue (candidate axes)
 
-1. Points expiry fix — option 2 (`expired_at` marker column); owner F5
+1. Points expiry fix: option 2 (`expired_at` marker column); owner F5
 2. Confirmation-email intent inside the order transaction (the pre-insert
    window iteration 4 sized)
 3. Booking-claims spec module (the multi-region topology note)
-4. Search cursor landing — only when the trigger fires (iteration 3)
+4. Search cursor landing: only when the trigger fires (iteration 3)
 5. `Omni.Payment` refresh against the current pipeline (the parallel
    session's refund work moved the ground under it)
 
 ---
 
-# CYCLE 4 — the loop goes back for the finding it left (2026-10-17)
+# CYCLE 4: the loop goes back for the finding it left (2026-10-17)
 
-## Iteration 1 — COMPLETE — AXIS: the expiry sweep, fixed
+## Iteration 1: COMPLETE: AXIS: the expiry sweep, fixed
 
 Cycle 3 iteration 9 recorded the per-account dedupe defect and left the
 fix to F5's owner. Re-reading the schema closed the distance: the award
 row's own `expires_at` column already means "no pending expiry" when
 NULL (the migration's own comment says so, and the partial expiry index
-excludes NULLs) — so the award row IS the per-award marker, and the fix
+excludes NULLs): so the award row IS the per-award marker, and the fix
 needs **no migration at all**.
 
 **Landed:** the sweep now selects any award with a lapsed `expires_at`,
 re-checks the marker under the account lock (two concurrent sweeps'
 candidate lists overlap; the lock serialises them and the re-check makes
 exactly one win), deducts `min(points, balance)`, writes the expiry row,
-and clears the award's marker **in the same transaction** — a crash
+and clears the award's marker **in the same transaction**: a crash
 rolls the deduction and the marker back together. The account-scoped
 `NOT EXISTS` is gone.
 
 **The transferable point:** cycle 3 deferred this as "needs F5's owner,"
-and the blocker dissolved on a second reading of the schema — the
+and the blocker dissolved on a second reading of the schema: the
 migration I assumed the fix required was never required. Deferrals
 should record *what exactly* blocks them; here the block was an assumed
 migration, and assumptions do not survive a re-read.
@@ -1334,7 +1334,7 @@ Tagged v1.99.0 with no KP chain in flight.
 
 # CYCLE 4 continued
 
-## Iteration 2 — COMPLETE — AXIS: detection for the confirmation window
+## Iteration 2: COMPLETE: AXIS: detection for the confirmation window
 
 Iteration 4 of cycle 3 left the confirmation email's pre-insert window
 queued ("needs the render-input assembly extracted"). This iteration
@@ -1342,7 +1342,7 @@ shipped the other half of that contract first: **detection**. The
 outbox sweeper recovers emails that entered the queue; nothing watched
 for emails that never entered it.
 
-`ecom_worker::confirmation_watchdog` — hourly, lock-guarded, one query:
+`ecom_worker::confirmation_watchdog`: hourly, lock-guarded, one query:
 orders past a 2-hour grace and inside a 30-day lookback with **no**
 `email_log` row of template `order_confirmation` (`email_log` carries
 `template_name` + `order_id`, indexed, so the audit trail is already
@@ -1352,24 +1352,24 @@ alert, not a roll call.
 
 **Alert-only, deliberately.** Auto-re-sending would duplicate the
 checkout path's render-input assembly (items, token, totals, locale)
-and drift from it — the same reasoning that deferred the in-tx intent.
+and drift from it: the same reasoning that deferred the in-tx intent.
 The extraction is the real fix; detection is the safety net that costs
 one query and one hour of delay.
 
-## Cycle 4 — iteration 3 — CYCLE 4 CONCLUSION (a short, pointed cycle)
+## Cycle 4: iteration 3: CYCLE 4 CONCLUSION (a short, pointed cycle)
 
 Three iterations, both landings closing windows the durability
 machinery cannot see:
 
-1. **Points expiry** — the award row's own `expires_at` was the per-award
+1. **Points expiry**: the award row's own `expires_at` was the per-award
    marker all along; the account-scoped dedupe (which made awards
    immortal after a first expiry) is gone, with a re-check under the
    account lock for concurrent sweeps.
-2. **Confirmation watchdog** — hourly detection of orders whose
+2. **Confirmation watchdog**: hourly detection of orders whose
    confirmation email never entered any queue (the commit→enqueue window
    the outbox sweeper cannot see), alerting ops with the sample.
    Investigated shipping-claims as a spec axis and skipped it: workflow
-   prose, not invariants — the spec's value concentrates where arithmetic
+   prose, not invariants: the spec's value concentrates where arithmetic
    and concurrency live.
 
 The cycle's rule, sibling to cycle 3's: **detection and recovery are
@@ -1380,20 +1380,20 @@ does.
 
 ## Cycle 5 queue (candidate axes)
 
-1. Confirmation-email auto-heal — extract the render-input assembly out
+1. Confirmation-email auto-heal: extract the render-input assembly out
    of the checkout path into a shared module (the watchdog then upgrades
    from alert to re-send; the pre-insert window closes in the same
    refactor)
-2. `Omni.Payment` refresh — after the parallel session's refund-ledger
+2. `Omni.Payment` refresh: after the parallel session's refund-ledger
    changes settle
-3. Booking-claims spec module — only if the exclusion constraint resurfaces
+3. Booking-claims spec module: only if the exclusion constraint resurfaces
    as load-bearing
 
-## Cycle 5 — iteration 1 — COMPLETE — AXIS: the confirmation auto-heal
+## Cycle 5: iteration 1: COMPLETE: AXIS: the confirmation auto-heal
 
 The queue's top item, landed: `ecom_worker::confirmation_reconciler`
 re-sends confirmation emails for orders the checkout path lost between
-commit and enqueue — the pre-insert window cycle 3 iteration 4 sized.
+commit and enqueue: the pre-insert window cycle 3 iteration 4 sized.
 
 **Why it can rebuild from persisted state, faithfully:** every input the
 confirmation needs is on the order row (totals, locale, FX display
@@ -1403,54 +1403,54 @@ snapshot** as JSON). Nothing is taken from the checkout request, so the
 rebuild cannot diverge from what the customer ordered.
 
 **Safety properties:**
-- **Grace 24h** (vs the watchdog's 2h alert) — a healthy queue has a day
+- **Grace 24h** (vs the watchdog's 2h alert): a healthy queue has a day
   to deliver before re-sending is considered.
-- **Self-converging** — the re-send flows through the normal outbox, and
+- **Self-converging**: the re-send flows through the normal outbox, and
   its `email_log` row is the very marker the detection query checks; a
   healed order never heals twice.
-- **Additive only** — the checkout hot path is untouched. Worst case is
+- **Additive only**: the checkout hot path is untouched. Worst case is
   a duplicate delivery of identical content, visible in the audit trail.
 
 Wired in the brand binary beside the watchdog (which stays: it alerts at
-2h, the reconciler heals at 24h — fast signal, then automatic repair).
+2h, the reconciler heals at 24h: fast signal, then automatic repair).
 
-## Cycle 5 — iteration 2 — COMPLETE — AXIS: the two-tier signal
+## Cycle 5: iteration 2: COMPLETE: AXIS: the two-tier signal
 
 Shipping the reconciler exposed an ops-noise flaw in the pair I had
 just built: the watchdog alerted at **2h** while the reconciler heals at
-**24h** — so between hours two and twenty-four, ops would be paged for
+**24h**: so between hours two and twenty-four, ops would be paged for
 orders the system was about to fix automatically. A detector that fires
 on work in flight trains people to ignore it.
 
-**Landed:** the watchdog's grace moved to **26h** — past the reconciler's
+**Landed:** the watchdog's grace moved to **26h**: past the reconciler's
 healing window, plus margin. The two tiers now have disjoint jobs:
 
 - 0–24h: the reconciler owns the order (heal, silently).
-- 26h+: the watchdog owns the alert — and its question changed. It no
+- 26h+: the watchdog owns the alert: and its question changed. It no
   longer asks "is an email missing?" but **"did the reconciler fail?"**,
   which is the actionable question: a miss past 26h means the healing
   mechanism itself is broken, not that one enqueue was unlucky.
 
-Fast signal was the casualty, and it was the right one — the reconciler
+Fast signal was the casualty, and it was the right one: the reconciler
 runs hourly, so the worst case for a healable order is 25 hours of
 silence, not a lost email.
 
-## Cycle 5 — iteration 3 — COMPLETE — AXIS: the invoice sweeper that existed but was never called
+## Cycle 5: iteration 3: COMPLETE: AXIS: the invoice sweeper that existed but was never called
 
 Auditing the invoice path (money-adjacent: the tax document) found the
 strongest kind of finding: **recovery machinery that was written and
-never wired.** `OrderRepo::find_paid_uninvoiced` — the sweep that finds
-paid orders with no invoice — had zero callers. Every invoice send site
+never wired.** `OrderRepo::find_paid_uninvoiced`: the sweep that finds
+paid orders with no invoice: had zero callers. Every invoice send site
 (pipeline, poller, Bacs DD, PayPal) swallows failures with
 `if let Err(e)` + a warn, and the webhook replay path is now
 idempotent-by-skip (cycle 2/3), so nothing ever re-enters the send: a
 lost invoice was permanent.
 
 The claim lease (`claim_invoice_delivery`, ten-minute, re-claimable)
-WAS wired into the send path — the concurrency guard shipped, the retry
+WAS wired into the send path: the concurrency guard shipped, the retry
 loop that motivates it did not.
 
-**Landed:** `ecom_worker::invoice_sweeper` — hourly, lock-guarded,
+**Landed:** `ecom_worker::invoice_sweeper`: hourly, lock-guarded,
 `find_paid_uninvoiced(cap, 24h-grace)` → claim → `send_invoice_async`
 (the poller's own idempotent sender, made `pub(crate)`) → on failure
 release the claim for the next cycle. 24h grace, so the send path's own
@@ -1458,30 +1458,30 @@ retries get their window before the sweeper treats the invoice as lost.
 
 **The pattern, now complete across both value documents:** the
 confirmation reconciler (cycle 5 iteration 1) and the invoice sweeper
-share one shape — detection over the audit trail, claim before send,
+share one shape: detection over the audit trail, claim before send,
 marker or claim cleared on failure. Two mechanisms, one protocol.
 
-## Cycle 5 — iteration 4 — COMPLETE — AXIS: the orphaned-machinery sweep
+## Cycle 5: iteration 4: COMPLETE: AXIS: the orphaned-machinery sweep
 
 Iteration 3's lesson generalised: a recovery method with no callers is a
 silent gap dressed as a feature. So this iteration audited the recovery
-family for orphans — every "find the lost ones and retry" path:
+family for orphans: every "find the lost ones and retry" path:
 
-- `expire_old_points` — **wired** (data_retention cycle; my per-award fix
+- `expire_old_points`: **wired** (data_retention cycle; my per-award fix
   from v1.99.0 is live in it)
-- `sweep_dead_credit`, `expire_older_than_5_years` — **wired**
+- `sweep_dead_credit`, `expire_older_than_5_years`: **wired**
   (data_retention)
-- abandoned-cart + subscription workers — **wired** (supervised spawns)
-- invoice claim/clear — **wired** (invoice.rs + the new sweeper)
-- webhook receipts retention — **wired** (cycle 3 iteration 6, mine)
-- `find_paid_uninvoiced` — was the only orphan; wired in iteration 3
+- abandoned-cart + subscription workers: **wired** (supervised spawns)
+- invoice claim/clear: **wired** (invoice.rs + the new sweeper)
+- webhook receipts retention: **wired** (cycle 3 iteration 6, mine)
+- `find_paid_uninvoiced`: was the only orphan; wired in iteration 3
 
 **Verdict: the recovery family is fully wired.** No new orphans. The
 audit is cheap (one grep per method, callers or bust) and worth repeating
-whenever a recovery-shaped method appears — the failure mode is
+whenever a recovery-shaped method appears: the failure mode is
 invisible precisely because the code reads as if it runs.
 
-## Cycle 5 conclusion — three iterations
+## Cycle 5 conclusion: three iterations
 
 The reconciler + disjoint two-tier signal + the invoice sweeper complete
 the durability story for the estate's two value documents (confirmations
@@ -1492,14 +1492,14 @@ and a bounded worst case. The transferable rules so far:
   failure
 - cycle 4: detection and recovery are separate mechanisms with disjoint
   blind spots
-- cycle 5: a recovery path that is not wired is not a recovery path —
+- cycle 5: a recovery path that is not wired is not a recovery path 
   audit for orphans, and give every deferral a precise block
 
-## Cycle 5 — iteration 5 — COMPLETE — AXIS: the flake in the gate
+## Cycle 5: iteration 5: COMPLETE: AXIS: the flake in the gate
 
 The full-workspace run (first time this session assembled every crate's
 suite in one process) tripped `tenancy::configured_domains_flow_into_fragment`
-— and re-running reproduced it ~40% of the time. Two tenancy tests mutate
+ and re-running reproduced it ~40% of the time. Two tenancy tests mutate
 the same `TEST_EMAIL_DOMAINS` variable while `cargo test` runs them on
 parallel threads; the module comment knew the mutation was racy but the
 tests still raced *each other*. The engine's CI runs this suite, so the
@@ -1509,44 +1509,44 @@ flake was a random CI failure waiting for a busy day.
 env-mutating tests. Six consecutive green runs; full workspace green
 (749 tests across crates).
 
-## Cycle 5 — iteration 5 — COMPLETE — AXIS: the worker-spawn audit
+## Cycle 5: iteration 5: COMPLETE: AXIS: the worker-spawn audit
 
 The orphan audit extended from repository methods to the worker layer:
 27 worker modules carry a `run()`; the KP binary spawns 23. The four
-unspawned — `embedding_backfill`, `scheduled_order_releaser`,
-`stock_batch_refill`, `temp_monitor` — are **vertical-scoped**, not
+unspawned: `embedding_backfill`, `scheduled_order_releaser`,
+`stock_batch_refill`, `temp_monitor`: are **vertical-scoped**, not
 orphans: order-ahead/slots and batch refill are food-marketplace ops,
 the temperature monitor is the heated-locker FSMS vertical, and
 embedding backfill has a manual admin endpoint as its deliberate
 alternative. The engine lib keeps vertical workers optional; the brand
-binary spawns its domain. Correct as built — the audit's value is that
+binary spawns its domain. Correct as built: the audit's value is that
 the answer is now written down, and the spawn list is the checklist if
 Kingston ever adds lockers, scheduled orders, or semantic search.
 
 ---
 
-# CYCLE 6 — freshness audits of the old modules (2026-10-17)
+# CYCLE 6: freshness audits of the old modules (2026-10-17)
 
-## Iteration 1 — COMPLETE — AXIS: Commission, the three-feature estate
+## Iteration 1: COMPLETE: AXIS: Commission, the three-feature estate
 
 The freshness audit found the commission name covers **three**
 features, and the spec modelled only one of them:
 
-1. **Vendor split** — `Omni.Commission` models it (bps, floor); the
+1. **Vendor split**: `Omni.Commission` models it (bps, floor); the
    schema stores `commission_percent NUMERIC(5,2)` (percent, CHECK 0-100);
-   the order-time **calculation is not built** — the spec file is that
+   the order-time **calculation is not built**: the spec file is that
    feature's contract, and the bps↔percent correspondence (×100) is now
    documented in it.
-2. **Creator earnings** — implemented (`creator_repo::issue_commission`):
+2. **Creator earnings**: implemented (`creator_repo::issue_commission`):
    `base × percent / 100` at 2dp half-even, idempotent per
-   (creator, order) transactionally. Unmodelled — and its rounding drifts
+   (creator, order) transactionally. Unmodelled: and its rounding drifts
    from the spec's floor: half-even can round **up** ≤ half a minor unit,
    creator-favourable.
-3. **Affiliate lifecycle** — DB-enforced (`1790000016`), no arithmetic to
+3. **Affiliate lifecycle**: DB-enforced (`1790000016`), no arithmetic to
    model.
 
 **Landed (spec):** the correspondence section + the **payout-direction
-rule** — money out floors or is refused; money in records exactly; a
+rule**: money out floors or is refused; money in records exactly; a
 counterparty-favouring rounding is a business choice made once and
 written down. Both the spec's floor and the implementation's half-even
 are instances of that rule, not accidents to converge.
@@ -1556,81 +1556,81 @@ must floor (or the discrepancy becomes a documented product choice); the
 creator path could gain a spec module mirroring its idempotency
 `Omni.Idempotency`-style if it ever grows beyond one function.
 
-## Cycle 6 — iteration 2 — COMPLETE — AXIS: the twelve-module freshness pass
+## Cycle 6: iteration 2: COMPLETE: AXIS: the twelve-module freshness pass
 
 Audited every spec module against its engine surface:
 
-- **Commission** — stale; fixed in iteration 1 (three-feature map +
+- **Commission**: stale; fixed in iteration 1 (three-feature map +
   payout-direction rule)
-- **Rrf / RrfN** — fresh: built ahead of its first caller *deliberately*
+- **Rrf / RrfN**: fresh: built ahead of its first caller *deliberately*
   (one ranked list today; dense retrieval next), with degradation tests
   making that safe rather than premature. Name warning for future
   readers: RRF here is Reciprocal Rank Fusion (search), not referral
   rewards
-- **Allowance** — fresh: models the ACP agentic-checkout allowance
+- **Allowance**: fresh: models the ACP agentic-checkout allowance
   (Stripe+OpenAI spec 2026-04-17), deliberately ahead of the integration
-- **Stock / Money / Fx** — refreshed by the parallel session's iterations
+- **Stock / Money / Fx**: refreshed by the parallel session's iterations
   22-26 this week (FEFO drift, fallback-gate placement, toMinor
   correspondence)
-- **Webhook / Loyalty** — mine, cycle 3/5
-- **Payment / Refund / Migration / Idempotency** — the parallel session's
+- **Webhook / Loyalty**: mine, cycle 3/5
+- **Payment / Refund / Migration / Idempotency**: the parallel session's
   active lane; not audited (coordination)
 
-**Verdict: the spec is not stale — it is AHEAD**, and the two stale-or-
+**Verdict: the spec is not stale: it is AHEAD**, and the two stale-or-
 mismatched spots found (Commission's unit + direction; the missing
 three-feature map) are now written into the files themselves.
 
-## Cycle 6 — iteration 3 — COMPLETE — AXIS: perishable inventory (Nahmias 1982)
+## Cycle 6: iteration 3: COMPLETE: AXIS: perishable inventory (Nahmias 1982)
 
 Papers: Nahmias, *Perishable Inventory Theory: A Review*, Oper. Res.
 30(4) 1982 (1800+ citations; the canonical review) + Chen/Pang/Pan 2014
 for the FIFO-assumption caveat. The literature's key distinction: FIFO
 by arrival is optimal when expiry order equals arrival order; **FEFO is
-the refinement when batches expire independently of arrival** — the
+the refinement when batches expire independently of arrival**: the
 engine's case, and exactly the drift iteration 26 recorded.
 
-**Landed (spec):** three theorems in `Omni/Stock.lean` —
+**Landed (spec):** three theorems in `Omni/Stock.lean` 
 `take_some_when_le_total` (the feasibility lemma; the module had only
 its contrapositive), `take_head_drained_first` (the earliest-expiring
-batch zeroes completely before the tail is touched — the waste-enabling
+batch zeroes completely before the tail is touched: the waste-enabling
 pattern ruled out), and `head_first_preserves_future` (head-first never
-strands demand a different order could serve — the exchange argument's
+strands demand a different order could serve: the exchange argument's
 feasibility half). The expiry order itself is abstracted behind the
 pre-sort, stated honestly in the module docs.
 
-## Cycle 6 — iteration 4 — COMPLETE — AXIS: the In-flight lease (Gray & Cheriton 1989)
+## Cycle 6: iteration 4: COMPLETE: AXIS: the In-flight lease (Gray & Cheriton 1989)
 
 Papers: Gray & Cheriton, *Leases*, SOSP 1989 + Burrows, *The Chubby Lock
 Service*, OSDI 2006. `Omni/Idempotency.lean`'s four-state table left the
 In-flight state honest-but-unresolved: a claimant crashing between
 acquire and record held the key forever.
 
-**Landed (spec):** `acquireLease` — recorded keys block forever (replay
+**Landed (spec):** `acquireLease`: recorded keys block forever (replay
 finality), lapsed leases re-grant (fault tolerance: "the crashed
 claimant's work is abandoned, not enshrined"), live leases block
 (safety). The engine already runs this shape:
 `orders.invoice_claimed_at` is a ten-minute lease.
 
-## Cycle 6 — iteration 5 — COMPLETE — AXIS: anti-entropy convergence (Dynamo, SOSP 2007)
+## Cycle 6: iteration 5: COMPLETE: AXIS: anti-entropy convergence (Dynamo, SOSP 2007)
 
 Paper: DeCandia et al., *Dynamo: Amazon's Highly Available Key-value
-Store*, SOSP 2007 — reconciliation as **anti-entropy**: a background
+Store*, SOSP 2007: reconciliation as **anti-entropy**: a background
 pass, not the write path. The reconciler/outbox-sweeper pair is exactly
 that pass.
 
-**Landed (spec):** `processAll` — one sweep over a candidate batch,
-claiming each in turn — with the two guarantees that matter:
+**Landed (spec):** `processAll`: one sweep over a candidate batch,
+claiming each in turn: with the two guarantees that matter:
 `processAll_preserves_processed` (anti-entropy cannot erase a commit)
 and `claim_fresh_claims` (a fresh candidate ends up claimed). Full
 convergence needs the abort-release rule plus a fairness assumption per
-sweep — the remaining piece is stated in the module and provable next
+sweep: the remaining piece is stated in the module and provable next
 session over the two-phase ledger.
 
 **Proof-craft:** the ledger's tuple structure made `unfold`+`split`
 split the wrong matcher twice; destructuring via `obtain` before
 `simp only [claim]` is the idiom.
 
-## Cycle 6 — iteration 6 — COMPLETE — AXIS: are the big OSS platforms ahead? (Medusa, Saleor, commercetools)
+## Cycle 6: iteration 6: COMPLETE: AXIS: are the big OSS platforms ahead? (Medusa, Saleor, commercetools)
 
 The comparative ask, answered per durability axis:
 
@@ -1640,7 +1640,7 @@ cancel/fulfilment/timeout, multi-warehouse). The engine's answer is
 stricter at the mechanism level (single-transaction `FOR UPDATE` row
 locks serialising per-variant reservation, timeout worker for leaks) but
 weaker at observability: reservations are rows in a private table, not a
-queryable surface. **Adoptable: an admin reservations view — an
+queryable surface. **Adoptable: an admin reservations view: an
 observability feature, not a locking-model change.**
 
 **Webhook reliability (outbound).** Saleor tracks delivery attempts as
@@ -1649,7 +1649,7 @@ The engine's outbound surface is small, but the same observability
 pattern (delivery-attempt objects) is the right shape if outbound grows.
 The engine is AHEAD on the consumer side: the claim/commit/abort receipt
 ledger (cycles 3/5) has no equivalent in Medusa's or Saleor's inbound
-webhook handlers, which acknowledge before durable processing — the
+webhook handlers, which acknowledge before durable processing: the
 exact at-most-once trap cycle 3 removed.
 
 **Idempotency.** Medusa v2 builds its entire workflow engine on an
@@ -1661,17 +1661,17 @@ Medusa's design and matches Stripe's fingerprint refinement.
 
 **Money.** Medusa uses floats in parts of its pricing math; Saleor uses
 Python Decimal. The engine's rust_decimal + type-level currency + Lean
-conservation theorems are ahead of everything in this set — no
+conservation theorems are ahead of everything in this set: no
 comparison repo has PROOFS.
 
 **Verdict: the durability math is at parity or ahead; the gap is
 admin observability of the mechanisms (reservations view, delivery
-attempts) — an admin-surface roadmap, not spec changes. No other repo
+attempts): an admin-surface roadmap, not spec changes. No other repo
 solves what the spec solves, because none of them prove anything.**
 
-## Cycle 6 — iteration 7 — CYCLE 6 CONCLUSION — the paper-grounded cycle
+## Cycle 6: iteration 7: CYCLE 6 CONCLUSION: the paper-grounded cycle
 
-Seven iterations, every one grounded in external sources — four in the
+Seven iterations, every one grounded in external sources: four in the
 academic literature (Nahmias 1982 perishable inventory; Gray & Cheriton
 SOSP 1989 leases; DeCandia et al. SOSP 2007 Dynamo anti-entropy;
 Cormack et al. 2009 RRF via the existing modules), one in the protocol
@@ -1689,7 +1689,7 @@ gap is admin observability, which is roadmap, not spec.**
 
 **The cycle's transferable rule:** *the paper first, then the model.*
 Every theorem landed this cycle cites a source that already believed the
-same thing for the same reason — the spec's job was writing the belief
+same thing for the same reason: the spec's job was writing the belief
 down precisely enough to build against, and the two places where the
 engine deviated from its sources (FIFO-vs-FEFO, swallow-and-ack) were
 both found by comparing against what the source actually says.
@@ -1706,15 +1706,15 @@ both found by comparing against what the source actually says.
 5. `Omni.Payment` refresh after the parallel session's refund-ledger
    work settles
 
-## Cycle 7 — iteration 1 — COMPLETE — AXIS: the reservations view (Medusa-informed)
+## Cycle 7: iteration 1: COMPLETE: AXIS: the reservations view (Medusa-informed)
 
 Cycle 6 iteration 6's comparative verdict named the gap: the engine's
 reservation *mechanism* is stricter than Medusa's (row locks vs
-reservation rows) but its *observability* is weaker — Medusa admins see
+reservation rows) but its *observability* is weaker: Medusa admins see
 "what orders hold reservations on this item"; engine admins saw only
 aggregate stock.
 
-**Landed:** `GET /admin/batches/{id}/reservations` — the active
+**Landed:** `GET /admin/batches/{id}/reservations`: the active
 reservations against one batch (order number, status, product/variant,
 quantity, reserved-at), oldest first. Age is the leak signal: rows at
 the top are ones the timeout worker should have released. Batch_repo
@@ -1723,41 +1723,41 @@ convention is the活性 marker.
 
 The KP admin SPA can now consume it; the API is the shareable half.
 
-## Cycle 7 — iteration 2 — COMPLETE — AXIS: the convergence theorem, completed
+## Cycle 7: iteration 2: COMPLETE: AXIS: the convergence theorem, completed
 
 Cycle 6 iteration 5 deferred full convergence. Landed now:
-`processAll_claims_every_fresh` — after one sweep over a candidate
-batch, every fresh candidate carries a claim — via two supporting
+`processAll_claims_every_fresh`: after one sweep over a candidate
+batch, every fresh candidate carries a claim: via two supporting
 lemmas (`claim_preserves_claimed`, `processAll_preserves_claimed`: the
 sweep never un-claims). With `processAll_preserves_processed` (cycle 6
 iter 5), the sweep touches exactly the fresh set. Full
 commit-convergence adds the abort-release rule plus a fairness
-assumption per sweep — the fixed point is claimed-everywhere, and the
+assumption per sweep: the fixed point is claimed-everywhere, and the
 commit step is the engine's real bottleneck (by design: the effects are
 the slow part).
 
 **Proof-craft:** the idiom that unblocked everything was destructuring
 the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
-— the definition matches on the tuple, so an undestructured variable
+ the definition matches on the tuple, so an undestructured variable
 `l` blocks both unfolding and `split`.
 
-# CYCLE 7 (continued) — the worktree program, iterations 3–12 (2026-10-17, branch `research-cycle7`)
+# CYCLE 7 (continued): the worktree program, iterations 3–12 (2026-10-17, branch `research-cycle7`)
 
 **Cross-session reconciliation, recorded so numbering stays sane.**
 The main checkout ran cycle 6 in parallel ("freshness audits of the
-old modules" — commission estate map, anti-entropy coverage, admin
+old modules": commission estate map, anti-entropy coverage, admin
 batch reservations; iters 2–4 of that cycle landed as spec/engine
 commits without ledger entries, and its COMMIT MESSAGES self-describe
-as "cycle 7 iter N" while its ledger section says CYCLE 6 — the ledger
+as "cycle 7 iter N" while its ledger section says CYCLE 6: the ledger
 is canonical). This cycle ran in dedicated worktrees
 (`ecom-engine-research` / `ecom-engine-spec-research`, branch
 `research-cycle7`), stayed off the webhook module (cycle 6's active
 axis), and rebased on cycle 6's pushed landings at merge time. THIS
-ledger's CYCLE 7 is the program below — grep hits for "cycle 7" in
+ledger's CYCLE 7 is the program below: grep hits for "cycle 7" in
 `git log` that point at reservations/anti-entropy commits belong to
 cycle 6, per this note.
 
-**Handoff to cycle 6's owner (findings, not landings — retention and
+**Handoff to cycle 6's owner (findings, not landings: retention and
 claiming are the webhook module's parameters):**
 
 1. PCI DSS v4.0 req 10.5.1 expects **12 months** of audit-trail
@@ -1766,7 +1766,7 @@ claiming are the webhook module's parameters):**
    receipts sit outside PCI scope for this estate, or bump the interval
    for `webhook_events` (the `notification_queue` 30-day sweep is
    correctly separate).
-2. The claim protocol's abort is process-local — a SIGKILL between
+2. The claim protocol's abort is process-local: a SIGKILL between
    claim and commit leaves a claim that suppresses redelivery forever,
    because the sweeper (correctly) only deletes processed rows. The
    field's answer is lease-expiry reclaim: `lease_expires_at` column,
@@ -1791,7 +1791,7 @@ researched "no" is a result; gate green to land):**
 | 11 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | **landed (iter 9, partial)** |
 | 12 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | **landed (iter 10)** |
 
-## Cycle 7 — iteration 3 — COMPLETE — AXIS: idempotency keys vs the field
+## Cycle 7: iteration 3: COMPLETE: AXIS: idempotency keys vs the field
 
 **RESEARCH (banked):** Stripe's design (Brandur Leach, Feb + Oct 2017;
 docs current 2026): key ≤255 chars, retained ≥24h, `unique (scope, key)`,
@@ -1806,13 +1806,13 @@ Known failure modes: expiry collision (day-2 retry executes fresh),
 digest false positives from raw-byte hashing, unbounded store growth,
 caching transient errors poisoning retries.
 
-**AUDIT — the finding is three-layer drift.** The engine's middleware
+**AUDIT: the finding is three-layer drift.** The engine's middleware
 (`ecom-http/src/middleware/idempotency.rs`) is field-grade: SHA-256
 fingerprint, 409+mismatch, in-flight 409 with `Retry-After`, 5xx
 releases the key (the transient non-caching doctrine), TTLs. But the
 two layers that survive a restart did not: the route's DashMap
 (`orders.rs`) and the durable `order_idempotency` table replayed
-**without comparing anything** — the table exists precisely because a
+**without comparing anything**: the table exists precisely because a
 restart/deploy created duplicate orders, and the restart is exactly
 where the mismatch guarantee died. Same key, different payload, after a
 deploy: silent replay of the first order's response. The spec's
@@ -1820,7 +1820,7 @@ deploy: silent replay of the first order's response. The spec's
 boundary; spec stronger than implementation, the cycle-1 `Money<C>`
 pattern again.
 
-**VERDICT: ADOPT the field's contract — fingerprint at every claiming
+**VERDICT: ADOPT the field's contract: fingerprint at every claiming
 layer + a published retention window.** The middleware's raw-byte
 fingerprint stays (first-party clients retry byte-identical; RFC 8785
 canonicalization queued for the middleware only). Key scoping per
@@ -1830,21 +1830,21 @@ auth-extractor seam).
 **LAND:**
 - migration `1790000244_order_idempotency_fingerprint.sql` + boot-patch
   twin in `apply_schema_patches` (convergence both paths);
-- `orders.rs`: `durable_fingerprint` — SHA-256 over the *typed*
+- `orders.rs`: `durable_fingerprint`: SHA-256 over the *typed*
   re-serialization of the payload (struct field order fixed → client
   key order erased; the canonicalization the spec module asks for);
   DashMap entries carry the fingerprint; durable claim stores it; the
   poll loop refuses mismatch BEFORE replay; legacy NULL-fingerprint
   rows replay unchecked (fail-open for the one upgrade window, aged out
   by retention);
-- retention: `delete_expired_order_idempotency` (7 days — Stripe ≥24h,
+- retention: `delete_expired_order_idempotency` (7 days: Stripe ≥24h,
   Adyen 7–14, generous for this estate) wired into `data_retention`
   with its own report field; unprocessed old claims are swept too,
-  deliberately (a dead claimant must not lock a key forever — the
+  deliberately (a dead claimant must not lock a key forever: the
   contrast with the webhook ledger's processed-only rule is recorded in
   both files);
 - spec: `Omni/Idempotency.lean` gains `DurableStore` + `sweep` +
-  `sweep_preserves_recent` / `swept_record_absent` — retention stated
+  `sweep_preserves_recent` / `swept_record_absent`: retention stated
   as the published-window contract; `lake build` clean;
 - +2 tests (`fingerprint_tests`: key-order canonicality, payload
   discrimination) → `ecom-http` 265 → **267**, workspace 1006 → **1008**;
@@ -1856,7 +1856,7 @@ auth-extractor seam).
 banked: Elkan 2001 cost-derivation, isotonic/beta calibration,
 conformal coverage, evasion literature).
 
-## Cycle 7 — iteration 4 — COMPLETE — AXIS: fraud bands vs the detection state of the art
+## Cycle 7: iteration 4: COMPLETE: AXIS: fraud bands vs the detection state of the art
 
 **RESEARCH (banked):** threshold calibration (Platt 1999; isotonic,
 Zadrozny & Elkan 2002; beta, Kull 2017; scikit-learn
@@ -1876,11 +1876,11 @@ disjoint, `band_monotone`, `adding_points_never_deescalates`,
 `risk_band_is_monotone_in_the_score`, `auto_approval_stops_exactly_at_30`).
 The exposure check came back clean: scores and thresholds exist only on
 the admin surface (`admin_fraud`), never in customer responses or
-OpenAPI — the anti-probing posture is already structural.
+OpenAPI: the anti-probing posture is already structural.
 
 **VERDICT: KEEP the machine; researched "no" on calibration and
 conformal, each with its revival condition (labeled outcomes at
-volume).** The thresholds are policy, not derivations — and the honest
+volume).** The thresholds are policy, not derivations: and the honest
 landing is recording exactly that next to the theorems, with the Elkan
 rule for the day derivation becomes possible. Points are not
 probabilities; calibration before an outcome-linked score history
@@ -1888,31 +1888,31 @@ exists is decoration.
 
 **LAND:** field + policy section in `Omni/Fraud.lean` (module doc);
 threshold-policy section in `fraud_engine.rs` (derivation rule,
-rejection triggers, admin-only exposure invariant). Doc-only by design —
+rejection triggers, admin-only exposure invariant). Doc-only by design 
 the machine was already right; what was missing was the written
 boundary between it and the policy that feeds it. `lake build` clean;
 clippy `-D warnings` clean.
 
-**Next axis:** FX freshness made structural — the standing follow-up
+**Next axis:** FX freshness made structural: the standing follow-up
 from ledger iteration 25 (the `is_fallback_rate` TTL race; make the
 quote carry its own freshness).
 
-## Cycle 7 — iteration 5 — COMPLETE — AXIS: FX freshness made structural
+## Cycle 7: iteration 5: COMPLETE: AXIS: FX freshness made structural
 
 **RESEARCH:** the standing follow-up from ledger iteration 25, plus the
-spec module's own statement (`Omni.Fx`: fail-closed inside the quote —
+spec module's own statement (`Omni.Fx`: fail-closed inside the quote 
 `quoted?` refuses non-fresh rates, so a fallback price is
 *unrepresentable*). Field analogues: oracle staleness bounds are
 per-source by construction (Chainlink/Sherlock findings already cited
 in the module); the "make invalid states unrepresentable" discipline is
 the type-level version of the same rule.
 
-**AUDIT — the convention had two holes, not one.** (1) The known TTL
+**AUDIT: the convention had two holes, not one.** (1) The known TTL
 race: fetch returns `Ok(fallback)`, enforcement is a separate
 process-global `is_fallback_rate(key)` lookup that reads `false` when
-the cache entry has expired — fallback prices the payment. (2) Found
+the cache entry has expired: fallback prices the payment. (2) Found
 while restructuring: the TRX fetcher's fallback tail cached via
-`cache_rate` (unflagged) — the side-channel **never knew** TRX fell
+`cache_rate` (unflagged): the side-channel **never knew** TRX fell
 back, so TRX payments were refusable-by-nobody; and the legacy
 `gbp_to_usd()` alias `unwrap_or(FALLBACK)`'d while pricing stablecoins.
 
@@ -1927,12 +1927,12 @@ side-channel is deleted, not augmented.
   `get_all_rates` (display aggregate) maps to bare rates, documented as
   display-only; `gbp_to_usd*` compat aliases kept for downstream brand
   repos, with a must-never-price-money doc.
-- `routes/payments.rs`: `live_rate(quote, label)` — fetch error and
+- `routes/payments.rs`: `live_rate(quote, label)`: fetch error and
   fallback both fail closed with the same customer message, at the
   fetch site; the racy `rate_key` match + flag consult deleted.
 - tests: `checked_refuses_fallback_quotes`,
   `cache_hit_carries_the_fallback_flag` (seeds the cache flagged and
-  proves the quote keeps the flag through a cache hit — the race's
+  proves the quote keeps the flag through a cache hit: the race's
   regression guard, no network needed). `ecom-http` 267 → **269**,
   workspace 1008 → **1010**. 269/269 green; clippy `-D warnings` clean.
 - spec: `Omni/Fx.lean` race section records the landing + the two
@@ -1940,39 +1940,39 @@ side-channel is deleted, not augmented.
 
 **Behavior change, deliberate:** stablecoin creation now REFUSES when
 only the fallback GBP/USD is available (previously race-permitting
-priced anyway) — consistent with the documented never-quote-fallback
+priced anyway): consistent with the documented never-quote-fallback
 policy; failure is recoverable (retry in minutes), mispricing is not.
 
 **Next axis:** `Omni.Payment` refresh against the current pipeline
 (research banked: Stripe PaymentIntent lifecycle, ISO 20022 pacs.002
 status codes, BitPay/BTCPay crypto doctrine).
 
-## Cycle 7 — iteration 6 — COMPLETE — AXIS: `Omni.Payment` refresh (the queued cycle-4 item)
+## Cycle 7: iteration 6: COMPLETE: AXIS: `Omni.Payment` refresh (the queued cycle-4 item)
 
-**RESEARCH (banked):** Stripe's lifecycle — `succeeded`/`canceled`
+**RESEARCH (banked):** Stripe's lifecycle: `succeeded`/`canceled`
 terminal, failure NON-terminal (returns to
 `requires_payment_method`), `processing` non-terminal and long-lived,
-`requires_action` for SCA; ISO 20022 pacs.002 — `ACSP`
+`requires_action` for SCA; ISO 20022 pacs.002: `ACSP`
 (accepted-for-execution, non-final) vs `ACSC` (settled), `PATC` (partially
-authenticated = SCA analogue), `RJCT` final-negative; BitPay —
+authenticated = SCA analogue), `RJCT` final-negative; BitPay 
 `paid → confirmed → complete` with RECOVERABLE `invalid` (paid but
-unconfirmed) and `paidPartial`/`paidOver` exceptions; BTCPay —
+unconfirmed) and `paidPartial`/`paidOver` exceptions; BTCPay 
 `Processing` + `additionalStatus: PaidOver/PaidPartial/PaidLate`.
 
-**AUDIT:** the machine is more current than its queue entry —
+**AUDIT:** the machine is more current than its queue entry 
 `confirming` IS the non-terminal processing state; `expired →
 confirming` via the sweep's atomic `recover` is BitPay's recoverable
 `invalid` made transactional; failed rows are terminal per-row with
 order-level retry (Stripe's shape, one abstraction up); `requires_action`
-is deliberately out of boundary (PSPs own SCA — the estate sees only
+is deliberately out of boundary (PSPs own SCA: the estate sees only
 webhook outcomes). **The real gap: overpayment.** Underpayment had the
 full treatment (partial alerts, multi-tx aggregation, `amount_ok`
-gate) — overpayment (`tx_value > expected`) confirmed **silently**: no
+gate): overpayment (`tx_value > expected`) confirmed **silently**: no
 alert, no record, the excess just vanishes into the sale (the BTCPay
 `PaidOver` case).
 
 **VERDICT: KEEP the machine (it matches the field's mandatory shape);
-LAND the overpayment signal.** Confirming stays correct — refusing an
+LAND the overpayment signal.** Confirming stays correct: refusing an
 overpayment strands the customer's funds on chain; the excess is a
 human decision (store credit vs manual refund), so ops gets the signal.
 
@@ -1981,7 +1981,7 @@ human decision (store credit vs manual refund), so ops gets the signal.
   Telegram, mirroring the partial-alert shape) fired when
   `amount_ok && tx_value > expected`; queued follow-up recorded: a
   persisted `paid_over` record, blocked on the refund-policy decision;
-- `Omni/Payment.lean`: the field-mapping section — five shapes checked
+- `Omni/Payment.lean`: the field-mapping section: five shapes checked
   against the machine, three matched, two deliberately absent with
   reasons written down; `lake build` clean; 152/152 worker tests green;
   clippy `-D warnings` clean.
@@ -1989,7 +1989,7 @@ human decision (store credit vs manual refund), so ops gets the signal.
 **Next axis:** allowance/ACP delegation vs GNAP (research banked:
 RFC 9635, RFC 8693/9068, RAR spend-caps, macaroons/Biscuit).
 
-## Cycle 7 — iteration 7 — COMPLETE — AXIS: allowance/ACP vs the delegation field
+## Cycle 7: iteration 7: COMPLETE: AXIS: allowance/ACP vs the delegation field
 
 **RESEARCH (banked):** ACP allowance fields unchanged through the 2026
 revisions (2026-04-17 stable); GNAP is RFC 9635 (October 2024, not
@@ -2000,12 +2000,12 @@ revisions (2026-04-17 stable); GNAP is RFC 9635 (October 2024, not
 exactly this value shape; macaroons/Biscuit can express the caveats
 but have no payment-deployment.
 
-**VERDICT: KEEP** — the passive value + total fail-closed gate is at
+**VERDICT: KEEP**: the passive value + total fail-closed gate is at
 parity with ACP and ahead of the OAuth/GNAP cores. **Researched "no"
 on capability-conversion** (Biscuit/macaroons): no payment deployment
 exists and the estate has no capability plumbing to convert.
 
-**LAND:** field-mapping section in `Omni/Allowance.lean` — ACP parity
+**LAND:** field-mapping section in `Omni/Allowance.lean`: ACP parity
 stated field-for-field, the GNAP/RAR gap named, and the two
 field-standard properties deliberately absent (server-side single-use
 consumption; revocation channel) recorded as prerequisites of the
@@ -2016,33 +2016,33 @@ clean.
 **Next axis:** job-queue/DLQ semantics as a spec module (research
 banked: Sidekiq/River/Oban states, SQS redrive, Newcombe CACM 2015).
 
-## Cycle 7 — iteration 8 — COMPLETE — AXIS: the job-queue module, written spec-first
+## Cycle 7: iteration 8: COMPLETE: AXIS: the job-queue module, written spec-first
 
 **RESEARCH (banked):** retry/backoff doctrine (Brooker full jitter
 2015/2023; Finagle retry budgets); DLQ semantics across Sidekiq (dead
 set preserves payload + error), SQS (maxReceiveCount, no error
 metadata), River/Oban (distinct retryable/discarded/cancelled +
 per-attempt error arrays), Temporal (no DLQ; event history); formal
-side: Newcombe et al. CACM 2015 — liveness claims hold under fairness;
+side: Newcombe et al. CACM 2015: liveness claims hold under fairness;
 no published formal retry+DLQ spec exists. It's a gap, and it is ours
 to fill.
 
 **VERDICT: ADOPT spec-first** (the `Omni.Allowance` precedent): the
 three field-loading properties become theorems; jitter/budgets/retention
 are documented policy, not theorems. Effect-at-most-once is explicitly
-NOT claimed — it is `Omni.Idempotency`'s lease contract, and the
+NOT claimed: it is `Omni.Idempotency`'s lease contract, and the
 pointer is written into the module.
 
 **LAND:** new `Omni.JobQueue` (spec worktree; re-exported from the
-root): `Job`/`Outcome`/`Disposition` + `stepJob`, and four theorems —
+root): `Job`/`Outcome`/`Disposition` + `stepJob`, and four theorems 
 `dead_carries_last_error` (the DLQ row's receipt is the LAST failed
 attempt's), `dead_record_exhausted` (dead ⇒ `attempts = max_attempts`,
 derived from constructor disjointness), `retry_advances_and_preserves`
-(counter strictly advances, identity preserved — constructive
+(counter strictly advances, identity preserved: constructive
 termination), `success_is_final`. The engine's Redis `job_queue` is
-NOT yet wired to a shared decision function — that is the queued next
+NOT yet wired to a shared decision function: that is the queued next
 step and the module says so honestly. `lake build` clean (proof
-iterations: two — the lesson recorded in the ledger is that
+iterations: two: the lesson recorded in the ledger is that
 structure-injectivity simp is brittle where constructor disjointness
 is exact).
 
@@ -2050,7 +2050,7 @@ is exact).
 parallel-change doctrine, pg-schema-diff, sqlx checksum-stall
 issue #3794).
 
-## Cycle 7 — iteration 9 — COMPLETE — AXIS: the dual schema path as a convergence contract
+## Cycle 7: iteration 9: COMPLETE: AXIS: the dual schema path as a convergence contract
 
 **RESEARCH (banked):** parallel change (Sato, martinfowler.com 2014,
 expand→migrate→contract); drift detect-and-fail (`sqitch-check`,
@@ -2059,13 +2059,13 @@ checksum-stall class (launchbadge/sqlx#3794; CRLF variants bricking
 working DBs); sanctioned escapes (Flyway `repair`, dbmate's
 checksum-less version table).
 
-**VERDICT: KEEP the dual path** — the boot patches ARE the estate's
+**VERDICT: KEEP the dual path**: the boot patches ARE the estate's
 answer to the checksum stall, and the discipline that makes them safe
 is exactly two clauses: **idempotent** and **additive-only**. The
 convergence contract ("patches on a fresh chain-migrated DB are
 no-ops") is what `fresh_chain` already enforces mechanically; the
 upgrade path if ever needed is a schema-diff tool in CI, not a deeper
-proof — DDL strings are not a type language.
+proof: DDL strings are not a type language.
 
 **LAND:** the convergence contract section in `Omni/Migration.lean`
 (receipts + the two-clause discipline + the fresh_chain tie-in).
@@ -2074,13 +2074,13 @@ Doc-only by design. `lake build` clean.
 **Next axis:** order-status acyclicity (research banked: Harel 1987,
 Newcombe CACM 2015, the chart-as-data practice).
 
-## Cycle 7 — iteration 10 — COMPLETE — AXIS: order-status acyclicity
+## Cycle 7: iteration 10: COMPLETE: AXIS: order-status acyclicity
 
 **RESEARCH (banked):** Harel 1987's hierarchy/orthogonality pay off
-only when behavior factors into independent dimensions (not here —
+only when behavior factors into independent dimensions (not here 
 sub-status is data, not states); TLA+/P/IronFleet check interleavings
 and refinement, but "every order reaches a terminal" is liveness UNDER
-FAIRNESS — an operational assumption the table cannot supply honestly
+FAIRNESS: an operational assumption the table cannot supply honestly
 (Newcombe CACM 2015). The one property a validated flat table can
 still lack: **no non-terminal cycles** (the `refund ↔ dispute`
 ping-pong where every edge is legal and nothing lands).
@@ -2089,7 +2089,7 @@ ping-pong where every edge is legal and nothing lands).
 fairness-liveness as overkill** for a 10-state machine.
 
 **LAND:** `rank : OrderStatus → Nat` (steps-to-terminal bound) +
-`rank_decreases_on_admitted_edge` — an exhaustive check over all 100
+`rank_decreases_on_admitted_edge`: an exhaustive check over all 100
 state pairs; adding a table row without updating `rank` turns the
 theorem red, so the acyclicity guarantee is load-bearing against future
 policy edits, not decorative. `lake build` clean, one proof cycle.
@@ -2097,15 +2097,15 @@ policy edits, not decorative. `lake build` clean, one proof cycle.
 **Next axis:** hybrid-search fusion verdict (research banked: Cormack
 2009 through the 2026 vector-DB defaults).
 
-## Cycle 7 — iteration 11 — PARTIAL — AXIS: hybrid-search fusion verdict
+## Cycle 7: iteration 11: PARTIAL: AXIS: hybrid-search fusion verdict
 
-**RESEARCH (banked):** RRF is Cormack/Clarke/Buettcher SIGIR 2009 —
+**RESEARCH (banked):** RRF is Cormack/Clarke/Buettcher SIGIR 2009 
 k=60 an unturned robust default, MAP flat over k ∈ 0..500; Qdrant 2025
 retunes k per relevant-docs-per-query (2–5 for singleton relevance);
 Elastic GA'd RRF in 8.16 (Nov 2024, rank_constant 60); OpenSearch held
 out for min-max until 2.19; Weaviate defaults to
 `relativeScoreFusion` (α-blend, ~6% FIQA gain over its RRF); the
-analysis of record is Bruch/Gai/Ingber ACM TOIS 2023 — normalized
+analysis of record is Bruch/Gai/Ingber ACM TOIS 2023: normalized
 convex combination beats RRF GIVEN an eval set. At ~10 SKUs no
 published eval applies (BEIR ≥5k docs) and fusion degenerates to
 tie-breaking.
@@ -2114,28 +2114,28 @@ tie-breaking.
 score-normalization infrastructure until an eval set exists.**
 
 **LAND (spec-side):** `rank_weight_monotone` (better rank never lowers
-the weight — order preservation per list) and `rank_weight_ceiling`
-(every term ≤ 1/(k+1) — the bound the N-list dominance theorem
+the weight: order preservation per list) and `rank_weight_ceiling`
+(every term ≤ 1/(k+1): the bound the N-list dominance theorem
 consumes) in `Omni/RrfN.lean`, next to the named dominance follow-up.
 Route wiring stays cycle-4 feature work, per the existing gate. `lake
 build` clean.
 
 **Also chased (the `hfeas` lead):** the unused hypothesis warning at
-`Stock.lean:232` belongs to cycle 6's FEFO landing territory — left
+`Stock.lean:232` belongs to cycle 6's FEFO landing territory: left
 for the module's owner rather than touched across lanes.
 
-**Next axis:** Money spec-to-code oracle (iteration 10, queued — the
+**Next axis:** Money spec-to-code oracle (iteration 10, queued: the
 only remaining axis; methodology: generate Rust property-test vectors
 from Lean `#eval`).
 
-## Cycle 7 — iteration 12 — COMPLETE — AXIS: the Money spec-to-code oracle
+## Cycle 7: iteration 12: COMPLETE: AXIS: the Money spec-to-code oracle
 
 **RESEARCH:** the queued methodology was "Lean `#eval`-generated
 vectors cross-checking Rust property mirrors". Landing it needed no
 codegen: the spec's functions are computable, so the vector table is
 pinned as `rfl` facts in `Omni/Money.lean` (kernel-checked on every
 build) and mirrored as asserts in
-`crates/ecom-core/tests/money_vector_mirror.rs` — the same numbers
+`crates/ecom-core/tests/money_vector_mirror.rs`: the same numbers
 under two gates. Drift either side turns a gate red; no generator, no
 script, no ADR.
 
@@ -2143,11 +2143,11 @@ script, no ADR.
 cross-scale addition aligning up (£1.250 + £2.50 = £3.750, value-exact);
 exact conversion (£100 → $117.00 at 117/100, the divisibility side
 condition holding); and the two DOCUMENTED divergences pinned rather
-than hidden — `convert`'s integer-rate truncation (spec 11701) vs the
+than hidden: `convert`'s integer-rate truncation (spec 11701) vs the
 engine's exact Decimal product (117.0117), and total `toMinor` (4995)
 vs the iteration-27 fail-closed `to_pence` (None).
 
-**VERDICT: ADOPT as the standing pattern** — the vector mirror is the
+**VERDICT: ADOPT as the standing pattern**: the vector mirror is the
 cheapest honest coupling of spec and code: no extraction pipeline
 (cycle 2's hax verdict stands), no new tooling, and the divergences
 stay visible in both directions. `lake build` clean; 5/5 mirror tests
@@ -2163,18 +2163,18 @@ the restart it was built for); the TRX fallback rate was cached
 unflagged and stablecoins priced through a silent-fallback alias; and
 overpaid crypto payments confirmed without any signal. The cycle's
 transferable rule, sibling to cycles 3–5: **every layer that claims
-must also check, and the check must travel with the value it guards** —
+must also check, and the check must travel with the value it guards** 
 a flag in a side channel, a fingerprint in one layer of three, an
 allowance checked at a gate the PSP never sees, are all the same
 shape: protection that stops at a process boundary. All nine
 landings are in the worktree branch `research-cycle7`; merge order:
 rebase on the parallel session's landings, full gate (chain-tests
-included — iteration 1's boot-patch twin needs `fresh_chain`), then
+included: iteration 1's boot-patch twin needs `fresh_chain`), then
 push.
 
 ---
 
-# CYCLE 8 — opened 2026-10-18 (the follow-ups cycle)
+# CYCLE 8: opened 2026-10-18 (the follow-ups cycle)
 
 The seeded follow-ups from cycle 7, plus the loop's own dangling
 thread. Method unchanged. Cycle 7's ten worktree iterations renumbered
@@ -2184,19 +2184,19 @@ remapped to match.
 
 | # | Axis | Status |
 |---|---|---|
-| 1 | the `hfeas` chase — Stock's unused hypothesis | **landed** |
+| 1 | the `hfeas` chase: Stock's unused hypothesis | **landed** |
 | 2 | `paid_over` ledger record (the alert shipped in cycle 7 iteration 6; the record needs no policy, only the auto-resolution does) | queued |
-| 3 | allowance consumption marker + revocation channel | parked — gated on the fraud-posture decision |
-| 4 | RRF route wiring behind the catalog-size gate | parked — trigger not fired at ~10 SKUs |
-| 5 | cursor pagination | parked — trigger not fired |
+| 3 | allowance consumption marker + revocation channel | parked: gated on the fraud-posture decision |
+| 4 | RRF route wiring behind the catalog-size gate | parked: trigger not fired at ~10 SKUs |
+| 5 | cursor pagination | parked: trigger not fired |
 | 6 | Money oracle extension: model the rate-lock instead of the truncating integer conversion | queued |
 
-## Cycle 8 — iteration 1 — COMPLETE — AXIS: the `hfeas` chase
+## Cycle 8: iteration 1: COMPLETE: AXIS: the `hfeas` chase
 
 Cycle 7 iteration 11's title promised it; the warning was
 `unused variable hfeas` on `head_first_preserves_future`
 (`Omni/Stock.lean`). Reading the proof: the exchange argument uses only
-the success witness `hs₁` and affordability `hm` — the drafted
+the success witness `hs₁` and affordability `hm`: the drafted
 feasibility hypothesis `n ≤ total (a :: rest)` was subsumed by `hs₁`
 itself. **Landed: the hypothesis is dropped, making the theorem
 strictly stronger** (it now holds for every successful head-first
@@ -2205,28 +2205,28 @@ only feasibility compose with `take_some_when_le_total` to discharge
 the witness. `lake build` clean, warning gone.
 
 **Lesson (the reason this chase was worth an iteration):** an unused
-hypothesis is not lint noise — it is a theorem drafted weaker than its
+hypothesis is not lint noise: it is a theorem drafted weaker than its
 own proof needs. The minimal fix is to delete, which strengthens; the
 maximal fix is to find the caller who needs the hypothesis and prove
 the version they actually want.
 
-**Next axis:** the `paid_over` record (iteration 2) — the write half
+**Next axis:** the `paid_over` record (iteration 2): the write half
 of the overpayment signal, no policy required.
 
-## Cycle 8 — iteration 2 — COMPLETE — AXIS: the `paid_over` ledger record
+## Cycle 8: iteration 2: COMPLETE: AXIS: the `paid_over` ledger record
 
-**RESEARCH:** none needed — this is cycle 7 iteration 6's own queued
+**RESEARCH:** none needed: this is cycle 7 iteration 6's own queued
 half, and the field receipt was already in the module (BTCPay persists
 `PaidOver` as additionalStatus; BitPay auto-refunds). The design
 question was scope: the RECORD needs no policy (persisting a fact is
-not resolving it), only the AUTO-RESOLUTION does — so the iteration
+not resolving it), only the AUTO-RESOLUTION does: so the iteration
 lands the record and leaves the resolution policy-gated.
 
 **LAND:**
 - migration `1790000245_payments_paid_over.sql` +
   `payments.paid_over_smallest_units BIGINT` + boot-patch twin
   (convergence enforced by `fresh_chain`);
-- `PaymentRepo::record_paid_over` — status-independent, overwrite-
+- `PaymentRepo::record_paid_over`: status-independent, overwrite-
   on-repeat (a later transfer can deepen the excess), unit-explicit
   (smallest units; the row's `coin` column interprets);
 - poller: writes the excess at the overpayment branch, alongside the
@@ -2237,21 +2237,21 @@ lands the record and leaves the resolution policy-gated.
   `-D warnings` clean.
 
 **Next axis:** the Money oracle's rate-lock extension (cycle 7
-iteration 12's named follow-up) — model the single locked high-
+iteration 12's named follow-up): model the single locked high-
 precision quote instead of the truncating integer-rate conversion, so
 vector 4's divergence narrows to the engine's actual rounding point.
-## Cycle 8 — iteration 3 — COMPLETE — AXIS: the Money oracle rate-lock extension
+## Cycle 8: iteration 3: COMPLETE: AXIS: the Money oracle rate-lock extension
 
-**RESEARCH:** the queued follow-up from cycle 7 iteration 12 — vector
+**RESEARCH:** the queued follow-up from cycle 7 iteration 12: vector
 4 pinned a divergence that inspection showed was the MODEL's fault:
 `convert` truncated an integer-ratio rate, while the engine locks one
 high-precision quote (`fetch_rate` → `FxQuote`), multiplies exactly in
 Decimal, and quantizes ONCE at the target precision with
 `MidpointAwayFromZero` (payments.rs:74 coin division, :227 stablecoin
 multiplication). For positive amounts, midpoint-away-from-zero at
-integer level is half-up — a two-line integer function.
+integer level is half-up: a two-line integer function.
 
-**VERDICT: ADOPT the engine's shape into the model** — `convertRounded`
+**VERDICT: ADOPT the engine's shape into the model**: `convertRounded`
 (num, den, target scale) = exact product, `quantizeHalfUp` once. The
 old `convert` stays (its cycle-2 exactness theorems remain true under
 divisibility); the new function is what the engine actually does.
@@ -2259,7 +2259,7 @@ divisibility); the new function is what the engine actually does.
 **LAND:**
 - `Omni/Money.lean`: `quantizeHalfUp` + `convertRounded` +
   oracle vectors 4' and 6: £100.01 at 117/100 → $117.01 (the
-  divergence closed — the engine's `117.0117.round_dp(2, MidpointAway
+  divergence closed: the engine's `117.0117.round_dp(2, MidpointAway
   FromZero)` agrees), and the half case £2.01 at 50/100 → $1.005 →
   $1.01 (where the rounding rule is the content: the truncating draft
   undercharged the half cent);
@@ -2268,16 +2268,16 @@ divisibility); the new function is what the engine actually does.
   pinned values. Mirror 7/7; clippy `-D warnings` clean; `lake build`
   clean.
 - **Deferred with cause (sibling to `RrfN`'s dominance note)**: the
-  general `convertRounded_exact` theorem — "when `den` divides the
-  exact product, the quantized result equals the exact mantissa" —
+  general `convertRounded_exact` theorem: "when `den` divides the
+  exact product, the quantized result equals the exact mantissa" 
   resisted four proof attempts: `Nat.mul_add_div`'s pattern wants the
   denominator's factor last in the numerator, the scale-up `10^`
   factor fights that position, and omega does not reach variable
   divisors. An earlier draft of this entry claimed the proof "landed
-  first cycle via the div-lemma chain" — it did not; the gate's spec
+  first cycle via the div-lemma chain": it did not; the gate's spec
   phase caught it (the craft note is in the module, with two concrete
   approaches for the next attempt: `Nat.div_add_mod` restructure, or
   `Int.ediv`'s lemma family). What is machine-checked TODAY: the
   concrete vectors (`rfl`) and the engine mirror over the same
-  numbers — the iteration's actual deliverable (the model + its
+  numbers: the iteration's actual deliverable (the model + its
   oracle); the general theorem is polish.
