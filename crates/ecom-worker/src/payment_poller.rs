@@ -688,7 +688,7 @@ impl PaymentPoller {
     /// (refusing would strand the funds), but the excess needs a human
     /// decision — store credit, manual refund, or the queued
     /// `paid_over` ledger column. Same best-effort shape as the partial
-    /// alert (cycle 7 iteration 4).
+    /// alert (cycle 7 iteration 6).
     async fn record_overpayment_alert(
         &self,
         payment: &PendingPayment,

@@ -277,7 +277,7 @@ fn cache_rate_flagged(key: &str, rate: f64, is_fallback: bool) {
     );
 }
 
-// `is_fallback_rate` removed (cycle 7 iteration 3): the flag now
+// `is_fallback_rate` removed (cycle 7 iteration 5): the flag now
 // travels with the quote (`FxQuote`), which removes the TTL race
 // between fetching the rate and checking the flag. Consumers
 // pattern-match on `FxQuote.is_fallback`.

@@ -47,7 +47,7 @@ fn rate_to_decimal(rate: Result<f64, anyhow::Error>, label: &str) -> Result<Deci
 /// guard). The flag travels with the quote itself (`FxQuote`), so there
 /// is no window between fetching and checking — the old
 /// `is_fallback_rate` global lookup could miss after its cache TTL
-/// expired and price a payment at the fallback (cycle 7 iteration 3).
+/// expired and price a payment at the fallback (cycle 7 iteration 5).
 fn live_rate(
     quote: Result<exchange_rates::FxQuote, anyhow::Error>,
     label: &str,

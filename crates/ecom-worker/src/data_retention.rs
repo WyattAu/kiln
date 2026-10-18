@@ -106,7 +106,7 @@ impl DataRetentionWorker {
         // flight, and deleting it would re-open the replay window.
         let webhook_events_deleted = self.delete_old_webhook_events().await?;
         // Idempotency claims: the published retry window is 7 days; older
-        // rows only lock keys (cycle 7 iteration 1).
+        // rows only lock keys (cycle 7 iteration 3).
         let order_idempotency_deleted = self.delete_expired_order_idempotency().await?;
         let audit_archived = self.archive_old_audit_logs().await?;
         let co_purchases_refreshed = self.refresh_co_purchases().await?;

@@ -1,4 +1,4 @@
-//! The spec-to-code oracle mirror (`RESEARCH_LOOP` cycle 7, iteration 10).
+//! The spec-to-code oracle mirror (`RESEARCH_LOOP` cycle 7, iteration 12).
 //!
 //! Every expected value in this file is a kernel-checked fact in
 //! `ecom-engine-spec`'s `Omni/Money.lean` ("Oracle vectors" section).

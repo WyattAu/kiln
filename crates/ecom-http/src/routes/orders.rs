@@ -332,7 +332,7 @@ async fn create_order_inner(
         // Durable claim: first writer wins; concurrent/restarted retries wait
         // for the winner's response. The claim carries the fingerprint so
         // the mismatch check survives the restart that kills the
-        // middleware's Redis state (cycle 7 iteration 1).
+        // middleware's Redis state (cycle 7 iteration 3).
         let claimed = sqlx::query(
             "INSERT INTO order_idempotency (key, fingerprint) VALUES ($1, $2)
              ON CONFLICT (key) DO NOTHING",
@@ -4078,7 +4078,7 @@ mod eta_tests {
     }
 }
 
-/// The durable idempotency fingerprint (cycle 7 iteration 1): canonical
+/// The durable idempotency fingerprint (cycle 7 iteration 3): canonical
 /// under client key order, discriminating across payloads.
 #[cfg(test)]
 mod fingerprint_tests {

@@ -4,7 +4,7 @@
 //! Each rule adds points to a risk score. The total score determines
 //! the risk level: low (< 30), medium (30-59), high (>= 60).
 //!
-//! # Threshold policy (`RESEARCH_LOOP` cycle 7, iteration 2)
+//! # Threshold policy (`RESEARCH_LOOP` cycle 7, iteration 4)
 //!
 //! The 30/60 boundaries are operations policy, not derived values. The
 //! field's derivation rule (Elkan 2001, *The Foundations of Cost-Sensitive
