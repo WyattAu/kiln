@@ -64,7 +64,7 @@ async fn invoice_numbers_cannot_collide() {
         Err(e) => {
             assert!(
                 e.as_database_error()
-                    .is_some_and(|db| db.is_unique_violation()),
+                    .is_some_and(sqlx::error::DatabaseError::is_unique_violation),
                 "expected a unique violation, got: {e}"
             );
         }

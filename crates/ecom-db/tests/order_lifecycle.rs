@@ -18,7 +18,6 @@
 
 use ecom_core::order_status::OrderStatus;
 use ecom_db::repositories::order_repo::OrderRepo;
-use rust_decimal::Decimal;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use uuid::Uuid;
 
