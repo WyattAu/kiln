@@ -185,8 +185,8 @@ gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately — it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
 `brand_chain`, `refund_caps` + `embedding_staleness` + `order_lifecycle`
-(live money-, search-, and lifecycle-safety invariants, run in the
-gate's chain-tests phase), the
++ `invoice_numbers` (live money-, search-, lifecycle-, and compliance-
+safety invariants, run in the gate's chain-tests phase), the
 property-mirror suites (`refund_ledger_props`, `commission_props`,
 `stock_fifo_props`, `allowance_gate_props`, `property_tests`), and the homebite E2E suite (43
 pass; the Stripe test-mode probe needs `STRIPE_SECRET_KEY` exported — the

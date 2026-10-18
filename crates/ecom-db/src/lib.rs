@@ -939,7 +939,15 @@ pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // actions — no longer auto-sent on status change).
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_email_sent_at TIMESTAMPTZ",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_email_sent_at TIMESTAMPTZ",
-        "CREATE INDEX IF NOT EXISTS idx_orders_invoice_number ON orders(invoice_number)",
+        // Invoice numbers are UK-VAT identity: two invoices must never share
+        // one. The number is DERIVED (INV-{order_number}), so uniqueness is
+        // inherited from order_number's UNIQUE constraint — but derived is
+        // not enforced. The partial unique index makes a duplicate invoice
+        // number unrepresentable at the storage layer, and the lookup keeps
+        // its index (a unique index is its own lookup path).
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_invoice_number
+            ON orders (invoice_number) WHERE invoice_number IS NOT NULL",
+        "DROP INDEX IF EXISTS idx_orders_invoice_number",
         // Refund lifecycle columns -- enhanced refund management
         "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ",
         "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS notes TEXT",

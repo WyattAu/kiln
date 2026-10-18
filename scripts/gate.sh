@@ -467,6 +467,15 @@ if activate chain-tests; then
           record_fail chain-tests "order_lifecycle failed"
         fi
 
+        # Compliance safety: invoice numbers are UK-VAT identity — two
+        # invoices can never share a number. Same scratch DB.
+        if cargo nextest run -p ecom-db --test invoice_numbers --locked -- --ignored 2>&1 \
+             | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
+          pass "invoice_numbers: duplicate invoice numbers are unrepresentable"
+        else
+          record_fail chain-tests "invoice_numbers failed"
+        fi
+
         # Trade-services vertical: gated DDL + exclusion constraint +
         # CAS transitions against a live database (ops-service owns its
         # tables outside the chain — this is their only live coverage).
