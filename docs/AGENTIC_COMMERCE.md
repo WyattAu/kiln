@@ -1,4 +1,4 @@
-# Agentic commerce — the `ecom-mcp` surface
+# Agentic commerce: the `ecom-mcp` surface
 
 ## What this is
 
@@ -11,7 +11,7 @@ Context Protocol. Three tools:
 | `get_product` | full detail for one product by slug |
 | `suggest` | autocomplete for a partial query |
 
-This is the **discovery half** of the Agentic Commerce Protocol (ACP) — the
+This is the **discovery half** of the Agentic Commerce Protocol (ACP): the
 open standard Stripe and OpenAI co-developed, spec `2026-04-17`. ACP binds
 merchant checkout to MCP tool discovery, so an ACP-aware agent looks for
 exactly this kind of server. Nothing else in the estate, and nothing in the
@@ -24,7 +24,7 @@ requires delegated payment tokens and a fraud posture; a read-only seam
 should not pretend to have either. Today an agent can find a product and read
 an exact price. It cannot take money.
 
-Cycles 2 and 3 take this further — see `ENGINEERING_LOOP.md`.
+Cycles 2 and 3 take this further: see `ENGINEERING_LOOP.md`.
 
 ## Design decisions worth knowing
 
@@ -37,7 +37,7 @@ infrastructure types, so:
 - `sqlx` never appears in model-visible output.
 
 `crates/ecom-http/src/agent_catalog.rs` is the only place the two worlds
-meet, and it holds no policy — mapping only.
+meet, and it holds no policy: mapping only.
 
 **Prices are strings, always.** The engine's `Money` rule (`Decimal`, never
 `f64`) is enforced at the boundary an agent reads. A float round trip turns
@@ -45,7 +45,7 @@ meet, and it holds no policy — mapping only.
 across the real protocol.
 
 **Absent fields are omitted, not nulled.** An agent reads `null` as
-"known to be missing" — including "free". Absent means unknown.
+"known to be missing": including "free". Absent means unknown.
 
 **Failures are tool-level, not protocol-level.** MCP distinguishes a malformed
 request from a valid request whose tool could not satisfy it. Every failure
@@ -58,7 +58,7 @@ error makes most clients abort the turn.
 context window, and the agent is told to narrow rather than paginate.
 
 **Inactive products are invisible.** `get_by_slug` returns `None` for them,
-indistinguishable from absence — otherwise an agent enumerates the
+indistinguishable from absence: otherwise an agent enumerates the
 unpublished catalog for free.
 
 ## Using it
@@ -93,9 +93,9 @@ cargo nextest run -p ecom-mcp --all-features    # 52 tests
 
 Two layers, and the second one earns its keep:
 
-1. **Unit** (`src/tools.rs`, `src/server.rs`) — limit clamping, truncation of
+1. **Unit** (`src/tools.rs`, `src/server.rs`): limit clamping, truncation of
    a backend that ignores `limit`, error mapping, JSON shape.
-2. **Protocol round trip** (`tests/protocol.rs`) — a real `rmcp` *client* over
+2. **Protocol round trip** (`tests/protocol.rs`): a real `rmcp` *client* over
    an in-memory duplex. This is the layer that catches integration faults: the
    first version of this suite passed 39/52 with an **empty tool list** and
    `METHOD_NOT_FOUND` on every call, because `#[tool_handler]` was missing.
@@ -112,7 +112,7 @@ server until 2.0.0. A semver range would quietly reintroduce the floor.
 
 ## References
 
-- MCP specification — <https://modelcontextprotocol.io/specification/2026-07-28>
-- rmcp — <https://github.com/modelcontextprotocol/rust-sdk>
-- ACP — <https://www.agenticcommerce.dev/> (Apache-2.0, Stripe + OpenAI)
-- Instant Checkout launch — <https://stripe.com/newsroom/news/stripe-openai-instant-checkout>
+- MCP specification: <https://modelcontextprotocol.io/specification/2026-07-28>
+- rmcp: <https://github.com/modelcontextprotocol/rust-sdk>
+- ACP: <https://www.agenticcommerce.dev/> (Apache-2.0, Stripe + OpenAI)
+- Instant Checkout launch: <https://stripe.com/newsroom/news/stripe-openai-instant-checkout>

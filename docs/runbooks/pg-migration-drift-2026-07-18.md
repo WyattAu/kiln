@@ -1,4 +1,4 @@
-# PG migration drift runbook — 2026-07-18
+# PG migration drift runbook: 2026-07-18
 
 This runbook resolves the `column "verified_purchase" does not exist` and
 `column "position"` (from `seo_internal_links`) errors observed in Supabase
@@ -17,7 +17,7 @@ migration. **Both** the engine-code fix and the runbook fix below are needed:
 the migration protects `seo_internal_link_repo.rs`; the code fix protects
 `product_repo.rs`.
 
-## Step 1 — Audit on production
+## Step 1: Audit on production
 
 ```bash
 # 1a. Confirm files are still tracked in git
@@ -36,7 +36,7 @@ psql "$DATABASE_URL" -c "
 "
 ```
 
-## Step 2 — Decision tree
+## Step 2: Decision tree
 
 | Audit result | Action |
 |---|---|
@@ -45,7 +45,7 @@ psql "$DATABASE_URL" -c "
 | One row absent, the other present | Apply only the absent one. The present one was already applied successfully. |
 | Files missing from git | Proceed with Step 4 (backfill recreation). |
 
-## Step 3 — Apply via `sqlx migrate run`
+## Step 3: Apply via `sqlx migrate run`
 
 ```bash
 # 3a. Pre-apply sanity check (run against STAGING first).
@@ -99,7 +99,7 @@ These migrations are safe to apply live: `1700000021` uses `ADD COLUMN IF NOT EX
 additive (no destructive change) and `1750000010` creates a new table (no rows
 exist yet). Expected total downtime per migration: **0 ms.**
 
-## Step 4 — Backfill (if files lost from git)
+## Step 4: Backfill (if files lost from git)
 
 This is the path to take when `1750000010_seo_infrastructure.sql` (or
 `1700000021`) is no longer in `git log`. **Do NOT** push the original file
@@ -167,14 +167,14 @@ CREATE INDEX IF NOT EXISTS idx_seo_internal_links_source
 -- to keep `_sqlx_migrations` history honest about what was applied and when.
 -- NB: companion files 1750000011_seed_seo_internal_links.sql and
 -- 1750000012_seed_seo_glossary.sql add rows (not schema) and remain
--- optional — the schema is functional without them.
+-- optional: the schema is functional without them.
 ```
 
 Both must be authored as part of this PR series if Step 1 confirms the
-originals are lost — author them then re-run Step 2 + Step 3 with the new
+originals are lost: author them then re-run Step 2 + Step 3 with the new
 numbers.
 
-## Step 5 — Post-apply validation
+## Step 5: Post-apply validation
 
 ```sql
 SELECT relname FROM pg_class WHERE relname IN ('product_reviews','seo_internal_links');
@@ -189,4 +189,4 @@ After this runbook completes, the `verified_purchase` and `position`
 42703 errors should disappear from Postgres logs. The `make_interval`,
 `page_views`, and `REFRESH CONCURRENTLY` errors are resolved by
 PR 1 (engine code fixes) and PR 2 (the new `1700000081` migration) of this
-commit series — not by this runbook.
+commit series: not by this runbook.

@@ -16,7 +16,7 @@ The engine now consumes Resend's delivery lifecycle via a signed webhook:
   `email_log.bounce_reason` (diagnostic message on bounces).
   Migration: `1790000007_email_log_delivery_status.sql`.
 - **New repo/port/adapter method**: `update_delivery_status(provider_id,
-  status, bounce_reason)` — hexagonal boundary respected.
+  status, bounce_reason)`: hexagonal boundary respected.
 - **New config**: `RESEND_WEBHOOK_SECRET` (clap env, included in the
   secret-redaction list).
 - **Admin UI**: Communications page renders a delivery badge next to the
@@ -57,6 +57,6 @@ webhooks; consuming them closes the loop.
 ## How it improves the codebase
 
 - Admins see real delivery outcomes instead of a misleading "sent".
-- Bounce diagnostics are one hover away — no Resend dashboard round-trip.
+- Bounce diagnostics are one hover away: no Resend dashboard round-trip.
 - The writer/webhook pair makes `email_log` a complete audit: send attempt,
   provider acceptance, and provider delivery outcome.

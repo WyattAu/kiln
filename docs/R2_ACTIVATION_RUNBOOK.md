@@ -1,4 +1,4 @@
-# R2 media storage — activation runbook
+# R2 media storage: activation runbook
 
 Product images currently live as external URLs (Unsplash) or
 `/uploads/…` on the Render disk. The engine ships an `r2`
@@ -14,7 +14,7 @@ until this is done:
 
 1. dash.cloudflare.com → account `26966ba2f4b3a12cb750cd615c8d0bcf`
    → **R2 Object Storage** → **Purchase R2** (free tier: 10 GB storage,
-   1 M class-A + 10 M class-B ops/month — far above pilot needs).
+   1 M class-A + 10 M class-B ops/month: far above pilot needs).
 2. **Create bucket** `homebite-media`, location **EU (euw)**.
 
 ## 2. Create S3 credentials
@@ -53,5 +53,5 @@ the R2 endpoint is derived from `R2_ACCOUNT_ID` by the engine.)
 - Uploads keep the existing key layout; no DB migration.
 - The placeholder→real-image fallback in the web app
   (`apps/web/src/lib/placeholder.ts`) means vendor dishes upgrade to
-  real photography as images are uploaded — no coordinated cutover.
+  real photography as images are uploaded: no coordinated cutover.
 - `disk` remains the default backend; `r2` is opt-in per deployment.

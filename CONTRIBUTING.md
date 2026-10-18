@@ -21,7 +21,7 @@ cargo clippy --workspace -- -D warnings
 ### Prerequisites
 - Rust 1.85+ (edition 2024)
 - PostgreSQL 16+ (with PostGIS for food-ops)
-- Redis (optional — falls back to in-memory)
+- Redis (optional: falls back to in-memory)
 
 ### Local Development
 ```bash
@@ -59,7 +59,7 @@ cargo fmt --check --all
 
 1. **Port traits** for persistence (not direct SQLx in handlers)
 2. **Adapters** delegate to concrete repositories
-3. **Money** = `ecom_core::Money` only — never `f64` for currency
+3. **Money** = `ecom_core::Money` only: never `f64` for currency
 4. **State machine** transitions via canonical `OrderStatus::transition_to`
 5. **Feature gates** via `BrandConfig.features` (no runtime feature detection)
 

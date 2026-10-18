@@ -1,4 +1,4 @@
-# Abandoned Checkouts — Pre-Order Capture
+# Abandoned Checkouts: Pre-Order Capture
 
 ## What happened
 
@@ -11,9 +11,9 @@ Added server-side capture for checkout intent *before* an order exists. When a v
 - Conversion hook in `POST /api/v1/orders` (`create_order_inner`) marks the open session as converted by `(email, session_id)`.
 - Retention: nightly `DELETE WHERE created_at < now()-90d` via `DataRetentionWorker::purge_expired_checkout_sessions` (90d, matches analytics).
 - Frontend `CheckoutForm.tsx` capture: valid email + 500ms debounce + `hasMarketingConsent()` + non-empty cart, `account-email-wins`, `X-Session-Id: getSessionId()`, UTM/referrer, plus cart sync on `getCartItems()` changes and `X-Session-Id` sent at order creation for conversion.
-- Frontend `AbandonedCheckoutsPage.tsx` — `Abandoned | Converted | All` toggle (frontend-owned, `?status=` param, converted badge, `converted_at`/`converted_order_id` display).
+- Frontend `AbandonedCheckoutsPage.tsx`: `Abandoned | Converted | All` toggle (frontend-owned, `?status=` param, converted badge, `converted_at`/`converted_order_id` display).
 
-No new `order_status` value, no `carts` table — pre-order intent lives in `checkout_sessions`.
+No new `order_status` value, no `carts` table: pre-order intent lives in `checkout_sessions`.
 
 ## Why
 

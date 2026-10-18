@@ -7,7 +7,7 @@
 [![Tests](https://img.shields.io/badge/tests-passing-brightgreen)](#testing)
 [![Miri](https://img.shields.io/badge/Miri-verified-yellow)](#memory-safety)
 
-**Kiln** is a production-ready, memory-safe, hexagonal-commerce engine written in Rust. It powers [KP](https://kp_ecom.example) and [Homebite](https://homebite.example) — two live commerce platforms running on the same engine.
+**Kiln** is a production-ready, memory-safe, hexagonal-commerce engine written in Rust. It powers [KP](https://kp_ecom.example) and [Homebite](https://homebite.example): two live commerce platforms running on the same engine.
 
 ```
 cargo install create-kiln-app
@@ -34,11 +34,11 @@ cd my-store && cargo run -p store-server
 | CLI onboarding | **✓ `create-kiln-app`** | `create-medusa-app` | `docker compose up` | `docker compose up` | Store admin |
 
 **Unique differentiators:**
-- **Only engine with WebSocket + SSE** — all 20 competitors surveyed use webhook-only
-- **Only Rust-based** — guaranteed memory safety, zero-cost abstractions, Miri verification
-- **Only one with 5 fulfilment methods** — Shipment, Collection, Dispatch, Machine, Locker
-- **Only one with built-in food-ops** — dispatch zones, rider tracking, PostGIS, device commands
-- **Only one with multi-brand** — one engine, N brand repos via BrandConfig feature gates
+- **Only engine with WebSocket + SSE**: all 20 competitors surveyed use webhook-only
+- **Only Rust-based**: guaranteed memory safety, zero-cost abstractions, Miri verification
+- **Only one with 5 fulfilment methods**: Shipment, Collection, Dispatch, Machine, Locker
+- **Only one with built-in food-ops**: dispatch zones, rider tracking, PostGIS, device commands
+- **Only one with multi-brand**: one engine, N brand repos via BrandConfig feature gates
 
 ---
 
@@ -147,7 +147,7 @@ One engine supports five fulfilment methods via a pluggable strategy:
 | Method | Status | Use Case |
 |--------|--------|----------|
 | `Shipment` | Stable | Traditional parcel delivery (admin-manual) |
-| `Collection` | Stable | Takeaway — order → pay → ready → collected |
+| `Collection` | Stable | Takeaway: order → pay → ready → collected |
 | `Dispatch` | Stable | Last-mile delivery with PostGIS rider assignment |
 | `Machine` | Scaffold | Vending machine dispense |
 | `Locker` | Scaffold | Food locker deposit + pickup |
@@ -166,9 +166,9 @@ Collected → order.collected → WS → order status
 ### Multi-Brand Architecture
 
 One engine binary supports N brands via `BrandConfig` feature gates:
-- `food_ops` / `food_takeaway` — food-ops vertical
-- `food_delivery` — dispatch + riders
-- `crypto_payments`, `subscriptions`, `b2b_orders` — optional commerce modes
+- `food_ops` / `food_takeaway`: food-ops vertical
+- `food_delivery`: dispatch + riders
+- `crypto_payments`, `subscriptions`, `b2b_orders`: optional commerce modes
 - Each brand gets its own `brand.toml` with identity, feature gates, and shipping zones
 
 ---
@@ -197,7 +197,7 @@ cargo +nightly miri test -p ecom-core --lib
 
 ## Security
 
-- `unsafe_code = deny` — no unsafe anywhere (guaranteed by Rust compiler)
+- `unsafe_code = deny`: no unsafe anywhere (guaranteed by Rust compiler)
 - Admin zone structural guard: fails closed, belt + suspenders
 - CSRF double-submit protection with exempt paths
 - Admission control: load-shedding at 64 concurrent requests (configurable)
@@ -261,7 +261,7 @@ ecom-engine/
 
 ## License
 
-**GPLv3 with plugin exception** — free to use, modify, and self-host. Plugins can be any license (including proprietary). Commercial enterprise features (RBAC, SSO, audit) available under a separate commercial license.
+**GPLv3 with plugin exception**: free to use, modify, and self-host. Plugins can be any license (including proprietary). Commercial enterprise features (RBAC, SSO, audit) available under a separate commercial license.
 
 See [LICENSE](./LICENSE) for details.
 
@@ -282,4 +282,4 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contribution workflow.
 
 ## Acknowledgments
 
-Built with ❤️ by [Kiln](https://kiln.example) — the software company that powers [KP](https://kp_ecom.example) and [Homebite](https://homebite.example).
+Built with ❤️ by [Kiln](https://kiln.example): the software company that powers [KP](https://kp_ecom.example) and [Homebite](https://homebite.example).

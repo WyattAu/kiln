@@ -1,4 +1,4 @@
-# Chat — design (parked until the pilot proves the loop)
+# Chat: design (parked until the pilot proves the loop)
 
 Customer ↔ vendor/kitchen messaging per order over the existing
 realtime spine. Deliberately NOT built yet: support email/phone covers
@@ -10,7 +10,7 @@ build is a straight port when triggered.
 
 - Per-order threads: customer ↔ the fulfilling vendor's staff.
 - No cross-order threads, no broadcast, no marketing channel.
-- Text only (no attachments at launch — moderation surface).
+- Text only (no attachments at launch: moderation surface).
 
 ## Transport
 
@@ -44,9 +44,9 @@ CREATE INDEX idx_chat_order_created ON order_chat_messages (order_id, created_at
 - Window: opens at `paid`, closes 24 h after `collected` (then read-only).
 - Rate limit: 30 messages/hour per sender (reuse the door-open limiter shape).
 - Unread counts: `last_read_at` per participant (one small table, or
-  derive from message ids — decide at build).
+  derive from message ids: decide at build).
 - Moderation: blocklist filter on write; admin hide endpoint (soft delete).
-- Notifications: reuse `status_push` — push "New message about your
+- Notifications: reuse `status_push`: push "New message about your
   order" to the counterpart.
 
 ## Build estimate

@@ -1,4 +1,4 @@
-# Storefront Kit — Design (pre-implementation)
+# Storefront Kit: Design (pre-implementation)
 
 The missing piece of the multi-brand story: every brand hand-builds its
 frontend (homebite: Astro; KP: its own stack), the starter ships **no
@@ -7,8 +7,8 @@ working API. This kit closes that gap.
 
 ## Thesis
 
-A themeable, data-driven storefront — one codebase, zero per-brand
-forks — that renders entirely from `BrandConfig` (already served by
+A themeable, data-driven storefront: one codebase, zero per-brand
+forks: that renders entirely from `BrandConfig` (already served by
 `GET /api/v1/tenant/config`) plus the commerce API. QuestHive's Leptos
 apps prove the estate has the frontend expertise; Leptos (Rust→WASM+SSR)
 also matches the engine's language and lets shared types move into
@@ -17,12 +17,12 @@ frontends accumulate.
 
 ## Why Leptos (and not another Astro clone)
 
-1. **Type sharing** — the storefront consumes generated types from the
+1. **Type sharing**: the storefront consumes generated types from the
    same Rust domain types; a `BrandConfig` field change updates the
    storefront at compile time, not at runtime-discovery.
-2. **Estate expertise** — QuestHive ships a 25-route Leptos WASM app in
+2. **Estate expertise**: QuestHive ships a 25-route Leptos WASM app in
    production today.
-3. **SSR + islands** — SEO-critical pages render server-side (engine
+3. **SSR + islands**: SEO-critical pages render server-side (engine
    already serves OpenAPI; add SSR host in the kit binary or as a
    Leptos SSR Axum service), interactive islands hydrate.
 
@@ -40,9 +40,9 @@ storefront-kit/            (new crate, engine workspace or estate repo)
 
 - **Theming**: `brand.theme` (already a 10-step palette + fonts + radius
   in BrandConfig) maps to CSS custom properties at render time. No fork
-  per brand — tokens only.
+  per brand: tokens only.
 - **Data**: the kit talks to the engine API exclusively (no DB access),
-  so it runs anywhere — beside the engine binary, on Render, on Pages.
+  so it runs anywhere: beside the engine binary, on Render, on Pages.
 - **Feature-driven rendering**: `FeatureFlags` from tenant config gates
   routes/widgets (marketplace vs single-store, crypto rail, blog…)
   exactly as the API already does.
@@ -62,5 +62,5 @@ remains fine); native apps (Tauri shell covers KP-style desktop).
 
 - After E2E 44/44 + the deploy pipeline secrets land (no urgency while
   brands are hand-built and working).
-- Design review with the QuestHive Leptos experience before any code —
+- Design review with the QuestHive Leptos experience before any code 
   they will have opinions on SSR hosting and WASM payload budgets.

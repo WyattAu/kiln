@@ -1,7 +1,7 @@
-# Engine-side v7 Multi-Currency Plan — Parallel Plan
+# Engine-side v7 Multi-Currency Plan: Parallel Plan
 
 **Repo:** `/home/joshua/Dev/ecom-engine` (workspace of 6 crates)
-**Source plan:** [FENA_MULTI_CURRENCY_REPORT.md (v7)](https://github.com/Kiln/ecom-engine) — the customer-side FX consensus
+**Source plan:** [FENA_MULTI_CURRENCY_REPORT.md (v7)](https://github.com/Kiln/ecom-engine): the customer-side FX consensus
 **Crystal-ball upstream:** /home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_ENGINE_PR.md (the file this plan executes)
 **Status:** v7 execution in progress; Phase 1 (migrations + scaffold) drafted, subsequent phases unfilled pending review.
 **Override:** This workspace normally forbids direct edits from brand consumers. The 2026-08 entry in `/home/joshua/Dev/ecom-engine/AGENTS.md` (Agent override log) documents the explicit, scoped permission for this work.
@@ -16,7 +16,7 @@ The working `routes/fena.rs` GBP path is the empirical heartbeat. **No line in t
 
 ---
 
-## Phase 1 — Schema (this turn's deliverable)
+## Phase 1: Schema (this turn's deliverable)
 
 Two new migrations timestamped above the current max (`1753300000_disable_reorder_and_abandoned_cart_emails.sql`):
 
@@ -29,13 +29,13 @@ Plus a safety-net extension to `ecom_db::apply_schema_patches()` so a runtime mi
 
 ---
 
-## Phase 2 — Repository layer
+## Phase 2: Repository layer
 
 ### `crates/ecom-db/src/repositories/order_repo.rs`
 
 1. Extend `OrderRow` (line 17-46) with six new fields:
    ```rust
-   pub display_currency: String,             // CHAR(3) — GBP|EUR|USD|SEK
+   pub display_currency: String,             // CHAR(3): GBP|EUR|USD|SEK
    pub display_total: Decimal,               // NUMERIC(10,2)
    pub fx_rate_locked: Decimal,              // NUMERIC(14,6)
    pub fx_rate_locked_at: DateTime<Utc>,
@@ -50,18 +50,18 @@ Plus a safety-net extension to `ecom_db::apply_schema_patches()` so a runtime mi
 
 Mirrors the existing `repositories/`. Methods:
 
-- `find_today(quote_currency: &str) -> Result<Option<FxRateRow>, sqlx::Error>` — returns the latest GBP→quote rate for today, `None` if no row.
-- `upsert(row: &NewFxRateRow) -> Result<(), sqlx::Error>` — UPSERT by (source, base, quote, as_of) UNIQUE.
-- `list_today() -> Result<Vec<FxRateRow>, sqlx::Error>` — for the public API.
-- `last_fetched() -> Result<Option<DateTime<Utc>>, sqlx::Error>` — health check.
+- `find_today(quote_currency: &str) -> Result<Option<FxRateRow>, sqlx::Error>`: returns the latest GBP→quote rate for today, `None` if no row.
+- `upsert(row: &NewFxRateRow) -> Result<(), sqlx::Error>`: UPSERT by (source, base, quote, as_of) UNIQUE.
+- `list_today() -> Result<Vec<FxRateRow>, sqlx::Error>`: for the public API.
+- `last_fetched() -> Result<Option<DateTime<Utc>>, sqlx::Error>`: health check.
 
 `FxRateRow` is `sqlx::FromRow`. Stores: `source, base_currency, quote_currency, rate, as_of, fetched_at`.
 
 ---
 
-## Phase 3 — Hexagonal wiring
+## Phase 3: Hexagonal wiring
 
-`crates/ecom-http/src/ports.rs` — add `FxRatesPort`:
+`crates/ecom-http/src/ports.rs`: add `FxRatesPort`:
 
 ```rust
 #[async_trait]
@@ -73,13 +73,13 @@ pub trait FxRatesPort: Send + Sync {
 }
 ```
 
-`crates/ecom-http/src/adapters.rs` — add `FxRatesAdapter` that delegates to `FxRatesRepo::new(pool.clone())`.
+`crates/ecom-http/src/adapters.rs`: add `FxRatesAdapter` that delegates to `FxRatesRepo::new(pool.clone())`.
 
-`crates/ecom-http/src/state.rs` — add `fx_rates: Arc<dyn FxRatesPort>` to `AppState`, init via `Arc::new(FxRatesAdapter::new(pool.clone()))` in `build_state`, and add `pub const fn fx_rates_repo(&self) -> &Arc<dyn FxRatesPort> { &self.fx_rates }`.
+`crates/ecom-http/src/state.rs`: add `fx_rates: Arc<dyn FxRatesPort>` to `AppState`, init via `Arc::new(FxRatesAdapter::new(pool.clone()))` in `build_state`, and add `pub const fn fx_rates_repo(&self) -> &Arc<dyn FxRatesPort> { &self.fx_rates }`.
 
 ---
 
-## Phase 4 — Routes
+## Phase 4: Routes
 
 Two new endpoints. They are scoped to FX and live in a new module per existing vertical-slice convention.
 
@@ -111,7 +111,7 @@ let (display_total, fx_rate_locked, fx_rate_locked_at, fx_rate_lock_expires_at, 
     };
 ```
 
-Then bind into `CreateOrderInput`. This is the FX LOCK — once written, the rate is held for 30 min.
+Then bind into `CreateOrderInput`. This is the FX LOCK: once written, the rate is held for 30 min.
 
 ### `crates/ecom-http/src/routes/mod.rs`
 
@@ -140,9 +140,9 @@ This is invoked from `fena::verify_payment` (which we **DO NOT TOUCH**), `gocard
 
 ---
 
-## Phase 5 — Worker
+## Phase 5: Worker
 
-`crates/ecom-worker/src/fx_rate_refresh.rs` — flat file (matches existing `payment_poller.rs`, `subscription_worker.rs`, etc., NOT `jobs/mod.rs`):
+`crates/ecom-worker/src/fx_rate_refresh.rs`: flat file (matches existing `payment_poller.rs`, `subscription_worker.rs`, etc., NOT `jobs/mod.rs`):
 
 ```rust
 pub struct FxRateRefreshConfig { pub ecb_interval_secs: u64, pub boe_interval_secs: u64 }
@@ -156,17 +156,17 @@ The brand binary spawns this alongside `payment_poller` (interval 14:30 UTC + 16
 
 ---
 
-## Phase 6 — Tests + cargo pipeline
+## Phase 6: Tests + cargo pipeline
 
 `cargo nextest run --workspace --lib --locked` (uses nextest per AGENTS.md). New unit tests:
 
-- `order_repo.rs` — extend `#[cfg(test)]` mod to assert OrderRow serializes/deserializes with FX fields; extend fixtures so tests don't break.
-- `fx_rates_repo.rs` — round-trip UPSERT/SELECT; UNIQUE constraint assertion.
-- `payment_pipeline.rs` — drift-check branch: GBP order always passes; EUR order above-tolerance rate returns `409 Conflict`.
+- `order_repo.rs`: extend `#[cfg(test)]` mod to assert OrderRow serializes/deserializes with FX fields; extend fixtures so tests don't break.
+- `fx_rates_repo.rs`: round-trip UPSERT/SELECT; UNIQUE constraint assertion.
+- `payment_pipeline.rs`: drift-check branch: GBP order always passes; EUR order above-tolerance rate returns `409 Conflict`.
 
 ---
 
-## Phase 7 — Strict-check pipeline (the user's literal ask)
+## Phase 7: Strict-check pipeline (the user's literal ask)
 
 ```
 cargo fmt --check --all
@@ -181,21 +181,21 @@ cargo sqlx prepare -- --lib
 
 ## Out-of-scope (per AGENTS.md override log)
 
-- `routes/fena.rs` — DO NOT TOUCH. Working GBP production path; empirically correct.
-- `Cargo.toml` workspace-level dependencies — no new crates needed (reqwest, serde, chrono, rust_decimal, sqlx already present).
-- `ecom-wallet` WASM build — preserve.
-- Bump `Cargo.toml` git-dependency tag from `v1.22.39` to the new tag — this is the consumer's job after PR merge.
+- `routes/fena.rs`: DO NOT TOUCH. Working GBP production path; empirically correct.
+- `Cargo.toml` workspace-level dependencies: no new crates needed (reqwest, serde, chrono, rust_decimal, sqlx already present).
+- `ecom-wallet` WASM build: preserve.
+- Bump `Cargo.toml` git-dependency tag from `v1.22.39` to the new tag: this is the consumer's job after PR merge.
 
 ---
 
 ## Risk register (top 6)
 
-1. **Migration 1753400000 may not apply on a partial-failure deploy** — go through `ecom_db::run_migrations()`. Failure will surface in `_sqlx_migrations`. Use the schema-patch safety net as designed.
+1. **Migration 1753400000 may not apply on a partial-failure deploy**: go through `ecom_db::run_migrations()`. Failure will surface in `_sqlx_migrations`. Use the schema-patch safety net as designed.
 2. **`cargo sqlx prepare` MUST regenerate `.sqlx/` cache** after the migration + the updated SELECTs in `order_repo.rs`. CI sets `SQLX_OFFLINE=true`; stale cache = compile error.
-3. **Drift check at non-GBP confirm path** — must return 409 BEFORE invoicing (`invoice_number_for` + `mark_invoice_sent` would otherwise be invoked). The check belongs in `payment_pipeline::confirm_payment` which is called before invoice generation.
+3. **Drift check at non-GBP confirm path**: must return 409 BEFORE invoicing (`invoice_number_for` + `mark_invoice_sent` would otherwise be invoked). The check belongs in `payment_pipeline::confirm_payment` which is called before invoice generation.
 4. **Existing tests will break** if `OrderRow` gains fields without test fixtures. Plan to extend `apply_schema_patches` with the 6 new columns as IF NOT EXISTS, so test DBs don't fall apart on partial bootstrap.
 5. **Worker file path** is `crates/ecom-worker/src/fx_rate_refresh.rs` (literal flat), NOT `crates/ecom-worker/src/jobs/fx_rate_refresh.rs` discovered in the v1.22.x worker docs.
-6. **Two `unwrap()` instances already tracked as debt** — copy/extend without adding new ones. `-D warnings` clippy rule will catch it.
+6. **Two `unwrap()` instances already tracked as debt**: copy/extend without adding new ones. `-D warnings` clippy rule will catch it.
 
 ---
 
@@ -213,7 +213,7 @@ cargo sqlx prepare -- --lib
 
 ## See also
 
-- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_REPORT.md` — v7 plan (consensus reality).
-- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_ENGINE_PR.md` — crystal-ball this plan executes.
-- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_EXECUTED.md` — kp_ecom Phase 5 surface log.
-- `/home/joshua/Dev/ecom-engine/AGENTS.md` §Agent override log — permission boundary for this work.
+- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_REPORT.md`: v7 plan (consensus reality).
+- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_ENGINE_PR.md`: crystal-ball this plan executes.
+- `/home/joshua/Dev/kp_ecom/docs/FENA_MULTI_CURRENCY_EXECUTED.md`: kp_ecom Phase 5 surface log.
+- `/home/joshua/Dev/ecom-engine/AGENTS.md` §Agent override log: permission boundary for this work.

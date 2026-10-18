@@ -1,8 +1,8 @@
-# Performance baseline — optimization program
+# Performance baseline: optimization program
 
 Harness: `scripts/bench-baseline.sh` (k6 `scripts/load/dinner-rush.js`).
 Gate rule: every perf PR re-runs the harness and pastes before/after here.
-Test rows use `load-test-*@test.local` emails — sweep after each run
+Test rows use `load-test-*@test.local` emails: sweep after each run
 (see script footer for the DELETEs).
 
 ## Baseline: 2026-09-07 (pre-optimization, engine v1.62.5)
@@ -16,7 +16,7 @@ Supabase session pooler eu-west-2, k6 `DURATION=1m RPS_TARGET=20`
 |----------|-----|-----|--------|
 | menu browse (`GET /products?per_page=12`) | 231 ms | 10 255 ms | ✗ (threshold p95<250) |
 | order placement (`POST /orders`) | 159 ms | 11 129 ms | ✗ (threshold p95<600) |
-| order success rate | — | — | ✗ (<0.99 across run) |
+| order success rate |: |: | ✗ (<0.99 across run) |
 
 Sequential (unloaded) probes, same setup:
 
@@ -28,7 +28,7 @@ Sequential (unloaded) probes, same setup:
 
 Reading: single-request latency ≈ 100 ms, dominated by pooler RTT
 (`SELECT 1` alone costs ~90 ms median). Under 70-VU concurrency the p95
-collapses to ~10 s — classic pool-exhaustion queueing (20 connections,
+collapses to ~10 s: classic pool-exhaustion queueing (20 connections,
 15 s acquire timeout) against a remote pooler. This is exactly what
 Phases 1–3 target: pool visibility + pressure signal (done: `pool_stats`
 size/idle/active/utilization, readiness `Degraded` past 85%), then
@@ -41,7 +41,7 @@ singleflight, per-route bulkheads, PgListener push, and pool tuning.
   rejected), `maxVUs` floor (broke `RPS_TARGET<50` runs).
 - 2026-09-07 (pool tuning recon, kp prod env): the real ceiling is the
   **Supabase session pooler, not the app**. Session mode (`:5432`) is
-  capped at `pool_size: 15` client slots project-wide — observed live as
+  capped at `pool_size: 15` client slots project-wide: observed live as
   `(EMAXCONNSESSION)` when a second instance connected (prod pool 10 +
   realtime LISTEN 1 + bench instance ≈ ceiling). Tx mode (`:6543`) is
   **blocked**: Supavisor does not track/deallocate named prepared
@@ -73,16 +73,16 @@ Single-request medians: browse 100 → 65 ms, order 159 → 44 ms.
 Supabase **session pooler caps at 15 clients** (free tier). Config default
 pool of 20 + PgListener breached it under load (EMAXCONNSESSION → 500s).
 Render now runs `DB_MAX_CONNECTIONS=10` (+1 bridge listener = 11, headroom
-for ops psql). **Never bench locally against prod DB while prod is live** —
+for ops psql). **Never bench locally against prod DB while prod is live** 
 the two instances share the 15-client budget. Transaction-pooler (:6543)
 would lift the cap but is blocked on prepared-statement semantics
 (see KP's pool-tuning recon doc).
 
 Prod (Render free tier, 0.1 CPU) at realistic pilot load (RPS 3, 40 VU):
 browse p95 762 ms, order p95 803 ms, errors 1%. The 70-VU bench scenario
-exceeds free-tier capacity by design — scale the plan before scaling
+exceeds free-tier capacity by design: scale the plan before scaling
 traffic. k6 order checks also 400 on `Insufficient stock` once benches
-deplete seeded batches — reseed stock before bench runs.
+deplete seeded batches: reseed stock before bench runs.
 
 ### Fixed along the way
 
@@ -95,7 +95,7 @@ deplete seeded batches — reseed stock before bench runs.
 
 ## Allocator A/B: 2026-09-08 (v1.66.0, jemalloc vs system)
 
-`scripts/ab-allocator.sh` — identical harness (70 VUs, 1m, local instance
+`scripts/ab-allocator.sh`: identical harness (70 VUs, 1m, local instance
 on render-env, `DB_MAX_CONNECTIONS=6`, prod DB shared with live deploy):
 
 | metric | system allocator | jemalloc |
@@ -108,24 +108,24 @@ on render-env, `DB_MAX_CONNECTIONS=6`, prod DB shared with live deploy):
 
 p95s are shared-pooler contention noise (both directions); medians and
 RSS are the signal. Verdict: jemalloc feature **adopted for homebite**
-(Render free tier = 512 MB cap — a 10% peak-RSS cut is material there;
+(Render free tier = 512 MB cap: a 10% peak-RSS cut is material there;
 latency-neutral). Other brands: run the same A/B before enabling.
 
-## Capacity verify: 2026-09-08 — tx-pooler BLOCKED (engine fix needed)
+## Capacity verify: 2026-09-08: tx-pooler BLOCKED (engine fix needed)
 
 Local server (v1.68.1) against Supabase transaction pooler (:6543):
-- after_connect prepared SETs collide (`sqlx_s_1 already exists`) — fixed by
+- after_connect prepared SETs collide (`sqlx_s_1 already exists`): fixed by
   skipping session-guard SETs when port == 6543 (engine v1.68.1).
 - Migrations/schema patches then collide the same way (`sqlx_s_100+`):
   sqlx prepares NAMED statements despite statement_cache_capacity(0) on
   pooled tx-mode sessions. Full fix = engine-wide simple-protocol
-  execution or explicit DEALLOCATE handling — deferred.
+  execution or explicit DEALLOCATE handling: deferred.
 Decision: stay on session pooler (:5432), DB_MAX_CONNECTIONS=10. The
 :6543 path ships disabled; revisit when the statement-handling fix lands.
 
 ## Phase H baseline: 2026-09-12 (engine v1.81.1, CachyOS self-host)
 
-Stack: local docker on cachyos-x8664 (4-core, 7.7G) — postgres
+Stack: local docker on cachyos-x8664 (4-core, 7.7G): postgres
 (postgis+pgvector pg17, Unix-domain-adjacent socket latency), redis,
 api `v1.81.1`. Data = full Supabase restore (139 users / 85 orders).
 Bench: k6 `dinner-rush.js` 1m RPS_TARGET=30 against 127.0.0.1:15434.
@@ -137,21 +137,21 @@ Bench: k6 `dinner-rush.js` 1m RPS_TARGET=30 against 127.0.0.1:15434.
 | single health | ~100 ms median | **~15-20 ms** |
 
 Notes:
-- The Supabase session-pooler RTT (~90 ms per round trip) is gone —
+- The Supabase session-pooler RTT (~90 ms per round trip) is gone 
   the DB hop is now loopback.
 - The 15-connection ceiling is gone (`DB_MAX_CONNECTIONS` raised on
   the box env; local PG has no pooler cap).
 - **Rate-limit discovery**: under 10-30 RPS from one IP the admission
-  layer 429s by design — the bench's residual "failures" are the
+  layer 429s by design: the bench's residual "failures" are the
   limiter, not latency. The old stack never got far enough to hit it.
 - **Bug found + fixed (v1.81.1)**: the order-number generator
-  ({date}-{4 digits}) collided at ~118 orders/day under concurrency —
+  ({date}-{4 digits}) collided at ~118 orders/day under concurrency 
   surfaced as 500s the moment the stack got fast. Now a 6-char
   unambiguous suffix + one collision retry.
 - k6 script updated to satisfy required modifier groups (Wave E1 made
   the flat bench orders correctly 400).
 
-Cutover to this stack awaits the cloudflared tunnel token — see
+Cutover to this stack awaits the cloudflared tunnel token: see
 `homebite_mono/docs/CUTOVER_RUNBOOK.md`.
 
 ## Post-cutover public latency: 2026-09-12 (through the tunnel)
@@ -176,7 +176,7 @@ parse, serde) sits far below the noise floor at pilot traffic. Per the
 baseline discipline, in-process work (simd-json, write-ring, rkyv)
 waits until capacity numbers justify it. What actually moves users now:
 
-1. **Edge caching (one click, biggest user win)** — the engine already
+1. **Edge caching (one click, biggest user win)**: the engine already
    emits `public, max-age=15, s-maxage=60, stale-while-revalidate=30`
    on anonymous listing GETs. Cloudflare needs a zone **Cache Rule** to
    honour it for JSON:

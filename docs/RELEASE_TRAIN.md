@@ -29,7 +29,7 @@ brand repositories via git tags.
 ## Tag lanes
 
 KP's `v1.54.2x` tags are a transitional brand lane cut from `main` after
-the v1.58.x line existed (same code, lower numbers — exact pins, so
+the v1.58.x line existed (same code, lower numbers: exact pins, so
 functionally safe but non-monotonic). **The next KP pin lands on the
 main sequence (`v1.59+`)** and the v1.54 lane retires. Do not cut new
 parallel lanes: all brands consume one monotonic release train.
@@ -49,7 +49,7 @@ behind the current tag by more than one minor line.
 ## Cutting a release
 
 1. `cargo fmt --all && cargo clippy --workspace -- -D warnings`
-2. `cargo nextest run --workspace --lib --locked` — green required.
+2. `cargo nextest run --workspace --lib --locked`: green required.
 3. Tag: `git tag vX.Y.Z -m "summary"`; push `main` + the tag.
 4. Record any deployment-actionable notes (env vars, migrations) in the
    tag message under `COMPAT NOTE:`.
