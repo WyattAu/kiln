@@ -1741,7 +1741,7 @@ the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
 — the definition matches on the tuple, so an undestructured variable
 `l` blocks both unfolding and `split`.
 
-# CYCLE 7 — ten-iteration research program (2026-10-17, worktree branch `research-cycle7`)
+# CYCLE 7 (continued) — the worktree program, iterations 3–12 (2026-10-17, branch `research-cycle7`)
 
 **Cross-session reconciliation, recorded so numbering stays sane.**
 The main checkout ran cycle 6 in parallel ("freshness audits of the
@@ -1780,18 +1780,18 @@ researched "no" is a result; gate green to land):**
 
 | # | Axis | Research target | Status |
 |---|---|---|---|
-| 1 | idempotency keys vs the field | Stripe/Brandur 2017 design, IETF draft-07, Adyen/PayPal/Square retention | banked |
-| 2 | fraud bands vs detection state of the art | calibration (Elkan 2001), conformal coverage, evasion literature | banked |
-| 3 | FX freshness made structural (iter-25 follow-up) | invalid-states-unrepresentable; oracle staleness bounds | queued |
-| 4 | `Omni.Payment` refresh (queued cycle-4 item 5) | ISO 20022 / Stripe PaymentIntent lifecycle | researching |
-| 5 | allowance/ACP delegation | GNAP (RFC 9635), OAuth token exchange (RFC 8693) | researching |
-| 6 | job-queue/DLQ semantics spec module | river/Sidekiq/Temporal retry+DLQ doctrine | researching |
-| 7 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | **landed (iter 7)** |
-| 8 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | **landed (iter 8)** |
-| 9 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | **landed (iter 9, partial)** |
-| 10 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | **landed (iter 10)** |
+| 3 | idempotency keys vs the field | Stripe/Brandur 2017 design, IETF draft-07, Adyen/PayPal/Square retention | banked |
+| 4 | fraud bands vs detection state of the art | calibration (Elkan 2001), conformal coverage, evasion literature | banked |
+| 5 | FX freshness made structural (iter-25 follow-up) | invalid-states-unrepresentable; oracle staleness bounds | queued |
+| 6 | `Omni.Payment` refresh (queued cycle-4 item 5) | ISO 20022 / Stripe PaymentIntent lifecycle | researching |
+| 7 | allowance/ACP delegation | GNAP (RFC 9635), OAuth token exchange (RFC 8693) | researching |
+| 8 | job-queue/DLQ semantics spec module | river/Sidekiq/Temporal retry+DLQ doctrine | researching |
+| 9 | migration/boot-patch dual path | expand-contract doctrine, zero-downtime DDL | **landed (iter 7)** |
+| 10 | order-status machine liveness | Harel statecharts, Microsoft P, TLA+ refinement | **landed (iter 8)** |
+| 11 | hybrid-search fusion verdict + `hfeas` chase | RRF (Cormack 2009) → 2026; why Stock's FEFO hypothesis is unused | **landed (iter 9, partial)** |
+| 12 | Money spec-to-code oracle | Lean `#eval`-generated vectors cross-checking Rust property mirrors | **landed (iter 10)** |
 
-## Cycle 7 — iteration 1 — COMPLETE — AXIS: idempotency keys vs the field
+## Cycle 7 — iteration 3 — COMPLETE — AXIS: idempotency keys vs the field
 
 **RESEARCH (banked):** Stripe's design (Brandur Leach, Feb + Oct 2017;
 docs current 2026): key ≤255 chars, retained ≥24h, `unique (scope, key)`,
@@ -1856,7 +1856,7 @@ auth-extractor seam).
 banked: Elkan 2001 cost-derivation, isotonic/beta calibration,
 conformal coverage, evasion literature).
 
-## Cycle 7 — iteration 2 — COMPLETE — AXIS: fraud bands vs the detection state of the art
+## Cycle 7 — iteration 4 — COMPLETE — AXIS: fraud bands vs the detection state of the art
 
 **RESEARCH (banked):** threshold calibration (Platt 1999; isotonic,
 Zadrozny & Elkan 2002; beta, Kull 2017; scikit-learn
@@ -1897,7 +1897,7 @@ clippy `-D warnings` clean.
 from ledger iteration 25 (the `is_fallback_rate` TTL race; make the
 quote carry its own freshness).
 
-## Cycle 7 — iteration 3 — COMPLETE — AXIS: FX freshness made structural
+## Cycle 7 — iteration 5 — COMPLETE — AXIS: FX freshness made structural
 
 **RESEARCH:** the standing follow-up from ledger iteration 25, plus the
 spec module's own statement (`Omni.Fx`: fail-closed inside the quote —
@@ -1947,7 +1947,7 @@ policy; failure is recoverable (retry in minutes), mispricing is not.
 (research banked: Stripe PaymentIntent lifecycle, ISO 20022 pacs.002
 status codes, BitPay/BTCPay crypto doctrine).
 
-## Cycle 7 — iteration 4 — COMPLETE — AXIS: `Omni.Payment` refresh (the queued cycle-4 item)
+## Cycle 7 — iteration 6 — COMPLETE — AXIS: `Omni.Payment` refresh (the queued cycle-4 item)
 
 **RESEARCH (banked):** Stripe's lifecycle — `succeeded`/`canceled`
 terminal, failure NON-terminal (returns to
@@ -1989,7 +1989,7 @@ human decision (store credit vs manual refund), so ops gets the signal.
 **Next axis:** allowance/ACP delegation vs GNAP (research banked:
 RFC 9635, RFC 8693/9068, RAR spend-caps, macaroons/Biscuit).
 
-## Cycle 7 — iteration 5 — COMPLETE — AXIS: allowance/ACP vs the delegation field
+## Cycle 7 — iteration 7 — COMPLETE — AXIS: allowance/ACP vs the delegation field
 
 **RESEARCH (banked):** ACP allowance fields unchanged through the 2026
 revisions (2026-04-17 stable); GNAP is RFC 9635 (October 2024, not
@@ -2016,7 +2016,41 @@ clean.
 **Next axis:** job-queue/DLQ semantics as a spec module (research
 banked: Sidekiq/River/Oban states, SQS redrive, Newcombe CACM 2015).
 
-## Cycle 7 — iteration 7 — COMPLETE — AXIS: the dual schema path as a convergence contract
+## Cycle 7 — iteration 8 — COMPLETE — AXIS: the job-queue module, written spec-first
+
+**RESEARCH (banked):** retry/backoff doctrine (Brooker full jitter
+2015/2023; Finagle retry budgets); DLQ semantics across Sidekiq (dead
+set preserves payload + error), SQS (maxReceiveCount, no error
+metadata), River/Oban (distinct retryable/discarded/cancelled +
+per-attempt error arrays), Temporal (no DLQ; event history); formal
+side: Newcombe et al. CACM 2015 — liveness claims hold under fairness;
+no published formal retry+DLQ spec exists. It's a gap, and it is ours
+to fill.
+
+**VERDICT: ADOPT spec-first** (the `Omni.Allowance` precedent): the
+three field-loading properties become theorems; jitter/budgets/retention
+are documented policy, not theorems. Effect-at-most-once is explicitly
+NOT claimed — it is `Omni.Idempotency`'s lease contract, and the
+pointer is written into the module.
+
+**LAND:** new `Omni.JobQueue` (spec worktree; re-exported from the
+root): `Job`/`Outcome`/`Disposition` + `stepJob`, and four theorems —
+`dead_carries_last_error` (the DLQ row's receipt is the LAST failed
+attempt's), `dead_record_exhausted` (dead ⇒ `attempts = max_attempts`,
+derived from constructor disjointness), `retry_advances_and_preserves`
+(counter strictly advances, identity preserved — constructive
+termination), `success_is_final`. The engine's Redis `job_queue` is
+NOT yet wired to a shared decision function — that is the queued next
+step and the module says so honestly. `lake build` clean (proof
+iterations: two — the lesson recorded in the ledger is that
+structure-injectivity simp is brittle where constructor disjointness
+is exact).
+
+**Next axis:** migration/boot-patch dual path (research banked:
+parallel-change doctrine, pg-schema-diff, sqlx checksum-stall
+issue #3794).
+
+## Cycle 7 — iteration 9 — COMPLETE — AXIS: the dual schema path as a convergence contract
 
 **RESEARCH (banked):** parallel change (Sato, martinfowler.com 2014,
 expand→migrate→contract); drift detect-and-fail (`sqitch-check`,
@@ -2040,7 +2074,7 @@ Doc-only by design. `lake build` clean.
 **Next axis:** order-status acyclicity (research banked: Harel 1987,
 Newcombe CACM 2015, the chart-as-data practice).
 
-## Cycle 7 — iteration 8 — COMPLETE — AXIS: order-status acyclicity
+## Cycle 7 — iteration 10 — COMPLETE — AXIS: order-status acyclicity
 
 **RESEARCH (banked):** Harel 1987's hierarchy/orthogonality pay off
 only when behavior factors into independent dimensions (not here —
@@ -2063,7 +2097,7 @@ policy edits, not decorative. `lake build` clean, one proof cycle.
 **Next axis:** hybrid-search fusion verdict (research banked: Cormack
 2009 through the 2026 vector-DB defaults).
 
-## Cycle 7 — iteration 9 — PARTIAL — AXIS: hybrid-search fusion verdict
+## Cycle 7 — iteration 11 — PARTIAL — AXIS: hybrid-search fusion verdict
 
 **RESEARCH (banked):** RRF is Cormack/Clarke/Buettcher SIGIR 2009 —
 k=60 an unturned robust default, MAP flat over k ∈ 0..500; Qdrant 2025
@@ -2094,7 +2128,7 @@ for the module's owner rather than touched across lanes.
 only remaining axis; methodology: generate Rust property-test vectors
 from Lean `#eval`).
 
-## Cycle 7 — iteration 10 — COMPLETE — AXIS: the Money spec-to-code oracle
+## Cycle 7 — iteration 12 — COMPLETE — AXIS: the Money spec-to-code oracle
 
 **RESEARCH:** the queued methodology was "Lean `#eval`-generated
 vectors cross-checking Rust property mirrors". Landing it needed no
@@ -2138,36 +2172,43 @@ rebase on the parallel session's landings, full gate (chain-tests
 included — iteration 1's boot-patch twin needs `fresh_chain`), then
 push.
 
-## Cycle 7 — iteration 6 — COMPLETE — AXIS: the job-queue module, written spec-first
+---
 
-**RESEARCH (banked):** retry/backoff doctrine (Brooker full jitter
-2015/2023; Finagle retry budgets); DLQ semantics across Sidekiq (dead
-set preserves payload + error), SQS (maxReceiveCount, no error
-metadata), River/Oban (distinct retryable/discarded/cancelled +
-per-attempt error arrays), Temporal (no DLQ; event history); formal
-side: Newcombe et al. CACM 2015 — liveness claims hold under fairness;
-no published formal retry+DLQ spec exists. It's a gap, and it is ours
-to fill.
+# CYCLE 8 — opened 2026-10-18 (the follow-ups cycle)
 
-**VERDICT: ADOPT spec-first** (the `Omni.Allowance` precedent): the
-three field-loading properties become theorems; jitter/budgets/retention
-are documented policy, not theorems. Effect-at-most-once is explicitly
-NOT claimed — it is `Omni.Idempotency`'s lease contract, and the
-pointer is written into the module.
+The seeded follow-ups from cycle 7, plus the loop's own dangling
+thread. Method unchanged. Cycle 7's ten worktree iterations renumbered
+3–12 in the ledger above (the parallel session's cycle-7 iterations
+1–2 keep their numbers); the spec and engine cross-references were
+remapped to match.
 
-**LAND:** new `Omni.JobQueue` (spec worktree; re-exported from the
-root): `Job`/`Outcome`/`Disposition` + `stepJob`, and four theorems —
-`dead_carries_last_error` (the DLQ row's receipt is the LAST failed
-attempt's), `dead_record_exhausted` (dead ⇒ `attempts = max_attempts`,
-derived from constructor disjointness), `retry_advances_and_preserves`
-(counter strictly advances, identity preserved — constructive
-termination), `success_is_final`. The engine's Redis `job_queue` is
-NOT yet wired to a shared decision function — that is the queued next
-step and the module says so honestly. `lake build` clean (proof
-iterations: two — the lesson recorded in the ledger is that
-structure-injectivity simp is brittle where constructor disjointness
-is exact).
+| # | Axis | Status |
+|---|---|---|
+| 1 | the `hfeas` chase — Stock's unused hypothesis | **landed** |
+| 2 | `paid_over` ledger record (the alert shipped in cycle 7 iteration 6; the record needs no policy, only the auto-resolution does) | queued |
+| 3 | allowance consumption marker + revocation channel | parked — gated on the fraud-posture decision |
+| 4 | RRF route wiring behind the catalog-size gate | parked — trigger not fired at ~10 SKUs |
+| 5 | cursor pagination | parked — trigger not fired |
+| 6 | Money oracle extension: model the rate-lock instead of the truncating integer conversion | queued |
 
-**Next axis:** migration/boot-patch dual path (research banked:
-parallel-change doctrine, pg-schema-diff, sqlx checksum-stall
-issue #3794).
+## Cycle 8 — iteration 1 — COMPLETE — AXIS: the `hfeas` chase
+
+Cycle 7 iteration 11's title promised it; the warning was
+`unused variable hfeas` on `head_first_preserves_future`
+(`Omni/Stock.lean`). Reading the proof: the exchange argument uses only
+the success witness `hs₁` and affordability `hm` — the drafted
+feasibility hypothesis `n ≤ total (a :: rest)` was subsumed by `hs₁`
+itself. **Landed: the hypothesis is dropped, making the theorem
+strictly stronger** (it now holds for every successful head-first
+take, whatever made it succeed); the doc records that callers holding
+only feasibility compose with `take_some_when_le_total` to discharge
+the witness. `lake build` clean, warning gone.
+
+**Lesson (the reason this chase was worth an iteration):** an unused
+hypothesis is not lint noise — it is a theorem drafted weaker than its
+own proof needs. The minimal fix is to delete, which strengthens; the
+maximal fix is to find the caller who needs the hypothesis and prove
+the version they actually want.
+
+**Next axis:** the `paid_over` record (iteration 2) — the write half
+of the overpayment signal, no policy required.
