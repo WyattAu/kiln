@@ -631,6 +631,20 @@ impl PaymentPoller {
                 // decision. Silent acceptance was the pre-cycle-7 bug.
                 self.record_overpayment_alert(payment, tx_value, expected_smallest)
                     .await;
+                // Durable half: persist the excess (cycle 8 iteration 2).
+                // The poller is the only writer; overwrite-on-repeat is
+                // correct (a later transfer can deepen the excess).
+                let excess = i64::try_from(tx_value - expected_smallest).unwrap_or(i64::MAX);
+                if let Err(e) = PaymentRepo::new(self.pool.clone())
+                    .record_paid_over(payment.id, excess)
+                    .await
+                {
+                    tracing::warn!(
+                        payment_id = %payment.id,
+                        error = %e,
+                        "failed to persist paid_over excess (alert already sent)"
+                    );
+                }
             }
             self.update_confirmations(
                 payment.id,

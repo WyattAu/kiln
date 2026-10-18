@@ -355,6 +355,10 @@ pub const AUTH_PATCH_STATEMENTS: &[&str] = &[
     // chain stalls create this table via the patch above, without the
     // fingerprint column the route's mismatch check now requires.
     "ALTER TABLE public.order_idempotency ADD COLUMN IF NOT EXISTS fingerprint TEXT",
+    // Boot-patch twin of 1790000245: the paid-over record (cycle 8
+    // iteration 2) must exist on long-lived databases too — the poller
+    // writes it unconditionally on overpayment.
+    "ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS paid_over_smallest_units BIGINT",
     "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
             balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\

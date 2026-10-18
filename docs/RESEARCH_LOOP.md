@@ -2212,3 +2212,31 @@ the version they actually want.
 
 **Next axis:** the `paid_over` record (iteration 2) — the write half
 of the overpayment signal, no policy required.
+
+## Cycle 8 — iteration 2 — COMPLETE — AXIS: the `paid_over` ledger record
+
+**RESEARCH:** none needed — this is cycle 7 iteration 6's own queued
+half, and the field receipt was already in the module (BTCPay persists
+`PaidOver` as additionalStatus; BitPay auto-refunds). The design
+question was scope: the RECORD needs no policy (persisting a fact is
+not resolving it), only the AUTO-RESOLUTION does — so the iteration
+lands the record and leaves the resolution policy-gated.
+
+**LAND:**
+- migration `1790000245_payments_paid_over.sql` +
+  `payments.paid_over_smallest_units BIGINT` + boot-patch twin
+  (convergence enforced by `fresh_chain`);
+- `PaymentRepo::record_paid_over` — status-independent, overwrite-
+  on-repeat (a later transfer can deepen the excess), unit-explicit
+  (smallest units; the row's `coin` column interprets);
+- poller: writes the excess at the overpayment branch, alongside the
+  alert (alert = ephemeral, record = durable; write failure logs and
+  never breaks the poll cycle);
+- spec: `Omni/Payment.lean`'s over/underpayment section records the
+  two-step landing; `lake build` clean; 152/152 worker tests; clippy
+  `-D warnings` clean.
+
+**Next axis:** the Money oracle's rate-lock extension (cycle 7
+iteration 12's named follow-up) — model the single locked high-
+precision quote instead of the truncating integer-rate conversion, so
+vector 4's divergence narrows to the engine's actual rounding point.

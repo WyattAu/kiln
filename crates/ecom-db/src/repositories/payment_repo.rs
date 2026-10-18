@@ -98,6 +98,24 @@ impl PaymentRepo {
         Self { pool }
     }
 
+    /// Record an overpayment's excess (in the coin's smallest units) on a
+    /// confirmed payment — the durable half of the overpayment signal
+    /// (cycle 8 iteration 2; the alert is the ephemeral half). The write
+    /// is status-independent and deliberately overwrite-on-repeat: a
+    /// second late transfer that deepens the excess re-records it.
+    pub async fn record_paid_over(
+        &self,
+        payment_id: Uuid,
+        excess_smallest_units: i64,
+    ) -> Result<u64, sqlx::Error> {
+        sqlx::query("UPDATE payments SET paid_over_smallest_units = $2 WHERE id = $1")
+            .bind(payment_id)
+            .bind(excess_smallest_units)
+            .execute(&self.pool)
+            .await
+            .map(|r| r.rows_affected())
+    }
+
     /// Find a pending order by its secure token, returning `(id, status, total)`.
     pub async fn find_pending_order_by_token(
         &self,
