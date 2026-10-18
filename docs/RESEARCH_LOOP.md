@@ -2213,6 +2213,43 @@ the version they actually want.
 **Next axis:** the `paid_over` record (iteration 2) — the write half
 of the overpayment signal, no policy required.
 
+## Cycle 8 — iteration 3 — COMPLETE — AXIS: the Money oracle rate-lock extension
+
+**RESEARCH:** the queued follow-up from cycle 7 iteration 12 — vector
+4 pinned a divergence that inspection showed was the MODEL's fault:
+`convert` truncated an integer-ratio rate, while the engine locks one
+high-precision quote (`fetch_rate` → `FxQuote`), multiplies exactly in
+Decimal, and quantizes ONCE at the target precision with
+`MidpointAwayFromZero` (payments.rs:74 coin division, :227 stablecoin
+multiplication). For positive amounts, midpoint-away-from-zero at
+integer level is half-up — a two-line integer function.
+
+**VERDICT: ADOPT the engine's shape into the model** — `convertRounded`
+(num, den, target scale) = exact product, `quantizeHalfUp` once. The
+old `convert` stays (its cycle-2 exactness theorems remain true under
+divisibility); the new function is what the engine actually does.
+
+**LAND:**
+- `Omni/Money.lean`: `quantizeHalfUp` + `convertRounded` +
+  `convertRounded_exact` (exactness survives the quantize — the
+  divisibility side condition recovers the exact mantissa, connecting
+  the new function to the cycle-2 theorems);
+- oracle vectors 4' and 6: £100.01 at 117/100 → $117.01 (the
+  divergence closed — the engine's `117.0117.round_dp(2, MidpointAway
+  FromZero)` agrees), and the half case £2.01 at 50/100 → $1.005 →
+  $1.01 (where the rounding rule is the content: the truncating draft
+  undercharged the half cent);
+- Rust mirror: 2 new tests asserting the engine's exact product +
+  `MidpointAwayFromZero` quantization produce precisely the spec's
+  pinned values. Mirror 7/7; clippy `-D warnings` clean; `lake build`
+  clean — the `convertRounded_exact` proof landed first cycle via the
+  div-lemma chain (`Nat.mul_div_mul_left` + `Nat.mul_add_div`), the
+  bracket/error-bound version deliberately deferred (variable-divisor
+  omega limits; named follow-up).
+
+**Next axis:** open — the remaining queue is parked behind triggers
+(fraud posture, catalog size) or needs its own session.
+
 ## Cycle 8 — iteration 2 — COMPLETE — AXIS: the `paid_over` ledger record
 
 **RESEARCH:** none needed — this is cycle 7 iteration 6's own queued

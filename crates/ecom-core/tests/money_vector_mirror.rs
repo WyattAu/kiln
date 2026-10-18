@@ -65,3 +65,28 @@ fn oracle_fractional_penny_refused() {
     let money = Amounted::<Gbp>::from_decimal(d(4995, 3));
     assert_eq!(money.to_pence(), None);
 }
+
+/// Vectors 4'/6 — the rate-lock model (cycle 8 iteration 3): the
+/// spec's `convertRounded` quantizes the exact product half-up at the
+/// target scale, which is exactly the engine's stablecoin path
+/// (`round_dp_with_strategy(2, MidpointAwayFromZero)`). Vector 4's
+/// divergence is closed by the model, not by the engine.
+#[test]
+fn oracle_convert_rate_lock_quantizes_half_up() {
+    let raw = d(10_001, 2).checked_mul(d(117, 2)).expect("positive");
+    assert_eq!(raw, d(1_170_117, 4));
+    assert_eq!(
+        raw.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero),
+        d(11_701, 2)
+    );
+}
+
+#[test]
+fn oracle_convert_half_case_rounds_up() {
+    let raw = d(201, 2).checked_mul(d(50, 2)).expect("positive");
+    assert_eq!(raw, d(1_005, 3));
+    assert_eq!(
+        raw.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero),
+        d(101, 2)
+    );
+}
