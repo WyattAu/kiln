@@ -2346,17 +2346,53 @@ name the trigger that revives it. The gate's own spec phase earned its
 keep this cycle by catching a draft entry that claimed a proof had
 landed when it had not.
 
-## Cycle 9 queue (named, none started)
+## Cycle 9: opened 2026-10-19 (the correspondence-audit cycle)
+
+Cycle 9's theme: every spec claim that says "mirrored from the engine"
+gets verified against the engine, in both directions. Opened with the
+worktrees quiet, the parallel session's cycle 6/7 landings merged, and
+the full gate green on cycle 8's final tree.
+
+## Cycle 9: iteration 1: COMPLETE: AXIS: the JobQueue max-attempts correspondence
+
+**The find:** `Omni.JobQueue` claimed `maxAttempts = 5` "mirrored from
+the engine's job_queue configuration". The engine's `job_queue.rs` has
+`MAX_RETRIES: u32 = 3`, and the counting is retries-after-initial:
+three total executions before dead-letter, not five. The spec's
+flagship "mirrored" claim was false on its central constant, written
+spec-first without the verification its own doc promised.
+`email_queue.rs` independently carries `MAX_RETRIES = 3`, so the bound
+is estate-consistent at 3.
+
+**LAND:** spec `maxAttempts` 5 to 3 with the citation added to the doc
+string (job_queue.rs MAX_RETRIES; email_queue corroborates). The
+theorems are general over `maxAttempts`, so no proof churn: `lake
+build` clean. The engine side needs no change: 3 is the engine's
+deliberate choice, and the model now mirrors it.
+
+**Method lesson, recorded:** a spec module written "spec-first" may
+not claim "mirrored from the engine" until the correspondence is
+checked. The claim of mirroring is itself a citation, and citations
+get verified.
+
+**Next axis:** the engine's job_queue dead-letter semantics vs the
+model's `stepJob` (the attempts-plus-one counting at the dequeue
+boundary), then the remaining "mirrored" claims in the audit.
+
+## Cycle 9 queue (revised)
 
 1. Fraud posture decision (estate owner) unblocks the allowance
    consumption marker and revocation channel.
 2. Catalog size past the retrieval window unblocks RRF route wiring.
-3. The Money oracle's remaining general theorem (the Int-level cast
-   bracket), now that the div-lemma chain pattern is recorded.
+3. The Int-level cast bracket: closed as obsolete (the landed
+   `convertRounded_exact` restructured the statement to the Nat level,
+   bypassing the cast entirely).
 4. Upstream PR candidates from the fork: the OpenMetrics exposition
    route, generalizable onto opentelemetry-prometheus.
 5. Phase 0 of the Matrix deployment (NAS runbook in the dotfiles'
    `truenas-matrix/`) unblocks live homeserver dogfooding.
+6. The remaining "mirrored from the engine" claims audit (this
+   cycle's theme, iteration 2 onward).
 
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
