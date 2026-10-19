@@ -2300,7 +2300,7 @@ divisibility); the new function is what the engine actually does.
   numbers: the iteration's actual deliverable (the model + its
   oracle); the general theorem is polish.
 
-## Cycle 8 — iteration 4 — COMPLETE — AXIS: the deferred exactness theorem lands
+## Cycle 8: iteration 4: COMPLETE: AXIS: the deferred exactness theorem lands
 
 The named follow-up from iteration 3, closed in one focused pass.
 `quantizeHalfUp_exact` (landed iteration 3) is the lemma the deferred
