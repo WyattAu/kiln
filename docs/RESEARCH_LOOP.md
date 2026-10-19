@@ -1741,23 +1741,23 @@ the ledger with `obtain ⟨claimed, done⟩ := l` BEFORE `simp only [claim]`
  the definition matches on the tuple, so an undestructured variable
 `l` blocks both unfolding and `split`.
 
-# CYCLE 7 — MAIN-CHECKOUT ADDENDUM: the checkout lock window (2026-10-18)
+# CYCLE 7: MAIN-CHECKOUT ADDENDUM: the checkout lock window (2026-10-18)
 
 **Numbering reconciliation.** The worktree branch `research-cycle7`
 carries the parallel session's cycle-7 iterations 3-12 (see the block
-below). The iteration landed here — the checkout lock window in
-`Omni/Fx.lean` — is a separate main-checkout entry, numbered apart to
+below). The iteration landed here: the checkout lock window in
+`Omni/Fx.lean`: is a separate main-checkout entry, numbered apart to
 keep both ledgers readable.
 
 The age gate modelled the quote's observation freshness; the engine's
-second, coarser bound — the 30-minute checkout lock
-(`fx_rate_locked_at` + `fx_rate_lock_expires_at` on every order row) —
+second, coarser bound: the 30-minute checkout lock
+(`fx_rate_locked_at` + `fx_rate_lock_expires_at` on every order row) 
 was unmodelled. Landed in `Omni/Fx.lean`: `CheckoutLock` + `settle`
-with the three boundary theorems — fail-closed after expiry, an
+with the three boundary theorems: fail-closed after expiry, an
 **inclusive** boundary at the expiry second (the engine compares
 `now <= expires_at`; an exclusive model would strand payments one
 second early), and `settle_in_window_uses_locked_rate` (the lock pins
-the rate — never a re-quote, never the fallback).
+the rate: never a re-quote, never the fallback).
 
 # CYCLE 7 (continued): the worktree program, iterations 3–12 (2026-10-17, branch `research-cycle7`)
 
