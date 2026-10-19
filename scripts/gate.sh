@@ -96,6 +96,7 @@ PHASES=(
   "commerce-only"
   "tests"
   "inventory"
+  "docs-style"
   "spec"
   "chain-tests"
   "teardown"
@@ -110,7 +111,7 @@ usage: scripts/gate.sh [--fast] [--from PHASE] [--list]
   --from PHASE   resume at PHASE
   --list         print the phase order and exit
 
-phases: fingerprint fmt clippy commerce-only tests inventory spec chain-tests teardown verdict
+phases: fingerprint fmt clippy commerce-only tests inventory docs-style spec chain-tests teardown verdict
 EOF
 }
 
@@ -360,6 +361,20 @@ PYEOF
       record_fail inventory "$AGENTS_MD test inventory is incomplete — add the missing crates"
     fi
   fi
+fi
+
+# ── 6c. documentation style: DOC-STYLE rule 1 (no em-dash) ──
+#
+# [DOC-STYLE.md](https://github.com/WyattAu/engineering-standards) rule 1:
+# the em-dash character does not appear in any tracked Markdown document.
+# Zero tolerance; the sweep procedure is one sed (see DOC-STYLE §4).
+
+phase "docs-style"
+DOCS_DIRTY=$(git ls-files -- '*.md' | xargs -r grep -l -- $'\u2014' 2>/dev/null || true)
+if [[ -n "$DOCS_DIRTY" ]]; then
+  record_fail docs-style "em-dash found in Markdown documents (DOC-STYLE rule 1, sweep per DOC-STYLE §4): $DOCS_DIRTY"
+else
+  pass "no em-dash in tracked Markdown documents"
 fi
 
 # ── 6b. the Lean spec builds ────────────────────────────────────────────────
