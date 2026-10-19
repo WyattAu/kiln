@@ -2328,3 +2328,33 @@ and the engine's Markdown tree.
 
 **Next axis:** open. The queue is parked behind triggers; the loop
 resumes when a trigger fires or a new axis is named.
+
+## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
+
+The spec's oldest named follow-up (the `RrfN` dominance note, standing
+since the oracle-vectors iteration): for a fixed document, APPENDING an
+appearance to its fold never decreases the fused score. Landed in
+`Omni/RrfN.lean` as four declarations: `addFrac_zero_left` (the empty
+fold identity), `addFrac_assoc` (sum grouping, closed by AC-normalizing
+`simp` plus `omega` over the monomial atoms), `foldScore_append` (the
+tail-append identity, by induction with the cons-cons equation
+ordering), and `foldScore_append_ge` (the dominance corollary via
+`fracGe_addFrac_right`). The DOMINANCE theorem proper stays refused:
+the rank-1-singleton counterexample denies it unconditionally, and the
+hypothesis structure that would revive it is exactly what the
+counterexample names.
+
+Craft findings: (1) `simp only [foldScore]` does not unfold a
+`foldScore` whose list argument is an `append` application (the
+equations are constructor-ordered), so the cons-cons case needed the
+append reduced first and the unfold order `ih` before the equation
+rewrites; (2) `addFrac_assoc`'s residual after the AC-normalizing simp
+was pure additive reassociation of monomial atoms, which `omega` closes
+(the monomials are atoms; the goal is linear in them). Also: an
+em-dash re-sweep was needed twice this cycle: the parallel session's
+prose reintroduces them, and the docs-style gate phase now catches
+that at the source.
+
+**Next axis:** open. Parked axes unchanged (fraud posture, catalog
+size, pagination demand, the Money oracle's general cast-lemma
+follow-up is now CLOSED).
