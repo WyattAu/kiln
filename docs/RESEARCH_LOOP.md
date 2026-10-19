@@ -2299,3 +2299,32 @@ divisibility); the new function is what the engine actually does.
   concrete vectors (`rfl`) and the engine mirror over the same
   numbers: the iteration's actual deliverable (the model + its
   oracle); the general theorem is polish.
+
+## Cycle 8 — iteration 4 — COMPLETE — AXIS: the deferred exactness theorem lands
+
+The named follow-up from iteration 3, closed in one focused pass.
+`quantizeHalfUp_exact` (landed iteration 3) is the lemma the deferred
+`convertRounded_exact` needed: the corollary is `have h :=
+quantizeHalfUp_exact ...; unfold Money.convertRounded; rw [h]` plus a
+projection `rfl`. Two craft findings recorded in the module:
+
+1. **The statement's own ascription was the first blocker.** The RHS
+   `((prod) / den : Int)` elaborates as an *Int division of coerced
+   operands* (Int's `Div` instance fires at the expected-type
+   position), producing a goal the quantize rewrite can never match.
+   The fix: coerce the whole Nat division explicitly,
+   `↑((prod) / den)`.
+2. **A stale ledger claim corrected.** Iteration 3's entry said the
+   proof "landed first cycle via the div-lemma chain". It did not: the
+   gate's spec phase caught the broken draft, and the committed
+   iteration-3 state had the theorem deleted (the cleanup regex that
+   removed the failing `convertRounded_exact` also swallowed
+   `quantizeHalfUp_exact`). This iteration re-landed both.
+
+Also swept: the em-dash purge per
+[DOC-STYLE](https://github.com/WyattAu/engineering-standards) reached
+the spec estate (17 `Omni/*.lean` + 8 root documents, zero remaining)
+and the engine's Markdown tree.
+
+**Next axis:** open. The queue is parked behind triggers; the loop
+resumes when a trigger fires or a new axis is named.
