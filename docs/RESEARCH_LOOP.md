@@ -2329,6 +2329,35 @@ and the engine's Markdown tree.
 **Next axis:** open. The queue is parked behind triggers; the loop
 resumes when a trigger fires or a new axis is named.
 
+## Cycle 8 conclusion
+
+Five iterations, one per session-sized slice, all full-gate-green on
+the worktree branch (validity valid, 1010 lib tests, 52 MCP tests,
+chain-tests on live Postgres). The cycle's shape: two quantization
+theorems landed in the spec (`quantizeHalfUp_exact`,
+`convertRounded_exact` after one honest deferral-and-return), three
+engine defects closed (the idempotency replay gap, the TRX unflagged
+fallback, silent overpayment acceptance), two verdicts documented with
+receipts, and one new spec module (`Omni.JobQueue`). The cycle's
+transferable rule, extending cycles 3 through 7's sequence: a
+protection that stops at a process boundary is not a protection; every
+guard must travel with the value it guards, and every deferral must
+name the trigger that revives it. The gate's own spec phase earned its
+keep this cycle by catching a draft entry that claimed a proof had
+landed when it had not.
+
+## Cycle 9 queue (named, none started)
+
+1. Fraud posture decision (estate owner) unblocks the allowance
+   consumption marker and revocation channel.
+2. Catalog size past the retrieval window unblocks RRF route wiring.
+3. The Money oracle's remaining general theorem (the Int-level cast
+   bracket), now that the div-lemma chain pattern is recorded.
+4. Upstream PR candidates from the fork: the OpenMetrics exposition
+   route, generalizable onto opentelemetry-prometheus.
+5. Phase 0 of the Matrix deployment (NAS runbook in the dotfiles'
+   `truenas-matrix/`) unblocks live homeserver dogfooding.
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing
