@@ -2379,6 +2379,32 @@ get verified.
 model's `stepJob` (the attempts-plus-one counting at the dequeue
 boundary), then the remaining "mirrored" claims in the audit.
 
+## Cycle 9: iteration 2: COMPLETE: AXIS: the dead-letter counting correspondence
+
+**Verified, no drift in the shape.** Read `job_queue.rs::retry_job`
+against `stepJob`: the engine's `retry_count` is the model's `attempts`
+(prior-failure count); the dead-letter branch fires at dequeue when
+`retry_count >= MAX_RETRIES` (the model's `err` disposition refusing
+`attempts + 1 < maxAttempts`); the retry branch increments. A fresh job
+therefore executes exactly `maxAttempts` = 3 times (rc 0, 1, 2) and
+dead-letters on the following dequeue without a fourth execution:
+identical to `stepJob`'s counting. The exponential backoff
+(`2 * 2^retry_count` seconds) stays policy, not theorem, per the
+module's split.
+
+**Landed:** the correspondence doc-note plus a concrete three-step
+trace example in `Omni/JobQueue.lean` (`rfl` over the engine's
+executions), citing `retry_job` and its
+`retry_count = MAX_RETRIES` dead-letter test.
+
+**The audit's running tally:** two "mirrored from the engine" claims
+examined, one false constant fixed (iteration 1), one shape confirmed
+(this iteration). Next in the audit: `Omni.Ledger`'s reconciliation
+claims against the refund path, then `Omni.JobQueue`'s remaining
+configuration claims.
+
+**Next axis:** iteration 3 of the correspondence audit.
+
 ## Cycle 9 queue (revised)
 
 1. Fraud posture decision (estate owner) unblocks the allowance
