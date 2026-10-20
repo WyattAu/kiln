@@ -2405,6 +2405,34 @@ configuration claims.
 
 **Next axis:** iteration 3 of the correspondence audit.
 
+## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
+
+**The trigger:** the parallel session landed `3c10bd2` ("the cap
+becomes a transaction, not a comparison"), closing a refund
+double-spend: two concurrent requests both passed the route's
+read-then-write comparison and inserted, exceeding what was captured.
+The re-audit question: does that fix move the ground under
+`Omni/Refund.lean`'s 25 theorems?
+
+**Verdict: the sequential theorems are unaffected, verified.** The
+core arithmetic gate (`RefundLedger::refund`, `n <= refundable`
+fail-closed) is byte-for-byte the function the module models. The
+double-spend was never a violation of those theorems; it violated the
+assumption that one request runs at a time, which the module's Honest
+scope note already excludes.
+
+**The estate's cap enforcement is now three layers with named
+guarantors:** (1) `admit`, the typed gate (its fail-closed refusals ARE
+the spec's Nat typing), (2) the DB transaction for concurrency
+(mechanism, not theorem), (3) the ledger invariant theorems. Recorded
+in the module. A concurrency formalization would take layer 2 as its
+subject if it is ever wanted.
+
+**Also caught and fixed en passant:** an em-dash in the parallel
+session's fresh ledger entry, swept per DOC-STYLE.
+
+**Next axis:** iteration 4 of the correspondence audit, axis open.
+
 ## Cycle 9 queue (revised)
 
 1. Fraud posture decision (estate owner) unblocks the allowance
