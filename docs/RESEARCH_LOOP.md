@@ -2405,6 +2405,32 @@ configuration claims.
 
 **Next axis:** iteration 3 of the correspondence audit.
 
+## Cycle 9: iteration 5: COMPLETE: AXIS: the Loyalty correspondence re-audit
+
+Re-verified after the expiry-marker fix and the F5 rewards wave: all
+five `Omni/Loyalty.lean` theorems have live enforcement points
+(`PointsLedger::redeem` gate, `FOR UPDATE` at every touch,
+`balance_after` rows, insert-only accrual, the refused-redeem `None`).
+No drift; the expiry sweep carries its cycle 4 citation in the source.
+
+## The correspondence audit: COMPLETE (cycle 9's theme, closed)
+
+Six claims examined across five iterations: **one false constant
+fixed** (JobQueue maxAttempts 5 to 3), **five confirmed** (JobQueue
+dead-letter shape, Idempotency four states, Refund cap layering,
+Loyalty five theorems, Fraud thresholds via the parallel session's own
+REQ-E work). Every spec module with an engine counterpart now has a
+dated correspondence note in its source. The audit's residual: new
+"mirrored" claims must carry their verification citation at birth (per
+DOC-STYLE's citation rule), which future iterations spot-check.
+
+**Cycle 9 parks here: three landed iterations, the audit complete, the
+full gate green on the pre-audit tree (rerun before the next
+code-bearing merge per the fingerprint rule).**
+
+**Next axis:** the parked triggers (fraud posture, catalog size,
+pagination demand) or a freshly named axis.
+
 ## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
 
 **The trigger:** the parallel session landed `3c10bd2` ("the cap
