@@ -2449,11 +2449,11 @@ that at the source.
 **Next axis:** open. Parked axes unchanged (fraud posture, catalog
 size, pagination demand, the Money oracle's general cast-lemma
 follow-up is now CLOSED).
-## Cycle 7 (main-checkout) — iteration 2 — COMPLETE — AXIS: the consistency-boundary map
+## Cycle 7 (main-checkout): iteration 2: COMPLETE: AXIS: the consistency-boundary map
 
 Bailis et al. (VLDB 2013, *Highly Available Transactions*) + the Jepsen
 taxonomy applied to every estate transaction path. Landed as
-`docs/CONSISTENCY_MAP.md` — 13 paths, each labelled with its invariant,
+`docs/CONSISTENCY_MAP.md`: 13 paths, each labelled with its invariant,
 mechanism, and the weakest Jepsen level that preserves the invariant.
 
 The audit found the estate spans four mechanisms, each matched to its
@@ -2462,9 +2462,9 @@ refunds, payment transitions), leases where a claimant can die (invoice
 claims, checkout idempotency), receipt ledgers for exactly-once effects
 (webhooks, confirmations), and read-committed/eventual for reads with no
 invariant (catalog, search). The checkout fingerprint-match code cites
-`Omni.Idempotency`'s `mismatch_rejects` — the map verified it is real.
+`Omni.Idempotency`'s `mismatch_rejects`: the map verified it is real.
 
 **The map is the anti-over-engineering document AND the
-under-engineering alarm** — and the rule it encodes: any path needing a
+under-engineering alarm**: and the rule it encodes: any path needing a
 stronger level changes the map in the same commit as the mechanism. The
 map is the review surface, not archaeology.
