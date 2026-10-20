@@ -2525,20 +2525,20 @@ map is the review surface, not archaeology.
 
 ---
 
-# CYCLE 9 (main-checkout): iteration 1 — the freshness-boundary correspondence
+# CYCLE 9 (main-checkout): iteration 1: the freshness-boundary correspondence
 
 The parallel session opened cycle 9 with the JobQueue max-attempts find
-(spec claimed 5, engine enforces 3 — a "mirrored" claim false on its
+(spec claimed 5, engine enforces 3: a "mirrored" claim false on its
 central constant). The same audit class applied to `Omni/Fx.lean` found
 the sibling drift: **the per-source `maxAgeFor` bounds (60s worker,
-120s exchanges) have no engine counterpart** — no constant, no age
+120s exchanges) have no engine counterpart**: no constant, no age
 check anywhere. The engine enforces freshness by a different shape:
 the 4-hour refresh cadence, the fallback gate, the 30-minute checkout
 lock (cycle 7 addendum), and the ±200 bps capture drift gate.
 
-**Landed (spec):** the capture drift gate in `Omni/Fx.lean` —
+**Landed (spec):** the capture drift gate in `Omni/Fx.lean` 
 `withinTolerance` (two-sided, cross-multiplied over Nat), three
-theorems (identity never triggers, symmetry, strictness direction) —
+theorems (identity never triggers, symmetry, strictness direction) 
 plus the correspondence finding written into the module doc.
 
 **The class lesson, generalized from the parallel session's
