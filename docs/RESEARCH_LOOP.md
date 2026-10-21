@@ -2258,6 +2258,7 @@ lands the record and leaves the resolution policy-gated.
 iteration 12's named follow-up): model the single locked high-
 precision quote instead of the truncating integer-rate conversion, so
 vector 4's divergence narrows to the engine's actual rounding point.
+
 ## Cycle 8: iteration 3: COMPLETE: AXIS: the Money oracle rate-lock extension
 
 **RESEARCH:** the queued follow-up from cycle 7 iteration 12: vector
@@ -2329,62 +2330,35 @@ and the engine's Markdown tree.
 **Next axis:** open. The queue is parked behind triggers; the loop
 resumes when a trigger fires or a new axis is named.
 
-## Cycle 9: iteration 6: PARTIAL: AXIS: the two-appearance bound attempted
+## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
-**The target:** the first concrete special case of the deferred fold
-bound: two appearances at rank r score at most 2/(k+1)
-(`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
-since `(k+r) >= (k+1)` for `r >= 1`.
+The spec's oldest named follow-up (the `RrfN` dominance note, standing
+since the oracle-vectors iteration): for a fixed document, APPENDING an
+appearance to its fold never decreases the fused score. Landed in
+`Omni/RrfN.lean` as four declarations: `addFrac_zero_left` (the empty
+fold identity), `addFrac_assoc` (sum grouping, closed by AC-normalizing
+`simp` plus `omega` over the monomial atoms), `foldScore_append` (the
+tail-append identity, by induction with the cons-cons equation
+ordering), and `foldScore_append_ge` (the dominance corollary via
+`fracGe_addFrac_right`). The DOMINANCE theorem proper stays refused:
+the rank-1-singleton counterexample denies it unconditionally, and the
+hypothesis structure that would revive it is exactly what the
+counterexample names.
 
-**The attempt:** four error layers peeled in sequence: (1) the AC simp
-set does not reach the unfold's pair-projection shapes, fixed by a
-`show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
-k-factor goes on both sides, fixed by flipping the hypothesis to
-`k + 1 <= k + r`; (3) the `addFrac` num unfolds to `1 * (k+r) + 1 *
-(k+r)`, not the drafted `(k+r) + (k+r)`, fixed by restating `hS`; (4)
-the final residual is a nonlinear product goal that core omega and the
-core `Nat` mul-lemma names (`mul_le_mul`, `mul_le_mul_left`) do not
-close in the forms tried.
+Craft findings: (1) `simp only [foldScore]` does not unfold a
+`foldScore` whose list argument is an `append` application (the
+equations are constructor-ordered), so the cons-cons case needed the
+append reduced first and the unfold order `ih` before the equation
+rewrites; (2) `addFrac_assoc`'s residual after the AC-normalizing simp
+was pure additive reassociation of monomial atoms, which `omega` closes
+(the monomials are atoms; the goal is linear in them). Also: an
+em-dash re-sweep was needed twice this cycle: the parallel session's
+prose reintroduces them, and the docs-style gate phase now catches
+that at the source.
 
-**Verdict: DEFERRED.** The attempt file and the exact residual goal are
-preserved in this entry; the next attempt needs either the exact 4.16
-core lemma names confirmed via a scratch lake project, or the goal
-restructured so the closing `exact` is `Nat.mul_le_mul (le_refl 2) hQ`
-(the form verified working in the standalone probe). The working core
-(`quantizeHalfUp_exact`, `convertRounded_exact`, the JobQueue
-correspondence) is unaffected and gate-green.
-
-**Next axis:** open. The parked triggers stand; this axis resumes with
-a scratch lake project pinned to the 4.16 toolchain for fast standalone
-iteration.
-
-## Cycle 9: iteration 6: PARTIAL: AXIS: the two-appearance bound attempted
-
-**The target:** the first concrete special case of the deferred fold
-bound: two appearances at rank r score at most 2/(k+1)
-(`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
-since `(k+r) >= (k+1)` for `r >= 1`.
-
-**The attempt:** four error layers peeled in sequence: (1) the AC
-simp set does not reach the unfold's pair-projection shapes, fixed by
-a `show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
-k-factor goes on both sides, fixed by flipping the hypothesis to
-`k + 1 <= k + r`; (3) the `addFrac` num unfolds to `1 * (k+r) + 1 *
-(k+r)`, not the drafted `(k+r) + (k+r)`, fixed by restating `hS`; (4)
-the final residual is an `Int`/`Nat`-free nonlinear product goal that
-core omega and the core `Nat` div-lemmas do not close without
-Mathlib-grade fraction lemmas.
-
-**Verdict: DEFERRED, not abandoned.** The standalone attempt file and
-the exact residual goal are preserved in this entry; the approach for
-the next attempt is `Nat.div_add_mod` restructure or the `Int.cast`
-family if a newer core ships `natCast_div`. The working core
-(`quantizeHalfUp_exact`, `convertRounded_exact`, the JobQueue
-correspondence) is unaffected and gate-green.
-
-**Next axis:** open. The parked triggers stand; this axis resumes
-with a scratch lake project pinned to a core that carries the fraction
-cast lemmas, or with Mathlib temporarily vendored for the module.
+**Next axis:** open. Parked axes unchanged (fraud posture, catalog
+size, pagination demand, the Money oracle's general cast-lemma
+follow-up is now CLOSED).
 
 ## Cycle 8 conclusion
 
@@ -2462,6 +2436,57 @@ configuration claims.
 
 **Next axis:** iteration 3 of the correspondence audit.
 
+## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
+
+**The trigger:** the parallel session landed `3c10bd2` ("the cap
+becomes a transaction, not a comparison"), closing a refund
+double-spend: two concurrent requests both passed the route's
+read-then-write comparison and inserted, exceeding what was captured.
+The re-audit question: does that fix move the ground under
+`Omni/Refund.lean`'s 25 theorems?
+
+**Verdict: the sequential theorems are unaffected, verified.** The
+core arithmetic gate (`RefundLedger::refund`, `n <= refundable`
+fail-closed) is byte-for-byte the function the module models. The
+double-spend was never a violation of those theorems; it violated the
+assumption that one request runs at a time, which the module's Honest
+scope note already excludes.
+
+**The estate's cap enforcement is now three layers with named
+guarantors:** (1) `admit`, the typed gate (its fail-closed refusals ARE
+the spec's Nat typing), (2) the DB transaction for concurrency
+(mechanism, not theorem), (3) the ledger invariant theorems. Recorded
+in the module. A concurrency formalization would take layer 2 as its
+subject if it is ever wanted.
+
+**Also caught and fixed en passant:** an em-dash in the parallel
+session's fresh ledger entry, swept per DOC-STYLE.
+
+**Next axis:** iteration 4 of the correspondence audit, axis open.
+
+## Cycle 9: iteration 4: COMPLETE: AXIS: the Idempotency correspondence
+
+**Verified:** the engine's `ecom-http/src/middleware/idempotency.rs`
+implements `Omni.Idempotency`'s four states one for one as the
+`Reservation` enum: `Acquired` (New, with drop-without-completion
+releasing the key for retry), `InFlight` (409 + `Retry-After`),
+`FingerprintMismatch` (409), `Replay` (the stored response, with an
+`Idempotency-Replayed` header). The fingerprint is method + path +
+body: a refinement of the spec's abstract canonical fingerprint. The
+TTL is 24 hours (the spec's cited Stripe convention); in-flight
+reservations expire at 60 seconds; and "completed but not cacheable"
+replays a generic success marker rather than re-executing side
+effects, which is still the model's Replay property (the response body
+is weaker, the no-re-execution guarantee is not).
+
+**Also verified:** the estate runs a SECOND layer beneath the
+middleware: the `order_idempotency` table (key, response_json,
+created_at, fingerprint), durable across restarts, with the fingerprint
+comparison at the persistence layer. Two layers, one protocol, matching
+the spec's citation of Stripe's own DB-backed design.
+
+**Landed:** the correspondence doc-note in `Omni/Idempotency.lean`.
+
 ## Cycle 9: iteration 5: COMPLETE: AXIS: the Loyalty correspondence re-audit
 
 Re-verified after the expiry-marker fix and the F5 rewards wave: all
@@ -2486,6 +2511,35 @@ full gate green on the pre-audit tree (rerun before the next
 code-bearing merge per the fingerprint rule).**
 
 **Next axis:** iteration 7 of the correspondence audit.
+
+## Cycle 9: iteration 6: PARTIAL: AXIS: the two-appearance bound attempted
+
+**The target:** the first concrete special case of the deferred fold
+bound: two appearances at rank r score at most 2/(k+1)
+(`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
+since `(k+r) >= (k+1)` for `r >= 1`.
+
+**The attempt:** four error layers peeled in sequence: (1) the AC simp
+set does not reach the unfold's pair-projection shapes, fixed by a
+`show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
+k-factor goes on both sides, fixed by flipping the hypothesis to
+`k + 1 <= k + r`; (3) the `addFrac` num unfolds to `1 * (k+r) + 1 *
+(k+r)`, not the drafted `(k+r) + (k+r)`, fixed by restating `hS`; (4)
+the final residual is a nonlinear product goal that core omega and the
+core `Nat` mul-lemma names (`mul_le_mul`, `mul_le_mul_left`) do not
+close in the forms tried.
+
+**Verdict: DEFERRED.** The attempt file and the exact residual goal are
+preserved in this entry; the next attempt needs either the exact 4.16
+core lemma names confirmed via a scratch lake project, or the goal
+restructured so the closing `exact` is `Nat.mul_le_mul (le_refl 2) hQ`
+(the form verified working in the standalone probe). The working core
+(`quantizeHalfUp_exact`, `convertRounded_exact`, the JobQueue
+correspondence) is unaffected and gate-green.
+
+**Next axis:** open. The parked triggers stand; this axis resumes with
+a scratch lake project pinned to the 4.16 toolchain for fast standalone
+iteration.
 
 ## Cycle 9: iteration 7: COMPLETE: AXIS: the invoice-number invariant (the inverted find)
 
@@ -2555,78 +2609,6 @@ code-bearing merge per the fingerprint rule.
 7. The parallel session's consistency-boundary map (`CONSISTENCY_MAP.md`)
    cross-checked against this ledger's audit findings.
 
-## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
-
-**The trigger:** the parallel session landed `3c10bd2` ("the cap
-becomes a transaction, not a comparison"), closing a refund
-double-spend: two concurrent requests both passed the route's
-read-then-write comparison and inserted, exceeding what was captured.
-The re-audit question: does that fix move the ground under
-`Omni/Refund.lean`'s 25 theorems?
-
-**Verdict: the sequential theorems are unaffected, verified.** The
-core arithmetic gate (`RefundLedger::refund`, `n <= refundable`
-fail-closed) is byte-for-byte the function the module models. The
-double-spend was never a violation of those theorems; it violated the
-assumption that one request runs at a time, which the module's Honest
-scope note already excludes.
-
-**The estate's cap enforcement is now three layers with named
-guarantors:** (1) `admit`, the typed gate (its fail-closed refusals ARE
-the spec's Nat typing), (2) the DB transaction for concurrency
-(mechanism, not theorem), (3) the ledger invariant theorems. Recorded
-in the module. A concurrency formalization would take layer 2 as its
-subject if it is ever wanted.
-
-**Also caught and fixed en passant:** an em-dash in the parallel
-session's fresh ledger entry, swept per DOC-STYLE.
-
-**Next axis:** iteration 4 of the correspondence audit, axis open.
-
-## Cycle 9 queue (revised)
-
-1. Fraud posture decision (estate owner) unblocks the allowance
-   consumption marker and revocation channel.
-2. Catalog size past the retrieval window unblocks RRF route wiring.
-3. The Int-level cast bracket: closed as obsolete (the landed
-   `convertRounded_exact` restructured the statement to the Nat level,
-   bypassing the cast entirely).
-4. Upstream PR candidates from the fork: the OpenMetrics exposition
-   route, generalizable onto opentelemetry-prometheus.
-5. Phase 0 of the Matrix deployment (NAS runbook in the dotfiles'
-   `truenas-matrix/`) unblocks live homeserver dogfooding.
-6. The remaining "mirrored from the engine" claims audit (this
-   cycle's theme, iteration 2 onward).
-
-## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
-
-The spec's oldest named follow-up (the `RrfN` dominance note, standing
-since the oracle-vectors iteration): for a fixed document, APPENDING an
-appearance to its fold never decreases the fused score. Landed in
-`Omni/RrfN.lean` as four declarations: `addFrac_zero_left` (the empty
-fold identity), `addFrac_assoc` (sum grouping, closed by AC-normalizing
-`simp` plus `omega` over the monomial atoms), `foldScore_append` (the
-tail-append identity, by induction with the cons-cons equation
-ordering), and `foldScore_append_ge` (the dominance corollary via
-`fracGe_addFrac_right`). The DOMINANCE theorem proper stays refused:
-the rank-1-singleton counterexample denies it unconditionally, and the
-hypothesis structure that would revive it is exactly what the
-counterexample names.
-
-Craft findings: (1) `simp only [foldScore]` does not unfold a
-`foldScore` whose list argument is an `append` application (the
-equations are constructor-ordered), so the cons-cons case needed the
-append reduced first and the unfold order `ih` before the equation
-rewrites; (2) `addFrac_assoc`'s residual after the AC-normalizing simp
-was pure additive reassociation of monomial atoms, which `omega` closes
-(the monomials are atoms; the goal is linear in them). Also: an
-em-dash re-sweep was needed twice this cycle: the parallel session's
-prose reintroduces them, and the docs-style gate phase now catches
-that at the source.
-
-**Next axis:** open. Parked axes unchanged (fraud posture, catalog
-size, pagination demand, the Money oracle's general cast-lemma
-follow-up is now CLOSED).
 ## Cycle 7 (main-checkout): iteration 2: COMPLETE: AXIS: the consistency-boundary map
 
 Bailis et al. (VLDB 2013, *Highly Available Transactions*) + the Jepsen
@@ -2649,6 +2631,28 @@ map is the review surface, not archaeology.
 
 ---
 
+# CYCLE 9 (main-checkout): iteration 1: the freshness-boundary correspondence
+
+The parallel session opened cycle 9 with the JobQueue max-attempts find
+(spec claimed 5, engine enforces 3: a "mirrored" claim false on its
+central constant). The same audit class applied to `Omni/Fx.lean` found
+the sibling drift: **the per-source `maxAgeFor` bounds (60s worker,
+120s exchanges) have no engine counterpart**: no constant, no age
+check anywhere. The engine enforces freshness by a different shape:
+the 4-hour refresh cadence, the fallback gate, the 30-minute checkout
+lock (cycle 7 addendum), and the ±200 bps capture drift gate.
+
+**Landed (spec):** the capture drift gate in `Omni/Fx.lean` 
+`withinTolerance` (two-sided, cross-multiplied over Nat), three
+theorems (identity never triggers, symmetry, strictness direction) 
+plus the correspondence finding written into the module doc.
+
+**The class lesson, generalized from the parallel session's
+max-attempts find:** a numeric constant in a spec is either (a) pinned
+to an engine constant, (b) the model's own choice with the engine's
+different shape stated, or (c) drift. Every spec constant gets one of
+the three labels; the freshness audit found Fx's maxAgeFor was (b) and
+stated it.
 # CYCLE 9 (main-checkout): iteration 1: the freshness-boundary correspondence
 
 The parallel session opened cycle 9 with the JobQueue max-attempts find
