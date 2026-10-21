@@ -2329,6 +2329,34 @@ and the engine's Markdown tree.
 **Next axis:** open. The queue is parked behind triggers; the loop
 resumes when a trigger fires or a new axis is named.
 
+## Cycle 9: iteration 6: PARTIAL: AXIS: the two-appearance bound attempted
+
+**The target:** the first concrete special case of the deferred fold
+bound: two appearances at rank r score at most 2/(k+1)
+(`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
+since `(k+r) >= (k+1)` for `r >= 1`.
+
+**The attempt:** four error layers peeled in sequence: (1) the AC
+simp set does not reach the unfold's pair-projection shapes, fixed by
+a `show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
+k-factor goes on both sides, fixed by flipping the hypothesis to
+`k + 1 <= k + r`; (3) the `addFrac` num unfolds to `1 * (k+r) + 1 *
+(k+r)`, not the drafted `(k+r) + (k+r)`, fixed by restating `hS`; (4)
+the final residual is an `Int`/`Nat`-free nonlinear product goal that
+core omega and the core `Nat` div-lemmas do not close without
+Mathlib-grade fraction lemmas.
+
+**Verdict: DEFERRED, not abandoned.** The standalone attempt file and
+the exact residual goal are preserved in this entry; the approach for
+the next attempt is `Nat.div_add_mod` restructure or the `Int.cast`
+family if a newer core ships `natCast_div`. The working core
+(`quantizeHalfUp_exact`, `convertRounded_exact`, the JobQueue
+correspondence) is unaffected and gate-green.
+
+**Next axis:** open. The parked triggers stand; this axis resumes
+with a scratch lake project pinned to a core that carries the fraction
+cast lemmas, or with Mathlib temporarily vendored for the module.
+
 ## Cycle 8 conclusion
 
 Five iterations, one per session-sized slice, all full-gate-green on
