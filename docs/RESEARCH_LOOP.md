@@ -2336,6 +2336,35 @@ bound: two appearances at rank r score at most 2/(k+1)
 (`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
 since `(k+r) >= (k+1)` for `r >= 1`.
 
+**The attempt:** four error layers peeled in sequence: (1) the AC simp
+set does not reach the unfold's pair-projection shapes, fixed by a
+`show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
+k-factor goes on both sides, fixed by flipping the hypothesis to
+`k + 1 <= k + r`; (3) the `addFrac` num unfolds to `1 * (k+r) + 1 *
+(k+r)`, not the drafted `(k+r) + (k+r)`, fixed by restating `hS`; (4)
+the final residual is a nonlinear product goal that core omega and the
+core `Nat` mul-lemma names (`mul_le_mul`, `mul_le_mul_left`) do not
+close in the forms tried.
+
+**Verdict: DEFERRED.** The attempt file and the exact residual goal are
+preserved in this entry; the next attempt needs either the exact 4.16
+core lemma names confirmed via a scratch lake project, or the goal
+restructured so the closing `exact` is `Nat.mul_le_mul (le_refl 2) hQ`
+(the form verified working in the standalone probe). The working core
+(`quantizeHalfUp_exact`, `convertRounded_exact`, the JobQueue
+correspondence) is unaffected and gate-green.
+
+**Next axis:** open. The parked triggers stand; this axis resumes with
+a scratch lake project pinned to the 4.16 toolchain for fast standalone
+iteration.
+
+## Cycle 9: iteration 6: PARTIAL: AXIS: the two-appearance bound attempted
+
+**The target:** the first concrete special case of the deferred fold
+bound: two appearances at rank r score at most 2/(k+1)
+(`fracGe (2, k+1) (addFrac (w r) (w r))` with `w r = (1, k+r)`), true
+since `(k+r) >= (k+1)` for `r >= 1`.
+
 **The attempt:** four error layers peeled in sequence: (1) the AC
 simp set does not reach the unfold's pair-projection shapes, fixed by
 a `show` with the fully reduced statement; (2) `Nat.mul_le_mul_left`'s
