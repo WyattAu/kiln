@@ -1,6 +1,6 @@
 # FRAUD-POSTURE: the decision set for wiring `ecom_core::allowance` to a live payment path
 
-Status: DRAFT for estate-owner sign-off. Until signed, the AGENTS.md rule
+Status: **APPROVED** (Tier 1, estate-owner sign-off 2026-10-20). Until signed, the AGENTS.md rule
 holds: the allowance is a value, not a capability; nothing spends it.
 
 ## The decision this document requests
