@@ -1,7 +1,7 @@
 # The Consistency Boundary Map
 
 Every transaction path in the engine, labelled with the weakest
-consistency level that preserves its invariant — and the mechanism that
+consistency level that preserves its invariant: and the mechanism that
 delivers it. Grounded in Bailis et al., *Highly Available Transactions:
 Virtues and Limitations* (VLDB 2013): coordination is a cost, and the
 art is spending it only where an invariant would otherwise break.
@@ -43,5 +43,5 @@ more than the map gives it, the upgrade is deliberate, not accidental.
 4. **Read-committed everywhere else.** Catalog, search, sessions: no
    invariant to break, so no coordination to pay for.
 5. **The upgrade path is deliberate.** Any path needing a stronger level
-   changes this map in the same commit as the mechanism — the map is the
+   changes this map in the same commit as the mechanism: the map is the
    review surface, not a description archaeologists reconstruct.
