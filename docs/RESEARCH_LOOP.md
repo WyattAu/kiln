@@ -2487,7 +2487,44 @@ count should not grow for a formatting function until the invoice
 domain grows its own arithmetic (VAT-line sums), which `vat-rules` and
 `ap-kit` already bound.
 
-**Next axis:** the cycle 9 conclusion, then the cycle 10 queue.
+## Cycle 9 conclusion
+
+Five landed iterations plus one deferral, all full-gate-green on the
+worktree branch, all rebased onto the parallel session's concurrent
+landings without a single unresolved conflict. The cycle's theme (the
+correspondence audit) closes with a two-sided result: the audit both
+verified five spec-vs-engine correspondences and caught one false
+"mirrored" constant, one engine guarantee lacking a spec statement, and
+one duplicate spec module created by two sessions converging on the
+same middleware.
+
+The cycle's transferable rules, extending the sequence: (cycle 8) a
+protection that stops at a process boundary is not a protection;
+(cycle 9) a claim of mirroring is itself a citation and gets verified,
+and an engine guarantee without a spec statement is a spec gap, not a
+spec success.
+
+Pushed: engine `main` at the cycle 9 tip; spec `master` carrying
+iterations 1 through 5's spec-side landings. Full gate: PASS on the
+cycle 8 final tree; a fresh full gate runs before cycle 10's first
+code-bearing merge per the fingerprint rule.
+
+## Cycle 10 queue (named, none started)
+
+1. Fraud posture decision (estate owner) unblocks the allowance
+   consumption marker and revocation channel.
+2. Catalog size past the retrieval window unblocks RRF route wiring.
+3. The Int-level cast bracket with a newer core that ships
+   `natCast_div`, or Mathlib temporarily vendored for `Omni.RrfN`'s
+   bound theorem.
+4. Upstream PR candidates from the fork: the OpenMetrics exposition
+   route.
+5. Phase 0 of the Matrix deployment (NAS runbook in the dotfiles'
+   `truenas-matrix/`) unblocks live homeserver dogfooding.
+6. `Omni.Invoice` if the invoice domain grows arithmetic (VAT-line
+   sums) beyond the formatting wrapper.
+7. The parallel session's consistency-boundary map (`CONSISTENCY_MAP.md`)
+   cross-checked against this ledger's audit findings.
 
 ## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
 
