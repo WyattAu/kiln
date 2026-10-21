@@ -1,0 +1,73 @@
+# FRAUD-POSTURE: the decision set for wiring `ecom_core::allowance` to a live payment path
+
+Status: DRAFT for estate-owner sign-off. Until signed, the AGENTS.md rule
+holds: the allowance is a value, not a capability; nothing spends it.
+
+## The decision this document requests
+
+Whether to wire `ecom_core::allowance` (ACP delegated payment
+allowances) to a live payment path: the ecom-mcp checkout tool, the
+ACP protocol handler, or the Stripe PaymentIntent with a delegated
+token. Wiring it means an AI agent can spend a customer's money.
+
+## The threat model this posture addresses
+
+| Threat | Vector | Control (tier) |
+|---|---|---|
+| Agent runaway | An agent loops purchases until the allowance drains | Per-allowance one-time consumption (T1: hard expiry + one-time reason); the existing idempotency key on the checkout (T1: already present) |
+| Stolen delegated token | The token is copied and replayed | Per-allowance TTL + checkout-session binding (T1: already in the type); revocation channel (T2: not built) |
+| Fraudulent customer | The customer disputes a legitimate agent purchase | The existing fraud_engine scoring on the checkout path (T1: already runs); chargeback data feeds (T2: not built) |
+| Agent runaway: aggregate | Many agents, each within caps, aggregate exposure grows | Per-user daily aggregate cap (T1: not built, see gaps); portfolio cap (T2) |
+| PSP-level abuse | The PSP's own fraud system rejects after our accept | The PSP's chargeback/fraud feed (T2: not built); the accept-then-reconcile model absorbs this |
+
+## The tiers
+
+### Tier 0 (current state)
+
+The allowance is a value: typed, fail-closed, spec'd, unused. Zero
+exposure because zero capability.
+
+### Tier 1 (minimal viable: recommended for first live wiring)
+
+1. One-time consumption: the allowance is consumed atomically at the
+   first successful charge (the idempotency key on the checkout
+   already enforces this at the HTTP layer).
+2. The existing fraud_engine scoring runs on the checkout path:
+   points-based, thresholds documented, the same gate every
+   non-agent purchase passes.
+3. Per-user daily aggregate cap: a new column + a query. This is the
+   only new enforcement point (the rest is wiring existing pieces).
+4. Hard expiry: already in the type (no new work).
+5. Watchdog alert: the existing Telegram alert on failed webhooks
+   extends to allowance rejections.
+
+### Tier 2 (production-scale: deferred)
+
+1. Revocation list: a customer revokes an agent mid-flight; the
+   revocation propagates to all unexpired allowances for that agent.
+2. Velocity features in fraud_engine: purchase frequency, amount
+   deviation from the user's history.
+3. PSP chargeback feed: the PSP reports chargebacks back into
+   fraud_engine's scoring.
+
+## The gaps Tier 1 does NOT close
+
+1. Aggregate portfolio exposure: many users, each with a valid
+   allowance, each within their per-user cap: the aggregate is
+   unbounded. Acceptable for a single-tenant deployment with
+   a handful of users; unacceptable at scale.
+2. Revocation: a customer can say "expire my allowance" (the hard
+   expiry does this eventually) but cannot say "revoke NOW" (no
+   channel). The allowance's one_time reason limits the blast
+   radius.
+3. Chargeback liability: the PSP decides; the estate absorbs the
+   chargeback cost. This is a business decision, not a technical
+   one.
+
+## The sign-off
+
+- [ ] Estate owner approves Tier 1
+- [ ] The per-user daily aggregate cap value is set (recommend:
+      1 allowance/day/user, matching ACP's one_time reason)
+- [ ] The ecom-mcp checkout tool is scoped to read-only + the
+      allowance-gated checkout, not a general payment tool
