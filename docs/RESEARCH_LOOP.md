@@ -2456,8 +2456,38 @@ DOC-STYLE's citation rule), which future iterations spot-check.
 full gate green on the pre-audit tree (rerun before the next
 code-bearing merge per the fingerprint rule).**
 
-**Next axis:** the parked triggers (fraud posture, catalog size,
-pagination demand) or a freshly named axis.
+**Next axis:** iteration 7 of the correspondence audit.
+
+## Cycle 9: iteration 7: COMPLETE: AXIS: the invoice-number invariant (the inverted find)
+
+**The inverted find:** every prior audit iteration found a spec claim
+drifting from the engine. This one inverts: an ENGINE guarantee with no
+spec statement anywhere. The parallel session's `73a51bb` made invoice
+numbers storage-enforced unique (partial UNIQUE index
+`uq_orders_invoice_number` WHERE invoice_number IS NOT NULL, boot-patch
+twin, 117 lines of live chain-tests): UK VAT law requires no two
+invoices share a number, and the engine now refuses it at the storage
+layer under concurrency.
+
+**The invariant is three-layered, like the refund cap's:**
+1. Derived-by-construction: the number is `INV-{order_number}`, and
+   `order_number`'s own UNIQUE constraint bounds the preimage.
+2. The partial UNIQUE index: storage-enforced under concurrency, where
+   the derived-by-construction argument cannot reach (a manual write or
+   bad import bypasses construction).
+3. The live chain-tests: the duplicate insert is exercised, not
+   assumed.
+
+**The spec gap, recorded:** no `Omni` module states invoice-number
+injectivity. A future `Omni.Invoice` would state it as `inv (order n) =
+inv (order m) -> n = m` (injectivity of the formatting wrapper) plus
+the storage constraint as the concurrent layer, mirroring the refund
+cap's three-layer note. Deferred: the wrapper is thin, and the module
+count should not grow for a formatting function until the invoice
+domain grows its own arithmetic (VAT-line sums), which `vat-rules` and
+`ap-kit` already bound.
+
+**Next axis:** the cycle 9 conclusion, then the cycle 10 queue.
 
 ## Cycle 9: iteration 3: COMPLETE: AXIS: the refund cap re-audit after the double-spend fix
 
