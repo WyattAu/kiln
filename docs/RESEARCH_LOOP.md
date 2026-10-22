@@ -2477,6 +2477,29 @@ OpenMetrics route, with the fork branch cited as the working
 reference. Outbound to the upstream project: filed on the estate
 owner's go.
 
+### Cycle 10: iteration 6: COMPLETE: LAND: webhookkit pinned to v2.2.0 in the fork
+
+**The find:** the fork's webhookkit dependency was a bare git dep on
+the moving branch, violating the fork's own rule 2 (estate crates
+pinned exactly). metrics-kit was pinned (`=0.2.0`, registry);
+webhookkit was not, so an unaudited signature-path change could have
+shipped into the homeserver silently.
+
+**Landed:** tag `v2.2.0` cut and pushed on `WyattAu/webhookkit`
+(the 2.1/2.2 work had been pushed to main but never tagged); the fork
+pins `tag = "v2.2.0"` with a rule-2 comment; `Cargo.lock` resolves
+`webhookkit v2.2.0 (tag=v2.2.0#a6fa01e4)`. `cargo check -p conduwuit`
+Finished clean in 9m50s with zero call-site changes: phase 3 already
+calls the canonical `sign_stripe_timestamped`, which is exactly the
+API the 2.2.0 consolidation standardized. Pushed as `dbb5198`.
+
+**Note:** the pin form is git+tag because webhookkit is consumed as a
+git dep estate-wide (crates.io publication remains open; the registry
+pin form `=x.y.z` applies when that happens).
+
+**Next axis:** the upstream OpenMetrics issue (owner's go), or the
+watchdog alert extension when the first live allowance path lands.
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing
