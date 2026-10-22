@@ -27,6 +27,7 @@ more than the map gives it, the upgrade is deliberate, not accidental.
 | FX quote at checkout | fail-closed on stale/fallback | quote gate (`Omni.Fx`) + 30-min order lock (`Omni.Fx` lock window) | bounded-freshness |
 | Store credit / creator earnings | credit never negative; one commission per order | CAS guards + transactional existence check | serializable (per account) |
 | Email/confirmation delivery | at-least-once, never un-receipted | outbox + sweeper (`Omni.Webhook` model) | at-least-once effects |
+| Background job dispatch | at-least-once, bounded retries, dead-letter after ceiling | `MAX_RETRIES` ceiling + dead-letter queue + exponential backoff (`Omni.JobQueue`) | at-least-once effects, bounded attempts |
 
 ## The rules the map encodes
 
@@ -56,11 +57,12 @@ findings. Results:
   Reservation states), invoice delivery, FX freshness (structural
   `FxQuote`), store credit. Each path's enforcement point matches its
   labelled mechanism.
-- **Gap identified**: the JobQueue's dead-letter path is not on this
-  map. It is a background-worker consistency path (at-least-once
-  dispatch with a `MAX_RETRIES` ceiling and a dead-letter queue), not
-  a transaction-path consistency level. Candidate for addition as
-  a "background dispatch" row with the `Omni.JobQueue` model as its
-  spec reference.
+- **Gap closed (cycle 10 iteration 2)**: the JobQueue's dead-letter
+  path was found missing from this map by the cycle 9 audit. It is
+  a background-worker consistency path (at-least-once dispatch with
+  a `MAX_RETRIES` ceiling and a dead-letter queue), not a
+  transaction-path consistency level. Now on the map as the
+  "Background job dispatch" row, with `Omni.JobQueue` as its spec
+  reference.
 - **No drift found**: every labelled mechanism matches its enforcement
   point in the current code. The map is accurate as of this audit.

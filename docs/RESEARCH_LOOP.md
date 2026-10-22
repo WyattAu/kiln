@@ -2350,6 +2350,29 @@ row with `Omni.JobQueue` as its spec reference.
 **Next axis:** the JobQueue dead-letter path added to the consistency
 map (if approved), or the next correspondence-audit item.
 
+### Cycle 10: iteration 2: COMPLETE: LAND: the background-dispatch row on the consistency map
+
+**What:** iteration 1 identified the JobQueue's dead-letter dispatch
+as the one consistency path missing from `CONSISTENCY_MAP.md`. The
+"Background job dispatch" row is now on the map: at-least-once with
+bounded attempts, mechanism `MAX_RETRIES` ceiling + dead-letter queue
++ exponential backoff, spec reference `Omni.JobQueue`.
+
+**Citations:** the row's three mechanism components verified against
+`crates/ecom-worker/src/job_queue.rs`: `MAX_RETRIES: u32 = 3`
+(line 27), `DEAD_LETTER_KEY` (line 36), exponential backoff
+`2^retry_count` seconds (lines 29-30, `RETRY_BASE_DELAY` 2s). The
+audit cross-check section's "Gap identified" bullet is updated to
+"Gap closed".
+
+**Verification:** `grep` confirms all three constants; the cycle 9
+iteration 1/2 audit entries (max-attempts drift, dead-letter counting)
+already verified the enforcement behavior on the live queue.
+
+**Next axis:** the remaining cycle 10 queue: upstream PR candidates,
+the per-user daily aggregate cap (Tier 1, approved), the cast bracket
+(needs Mathlib or a newer core).
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing
