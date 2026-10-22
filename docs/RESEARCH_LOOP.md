@@ -2526,6 +2526,34 @@ and split it as a focused PR if the maintainers want the format.
 **Held because:** it is the estate owner's identity on an external
 project's tracker.
 
+### Cycle 10: iteration 7: COMPLETE: LAND: the n-appearance bound (`Omni.RrfN`)
+
+**The find:** the "nonlinear wall" that deferred cycle 9 iteration 6's
+follow-up was not a wall. The prior attempts attacked `foldScore` over
+a general rank LIST, which drags in the head-rank plumbing that
+resisted three proof attempts. The same-rank fold needs none:
+`sameRankFold k r n` (a count-based fold) has the exact closed form
+`(n * (k+r)^(n-1), (k+r)^n)` because every addition multiplies by the
+same `(k+r)`, and the bound reduces to `k + r ≥ k + 1`, which is
+`1 ≤ r`. Powers of a single base: core `Nat.pow_succ` /
+`Nat.mul_le_mul` carry it. No Mathlib.
+
+**Landed (spec, `324e1bf`):** `Omni.sameRankFold`,
+`Omni.sameRankFold_closed`, `Omni.same_rank_bound`
+(`fracGe (n, k+1) (sameRankFold k r n)` for all `n ≥ 1`), the general
+version of cycle 9's `two_appearance_bound` (which is the `n = 2`
+case). Axiom-checked: `same_rank_bound` on `propext` + `Quot.sound`
+only, no non-standard axioms, zero diagnostics. `lake build` clean.
+
+**What remains for the dominance theorem:** the MIXED-rank case (n
+lists at different ranks). There the raw pair is not a power pattern
+and an exact bound needs gcd normalization: that is where Mathlib
+would enter, and it stays the named follow-up, now correctly scoped:
+it is a NORMALIZATION problem, not a product problem.
+
+**Next axis:** the upstream OpenMetrics issue (draft in this ledger,
+owner's go) or conclude cycle 10.
+
 **Next axis:** the upstream OpenMetrics issue (owner's go), or the
 watchdog alert extension when the first live allowance path lands.
 
