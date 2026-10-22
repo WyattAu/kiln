@@ -2440,6 +2440,43 @@ to allowance rejections) is wiring that lands with the first live
 allowance path; then the cycle 10 queue holds the upstream PR
 candidates.
 
+### Cycle 10: iteration 5: COMPLETE: AXIS: the upstream PR candidates (continuwuity)
+
+**The analysis.** The fork (`wyatt/dogfood-phase1`) carries three
+commits; none is upstreamable as-is (all pin estate crates exactly,
+which the fork's own rule 2 requires). But the generic kernel of phase
+1 separates cleanly:
+
+- **Upstream's state** (`upstream/main`, `src/api/client/
+  unversioned.rs:82-90`): one route, `GET /_continuwuity/metrics`,
+  Prometheus text exposition via `opentelemetry-prometheus`, gated by
+  `allow_prometheus_metrics` + token. Its instruments layer
+  (`src/core/metrics/instruments.rs`) is a statically declared closed
+  set: no dynamic series, so no cardinality problem to solve.
+- **The fork's additions**: `GET /_continuwuity/metrics/openmetrics`
+  (`render_openmetrics()`, `src/core/metrics/mod.rs`) backed by the
+  metrics-kit registry with an 8192-series budget.
+
+**Verdict per piece:**
+1. The **OpenMetrics exposition route** is the upstreamable kernel: a
+   second, content-negotiated representation of the existing route.
+   Modest, self-contained, no estate crate needed if rendered from
+   upstream's OTel exporter output. The fork's implementation is the
+   working reference.
+2. The **cardinality budget** is a design note for that PR, not a PR:
+   upstream has no labelled dynamic series today, so there is nothing
+   to bound. It becomes relevant the moment upstream adopts dynamic
+   labelled series.
+3. **Phase 3** (webhookkit-signed admin notifications) stays fork-only
+   per the fork's rule 1: it is the estate-specific wiring the fork
+   exists to carry.
+
+**Next axis:** the first step is an upstream issue on the Forgejo
+tracker (forgejo.ellis.link/continuwuation/continuwuity) proposing the
+OpenMetrics route, with the fork branch cited as the working
+reference. Outbound to the upstream project: filed on the estate
+owner's go.
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing
