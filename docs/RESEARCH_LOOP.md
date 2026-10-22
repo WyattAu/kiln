@@ -2416,6 +2416,30 @@ calls.
 **Next axis:** run the full gate on this tree; then the upstream PR
 candidates or the ecom-mcp checkout scoping (Tier 1 checklist item).
 
+### Cycle 10: iteration 4: COMPLETE: LAND: the MCP tool-surface scope contract
+
+**What:** the last open Tier 1 checklist item. The ecom-mcp server
+today exposes exactly three read-only catalog tools (`search_products`,
+`get_product`, `suggest`) over `AgentCatalogPort`; no checkout tool
+exists yet. The posture's constraint is on the future tool, so the
+landing is enforcement, not features: `server.rs`'s
+`router_lists_exactly_the_three_tools` now asserts the tool surface as
+an exact sorted set (was: count + membership) and its failure message
+cites `FRAUD-POSTURE.md`'s Tier 1 checklist, so any payment-capable
+addition fails CI until the posture is revisited with the estate
+owner.
+
+**Checklist closed:** all three Tier 1 sign-off boxes in
+`FRAUD-POSTURE.md` are now checked with citations (owner approval,
+cap value + its four artifacts, the scope contract test).
+
+**Verification:** `cargo nextest run -p ecom-mcp`: 40 passed.
+
+**Next axis:** the remaining Tier 1 item (the watchdog alert extension
+to allowance rejections) is wiring that lands with the first live
+allowance path; then the cycle 10 queue holds the upstream PR
+candidates.
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing

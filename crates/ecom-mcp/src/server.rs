@@ -14,7 +14,7 @@
 //!
 //! Every failure here is the second kind. An agent asking for a product
 //! that does not exist needs to *read* "not found, try another slug" and
-//! recover — not have its call rejected as a protocol violation, which most
+//! recover: not have its call rejected as a protocol violation, which most
 //! clients surface to the user as an opaque error and abort the turn on.
 
 use std::sync::Arc;
@@ -43,7 +43,7 @@ Capabilities:
 
 Constraints:
 - Read-only. Nothing here creates carts, holds payment, or mutates orders.
-- Prices are decimal STRINGS (e.g. \"34.99\"), never floats — parse, do not
+- Prices are decimal STRINGS (e.g. \"34.99\"), never floats: parse, do not
   assume a numeric type.
 - If a search returns truncated=true, ask a narrower question rather than
   assuming you have seen the whole catalog.
@@ -95,7 +95,7 @@ impl CommerceServer {
     #[tool(
         description = "Search the product catalog. Returns products with slug, name, category, \
                         price_from (decimal string), image, rating and buyable variants. \
-                        Best match first. Set truncated=true means results were cut at 50 — \
+                        Best match first. Set truncated=true means results were cut at 50: \
                         narrow the query rather than assuming full coverage."
     )]
     async fn search_products(
@@ -112,7 +112,7 @@ impl CommerceServer {
     #[tool(
         description = "Get full detail for a single product by its slug. Includes all buyable \
                         variants with prices as decimal strings. Returns product_not_found if \
-                        the slug does not resolve — use search_products to obtain valid slugs."
+                        the slug does not resolve: use search_products to obtain valid slugs."
     )]
     async fn get_product(
         &self,
@@ -143,7 +143,7 @@ impl CommerceServer {
 /// Serialize a success payload as structured content.
 ///
 /// These types are plain structs of strings and integers, so serialization
-/// cannot fail in practice — but a handler must never panic, and dropping the
+/// cannot fail in practice: but a handler must never panic, and dropping the
 /// body silently would hand the agent an empty result with a success code.
 /// A failure here is a genuine server fault, so it is a protocol error.
 fn encode<T: serde::Serialize>(value: T) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -165,7 +165,7 @@ fn tool_error(err: &AgentError) -> CallToolResult {
 
 // `#[tool_handler]` is what actually wires the router into the protocol:
 // without it, `list_tools` returns an empty list and every `call_tool` is
-// answered with METHOD_NOT_FOUND — the server looks alive and serves nothing.
+// answered with METHOD_NOT_FOUND: the server looks alive and serves nothing.
 #[tool_handler(router = Self::tool_router())]
 impl ServerHandler for CommerceServer {
     fn get_info(&self) -> ServerConfig {
@@ -213,10 +213,20 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        assert_eq!(names.len(), 3, "unexpected tool count: {names:?}");
-        assert!(names.contains(&"search_products".to_string()));
-        assert!(names.contains(&"get_product".to_string()));
-        assert!(names.contains(&"suggest".to_string()));
+        // The scope contract (FRAUD-POSTURE.md, Tier 1 checklist): this
+        // server is a read-only catalog surface plus (eventually) the
+        // allowance-gated checkout: never a general payment tool. A new
+        // tool here is a posture change: update FRAUD-POSTURE.md's
+        // checklist with the estate owner BEFORE this assertion, not
+        // after.
+        let mut names = names;
+        names.sort();
+        assert_eq!(
+            names,
+            ["get_product", "search_products", "suggest"],
+            "the MCP tool surface changed: payment-capable tools are \
+             posture-gated (FRAUD-POSTURE.md Tier 1 checklist)"
+        );
     }
 
     #[test]
@@ -225,7 +235,7 @@ mod tests {
             let desc = tool.description.unwrap_or_default();
             assert!(
                 !desc.is_empty(),
-                "tool {} has no description — agents skip undocumented tools",
+                "tool {} has no description: agents skip undocumented tools",
                 tool.name
             );
             assert!(

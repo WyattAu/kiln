@@ -66,8 +66,17 @@ exposure because zero capability.
 
 ## The sign-off
 
-- [ ] Estate owner approves Tier 1
-- [ ] The per-user daily aggregate cap value is set (recommend:
-      1 allowance/day/user, matching ACP's one_time reason)
-- [ ] The ecom-mcp checkout tool is scoped to read-only + the
-      allowance-gated checkout, not a general payment tool
+- [x] Estate owner approves Tier 1 (2026-10, recorded in
+      `RESEARCH_LOOP` cycle 9 conclusion)
+- [x] The per-user daily aggregate cap value is set: 1
+      allowance/day/order-email, matching ACP's one_time reason
+      (landed cycle 10 iteration 3: `StripeRepo::
+      count_allowance_payments_for_email_today`, migration 1790000246,
+      live test `ecom-db/tests/allowance_cap.rs`, spec mirror
+      `Omni.Allowance`'s `dailyCapAdmits`)
+- [x] The ecom-mcp checkout tool is scoped to read-only + the
+      allowance-gated checkout, not a general payment tool: enforced
+      by `ecom-mcp/src/server.rs`'s `router_lists_exactly_the_three_tools`,
+      which pins the tool surface to the read-only set and fails any
+      addition until this checklist is revisited with the estate
+      owner
