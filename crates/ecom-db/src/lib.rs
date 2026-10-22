@@ -359,6 +359,14 @@ pub const AUTH_PATCH_STATEMENTS: &[&str] = &[
     // iteration 2) must exist on long-lived databases too — the poller
     // writes it unconditionally on overpayment.
     "ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS paid_over_smallest_units BIGINT",
+    // Boot-patch twin of 1790000246: the allowance-funding marker
+    // (cycle 10 iteration 3, FRAUD-POSTURE.md Tier 1 item 3) — the
+    // daily aggregate cap counts rows where this is set. The partial
+    // index rides along: CREATE INDEX has no IF NOT EXISTS on old
+    // Postgres, but it does here, and the index is cheap (partial).
+    "ALTER TABLE public.stripe_payments ADD COLUMN IF NOT EXISTS allowance_session_id TEXT",
+    "CREATE INDEX IF NOT EXISTS idx_stripe_payments_allowance \
+         ON public.stripe_payments (created_at) WHERE allowance_session_id IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
             balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\

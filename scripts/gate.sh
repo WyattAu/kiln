@@ -491,6 +491,17 @@ if activate chain-tests; then
           record_fail chain-tests "invoice_numbers failed"
         fi
 
+        # Fraud safety: the per-user daily aggregate cap query
+        # (FRAUD-POSTURE.md Tier 1 item 3) counts by order email, counts
+        # in-flight rows like succeeded ones, and respects the UTC-day
+        # window. Same scratch DB.
+        if cargo nextest run -p ecom-db --test allowance_cap --locked -- --ignored 2>&1 \
+             | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
+          pass "allowance_cap: the daily aggregate counts by email, in-flight included, UTC-day scoped"
+        else
+          record_fail chain-tests "allowance_cap failed"
+        fi
+
         # Trade-services vertical: gated DDL + exclusion constraint +
         # CAS transitions against a live database (ops-service owns its
         # tables outside the chain — this is their only live coverage).

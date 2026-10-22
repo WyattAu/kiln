@@ -142,6 +142,10 @@ pub async fn create_intent(
             client_secret: client_secret.clone(),
             amount: amount_pence,
             currency: "gbp".to_string(),
+            // The card path is never allowance-funded; the marker is
+            // for the future ACP admission site (FRAUD-POSTURE.md
+            // Tier 1).
+            allowance_session_id: None,
         })
         .await?;
 

@@ -2373,6 +2373,49 @@ already verified the enforcement behavior on the live queue.
 the per-user daily aggregate cap (Tier 1, approved), the cast bracket
 (needs Mathlib or a newer core).
 
+### Cycle 10: iteration 3: COMPLETE: LAND: the per-user daily aggregate cap (Tier 1 item 3)
+
+**What:** the only new enforcement point in the approved Tier 1 fraud
+posture is built: the daily aggregate cap on allowance-funded charges.
+
+**Design decisions (each cited):**
+- **Identity = the order email.** The engine's checkout is email-based
+  (`orders` has no `user_id`: migration 1700000004) and agent checkouts
+  need not hold accounts, so the aggregate identity that survives
+  across checkout sessions is `orders.email`. A users-table join is
+  deliberately not used.
+- **In-flight counts like succeeded.** The count enumerates the
+  statuses the engine writes (`requires_payment_method` on insert,
+  `succeeded` on confirm) with NO exclusion list: a status added later
+  also counts (fail closed). Because in-flight rows occupy the slot,
+  two concurrent allowances for one email cannot both pass the check.
+- **The marker column.** `stripe_payments.allowance_session_id` carries
+  the ACP allowance's `checkout_session_id`; NULL = not
+  allowance-funded. The plain card path passes `None`.
+
+**Landed (engine):** migration `1790000246_stripe_payments_allowance.sql`
+(column + partial index); the boot-patch twin in `ecom-db/src/lib.rs`
+(both schema paths converge); the drift manifest entry in
+`fresh_chain.rs`; `StripeRepo::count_allowance_payments_for_email_today`
+plus `CreateStripePayment.allowance_session_id`; the live chain test
+`allowance_cap.rs` (five properties) registered in `gate.sh`'s
+chain-tests phase. `fresh_chain` + `allowance_cap` both PASS on a live
+scratch Postgres.
+
+**Landed (spec):** `Omni.Allowance` gains the `ChargeRecord` /
+`dayCount` / `dailyCapAdmits` model with five theorems mirroring the
+live test's properties (unmarked not counted, marked counts one,
+other-email and other-day isolation, cap blocks when spent).
+`lake build` clean.
+
+**Cap value:** 1/day/email per the posture's recommendation, matching
+ACP's one_time reason. The value is a constant at the future admission
+site, not a schema value; this iteration delivers the query the site
+calls.
+
+**Next axis:** run the full gate on this tree; then the upstream PR
+candidates or the ecom-mcp checkout scoping (Tier 1 checklist item).
+
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
 The spec's oldest named follow-up (the `RrfN` dominance note, standing

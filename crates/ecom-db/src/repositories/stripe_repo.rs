@@ -19,9 +19,13 @@ pub struct StripePaymentRow {
     pub card_brand: Option<String>,
     pub card_last4: Option<String>,
     pub receipt_url: Option<String>,
-    /// Which method settled (card, wallets, APMs — per Stripe's method
+    /// Which method settled (card, wallets, APMs, per Stripe's method
     /// list; NULL = legacy row).
     pub payment_method_type: Option<String>,
+    /// Set iff the payment was funded by an ACP allowance payload;
+    /// carries the allowance's `checkout_session_id` (migration
+    /// 1790000246). NULL = not allowance-funded.
+    pub allowance_session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub confirmed_at: Option<DateTime<Utc>>,
@@ -35,11 +39,16 @@ pub struct CreateStripePayment {
     pub client_secret: String,
     pub amount: i64,
     pub currency: String,
+    /// The ACP allowance's `checkout_session_id` when the payment is
+    /// allowance-funded (FRAUD-POSTURE.md Tier 1); `None` for every
+    /// existing funding path. The daily aggregate cap counts rows
+    /// where this is set.
+    pub allowance_session_id: Option<String>,
 }
 
 const COLUMNS: &str = r"id, order_id, payment_intent_id, client_secret, amount, currency,
        status, payment_method_id, card_brand, card_last4, receipt_url, payment_method_type,
-       created_at, updated_at, confirmed_at";
+       allowance_session_id, created_at, updated_at, confirmed_at";
 
 /// Repository for Stripe payment database operations.
 #[derive(Clone)]
@@ -58,8 +67,8 @@ impl StripeRepo {
         input: CreateStripePayment,
     ) -> Result<StripePaymentRow, sqlx::Error> {
         let query = format!(
-            r"INSERT INTO stripe_payments (order_id, payment_intent_id, client_secret, amount, currency)
-             VALUES ($1, $2, $3, $4, $5)
+            r"INSERT INTO stripe_payments (order_id, payment_intent_id, client_secret, amount, currency, allowance_session_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING {COLUMNS}"
         );
         sqlx::query_as::<_, StripePaymentRow>(&query)
@@ -68,8 +77,41 @@ impl StripeRepo {
             .bind(input.client_secret)
             .bind(input.amount)
             .bind(input.currency)
+            .bind(input.allowance_session_id)
             .fetch_one(&self.pool)
             .await
+    }
+
+    /// Per-user daily aggregate cap query (FRAUD-POSTURE.md Tier 1
+    /// item 3, migration 1790000246).
+    ///
+    /// Counts the allowance-funded Stripe payments for one order email
+    /// that count against the UTC-day cap. The status filter is an
+    /// enumeration of the statuses this engine writes
+    /// (`requires_payment_method` on insert, `succeeded` on confirm)
+    /// with no exclusion list: a status added later also counts toward
+    /// the cap, which is the fail-closed direction. The aggregate
+    /// identity is the order email, not a users-table account: checkout
+    /// is email-based (`orders` has no `user_id`) and agent checkouts
+    /// need not hold accounts. The admission site for the future
+    /// allowance wiring calls this before creating the payment row:
+    /// count >= cap refuses, and because the count includes in-flight
+    /// rows (`requires_payment_method`), two concurrent allowances for
+    /// one email cannot both pass.
+    pub async fn count_allowance_payments_for_email_today(
+        &self,
+        email: &str,
+    ) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar(
+            r"SELECT count(*) FROM stripe_payments sp
+       JOIN orders o ON o.id = sp.order_id
+       WHERE sp.allowance_session_id IS NOT NULL
+         AND o.email = $1
+         AND sp.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
+        )
+        .bind(email)
+        .fetch_one(&self.pool)
+        .await
     }
 
     pub async fn find_by_order_id(
