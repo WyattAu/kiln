@@ -2327,8 +2327,28 @@ Also swept: the em-dash purge per
 the spec estate (17 `Omni/*.lean` + 8 root documents, zero remaining)
 and the engine's Markdown tree.
 
-**Next axis:** open. The queue is parked behind triggers; the loop
-resumes when a trigger fires or a new axis is named.
+**Next axis:** the remaining correspondence-audit items or a new axis.
+
+## Cycle 10: opened 2026-10-20 (the correspondence-audit cycle, continued)
+
+The cycle 10 queue inherits cycle 9's parked items plus new items from
+the audit findings.
+
+## Cycle 10: iteration 1: COMPLETE: AXIS: the consistency map cross-check
+
+**The find:** the map's 13 paths are accurate as of the current code
+(each labelled mechanism matches its enforcement point), but one
+consistency path is missing: the JobQueue's dead-letter dispatch
+(at-least-once with a `MAX_RETRIES` ceiling and a dead-letter queue),
+which is a background-worker consistency path, not a transaction-path
+consistency level. Candidate for addition as a "background dispatch"
+row with `Omni.JobQueue` as its spec reference.
+
+**Landed:** the audit cross-check section in `CONSISTENCY_MAP.md`
+(13 paths verified, one gap identified, no drift). `lake build` clean.
+
+**Next axis:** the JobQueue dead-letter path added to the consistency
+map (if approved), or the next correspondence-audit item.
 
 ## Cycle 8: iteration 5: COMPLETE: AXIS: the RrfN appearance-monotonicity theorem
 
