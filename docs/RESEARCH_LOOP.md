@@ -2493,9 +2493,38 @@ Finished clean in 9m50s with zero call-site changes: phase 3 already
 calls the canonical `sign_stripe_timestamped`, which is exactly the
 API the 2.2.0 consolidation standardized. Pushed as `dbb5198`.
 
-**Note:** the pin form is git+tag because webhookkit is consumed as a
-git dep estate-wide (crates.io publication remains open; the registry
-pin form `=x.y.z` applies when that happens).
+**Correction (same session):** the git+tag form was wrong. The
+ecom-engine's own lockfile already resolves webhookkit 2.2.0 from the
+REGISTRY (`registry+crates.io-index`, checksum `af7e0223...`): the
+crate is published. The fork now carries the true estate pin,
+`webhookkit = { version = "=2.2.0" }` (commit `6b18ed5`), lockfile
+checksum identical to the engine's, `cargo check -p conduwuit`
+Finished clean. The tag stays on the webhookkit repo as the release
+marker. Lesson recorded: before inventing a pin form, grep the estate's
+existing lockfiles for the crate; the convention is already there.
+
+### The upstream issue draft (cycle 10 iteration 5's next step, held for the owner's go)
+
+**Title:** Add an OpenMetrics-format variant of the metrics endpoint
+
+**Body (draft):** `GET /_continuwuity/metrics` today serves Prometheus
+text exposition via `opentelemetry-prometheus`, gated by
+`allow_prometheus_metrics` + token. OpenMetrics (the IETF-adjacent
+successor format: `# TYPE`/`# UNIT` headers, explicit `_total` counter
+suffixes, `# EOF` terminator, exposition-role units) is what modern
+scrapers increasingly prefer: `prometheusctl` checks, VictoriaMetrics,
+and Grafana Agent all ingest it, and OpenMetrics output is required for
+IANA media type `application/openmetrics-text`. Proposal: a second
+route `/_continuwuity/metrics/openmetrics` (or content negotiation on
+the existing route via the `Accept` header), reusing the same gate and
+token. A working implementation exists in a downstream fork
+(`WyattAu/continuwuity`, branch `wyatt/dogfood-phase1`, route +
+`render_openmetrics` in `src/core/metrics/mod.rs`) built for an
+internal deployment; happy to rebase it onto the OTel exporter output
+and split it as a focused PR if the maintainers want the format.
+
+**Held because:** it is the estate owner's identity on an external
+project's tracker.
 
 **Next axis:** the upstream OpenMetrics issue (owner's go), or the
 watchdog alert extension when the first live allowance path lands.
