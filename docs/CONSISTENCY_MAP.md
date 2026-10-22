@@ -45,3 +45,22 @@ more than the map gives it, the upgrade is deliberate, not accidental.
 5. **The upgrade path is deliberate.** Any path needing a stronger level
    changes this map in the same commit as the mechanism: the map is the
    review surface, not a description archaeologists reconstruct.
+
+## Audit cross-check (RESEARCH_LOOP cycle 9, 2026-10-20)
+
+All 13 paths cross-checked against the cycle 9 correspondence-audit
+findings. Results:
+
+- **Verified**: stock, payment transition, refund cap (post-`3c10bd2`
+  three-layer), loyalty, webhook receipts, checkout idempotency (four
+  Reservation states), invoice delivery, FX freshness (structural
+  `FxQuote`), store credit. Each path's enforcement point matches its
+  labelled mechanism.
+- **Gap identified**: the JobQueue's dead-letter path is not on this
+  map. It is a background-worker consistency path (at-least-once
+  dispatch with a `MAX_RETRIES` ceiling and a dead-letter queue), not
+  a transaction-path consistency level. Candidate for addition as
+  a "background dispatch" row with the `Omni.JobQueue` model as its
+  spec reference.
+- **No drift found**: every labelled mechanism matches its enforcement
+  point in the current code. The map is accurate as of this audit.
