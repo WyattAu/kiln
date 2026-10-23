@@ -274,6 +274,30 @@ impl CheckoutSessionRepo {
         Ok(res.rows_affected())
     }
 
+    /// The live checkout session that converted into `order_id`, if any.
+    ///
+    /// The allowance-gated admission site binds a presented allowance to
+    /// the order through this row: no converted session means no
+    /// checkout the allowance could have been issued for, and the
+    /// admission refuses (fail closed).
+    pub async fn find_by_converted_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<CheckoutSessionRow>, sqlx::Error> {
+        sqlx::query_as::<_, CheckoutSessionRow>(
+            "SELECT id, email, cart, locale, display_currency, session_id, \
+                    visitor_id, ip_address::text AS ip_address, country, city, \
+                    latitude, longitude, referrer, utm_source, utm_medium, \
+                    utm_campaign, utm_term, utm_content, created_at, updated_at, \
+                    converted_at, converted_order_id \
+             FROM checkout_sessions WHERE converted_order_id = $1 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     pub async fn purge_expired(&self, older_than: DateTime<Utc>) -> Result<u64, sqlx::Error> {
         let res = sqlx::query("DELETE FROM checkout_sessions WHERE created_at < $1")
             .bind(older_than)

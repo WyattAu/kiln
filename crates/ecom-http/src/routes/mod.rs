@@ -1219,6 +1219,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/payments/stripe/create-intent",
             post(stripe::create_intent),
         )
+        .route(
+            "/payments/stripe/create-allowance-intent",
+            post(stripe::create_allowance_intent),
+        )
         .route("/payments/stripe/webhook", post(stripe::webhook))
         .route(
             "/payments/stripe/status/{order_id}",

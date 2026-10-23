@@ -80,3 +80,13 @@ exposure because zero capability.
       which pins the tool surface to the read-only set and fails any
       addition until this checklist is revisited with the estate
       owner
+- [x] The live wiring (2026-10, cycle 11 iteration 1): the admission
+      site `POST /payments/stripe/create-allowance-intent` exists
+      (`ecom-http/src/routes/stripe.rs`): core gate
+      (`Allowance::check`), order-side session binding via
+      `checkout_sessions.converted_order_id`, the per-user daily
+      aggregate cap (`ALLOWANCE_DAILY_CAP` = 1), the
+      `allowance_session_id` marker, and the watchdog alert on every
+      rejection. Inert until `acp_merchant_id` is configured (empty =
+      every allowance refused); the MCP tool surface is still
+      read-only until iteration 2 adds the agent-facing tool

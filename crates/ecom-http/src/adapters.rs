@@ -2565,6 +2565,15 @@ impl StripePort for StripeAdapter {
             )
             .await
     }
+
+    async fn count_allowance_payments_for_email_today(
+        &self,
+        email: &str,
+    ) -> Result<i64, sqlx::Error> {
+        self.repo
+            .count_allowance_payments_for_email_today(email)
+            .await
+    }
 }
 
 // ── Fraud scores ───────────────────────────────────────────────────
@@ -3512,6 +3521,12 @@ impl CheckoutSessionPort for CheckoutSessionAdapter {
     }
     async fn purge_expired(&self, older_than: DateTime<Utc>) -> Result<u64, sqlx::Error> {
         self.repo.purge_expired(older_than).await
+    }
+    async fn find_by_converted_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<checkout_session_repo::CheckoutSessionRow>, sqlx::Error> {
+        self.repo.find_by_converted_order_id(order_id).await
     }
 }
 

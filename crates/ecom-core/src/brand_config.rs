@@ -2359,6 +2359,13 @@ pub struct ServerSecrets {
     #[serde(default)]
     pub database_url: String,
 
+    /// The estate's ACP merchant identity. Empty (the default) disables
+    /// the allowance-gated checkout path entirely: `Allowance::check`
+    /// refuses a wrong merchant, and an unconfigured merchant is the
+    /// wrong merchant for every presented allowance.
+    #[serde(default)]
+    pub acp_merchant_id: String,
+
     /// Redis URL for caching and job queues.
     #[serde(default)]
     pub redis_url: String,

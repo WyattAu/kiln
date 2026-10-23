@@ -2595,6 +2595,50 @@ specification task now, not a proof-speed task.
 
 **Next axis:** conclude cycle 10.
 
+## Cycle 11: opened 2026-10-23 (the live-wiring cycle)
+
+The owner's "proceed all" unblocked three threads at once: the
+allowance live wiring (build), the upstream OpenMetrics issue (file),
+and Matrix phase 0 (deploy). This cycle's spine is the wiring; the
+dominance statement is the in-bounds spec arc.
+
+### Cycle 11: iteration 1: COMPLETE: LAND: the allowance admission site
+
+**What:** the Tier 1 live path exists.
+`POST /payments/stripe/create-allowance-intent`
+(`ecom-http/src/routes/stripe.rs`): the agent presents an ACP
+allowance against a converted checkout session; the admission runs,
+in fail-closed order: merchant configuration (an unconfigured estate
+refuses everything), the order-side session binding
+(`checkout_sessions.converted_order_id`, new
+`find_by_converted_order_id` repo method + port + adapter), the core
+gate (`Allowance::check`: malformed, expired, wrong session, wrong
+merchant, over cap), and the per-user daily aggregate cap
+(`ALLOWANCE_DAILY_CAP` = 1; the count includes in-flight rows, so two
+concurrent admissions cannot both pass). The payment row is created
+with the `allowance_session_id` marker; every rejection alerts via
+the Telegram watchdog (fail-open on alert failure).
+
+**Inert by default:** `acp_merchant_id` (new `ServerSecrets` field,
+serde default empty) disables the path entirely until configured:
+the arm is present but cannot fire.
+
+**Tests:** nine unit tests on the pure decision core
+(`evaluate_allowance_admission`): every rejection path plus the admit
+path, and the alert-line format. All pass. One pre-existing failure
+surfaced in the run (`fx_rate_lock_tests::
+fractional_pence_roundtrip`, fails on the stashed tree too: not this
+iteration's regression; flagged for the parallel session).
+
+**Also:** the upstream issue body is staged ready-to-file in the fork
+(`UPSTREAM-ISSUE-openmetrics.md`): the GitHub mirror has issues
+disabled and no upstream Forgejo credentials exist in this
+environment, so the file step needs the estate owner's account.
+
+**Next axis:** iteration 2: the MCP `checkout_with_allowance` tool
+(the scope contract's deliberate upgrade: pin the four-tool surface)
+or iteration 3: the cap-query correspondence audit.
+
 **Next axis:** the upstream OpenMetrics issue (owner's go), or the
 watchdog alert extension when the first live allowance path lands.
 

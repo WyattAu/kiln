@@ -1471,6 +1471,13 @@ pub trait StripePort: Send + Sync {
         receipt_url: Option<&str>,
         payment_method_type: Option<&str>,
     ) -> Result<bool, sqlx::Error>;
+    /// The per-user daily aggregate cap query
+    /// (FRAUD-POSTURE.md Tier 1 item 3): the count of allowance-funded
+    /// payments for one order email in the current UTC day.
+    async fn count_allowance_payments_for_email_today(
+        &self,
+        email: &str,
+    ) -> Result<i64, sqlx::Error>;
 }
 
 // ── Fraud scores ───────────────────────────────────────────────────
@@ -1985,6 +1992,12 @@ pub trait CheckoutSessionPort: Send + Sync {
         order_id: Uuid,
     ) -> Result<u64, sqlx::Error>;
     async fn purge_expired(&self, older_than: DateTime<Utc>) -> Result<u64, sqlx::Error>;
+    /// The live checkout session that converted into `order_id`, if any
+    /// (the allowance admission site's order-side session binding).
+    async fn find_by_converted_order_id(
+        &self,
+        order_id: Uuid,
+    ) -> Result<Option<checkout_session_repo::CheckoutSessionRow>, sqlx::Error>;
 }
 
 // ── FX Rates ──────────────────────────────────────────────────────
