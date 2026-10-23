@@ -170,7 +170,7 @@ catch you.
 
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 269 | `ops-devices` | 16 |
+| `ecom-http` | 278 | `ops-devices` | 16 |
 | `ecom-core` | 272 | `ecom-wallet` | 17 |
 | `ecom-worker` | 152 | `ops-dispatch` | 10 |
 | `ecom-db` | 76 | `ecom-realtime` | 7 |
