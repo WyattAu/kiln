@@ -2554,6 +2554,47 @@ it is a NORMALIZATION problem, not a product problem.
 **Next axis:** the upstream OpenMetrics issue (draft in this ledger,
 owner's go) or conclude cycle 10.
 
+### Cycle 10: iteration 8: COMPLETE: LAND: the mixed-rank ceiling (`Omni.RrfN`)
+
+**The find:** iteration 7's diagnosis check generalizes. The cycle 9
+deferral scoped the mixed-rank bound as needing "gcd normalization",
+which is true only for EXACT-value statements. The bound itself is
+core-provable through a two-argument monotonicity lemma the module
+lacked: `addFrac` preserves `fracGe` in both arguments
+(`fracGe_addFrac_mono`), because scaling the two hypotheses by the
+other pair's denominators and adding yields sums over shared atom
+multisets.
+
+**Landed (spec, `08d049b`):**
+- `fracGe_addFrac_mono`: `a ≥ x → b ≥ y → a + b ≥ x + y`
+- `fracGe_trans`: order transitivity (the positive middle denominator
+  is real content: with a zero one the order is not transitive)
+- `fracGe_addFrac_one` / `fracGe_addFrac_one'`: the per-step
+  composition equality, both orientations (the fold puts the head
+  weight first)
+- `foldScore_ceiling`: `fracGe (rs.length, k+1) (foldScore k rs)` for
+  ANY rank list `rs` with ranks ≥ 1: exactly the bound the module's
+  own ceiling note named as the dominance feed.
+
+All five axiom-checked: `propext` (+ `Quot.sound` for the two
+composition steps) only, zero non-standard axioms, zero diagnostics.
+`lake build` clean.
+
+**Proof-engineering note:** the 4-factor product reshapes are explicit
+`calc` bridges (`Nat.mul_assoc` / `Nat.mul_left_comm` with fully
+applied arguments) rather than `simp` AC-normalization + `omega`: simp
+AC does not reliably converge at four factors, and every `rw` failure
+in this iteration was a first-match instantiation landing on the wrong
+occurrence. The calc form is deterministic.
+
+**What the dominance theorem still needs:** nothing for its bound
+halves: the ceiling (this iteration) and the floor (chained
+`fracGe_addFrac_right`, cycle 7). What remains is the STATEMENT-level
+work: phrasing "outranks" across the NContract union model. That is a
+specification task now, not a proof-speed task.
+
+**Next axis:** conclude cycle 10.
+
 **Next axis:** the upstream OpenMetrics issue (owner's go), or the
 watchdog alert extension when the first live allowance path lands.
 
