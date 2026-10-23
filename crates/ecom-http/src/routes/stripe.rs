@@ -28,7 +28,7 @@ use crate::state::AppState;
 /// payment-status transition guard in `confirm_payment`.
 static STRIPE_REPLAY: std::sync::OnceLock<webhookkit::ReplayGuard> = std::sync::OnceLock::new();
 
-const STRIPE_API_BASE: &str = "https://api.stripe.com/v1/payment_intents";
+pub const STRIPE_API_BASE: &str = "https://api.stripe.com/v1/payment_intents";
 
 // ── Create PaymentIntent ───────────────────────────────────────────
 
@@ -384,7 +384,7 @@ pub async fn payment_status(
 
 // ── Helpers ────────────────────────────────────────────────────────
 
-fn require_stripe_key(state: &AppState) -> Result<String, CoreError> {
+pub fn require_stripe_key(state: &AppState) -> Result<String, CoreError> {
     let key = state.config().stripe_secret_key.clone();
     if key.is_empty() {
         return Err(CoreError::BadRequest(
@@ -489,16 +489,13 @@ impl AllowanceRejection {
             Self::DailyCapSpent(n) => format!("daily cap spent ({n})"),
             Self::MerchantUnconfigured => "merchant unconfigured".into(),
         };
-        format!(
-            "[allowance] REJECTED {order_number} ({email}): {why}"
-        )
+        format!("[allowance] REJECTED {order_number} ({email}): {why}")
     }
 }
 
 /// The admission decision, pure so it is test-exhaustive: the core
 /// gate, the session binding, the merchant configuration, and the
 /// per-user daily aggregate cap, in fail-closed order.
-#[must_use]
 pub fn evaluate_allowance_admission(
     presented_session: &str,
     order_session: Option<&str>,
@@ -525,8 +522,7 @@ pub fn evaluate_allowance_admission(
     // merchant, over cap: its first failure is the reason). A payload
     // that fails to build into an Allowance is a Gate rejection too:
     // the reason text travels.
-    let allowance = allowance
-        .map_err(|e| AllowanceRejection::Gate(e.to_string()))?;
+    let allowance = allowance.map_err(|e| AllowanceRejection::Gate(e.to_string()))?;
     allowance
         .check(presented_session, merchant, amount)
         .map_err(|e| AllowanceRejection::Gate(e.to_string()))?;
@@ -544,7 +540,7 @@ pub fn evaluate_allowance_admission(
 /// allowance rejection alerts. Rejections are rare and high-signal, so
 /// there is no rate limit; alert failure logs a warning and never
 /// blocks the rejection itself.
-async fn alert_allowance_rejection(
+pub async fn alert_allowance_rejection(
     state: &AppState,
     order: &ecom_db::repositories::order_repo::OrderRow,
     rejection: &AllowanceRejection,
@@ -552,9 +548,7 @@ async fn alert_allowance_rejection(
     let line = rejection.alert_line(&order.email, &order.order_number);
     tracing::warn!(%line, "allowance admission refused");
     let brand = state.brand_config();
-    if brand.server.telegram_bot_token.is_empty()
-        || brand.server.telegram_chat_id.is_empty()
-    {
+    if brand.server.telegram_bot_token.is_empty() || brand.server.telegram_chat_id.is_empty() {
         return;
     }
     if let Err(e) = crate::services::telegram::send_telegram_notification(
@@ -576,183 +570,29 @@ async fn alert_allowance_rejection(
 /// payment row with the allowance's session id, and alerts every
 /// rejection. Unconfigured (`acp_merchant_id` empty) the route refuses
 /// everything: the arm is present but inert.
-#[axum::debug_handler]
 pub async fn create_allowance_intent(
     State(state): State<AppState>,
     Json(body): Json<CreateAllowanceIntentRequest>,
 ) -> Result<Json<ApiResponse<CreateIntentResponse>>, CoreError> {
-    crate::payment_guard::require_provider(&state, "stripe")?;
-    let secret_key = require_stripe_key(&state)?;
-    let brand = state.brand_config();
-
-    let repo = state.order_repo();
-    let order = repo
-        .find_by_token(body.token)
-        .await?
-        .ok_or_else(|| CoreError::NotFound("Order not found".into()))?;
-
-    if order.status != "pending_payment" {
-        return Err(CoreError::BadRequest(
-            "Order is not awaiting payment".into(),
-        ));
-    }
-
-
-    // Existing payment: an in-flight or succeeded allowance payment
-    // returns the existing intent (same retry semantics as the plain
-    // path).
-    if let Some(existing) = state.stripe_repo().find_by_order_id(order.id).await? {
-        if existing.status == "succeeded" {
-            return Err(CoreError::BadRequest("Order already paid".into()));
-        }
-        return Ok(Json(ApiResponse::ok(CreateIntentResponse {
-            client_secret: existing.client_secret,
-            payment_intent_id: existing.payment_intent_id,
-            amount: existing.amount,
-            currency: existing.currency,
-        })));
-    }
-
-    let amount_pence: i64 = (order.total * Decimal::from(100))
-        .to_i64()
-        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Failed to convert amount")))?;
-
-    // The order-side session binding.
-    let session_row = state
-        .checkout_session_repo()
-        .find_by_converted_order_id(order.id)
-        .await?
-        .ok_or_else(|| CoreError::BadRequest(
-            "Order has no checkout session; allowance payment refused".into(),
-        ))?;
-    let session_id = session_row.session_id.to_string();
-
-    // Build the Allowance synchronously (payload parsing is pure: no
-    // await may sit between the build and the decision, or the closure
-    // the build would need is not Send).
-    let payload_session = body.allowance.checkout_session_id.clone();
-    let presented = payload_session.clone();
-    let order_session = session_id.clone();
-    let built = ecom_core::allowance::Allowance::from_acp_minor_units(
-        body.allowance.max_amount,
-        2,
-        body.allowance.currency.clone(),
-        presented.clone(),
-        brand.server.acp_merchant_id.clone(),
-        chrono::DateTime::parse_from_rfc3339(&body.allowance.expires_at)
-            .map_err(|e| {
-                CoreError::Validation(format!("bad expires_at: {e}"))
-            })?
-            .with_timezone(&chrono::Utc),
-    );
-
-    // The per-user daily aggregate cap count (the only await between
-    // the build and the decision).
-    let today_count = state
-        .stripe_repo()
-        .count_allowance_payments_for_email_today(&order.email)
-        .await
-        .unwrap_or(i64::MAX);
-
-    // The pure decision core.
-    let decision = evaluate_allowance_admission(
-        &presented,
-        Some(&order_session),
-        Some(&brand.server.acp_merchant_id),
-        built.as_ref(),
-        ecom_core::money::Money::from_pence(amount_pence),
-        today_count,
-    );
-
-    let session_marker = match decision {
-        Ok(()) => payload_session,
-        Err(rejection) => {
-            alert_allowance_rejection(&state, &order, &rejection).await;
-            return Err(CoreError::BadRequest(format!(
-                "allowance refused: {rejection:?}"
-            )));
-        }
-    };
-
-    // Create PaymentIntent via Stripe API (same as the plain path).
-    let client = crate::http_client::build_http_client();
-    let params = [
-        ("amount".to_string(), amount_pence.to_string()),
-        ("currency".to_string(), "gbp".to_string()),
-        ("metadata[order_id]".to_string(), order.id.to_string()),
-        (
-            "metadata[order_number]".to_string(),
-            order.order_number.clone(),
-        ),
-        (
-            "automatic_payment_methods[enabled]".to_string(),
-            "true".to_string(),
-        ),
-    ];
-
-    let resp = client
-        .post(STRIPE_API_BASE)
-        .bearer_auth(&secret_key)
-        .form(&params)
-        .send()
-        .await
-        .map_err(|e| CoreError::Internal(anyhow::anyhow!("Stripe API error: {e}")))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body_text = resp.text().await.unwrap_or_default();
-        tracing::error!(status = %status, body = %body_text, "Stripe API error");
-        return Err(CoreError::Internal(anyhow::anyhow!(
-            "Stripe API returned {status}"
-        )));
-    }
-
-    let pi: serde_json::Value = resp.json().await.map_err(|e| {
-        CoreError::Internal(anyhow::anyhow!("Failed to parse Stripe response: {e}"))
-    })?;
-
-    let payment_intent_id = pi["id"]
-        .as_str()
-        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing payment_intent id")))?
-        .to_string();
-    let client_secret = pi["client_secret"]
-        .as_str()
-        .ok_or_else(|| CoreError::Internal(anyhow::anyhow!("Missing client_secret")))?
-        .to_string();
-
-    // Store with the allowance marker: this row occupies the daily
-    // slot and ties the charge to the ACP session.
-    state
-        .stripe_repo()
-        .create(CreateStripePayment {
-            order_id: order.id,
-            payment_intent_id: payment_intent_id.clone(),
-            client_secret: client_secret.clone(),
-            amount: amount_pence,
-            currency: "gbp".to_string(),
-            allowance_session_id: Some(session_marker),
-        })
-        .await?;
-
-    tracing::info!(
-        order_id = %order.id,
-        payment_intent_id = %payment_intent_id,
-        "allowance-gated PaymentIntent created"
-    );
-
-    Ok(Json(ApiResponse::ok(CreateIntentResponse {
-        client_secret,
-        payment_intent_id,
-        amount: amount_pence,
-        currency: "gbp".to_string(),
-    })))
+    let out = crate::services::allowance_checkout::admit_allowance(
+        &state,
+        body.token,
+        &crate::services::allowance_checkout::AllowanceCheckoutPayload {
+            reason: body.allowance.reason,
+            max_amount: body.allowance.max_amount,
+            currency: body.allowance.currency,
+            checkout_session_id: body.allowance.checkout_session_id,
+            merchant_id: body.allowance.merchant_id,
+            expires_at: body.allowance.expires_at,
+        },
+    )
+    .await?;
+    Ok(Json(ApiResponse::ok(out)))
 }
 
 #[cfg(test)]
 mod allowance_admission_tests {
-    use super::{
-        evaluate_allowance_admission, AllowanceRejection, ALLOWANCE_DAILY_CAP,
-    };
+    use super::{ALLOWANCE_DAILY_CAP, AllowanceRejection, evaluate_allowance_admission};
     use chrono::{Duration, Utc};
     use ecom_core::allowance::Allowance;
     use ecom_core::money::Money;
@@ -765,10 +605,7 @@ mod allowance_admission_tests {
         Utc::now() - Duration::hours(1)
     }
 
-    fn allowance(
-        expires: chrono::DateTime<Utc>,
-        max_minor: i64,
-    ) -> Allowance {
+    fn allowance(expires: chrono::DateTime<Utc>, max_minor: i64) -> Allowance {
         Allowance::from_acp_minor_units(
             max_minor,
             2,
@@ -927,8 +764,7 @@ mod allowance_admission_tests {
 
     #[test]
     fn alert_lines_carry_the_order_and_reason() {
-        let line = AllowanceRejection::DailyCapSpent(1)
-            .alert_line("a@b.c", "ORD-7");
+        let line = AllowanceRejection::DailyCapSpent(1).alert_line("a@b.c", "ORD-7");
         assert!(line.contains("ORD-7") && line.contains("a@b.c"));
         assert!(line.contains("daily cap spent (1)"));
     }

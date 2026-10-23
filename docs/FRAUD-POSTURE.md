@@ -80,6 +80,13 @@ exposure because zero capability.
       which pins the tool surface to the read-only set and fails any
       addition until this checklist is revisited with the estate
       owner
+- [x] The MCP tool (2026-10, cycle 11 iteration 2):
+      `checkout_with_allowance` is the fourth listed tool, backed by an
+      `AllowanceCheckoutPort` whose ecom-http adapter forwards into the
+      same admission pipeline the REST route uses (one admission, two
+      front doors). The scope-contract test pins the four-tool surface;
+      embedders without checkout pass `RefusingCheckout`, which refuses
+      with a typed reason
 - [x] The live wiring (2026-10, cycle 11 iteration 1): the admission
       site `POST /payments/stripe/create-allowance-intent` exists
       (`ecom-http/src/routes/stripe.rs`): core gate

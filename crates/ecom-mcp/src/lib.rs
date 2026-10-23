@@ -27,7 +27,7 @@
 //! use ecom_mcp::{AgentCatalogPort, CommerceServer};
 //!
 //! # async fn demo(catalog: Arc<dyn AgentCatalogPort>) -> Result<(), Box<dyn std::error::Error>> {
-//! let server = CommerceServer::new(catalog);
+//! let server = CommerceServer::new_read_only(catalog);
 //! let service = rmcp::service::ServerHandler::get_info(&server);
 //! # let _ = service;
 //! # Ok(())
@@ -53,7 +53,10 @@ pub mod tools;
 pub mod testing;
 
 pub use error::AgentError;
-pub use port::{AgentCatalogPort, AgentProduct, AgentVariant};
+pub use port::{
+    AgentCatalogPort, AgentProduct, AgentVariant, AllowanceCheckoutOutcome, AllowanceCheckoutPort,
+    AllowancePayload, RefusingCheckout,
+};
 pub use server::CommerceServer;
 pub use tools::{GetProductArgs, SearchArgs, SearchResult, SuggestArgs, SuggestResult};
 

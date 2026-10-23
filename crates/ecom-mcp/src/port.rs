@@ -10,7 +10,9 @@
 //! - no infrastructure types leak into model-visible output.
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::AgentError;
 
@@ -73,6 +75,83 @@ pub trait AgentCatalogPort: Send + Sync {
 
     /// Autocomplete suggestions for a partial query.
     async fn suggest(&self, query: &str, limit: i64) -> Result<Vec<String>, AgentError>;
+}
+
+/// The ACP allowance payload, verbatim as the issuer handed it to the
+/// agent. The admission site validates it against the estate's own
+/// configuration; the agent never pre-digests it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AllowancePayload {
+    /// ACP `reason`. Only `one_time` is meaningful today; unknown
+    /// reasons are refused downstream, never defaulted.
+    pub reason: String,
+    /// ACP `max_amount` in minor units (the protocol's one bare
+    /// integer; precision is why it never becomes a float here).
+    pub max_amount: i64,
+    /// Lower-case ISO-4217 code.
+    pub currency: String,
+    /// The checkout session this allowance is bound to.
+    pub checkout_session_id: String,
+    /// The merchant the allowance was issued by.
+    pub merchant_id: String,
+    /// RFC 3339 hard expiry.
+    pub expires_at: String,
+}
+
+/// The outcome of an accepted allowance-gated checkout: what the agent
+/// needs to hand back to its principal (or to render progress), and
+/// nothing about the payment pipeline's internals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowanceCheckoutOutcome {
+    /// Stripe's `PaymentIntent` id.
+    pub payment_intent_id: String,
+    /// The `PaymentIntent`'s client secret for the confirmation step.
+    pub client_secret: String,
+    /// Charge amount in minor units.
+    pub amount: i64,
+    /// Lower-case ISO-4217 currency.
+    pub currency: String,
+}
+
+/// The allowance-gated checkout seam: the one mutation agents can ask
+/// for, and only through an allowance that passes every bound.
+///
+/// Implementations forward to the engine's admission site, which owns
+/// the decision. An implementor that does not enable agent checkout
+/// should refuse in [`AllowanceCheckoutPort::checkout_with_allowance`]
+/// (or embed [`RefusingCheckout`]) rather than omit the port: the
+/// refusal is information the agent can act on.
+#[async_trait]
+pub trait AllowanceCheckoutPort: Send + Sync {
+    /// Forward one presented allowance to the admission site.
+    ///
+    /// Implementations must not make policy here: the decision (and
+    /// the watchdog alert on refusal) belongs to the admission
+    /// pipeline this port forwards into.
+    async fn checkout_with_allowance(
+        &self,
+        order_token: Uuid,
+        allowance: &AllowancePayload,
+    ) -> Result<AllowanceCheckoutOutcome, AgentError>;
+}
+
+/// The fail-closed default: refuses every allowance checkout.
+///
+/// Present so that omitting the capability is an explicit embedder
+/// choice with a typed answer, never a compile error to work around.
+pub struct RefusingCheckout;
+
+#[async_trait]
+impl AllowanceCheckoutPort for RefusingCheckout {
+    async fn checkout_with_allowance(
+        &self,
+        _order_token: Uuid,
+        _allowance: &AllowancePayload,
+    ) -> Result<AllowanceCheckoutOutcome, AgentError> {
+        Err(AgentError::Refused(
+            "allowance checkout is not enabled on this server".into(),
+        ))
+    }
 }
 
 #[cfg(test)]

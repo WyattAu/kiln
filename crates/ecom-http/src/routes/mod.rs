@@ -88,7 +88,7 @@ pub(crate) mod service;
 mod shipping;
 mod stock;
 mod store_credit;
-mod stripe;
+pub(crate) mod stripe;
 mod subscriptions;
 mod tax;
 mod tenant_config;

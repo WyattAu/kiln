@@ -25,10 +25,11 @@ rmcp = { version = "=3.5.0", features = ["server", "transport-io"] }
 # The JsonSchema derive expands to `schemars::` paths, so the crate itself
 # must be a direct dependency even though rmcp re-exports it. Kept at the
 # same 1.x major rmcp resolves (1.2.2) so no duplicate schema tree is built.
-schemars = "1"
+schemars = { version = "1", features = ["uuid1"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }
+uuid = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }

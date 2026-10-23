@@ -2421,6 +2421,7 @@ impl std::fmt::Debug for ServerSecrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerSecrets")
             .field("jwt_secret", &"<redacted>")
+            .field("acp_merchant_id", &self.acp_merchant_id)
             .field("database_url", &"<redacted>")
             .field("redis_url", &"<redacted>")
             .field("resend_api_key", &"<redacted>")

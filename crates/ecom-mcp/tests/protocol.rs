@@ -85,7 +85,7 @@ async fn client_sees_all_three_tools_with_schemas() {
 async fn instructions_teach_the_constraints_an_agent_must_know() {
     // `get_info` is exactly what `initialize` returns, so assert on it
     // directly rather than depending on the client retaining it.
-    let server = CommerceServer::new(Arc::new(FakeCatalog::with_products(1)));
+    let server = CommerceServer::new_read_only(Arc::new(FakeCatalog::with_products(1)));
     let info = rmcp::ServerHandler::get_info(&server);
     let instructions = info.instructions.unwrap_or_default();
     assert!(instructions.contains("Read-only"));

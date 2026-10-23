@@ -25,52 +25,83 @@ use rmcp::model::{CallToolResult, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 
 use crate::error::AgentError;
-use crate::port::AgentCatalogPort;
-use crate::tools::{GetProductArgs, SearchArgs, SuggestArgs};
+use crate::port::{AgentCatalogPort, AllowanceCheckoutPort, RefusingCheckout};
+use crate::tools::{CheckoutWithAllowanceArgs, GetProductArgs, SearchArgs, SuggestArgs};
 
 /// Server instructions shown to agents at initialize time.
 ///
 /// This is the only place an agent is told *how* to shop here, so it states
 /// the real constraints rather than marketing: prices are strings, failures
 /// arrive as readable payloads, and truncated results need a narrower query.
-const INSTRUCTIONS: &str = "\
-Commerce catalog access for this storefront.
+const INSTRUCTIONS: &str = "Commerce catalog access for this storefront.
 
 Capabilities:
 - search_products: full-text product search, best match first.
 - get_product: full detail for one product by the slug returned from search.
 - suggest: autocomplete for a partial query.
+- checkout_with_allowance: pay for an order with an ACP allowance the
+  issuer delegated to you. Refusals state the reason: the allowance's
+  bounds, the checkout session it is bound to, or the storefront's
+  daily allowance limit.
 
 Constraints:
-- Read-only. Nothing here creates carts, holds payment, or mutates orders.
-- Prices are decimal STRINGS (e.g. \"34.99\"), never floats: parse, do not
-  assume a numeric type.
-- If a search returns truncated=true, ask a narrower question rather than
-  assuming you have seen the whole catalog.
+- The catalog tools are read-only. The ONE mutation is
+  checkout_with_allowance, and only through an allowance that passes
+  every bound it was issued with. If it refuses, do not retry the same
+  call: the refusal states what would have to change.
+- Prices are decimal STRINGS (e.g. '34.99'), never floats: parse, do
+  not assume a numeric type.
+- If a search returns truncated=true, ask a narrower question rather
+  than assuming you have seen the whole catalog.
 - A failed tool call returns {error, message} where error is one of
-  product_not_found, invalid_argument, catalog_unavailable. Recover by
-  re-searching or narrowing; these are not protocol faults.";
+  product_not_found, invalid_argument, catalog_unavailable,
+  payment_refused. Recover by re-searching or narrowing; a
+  payment_refused is a policy decision, not a protocol fault.";
 
-/// The MCP server: a catalog port plus its tool router.
+/// The MCP server: a catalog port plus a checkout port plus its tool
+/// router.
 #[derive(Clone)]
 pub struct CommerceServer {
     catalog: Arc<dyn AgentCatalogPort>,
+    checkout: Arc<dyn AllowanceCheckoutPort>,
     tool_router: ToolRouter<Self>,
 }
 
 impl CommerceServer {
-    /// Build a server over any catalog implementation.
-    pub fn new(catalog: Arc<dyn AgentCatalogPort>) -> Self {
+    /// Build a server over any catalog and checkout implementation.
+    ///
+    /// Embedders not enabling agent checkout pass
+    /// `Arc::new(RefusingCheckout)`: the tool stays listed and refuses
+    /// with a typed reason, so an agent is told the capability exists
+    /// but is closed here, rather than left to guess.
+    pub fn new(
+        catalog: Arc<dyn AgentCatalogPort>,
+        checkout: Arc<dyn AllowanceCheckoutPort>,
+    ) -> Self {
         Self {
             catalog,
+            checkout,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// Build a strictly read-only server: the checkout tool refuses
+    /// every call with a typed reason.
+    #[must_use]
+    pub fn new_read_only(catalog: Arc<dyn AgentCatalogPort>) -> Self {
+        Self::new(catalog, Arc::new(RefusingCheckout))
     }
 
     /// The underlying catalog, for embedding in a larger server.
     #[must_use]
     pub fn catalog(&self) -> &Arc<dyn AgentCatalogPort> {
         &self.catalog
+    }
+
+    /// The checkout port, for embedding in a larger server.
+    #[must_use]
+    pub fn checkout(&self) -> &Arc<dyn AllowanceCheckoutPort> {
+        &self.checkout
     }
 
     /// The registered tool router, for introspection (registry listings,
@@ -138,6 +169,20 @@ impl CommerceServer {
             Err(err) => Ok(tool_error(&err)),
         }
     }
+
+    /// Pay for an order with an ACP allowance.
+    #[tool(
+        description = "Pay for one order with an ACP allowance the issuer delegated to you. The allowance is validated against every bound it was issued with: amount ceiling, currency, expiry, checkout session, merchant, and the storefront's daily allowance limit. On refusal the error message states the reason: do not retry the identical call, the refusal is policy. On success, hand payment_intent_id and client_secret to the principal's wallet confirmation flow."
+    )]
+    async fn checkout_with_allowance(
+        &self,
+        Parameters(args): Parameters<CheckoutWithAllowanceArgs>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        match crate::tools::checkout_with_allowance(self.checkout.as_ref(), &args).await {
+            Ok(result) => encode(result),
+            Err(err) => Ok(tool_error(&err)),
+        }
+    }
 }
 
 /// Serialize a success payload as structured content.
@@ -180,7 +225,7 @@ mod tests {
     use crate::testing::FakeCatalog;
 
     fn server() -> CommerceServer {
-        CommerceServer::new(Arc::new(FakeCatalog::with_products(6)))
+        CommerceServer::new_read_only(Arc::new(FakeCatalog::with_products(6)))
     }
 
     #[test]
@@ -196,17 +241,21 @@ mod tests {
     fn instructions_state_the_real_constraints() {
         let cfg = server().get_info();
         let instructions = cfg.instructions.unwrap_or_default();
-        // An agent must learn prices are strings, results can truncate, that
-        // the surface is read-only, and how to read a failure. These are the
-        // four things that produce a bad agent turn.
+        // An agent must learn prices are strings, results can truncate,
+        // that the catalog tools are read-only and the one mutation is
+        // allowance-gated, and how to read a failure (including the
+        // payment_refused policy channel). These are the things that
+        // produce a bad agent turn.
         assert!(instructions.contains("decimal STRINGS"));
         assert!(instructions.contains("truncated"));
-        assert!(instructions.contains("Read-only"));
+        assert!(instructions.contains("The catalog tools are read-only"));
+        assert!(instructions.contains("checkout_with_allowance"));
+        assert!(instructions.contains("payment_refused"));
         assert!(instructions.contains("product_not_found"));
     }
 
     #[test]
-    fn router_lists_exactly_the_three_tools() {
+    fn router_lists_exactly_the_pinned_tools() {
         let names: Vec<String> = server()
             .router()
             .list_all()
@@ -214,16 +263,23 @@ mod tests {
             .map(|t| t.name.to_string())
             .collect();
         // The scope contract (FRAUD-POSTURE.md, Tier 1 checklist): this
-        // server is a read-only catalog surface plus (eventually) the
-        // allowance-gated checkout: never a general payment tool. A new
-        // tool here is a posture change: update FRAUD-POSTURE.md's
-        // checklist with the estate owner BEFORE this assertion, not
-        // after.
+        // server is the read-only catalog surface plus the
+        // allowance-gated checkout: never a general payment tool. The
+        // fourth tool is the owner-approved deliberate upgrade (cycle
+        // 11): the one mutation, through an allowance that passes every
+        // bound it was issued with. A new tool here is a posture
+        // change: update FRAUD-POSTURE.md's checklist with the estate
+        // owner BEFORE this assertion, not after.
         let mut names = names;
         names.sort();
         assert_eq!(
             names,
-            ["get_product", "search_products", "suggest"],
+            [
+                "checkout_with_allowance",
+                "get_product",
+                "search_products",
+                "suggest",
+            ],
             "the MCP tool surface changed: payment-capable tools are \
              posture-gated (FRAUD-POSTURE.md Tier 1 checklist)"
         );
@@ -296,7 +352,7 @@ mod tests {
     #[tokio::test]
     async fn blank_slug_is_rejected_without_a_backend_call() {
         let catalog = Arc::new(FakeCatalog::with_products(1));
-        let s = CommerceServer::new(catalog.clone());
+        let s = CommerceServer::new_read_only(catalog.clone());
         let result = s
             .get_product(Parameters(GetProductArgs { slug: "  ".into() }))
             .await
@@ -307,7 +363,7 @@ mod tests {
 
     #[tokio::test]
     async fn backend_failure_reaches_the_agent_as_catalog_unavailable() {
-        let s = CommerceServer::new(Arc::new(FakeCatalog::failing()));
+        let s = CommerceServer::new_read_only(Arc::new(FakeCatalog::failing()));
         let result = s
             .search_products(Parameters(SearchArgs {
                 query: "x".into(),

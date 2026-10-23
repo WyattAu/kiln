@@ -1,5 +1,6 @@
 //! Service-layer modules (business logic shared across routes).
 
+pub(crate) mod allowance_checkout;
 pub mod batch_service;
 pub mod fraud_engine;
 pub mod fsms;

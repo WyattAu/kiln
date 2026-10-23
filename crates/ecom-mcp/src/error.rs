@@ -24,10 +24,12 @@ pub enum AgentErrorCode {
     InvalidArgument,
     /// The catalog backend is unreachable or failing.
     CatalogUnavailable,
+    /// The admission policy refused the payment.
+    PaymentRefused,
 }
 
 /// Failure modes of the agent-facing catalog seam.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum AgentError {
     /// The requested product does not exist, or is not visible to agents.
     #[error("product not found: {0}")]
@@ -38,6 +40,13 @@ pub enum AgentError {
     /// The catalog backend is unreachable or failing.
     #[error("catalog unavailable: {0}")]
     Unavailable(String),
+    /// The admission policy refused the payment. Distinct from
+    /// `InvalidArgument`-adjacent: the request was well-formed and the
+    /// refusal is a policy decision (the gate, the session binding, or
+    /// the daily aggregate cap), not a usage error the agent can
+    /// reformat away.
+    #[error("payment refused: {0}")]
+    Refused(String),
 }
 
 impl AgentError {
@@ -48,6 +57,7 @@ impl AgentError {
             Self::NotFound(_) => AgentErrorCode::ProductNotFound,
             Self::InvalidArgument(_) => AgentErrorCode::InvalidArgument,
             Self::Unavailable(_) => AgentErrorCode::CatalogUnavailable,
+            Self::Refused(_) => AgentErrorCode::PaymentRefused,
         }
     }
 
@@ -73,7 +83,9 @@ impl AgentError {
     pub fn to_mcp(&self) -> ErrorData {
         let code = match self {
             Self::NotFound(_) => ErrorCode::RESOURCE_NOT_FOUND,
-            Self::InvalidArgument(_) => ErrorCode::INVALID_PARAMS,
+            // Refusal shares the invalid-params channel: it is a
+            // request-level outcome, not an infrastructure fault.
+            Self::InvalidArgument(_) | Self::Refused(_) => ErrorCode::INVALID_PARAMS,
             Self::Unavailable(_) => ErrorCode::INTERNAL_ERROR,
         };
         ErrorData::new(code, self.to_string(), None)
@@ -116,10 +128,14 @@ mod tests {
             AgentError::NotFound(String::new()).code(),
             AgentError::InvalidArgument(String::new()).code(),
             AgentError::Unavailable(String::new()).code(),
+            AgentError::Refused(String::new()).code(),
         ];
         assert_ne!(codes[0], codes[1]);
         assert_ne!(codes[1], codes[2]);
+        assert_ne!(codes[2], codes[3]);
         assert_ne!(codes[0], codes[2]);
+        assert_ne!(codes[0], codes[3]);
+        assert_ne!(codes[1], codes[3]);
     }
 
     #[test]

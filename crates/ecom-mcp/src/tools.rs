@@ -6,9 +6,10 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::AgentError;
-use crate::port::{AgentCatalogPort, AgentProduct};
+use crate::port::{AgentCatalogPort, AgentProduct, AllowanceCheckoutPort, AllowancePayload};
 
 /// Hard ceiling on results per call.
 ///
@@ -93,6 +94,97 @@ pub struct SuggestResult {
     pub count: usize,
 }
 
+/// Arguments for `checkout_with_allowance`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct CheckoutWithAllowanceArgs {
+    /// The order's secure token (the order to pay for). Tokens are
+    /// issued when the order is created and are the only order
+    /// reference an agent should ever hold.
+    pub order_token: Uuid,
+    /// The ACP allowance payload, verbatim from the issuer.
+    pub allowance: AllowancePayload,
+}
+
+/// Result of `checkout_with_allowance`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckoutWithAllowanceResult {
+    /// Stripe's `PaymentIntent` id. Hand back to the principal's
+    /// wallet flow; never store it in conversation context longer than
+    /// needed.
+    pub payment_intent_id: String,
+    /// The `PaymentIntent`'s client secret for the wallet confirmation
+    /// step.
+    pub client_secret: String,
+    /// Charge amount in minor units.
+    pub amount: i64,
+    /// Lower-case ISO-4217 currency.
+    pub currency: String,
+}
+
+/// Execute `checkout_with_allowance` against any checkout
+/// implementation.
+///
+/// The validation here is only what an agent can fix by reformatting
+/// its own arguments (blank fields). Every policy decision — the gate,
+/// the session binding, the daily aggregate cap — belongs to the
+/// admission site behind the port, which is also where the watchdog
+/// alert fires.
+///
+/// # Errors
+///
+/// [`AgentError::InvalidArgument`] for blank required fields,
+/// [`AgentError::Refused`] for an admission refusal (the message is
+/// the refusal reason), [`AgentError::Unavailable`] if the admission
+/// site fails.
+pub async fn checkout_with_allowance(
+    checkout: &dyn AllowanceCheckoutPort,
+    args: &CheckoutWithAllowanceArgs,
+) -> Result<CheckoutWithAllowanceResult, AgentError> {
+    let p = &args.allowance;
+    if p.checkout_session_id.trim().is_empty() {
+        return Err(AgentError::InvalidArgument(
+            "allowance.checkout_session_id must not be empty".into(),
+        ));
+    }
+    if p.merchant_id.trim().is_empty() {
+        return Err(AgentError::InvalidArgument(
+            "allowance.merchant_id must not be empty".into(),
+        ));
+    }
+    if p.expires_at.trim().is_empty() {
+        return Err(AgentError::InvalidArgument(
+            "allowance.expires_at must not be empty".into(),
+        ));
+    }
+    if p.currency.trim().is_empty() {
+        return Err(AgentError::InvalidArgument(
+            "allowance.currency must not be empty".into(),
+        ));
+    }
+    if p.max_amount <= 0 {
+        return Err(AgentError::InvalidArgument(
+            "allowance.max_amount must be positive".into(),
+        ));
+    }
+    let payload = AllowancePayload {
+        reason: p.reason.trim().to_string(),
+        max_amount: p.max_amount,
+        currency: p.currency.trim().to_lowercase(),
+        checkout_session_id: p.checkout_session_id.trim().to_string(),
+        merchant_id: p.merchant_id.trim().to_string(),
+        expires_at: p.expires_at.trim().to_string(),
+    };
+    let outcome = checkout
+        .checkout_with_allowance(args.order_token, &payload)
+        .await?;
+    Ok(CheckoutWithAllowanceResult {
+        payment_intent_id: outcome.payment_intent_id,
+        client_secret: outcome.client_secret,
+        amount: outcome.amount,
+        currency: outcome.currency,
+    })
+}
+
 /// Clamp a caller-supplied limit into the tool's contract.
 fn clamp_limit(requested: Option<i64>) -> i64 {
     match requested {
@@ -168,6 +260,89 @@ pub async fn suggest(
 
 #[cfg(test)]
 mod tests {
+    use crate::port::AllowanceCheckoutOutcome;
+    use async_trait::async_trait;
+    /// A scripted checkout port for the pure-logic tests.
+    struct ScriptedCheckout {
+        outcome: Result<AllowanceCheckoutOutcome, AgentError>,
+    }
+
+    #[async_trait]
+    impl AllowanceCheckoutPort for ScriptedCheckout {
+        async fn checkout_with_allowance(
+            &self,
+            order_token: Uuid,
+            _allowance: &AllowancePayload,
+        ) -> Result<AllowanceCheckoutOutcome, AgentError> {
+            assert!(!order_token.is_nil(), "the order token must arrive");
+            self.outcome.clone()
+        }
+    }
+
+    fn payload() -> AllowancePayload {
+        AllowancePayload {
+            reason: "one_time".into(),
+            max_amount: 4200,
+            currency: "gbp".into(),
+            checkout_session_id: "cs_123".into(),
+            merchant_id: "merchant_1".into(),
+            expires_at: "2026-12-01T00:00:00Z".into(),
+        }
+    }
+
+    fn args() -> CheckoutWithAllowanceArgs {
+        CheckoutWithAllowanceArgs {
+            order_token: Uuid::new_v4(),
+            allowance: payload(),
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_fields_are_invalid_arguments_the_agent_can_fix() {
+        let port = ScriptedCheckout {
+            outcome: Err(AgentError::Unavailable("must not be reached".into())),
+        };
+        for mut bad in [args(), args(), args(), args(), args()] {
+            bad.allowance.checkout_session_id = "  ".into();
+            bad.allowance.merchant_id = String::new();
+            bad.allowance.expires_at = " ".into();
+            bad.allowance.currency = String::new();
+            bad.allowance.max_amount = 0;
+            // Each iteration only breaks ONE field; the others are valid, so
+            // every single call here must be an InvalidArgument, never a
+            // port call.
+            let r = checkout_with_allowance(&port, &bad).await;
+            assert!(matches!(r, Err(AgentError::InvalidArgument(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn refusal_travels_as_refused_not_unavailable() {
+        let port = ScriptedCheckout {
+            outcome: Err(AgentError::Refused(
+                "allowance refused: DailyCapSpent(1)".into(),
+            )),
+        };
+        let r = checkout_with_allowance(&port, &args()).await;
+        assert!(matches!(r, Err(AgentError::Refused(_))));
+    }
+
+    #[tokio::test]
+    async fn success_passes_the_outcome_through() {
+        let port = ScriptedCheckout {
+            outcome: Ok(AllowanceCheckoutOutcome {
+                payment_intent_id: "pi_1".into(),
+                client_secret: "cs_secret".into(),
+                amount: 4200,
+                currency: "gbp".into(),
+            }),
+        };
+        let r = checkout_with_allowance(&port, &args()).await.unwrap();
+        assert_eq!(r.payment_intent_id, "pi_1");
+        assert_eq!(r.amount, 4200);
+        assert_eq!(r.currency, "gbp");
+    }
+
     use super::*;
     use crate::testing::FakeCatalog;
 

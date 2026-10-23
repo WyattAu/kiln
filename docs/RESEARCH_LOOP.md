@@ -2639,6 +2639,61 @@ environment, so the file step needs the estate owner's account.
 (the scope contract's deliberate upgrade: pin the four-tool surface)
 or iteration 3: the cap-query correspondence audit.
 
+### Cycle 11: iteration 2: COMPLETE: LAND: the MCP checkout tool, the scope contract's deliberate upgrade
+
+**What:** `checkout_with_allowance` is live as the fourth listed MCP
+tool, exactly as the scope contract's posture-gated upgrade path
+describes: the contract test now pins the four-tool surface
+(`router_lists_exactly_the_pinned_tools`), and its comment records the
+owner's approval.
+
+**Architecture: one admission, two front doors.** The admission
+orchestration was extracted from the route handler into
+`services::allowance_checkout::admit_allowance`; the REST route and
+the new `AllowanceCheckoutPort` adapter (`agent_checkout.rs`) both
+delegate to it. The MCP crate gains the port, a `RefusingCheckout`
+fail-closed default for embedders without checkout, and server
+instructions teaching the agent that the one mutation is
+allowance-gated and that refusals are policy, not retry fodder.
+
+**Two real bugs the clippy dead-code warnings exposed mid-iteration:**
+1. The presented `merchant_id` was never validated: the service built
+   the Allowance from CONFIG's merchant, so the gate's wrong-merchant
+   check compared config against config and always passed. Fixed: the
+   allowance carries the PRESENTED merchant; the gate compares it
+   against the configured one.
+2. The presented `reason` was silently coerced to `one_time`. Fixed:
+   an unknown reason is refused (the core parser's own rule), after
+   alerting.
+
+Both are exactly the class of bug the strictest-standard review
+exists to catch, and neither had a test failing over it: they were
+found by the lint, not the suite.
+
+**Verification:** 43 ecom-mcp tests (scope contract, instructions
+contract, tool validation) and 292 ecom-http tests pass; clippy zero
+warnings across ecom-mcp, ecom-http, ecom-core. Known pre-existing
+failure: `fx_rate_lock_tests::fractional_pence_roundtrip` (fails
+without this iteration's changes too).
+
+**Next axis:** iteration 3: the cap-query correspondence audit
+against `Omni.Allowance`'s `dailyCapAdmits`, including the concurrent
+admission question the count query's doc comment asserts.
+
+### Cycle 11: VERDICT: the C++ interop axis: research-no, parked with a trigger
+
+The owner floated exposing the estate crates to C++ (C++26). The
+design was done (C ABI vs cxx, the five boundary disciplines, the
+decimal-money pilot) and the design is what made the cost visible:
+the estate is Rust end to end, the services are already
+language-agnostic at the HTTP edge, the pure-logic kits duplicate
+hardened C++ libraries, and an FFI surface with zero consumers is a
+permanently maintained stability promise over an unsafety-adjacent
+boundary. **Verdict: no code.** Parked with the trigger: a concrete
+C++ consumer with a need the crates uniquely satisfy un-parks the
+pilot design (decimal-money, C ABI, C++26 contracts wrapper). This is
+the loop's second research-no with receipt, after Matrix phase 2.
+
 **Next axis:** the upstream OpenMetrics issue (owner's go), or the
 watchdog alert extension when the first live allowance path lands.
 

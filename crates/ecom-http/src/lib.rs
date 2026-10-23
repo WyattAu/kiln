@@ -23,6 +23,7 @@
 pub mod adapters;
 pub mod admin_feed;
 pub mod agent_catalog;
+pub mod agent_checkout;
 pub mod cache;
 
 /// jemalloc global allocator (feature `jemalloc`).
