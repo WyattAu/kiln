@@ -176,7 +176,7 @@ catch you.
 | `ecom-db` | 76 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 8 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
-| `ecom-mcp` | 40 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
+| `ecom-mcp` | 43 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 45 | | |
 
 **1010 lib tests total** (re-measured 2026-10-17: cycle 7 iterations 1

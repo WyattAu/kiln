@@ -23,7 +23,7 @@ async fn pair(
 ) -> (RunningService<RoleClient, ()>, tokio::task::JoinHandle<()>) {
     let (server_side, client_side) = tokio::io::duplex(64 * 1024);
     let handle = tokio::spawn(async move {
-        let server = CommerceServer::new(catalog)
+        let server = CommerceServer::new_read_only(catalog)
             .serve(server_side)
             .await
             .expect("server starts");
@@ -63,13 +63,13 @@ fn body(response: &CallToolResponse) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn client_sees_all_three_tools_with_schemas() {
+async fn client_sees_all_four_pinned_tools_with_schemas() {
     let (client, handle) = pair(Arc::new(FakeCatalog::with_products(6))).await;
 
     let listed = client.list_tools(None).await.expect("tools/list succeeds");
     let mut names: Vec<&str> = listed.tools.iter().map(|t| t.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["get_product", "search_products", "suggest"]);
+    assert_eq!(names, ["checkout_with_allowance", "get_product", "search_products", "suggest"]);
 
     // Every tool must carry a description, or agents skip it.
     for tool in &listed.tools {
