@@ -69,7 +69,15 @@ async fn client_sees_all_four_pinned_tools_with_schemas() {
     let listed = client.list_tools(None).await.expect("tools/list succeeds");
     let mut names: Vec<&str> = listed.tools.iter().map(|t| t.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["checkout_with_allowance", "get_product", "search_products", "suggest"]);
+    assert_eq!(
+        names,
+        [
+            "checkout_with_allowance",
+            "get_product",
+            "search_products",
+            "suggest"
+        ]
+    );
 
     // Every tool must carry a description, or agents skip it.
     for tool in &listed.tools {
@@ -88,9 +96,11 @@ async fn instructions_teach_the_constraints_an_agent_must_know() {
     let server = CommerceServer::new_read_only(Arc::new(FakeCatalog::with_products(1)));
     let info = rmcp::ServerHandler::get_info(&server);
     let instructions = info.instructions.unwrap_or_default();
-    assert!(instructions.contains("Read-only"));
+    assert!(instructions.contains("The catalog tools are read-only"));
+    assert!(instructions.contains("checkout_with_allowance"));
     assert!(instructions.contains("decimal STRINGS"));
     assert!(instructions.contains("truncated"));
+    assert!(instructions.contains("payment_refused"));
     assert!(instructions.contains("product_not_found"));
 }
 
