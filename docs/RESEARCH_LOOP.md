@@ -2832,7 +2832,35 @@ carried forward:
   goes live.
 - Tier 2 fraud items: production scale.
 
-### State at conclusion
+### Post-conclusion addendum: cycle 12 opened (2026-10-24): iteration 1: the masked reds
+
+Two test-level defects surfaced after the conclusion, both pre-dating
+it and both MASKED: nextest's fail-fast cancellation stopped the suite
+at the first failure (the FX test), so the second red
+(`payment_lifecycle`'s discount) never ran in earlier full-suite
+passes.
+
+1. `fx_rate_lock_tests::fractional_pence_roundtrip` expected
+   `to_pence` to silently TRUNCATE a fractional-pence product
+   (124.6845p to 124p): the exact behavior money.rs removed in
+   iteration 27 ("would move money without anyone choosing to") and
+   that core test `fractional_penny_is_refused_not_truncated`
+   protects. Fixed: the refusal is asserted, and the charge rounding
+   is an explicit half-up decision (125p), matching `Omni.Money`'s
+   `quantizeHalfUp_exact`.
+2. `payment_lifecycle::money_arithmetic_matches_business_rules`:
+   the 10% discount's `to_pence` on 499.9p panicked the same way.
+   Fixed with the same explicit half-up decision (500p).
+3. The iteration 2 commit missed `Cargo.lock` (staged `crates/ docs/`
+   but the lock sits at root): the ecom-mcp uuid entry is now
+   committed, closing the gap between the declared dependency and the
+   lock.
+
+Suite state: 355/355 ecom-http tests pass, the first fully-green run
+of this tree. Named follow-up: the gate's tests phase evidently did
+not execute these integration tests (it passed while they were red);
+scoping that phase to include them, or adding `--no-fail-fast`, is a
+gate change that deserves its own iteration and full-gate run.
 
 Engine `research-cycle7` = `origin/main`, full gate PASS at
 iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's

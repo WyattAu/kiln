@@ -2,7 +2,7 @@
 //!
 //! These tests require a live PostgreSQL database (set `DATABASE_URL`
 //! or use testcontainers). They are marked `#[ignore]` so they don't
-//! run in normal `cargo test` — use `cargo test -- --ignored` to run.
+//! run in normal `cargo test`: use `cargo test -- --ignored` to run.
 //!
 //! Run with: `DATABASE_URL=postgres://... cargo test --test payment_lifecycle -- --ignored`
 
@@ -13,6 +13,7 @@ mod order_lifecycle {
     use ecom_core::money::Money;
     use ecom_core::order_status::OrderStatus;
     use rust_decimal::Decimal;
+    use rust_decimal::prelude::ToPrimitive;
 
     #[test]
     #[ignore = "Requires DATABASE_URL"]
@@ -36,7 +37,7 @@ mod order_lifecycle {
 
     #[test]
     fn order_status_transitions_are_type_safe() {
-        // This test runs WITHOUT a database — it verifies the state machine.
+        // This test runs WITHOUT a database: it verifies the state machine.
         use std::str::FromStr;
 
         let pending = OrderStatus::from_str("pending_payment").unwrap();
@@ -83,11 +84,18 @@ mod order_lifecycle {
 
         // Apply 10% promo
         let discount = subtotal.percentage_of(Decimal::from(10));
-        // 4999 * 10% = 499.9 → Decimal truncates to 499
-        assert!(
-            discount.to_pence().expect("valid pence") == 499
-                || discount.to_pence().expect("valid pence") == 500
+        // 4999p * 10% = 499.9p: a fractional penny needs a DECISION,
+        // made explicitly (half-up: 500p, matching Omni.Money's
+        // quantizeHalfUp_exact). `to_pence` refuses to choose for you.
+        let discount = Money::from_pence(
+            (discount
+                .0
+                .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+                * rust_decimal::Decimal::from(100))
+            .to_i64()
+            .expect("integral pence after quantize"),
         );
+        assert_eq!(discount.to_pence().expect("integral pence"), 500);
 
         // Final after discount
         let final_subtotal = subtotal - discount;

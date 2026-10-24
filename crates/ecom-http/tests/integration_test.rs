@@ -396,7 +396,7 @@ mod fx_rate_lock_tests {
         let display_total = apply_fx(total, rate);
 
         // £33.33 * 1.2345 = 41.145885 → in pence: 4114.5885
-        // Decimal preserves full precision — verify no silent truncation.
+        // Decimal preserves full precision: verify no silent truncation.
         let expected = Decimal::from_str_exact("41.145885").unwrap();
         assert_eq!(display_total.as_decimal(), expected);
     }
@@ -422,9 +422,27 @@ mod fx_rate_lock_tests {
         let expected = Decimal::from_str_exact("1.246845").unwrap();
         assert_eq!(display_total.as_decimal(), expected);
 
-        // Verify we can convert back to pence without loss for payment processing.
-        let pence = display_total.to_pence().expect("valid pence");
-        assert_eq!(pence, 124); // truncated to pence for Stripe
+        // A fractional-pence product cannot convert to pence directly:
+        // `to_pence` refuses (fail-closed; see money.rs and core test
+        // `fractional_penny_is_refused_not_truncated`). The charge
+        // rounding is a DECISION, made here explicitly: half-up to the
+        // penny (124.6845p -> 125p), matching Omni.Money's
+        // `quantizeHalfUp_exact`. The previous version of this test
+        // expected silent truncation to 124p, which undercharges the
+        // merchant by a penny without anyone choosing to.
+        assert!(
+            display_total.to_pence().is_none(),
+            "fractional pence must be refused, not silently truncated"
+        );
+        let chargeable = display_total
+            .0
+            .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+        assert_eq!(
+            chargeable,
+            Money::from_pence(125).as_decimal(),
+            "half-up: 124.6845p rounds to 125p"
+        );
+        assert_eq!(chargeable * Decimal::from(100), Decimal::from(125));
     }
 
     #[test]
@@ -699,14 +717,14 @@ mod payment_method_validation_tests {
     #[test]
     fn mixed_enabled_and_disabled_providers() {
         let flags = flags_with(
-            true,  // fena — enabled
-            false, // crypto — disabled
-            true,  // gocardless — enabled
-            false, // gocardless_ibp — disabled
-            true,  // stripe — enabled
-            false, // paypal — disabled
-            true,  // wallid — enabled
-            false, // apple_google — disabled
+            true,  // fena: enabled
+            false, // crypto: disabled
+            true,  // gocardless: enabled
+            false, // gocardless_ibp: disabled
+            true,  // stripe: enabled
+            false, // paypal: disabled
+            true,  // wallid: enabled
+            false, // apple_google: disabled
         );
 
         assert_eq!(payment_provider_available(&flags, "fena"), Some(true));
