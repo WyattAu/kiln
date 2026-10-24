@@ -2771,6 +2771,76 @@ axioms only.
 **Next axis:** conclude cycle 11 (the RrfN arc is complete; the
 remaining owner-gated items are unchanged).
 
+## Cycle 11: concluded (2026-10-24)
+
+Four iterations, all gate-verified. The cycle's spine was the
+allowance live wiring: the fraud posture's Tier 1 went from approved
+on paper to built, tested, and constraint-enforced end to end, and
+the spec's oldest deferral (the RrfN dominance arc) went from
+"resisted three proof attempts" to landed and axiom-clean.
+
+### The landings
+
+- **Admission site** (iter 1): `POST
+  /payments/stripe/create-allowance-intent`: core gate, order-side
+  session binding, per-user daily aggregate cap, allowance marker,
+  watchdog alert. Inert until `acp_merchant_id` is configured.
+- **MCP tool** (iter 2): `checkout_with_allowance` as the fourth
+  pinned tool; one admission pipeline, two front doors;
+  `RefusingCheckout` as the fail-closed embedder default.
+- **Cap constraint** (iter 3): the admission's count-then-insert race
+  closed at the schema layer (day-key unique index, migration
+  1790000247); the count query demoted to a documented fast-path
+  pre-check; live race test.
+- **Spec** (iters 3-4, plus cycle 10's tail): the RrfN arc complete:
+  same-rank closed form and n-appearance bound, mixed-rank ceiling,
+  and the dominance pair with the strict duplicate version. All
+  axiom-checked, standard axioms only.
+
+### The two security bugs, and the rule they bought
+
+The zero-warning review exposed the cycle's most important findings:
+the presented `merchant_id` was never validated (config compared
+against config: always passed), and the presented `reason` was
+silently coerced to `one_time`. Neither had a failing test. Rules
+carried forward:
+
+- **Found by the lint, not the suite, is still found**: dead-code and
+  unused-binding warnings are admission-policy bugs in disguise.
+  Zero-warning is a security property, not a style preference.
+- **One admission, two front doors**: policy orchestration lives in
+  exactly one service function; HTTP routes and MCP adapters only
+  shape I/O. A second implementation of the decision order is a
+  drift bug that has not happened yet.
+- **Constraints over checks**: a check-then-act race is closed by a
+  schema constraint, never by re-ordering the checks. App-level
+  counts are pre-checks for readable errors; the index is the
+  enforcement.
+- **Re-audit a deferral's diagnosis before its retry**: two
+  "needs Mathlib" walls were mis-diagnoses (a same-base power
+  pattern, and an AC-reshape). The L0 constraint forced better
+  attacks both times.
+
+### Remaining (owner-gated, unchanged)
+
+- Upstream OpenMetrics issue: draft staged in the fork
+  (`UPSTREAM-ISSUE-openmetrics.md`); needs the estate owner's
+  upstream account (the GitHub mirror has issues disabled).
+- Matrix phase 0: NAS SSH key provisioning; the runbook is synced and
+  current (`truenas-matrix/README.md`, sys-save `42c2bbb`).
+- `acp_merchant_id` configuration: the day an agent-gated storefront
+  goes live.
+- Tier 2 fraud items: production scale.
+
+### State at conclusion
+
+Engine `research-cycle7` = `origin/main`, full gate PASS at
+iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's
+spec landings fast-gate PASS (spec build in-gate, 18 jobs clean) and
+the sealing full gate runs at this conclusion. Spec
+`research-cycle7` = `origin/master` (`25b52f7`). loop-state tracks
+the final run.
+
 ### Cycle 11: VERDICT: the C++ interop axis: research-no, parked with a trigger
 
 The owner floated exposing the estate crates to C++ (C++26). The
