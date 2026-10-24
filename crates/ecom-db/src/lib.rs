@@ -367,6 +367,26 @@ pub const AUTH_PATCH_STATEMENTS: &[&str] = &[
     "ALTER TABLE public.stripe_payments ADD COLUMN IF NOT EXISTS allowance_session_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_stripe_payments_allowance \
          ON public.stripe_payments (created_at) WHERE allowance_session_id IS NOT NULL",
+    // Boot-patch twin of 1790000247: the day-key constraint (cycle 11
+    // iteration 3). The trigger derives email|UTC-day for
+    // allowance-marked rows; the unique partial index makes a second
+    // same-day row unrepresentable (23505), which is what makes the
+    // daily aggregate cap race-free at the schema layer.
+    "ALTER TABLE public.stripe_payments ADD COLUMN IF NOT EXISTS allowance_day_key TEXT",
+    "CREATE OR REPLACE FUNCTION public.stripe_allowance_day_key() RETURNS trigger AS $$ \
+         BEGIN \
+             IF NEW.allowance_session_id IS NOT NULL THEN \
+                 NEW.allowance_day_key := (SELECT o.email || '|' || to_char(NEW.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM public.orders o WHERE o.id = NEW.order_id); \
+             ELSE \
+                 NEW.allowance_day_key := NULL; \
+             END IF; \
+             RETURN NEW; \
+         END; \
+         $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS stripe_allowance_day_key ON public.stripe_payments",
+    "CREATE TRIGGER stripe_allowance_day_key BEFORE INSERT OR UPDATE OF allowance_session_id, order_id, created_at ON public.stripe_payments FOR EACH ROW EXECUTE FUNCTION public.stripe_allowance_day_key()",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_stripe_payments_allowance_day \
+         ON public.stripe_payments (allowance_day_key) WHERE allowance_day_key IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS public.store_credit_accounts (\
             user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,\
             balance decimal(10,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\

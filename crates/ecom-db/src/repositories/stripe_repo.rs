@@ -93,11 +93,14 @@ impl StripeRepo {
     /// the cap, which is the fail-closed direction. The aggregate
     /// identity is the order email, not a users-table account: checkout
     /// is email-based (`orders` has no `user_id`) and agent checkouts
-    /// need not hold accounts. The admission site for the future
-    /// allowance wiring calls this before creating the payment row:
-    /// count >= cap refuses, and because the count includes in-flight
-    /// rows (`requires_payment_method`), two concurrent allowances for
-    /// one email cannot both pass.
+    /// need not hold accounts.
+    ///
+    /// This query is a FAST-PATH PRE-CHECK, not the enforcement, and it
+    /// does not by itself make concurrent admissions safe: two callers
+    /// can read the same count before either inserts. The enforcement
+    /// is the day-key unique index (migration 1790000247), which
+    /// rejects the second same-day insert with 23505 at the schema
+    /// layer, however the admissions interleave.
     pub async fn count_allowance_payments_for_email_today(
         &self,
         email: &str,

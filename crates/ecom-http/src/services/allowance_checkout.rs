@@ -123,8 +123,12 @@ pub async fn admit_allowance(
         create_stripe_intent(&order, amount_pence, &secret_key).await?;
 
     // Store with the allowance marker: this row occupies the daily
-    // slot and ties the charge to the ACP session.
-    state
+    // slot and ties the charge to the ACP session. The day-key unique
+    // index (migration 1790000247) is the enforcement: a 23505 here is
+    // a concurrent admission winning the slot between the pre-check
+    // and this insert. The refusal still alerts; the orphan
+    // PaymentIntent is uncaptured and expires at Stripe.
+    if let Err(e) = state
         .stripe_repo()
         .create(ecom_db::repositories::stripe_repo::CreateStripePayment {
             order_id: order.id,
@@ -134,7 +138,21 @@ pub async fn admit_allowance(
             currency: "gbp".to_string(),
             allowance_session_id: Some(session_marker),
         })
-        .await?;
+        .await
+    {
+        let is_slot_conflict = e
+            .as_database_error()
+            .is_some_and(|d| d.code().as_deref() == Some("23505"));
+        if is_slot_conflict {
+            let rejection =
+                crate::routes::stripe::AllowanceRejection::DailyCapSpent(today_count + 1);
+            crate::routes::stripe::alert_allowance_rejection(state, &order, &rejection).await;
+            return Err(CoreError::BadRequest(
+                "allowance refused: the daily allowance limit was just spent".into(),
+            ));
+        }
+        return Err(e.into());
+    }
 
     tracing::info!(
         order_id = %order.id,

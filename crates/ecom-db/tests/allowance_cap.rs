@@ -110,18 +110,40 @@ async fn allowance_cap_counts_by_email_and_day() {
             .await
             .expect("count in-flight"),
         1,
-        "an in-flight allowance must occupy the daily slot (concurrent admissions cannot both pass)"
+        "an in-flight allowance occupies the daily slot"
     );
 
-    // Succeeded allowance on order B, same email: counts (property 2).
+    // A second same-day allowance for the same email is now
+    // UNREPRESENTABLE: the day-key unique index refuses it with 23505
+    // (migration 1790000247). The pre-check count was never what made
+    // concurrent admissions safe; this constraint is.
     let order_b = fixture_order(&pool, &email).await;
-    allowance_payment(&pool, order_b, "succeeded").await;
+    let second = StripeRepo::new(pool.clone())
+        .create(CreateStripePayment {
+            order_id: order_b,
+            payment_intent_id: format!("pi_{}", Uuid::new_v4()),
+            client_secret: "cs_secret".to_string(),
+            amount: 4200,
+            currency: "gbp".to_string(),
+            allowance_session_id: Some(format!("cs_{}", Uuid::new_v4())),
+        })
+        .await;
+    match &second {
+        Err(sqlx::Error::Database(d)) => {
+            assert_eq!(
+                d.code().as_deref(),
+                Some("23505"),
+                "the refusal must be the day-key unique index"
+            );
+        }
+        _ => panic!("a second same-day allowance must be refused by the day-key index"),
+    }
     assert_eq!(
         repo.count_allowance_payments_for_email_today(&email)
             .await
-            .expect("count two orders"),
-        2,
-        "the aggregate is per EMAIL across orders, not per order"
+            .expect("count after refused second"),
+        1,
+        "the refused row must not exist, so the count is unchanged"
     );
 
     // A plain (non-allowance) payment does not count (property 1).
@@ -130,7 +152,7 @@ async fn allowance_cap_counts_by_email_and_day() {
         .create(CreateStripePayment {
             order_id: order_c,
             payment_intent_id: format!("pi_{}", Uuid::new_v4()),
-            client_secret: "cs_secret_test".to_string(),
+            client_secret: "cs_secret".to_string(),
             amount: 100,
             currency: "gbp".to_string(),
             allowance_session_id: None,
@@ -141,18 +163,17 @@ async fn allowance_cap_counts_by_email_and_day() {
         repo.count_allowance_payments_for_email_today(&email)
             .await
             .expect("count with plain payment"),
-        2,
+        1,
         "unmarked payments are outside the cap's scope"
     );
 
-    // Yesterday's allowance does not count: the window is the UTC day.
-    let order_d = fixture_order(&pool, &email).await;
-    let session = allowance_payment(&pool, order_d, "succeeded").await;
+    // Backdating the allowance to yesterday empties today's slot: the
+    // day-key moves with created_at (the trigger fires on UPDATE OF
+    // created_at), which is what makes the UTC-day window real.
     sqlx::query(
         "UPDATE stripe_payments SET created_at = now() - interval '26 hours' \
-         WHERE allowance_session_id = $1",
+         WHERE allowance_session_id IS NOT NULL",
     )
-    .bind(&session)
     .execute(&pool)
     .await
     .expect("backdate");
@@ -160,11 +181,11 @@ async fn allowance_cap_counts_by_email_and_day() {
         repo.count_allowance_payments_for_email_today(&email)
             .await
             .expect("count after backdate"),
-        2,
+        0,
         "the window is the current UTC day; yesterday's allowance is outside it"
     );
 
-    // A different email's allowances do not count.
+    // A different email's allowances do not count against this one.
     let other = format!("cap-other-{}@test.local", Uuid::new_v4());
     let order_e = fixture_order(&pool, &other).await;
     allowance_payment(&pool, order_e, "succeeded").await;
@@ -172,9 +193,77 @@ async fn allowance_cap_counts_by_email_and_day() {
         repo.count_allowance_payments_for_email_today(&email)
             .await
             .expect("count other email"),
-        2,
+        0,
         "another customer's exposure is their own aggregate"
     );
     cleanup(&pool, &other).await;
     cleanup(&pool, &email).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a live DATABASE_URL; the gate's chain-tests phase runs it via --ignored"]
+async fn concurrent_same_day_admissions_cannot_both_win() {
+    let pool_a = pool().await;
+    let pool_b = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+        .await
+        .expect("connect second pool");
+    let email = format!("race-{}@test.local", Uuid::new_v4());
+    cleanup(&pool_a, &email).await;
+
+    let order_a = fixture_order(&pool_a, &email).await;
+    let order_b = fixture_order(&pool_a, &email).await;
+
+    let repo_a = StripeRepo::new(pool_a.clone());
+    let repo_b = StripeRepo::new(pool_b.clone());
+    let make_input = |order_id: Uuid| CreateStripePayment {
+        order_id,
+        payment_intent_id: format!("pi_{}", Uuid::new_v4()),
+        client_secret: "cs_secret".to_string(),
+        amount: 4200,
+        currency: "gbp".to_string(),
+        allowance_session_id: Some(format!("cs_{}", Uuid::new_v4())),
+    };
+
+    let (ra, rb) = tokio::join!(
+        repo_a.create(make_input(order_a)),
+        repo_b.create(make_input(order_b)),
+    );
+
+    let winners = [ra.is_ok(), rb.is_ok()].iter().filter(|w| **w).count();
+    let conflicts = [ra.as_ref(), rb.as_ref()]
+        .iter()
+        .filter(|r| {
+            matches!(
+                r,
+                Err(sqlx::Error::Database(d)) if d.code().as_deref() == Some("23505")
+            )
+        })
+        .count();
+
+    assert_eq!(
+        winners + conflicts,
+        2,
+        "both futures must resolve (one win, one conflict)"
+    );
+    assert_eq!(
+        winners, 1,
+        "exactly one concurrent same-day admission may win the slot"
+    );
+    assert_eq!(conflicts, 1, "the loser must be a unique-index conflict");
+
+    // And the ledger holds exactly the winner's row.
+    let marked: (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM stripe_payments sp \
+         JOIN orders o ON o.id = sp.order_id \
+         WHERE o.email = $1 AND sp.allowance_session_id IS NOT NULL",
+    )
+    .bind(&email)
+    .fetch_one(&pool_a)
+    .await
+    .expect("count marked rows");
+    assert_eq!(marked.0, 1);
+
+    cleanup(&pool_a, &email).await;
 }

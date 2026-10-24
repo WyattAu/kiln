@@ -2680,6 +2680,56 @@ without this iteration's changes too).
 against `Omni.Allowance`'s `dailyCapAdmits`, including the concurrent
 admission question the count query's doc comment asserts.
 
+### Cycle 11: iteration 3: COMPLETE: AUDIT + FIX: the cap query's TOCTOU, closed at the schema layer
+
+**The audit finding (real, against iteration 3 of cycle 10):** the
+admission's count-then-insert sequence is a check-then-act race. Two
+concurrent admissions for one email can both read the same count
+before either inserts; both pass the pre-check; both create Stripe
+intents; both insert. The count query's doc comment asserted "two
+concurrent allowances for one email cannot both pass": the assertion
+was false, and no test covered it: the claim was checked by nobody.
+
+**The fix (migration 1790000247 + boot twin):** the invariant moved to
+the schema layer, the engine's established pattern (invoice numbers,
+idempotency fingerprints). A BEFORE trigger derives
+`allowance_day_key` (order email + UTC day of created_at) for every
+allowance-marked row, and a UNIQUE partial index refuses a second row
+with the same key: the second concurrent insert fails with 23505 at
+the schema layer, however the admissions interleave. The count query
+is demoted in its doc comment to what it is: a fast-path pre-check
+that produces a readable refusal without a Stripe round-trip. The
+service maps a 23505 on insert to the DailyCapSpent rejection and
+alerts; the orphan PaymentIntent is uncaptured and expires at Stripe.
+The unique index hard-codes cap = 1/day/email: raising the cap is a
+deliberate migration, which the migration comment states.
+
+**The correspondence audit (engine vs `Omni.Allowance`):** the query
+and the model agree on every dimension: marker (`allowance_session_id`
+/ `marked`), identity (`orders.email` / `ChargeRecord.email`), window
+(`date_trunc UTC day` / `day`), and scope (all statuses count /
+`ChargeRecord` has no status field: both fail closed). The spec's
+`dailyCapAdmits` (`dayCount < cap`) describes the query exactly. Two
+engine extras, both fail-closed and documented: a count error is
+treated as cap-spent (`unwrap_or(i64::MAX)`), and the schema
+constraint makes the model's ledger well-formed by construction (a
+same-day second row cannot exist, so `dayCount <= cap` is an
+invariant of any ledger the database will hold, not merely of the
+query's result). No spec change required.
+
+**Tests:** `allowance_cap` gained the sequential violation case (a
+second same-day allowance insert must fail with 23505) and a NEW live
+race test (`concurrent_same_day_admissions_cannot_both_win`): two
+real pools, `tokio::join!`, asserts exactly one winner, one
+unique-index conflict, and one marked row in the ledger. Both pass on
+a live scratch Postgres, as does `fresh_chain` (migration chain +
+boot twin + drift manifest converge). The count test was rewritten
+for the constraint era: its old "two same-day rows counted" scenario
+is now unrepresentable by design.
+
+**Next axis:** the full gate on this tree, then the dominance
+statement or conclude cycle 11.
+
 ### Cycle 11: VERDICT: the C++ interop axis: research-no, parked with a trigger
 
 The owner floated exposing the estate crates to C++ (C++26). The

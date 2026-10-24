@@ -96,6 +96,7 @@ async fn fresh_chain_converges_with_boot_patches() {
         ("orders", "gift_wrap"),
         ("orders", "gift_message"),
         ("stripe_payments", "allowance_session_id"),
+        ("stripe_payments", "allowance_day_key"),
     ];
     for (table, column) in columns {
         let n: i64 = sqlx::query_scalar(
