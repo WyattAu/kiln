@@ -2730,6 +2730,47 @@ is now unrepresentable by design.
 **Next axis:** the full gate on this tree, then the dominance
 statement or conclude cycle 11.
 
+### Cycle 11: iteration 4: COMPLETE: LAND: the dominance theorems (`Omni.RrfN`)
+
+**What:** the cycle 9 deferral's target, in the form the rank-1
+singleton counterexample permits. Three theorems, all core Lean, all
+axiom-checked (`propext` + `Quot.sound`, zero non-standard, zero
+warnings):
+
+- `foldScore_ge_member` (the floor): a document's fused score is
+  never below any ONE of its own single appearances. Induction over
+  the list; the join is `fracGe_trans` through the tail's positivity
+  (`fold_pos`).
+- `foldScore_dominates_deeper_single`: a multi-list document
+  outscores a single-list document whose rank is at least as deep as
+  the multi-list document's best rank. The floor chained with
+  `rank_weight_monotone`.
+- `foldScore_gt_best_single`: duplicates strictly help: the same
+  document in two lists strictly outscores the document once, at its
+  own best rank (`fracGt_addFrac`).
+
+The original phrasing "outranks a single-list document at that rank"
+was retired as partly false: the singleton counterexample is the
+negation of `r_best <= r_b`, and the hypothesis is the content, not
+decoration. The module's honest scope note now records the delivery
+and the retirement.
+
+**Proof-engineering receipt:** the three attempts this deferral
+feared were attacking the induction with name-dependent `show`
+unfoldings and the wrong accumulation anchor. What actually closed
+it: `simp only [foldScore]` for the equation unfolding (no binder
+names), the LEFT-anchored `fracGe_addFrac_left` for the tail floor
+(the right-anchored fact gives the head floor: the two anchors are
+the two halves of the floor, and the induction consumes the left),
+hoisted positivity facts for `omega`, and `hk : 1 <= k` added to the
+hypotheses (fold_pos demands it; the engine's k=60 satisfies it).
+
+**Verification:** `lake build` clean, 18 jobs. Axiom check: standard
+axioms only.
+
+**Next axis:** conclude cycle 11 (the RrfN arc is complete; the
+remaining owner-gated items are unchanged).
+
 ### Cycle 11: VERDICT: the C++ interop axis: research-no, parked with a trigger
 
 The owner floated exposing the estate crates to C++ (C++26). The
