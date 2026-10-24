@@ -87,13 +87,24 @@ pub fn open(stored: &str) -> Result<String, CoreError> {
 }
 
 // Test-only env mutation: `set_var`/`remove_var` are `unsafe` since
-// edition 2024 (racy global state). The runner (nextest) isolates each
-// test in its own process, so the mutation is single-threaded here.
+// edition 2024 (racy global state). nextest isolates each test in its
+// own process; plain `cargo test` runs them in parallel threads, so
+// every test that reads or mutates `MFA_SECRET` holds this lock for
+// its whole body.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 #[allow(unsafe_code)]
 mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     fn set_key() {
         let key = [42u8; 32];
@@ -106,6 +117,7 @@ mod tests {
 
     #[test]
     fn seal_open_roundtrip() {
+        let _guard = env_lock();
         set_key();
         let sealed = seal("JBSWY3DPEHPK3PXP").unwrap();
         assert!(sealed.starts_with(PREFIX));
@@ -116,6 +128,7 @@ mod tests {
 
     #[test]
     fn plaintext_passthrough_without_key() {
+        let _guard = env_lock();
         clear_key();
         assert_eq!(seal("plain").unwrap(), "plain");
         assert_eq!(open("plain").unwrap(), "plain");
@@ -123,6 +136,7 @@ mod tests {
 
     #[test]
     fn tampered_envelope_rejected() {
+        let _guard = env_lock();
         set_key();
         let sealed = seal("secret").unwrap();
         let _ = sealed;

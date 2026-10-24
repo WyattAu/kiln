@@ -129,6 +129,12 @@ mod tests {
 
     #[test]
     fn recovery_codes_unique_and_hashable() {
+        // `hash_pickup_code` salts with the live `MFA_SECRET`; hold the
+        // shared env lock so a concurrent MFA-secrets test can't flip
+        // the salt between the two hashing calls.
+        let _guard = crate::secrets::ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let codes = generate_recovery_codes(8);
         assert_eq!(codes.len(), 8);
         assert!(codes.iter().all(|c| c.len() == 10));
@@ -142,6 +148,9 @@ mod tests {
 
     #[test]
     fn recovery_code_hash_normalizes_case_and_space() {
+        let _guard = crate::secrets::ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(
             hash_recovery_code("abcd123456"),
             hash_recovery_code(" abcd123456 ".to_uppercase().as_str())
