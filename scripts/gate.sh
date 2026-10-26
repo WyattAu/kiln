@@ -47,7 +47,7 @@ PG_IMAGE="pgvector/pgvector:pg16"
 # Share the repo's target dir by default. An isolated one (GATE_TARGET_DIR=...)
 # is available for CI or for a paranoid run, but it is NOT the default: a cold
 # rebuild of this dependency tree costs tens of minutes, and a gate too slow to
-# run is a gate nobody runs — which is the exact failure this script exists to
+# run is a gate nobody runs: which is the exact failure this script exists to
 # prevent. Cargo already locks per-artifact, so concurrent sessions are safe.
 export CARGO_TARGET_DIR="${GATE_TARGET_DIR:-${CARGO_TARGET_DIR:-$ROOT/target}}"
 
@@ -146,7 +146,7 @@ FP_AFTER=""
 phase "fingerprint"
 if activate fingerprint; then
   if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
-    warn "working tree is dirty — that is fine, but the gate measures it as-is"
+    warn "working tree is dirty: that is fine, but the gate measures it as-is"
   fi
   FP_BEFORE="$(fingerprint)"
   info "tree $FP_BEFORE"
@@ -171,7 +171,7 @@ fi
 # ── 3. clippy ───────────────────────────────────────────────────────────────
 #
 # --all-targets, deliberately. The workspace CI runs without it, which hides
-# examples and tests — that gap is how two real warnings survived review.
+# examples and tests: that gap is how two real warnings survived review.
 
 if activate clippy; then
   phase "clippy"
@@ -244,7 +244,7 @@ if activate inventory; then
   phase "inventory"
   # ONE cargo invocation for the whole workspace, then count per crate from its
   # output. Looping `cargo nextest list -p <crate>` per crate instead costs a
-  # test-binary rebuild each time — ten-plus minutes on this dependency tree,
+  # test-binary rebuild each time: ten-plus minutes on this dependency tree,
   # which is exactly the "gate too slow to run" failure this script is meant
   # to avoid. One listing, many counts.
   declare -a MEASURED=()
@@ -272,7 +272,7 @@ import re, sys
 #   | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 #
 # An earlier version of this script assumed "label, count" inside a single
-# cell and therefore parsed NOTHING while still exiting 0 — so the phase
+# cell and therefore parsed NOTHING while still exiting 0: so the phase
 # reported a false pass. Fail loudly instead.
 claimed = {}
 try:
@@ -332,7 +332,7 @@ for k in sorted(claimed):
 PYEOF
 )" || {
       warn "could not parse the test inventory table out of $AGENTS_MD"
-      record_fail inventory "inventory table is unreadable — the gate cannot verify it"
+      record_fail inventory "inventory table is unreadable: the gate cannot verify it"
       claimed_table=""
     }
 
@@ -360,9 +360,9 @@ PYEOF
     if [[ $drift -eq 0 && $missing -eq 0 ]]; then
       pass "$AGENTS_MD test inventory matches reality (${#MEASURED[@]} crates checked)"
     elif [[ $drift -ne 0 ]]; then
-      record_fail inventory "$AGENTS_MD test inventory is stale — fix the table, do not ignore this"
+      record_fail inventory "$AGENTS_MD test inventory is stale: fix the table, do not ignore this"
     else
-      record_fail inventory "$AGENTS_MD test inventory is incomplete — add the missing crates"
+      record_fail inventory "$AGENTS_MD test inventory is incomplete: add the missing crates"
     fi
   fi
 fi
@@ -388,7 +388,7 @@ fi
 # engine change, and a spec that does not build is not a spec. `lake build`
 # is seconds warm and catches docstring-syntax breaks that already broke the
 # spec repo's HEAD once (a `##` heading inside a `/--` docstring parses as a
-# Lean command). Skipped — loudly — when the spec repo is not checked out
+# Lean command). Skipped: loudly: when the spec repo is not checked out
 # beside the engine or elan is absent, so brand checkouts and Lean-less
 # machines still pass the gate.
 
@@ -396,17 +396,17 @@ if activate spec; then
   phase "spec"
   SPEC_DIR="${GATE_SPEC_DIR:-$ROOT/../ecom-engine-spec}"
   if [[ ! -f "$SPEC_DIR/lakefile.toml" ]]; then
-    warn "spec repo not found at $SPEC_DIR — skipping (set GATE_SPEC_DIR to override)"
+    warn "spec repo not found at $SPEC_DIR: skipping (set GATE_SPEC_DIR to override)"
     SKIPPED_PHASES+=("spec")
   elif ! command -v lake >/dev/null 2>&1 && [[ ! -x "$HOME/.elan/bin/lake" ]]; then
-    warn "elan/lake not installed — skipping the spec build"
+    warn "elan/lake not installed: skipping the spec build"
     SKIPPED_PHASES+=("spec")
   else
     export PATH="$HOME/.elan/bin:$PATH"
     if (cd "$SPEC_DIR" && lake build); then
       pass "spec builds ($SPEC_DIR)"
     else
-      record_fail "spec" "lake build failed in $SPEC_DIR — a spec that does not build is not a spec"
+      record_fail "spec" "lake build failed in $SPEC_DIR: a spec that does not build is not a spec"
     fi
   fi
 fi
@@ -486,7 +486,7 @@ if activate chain-tests; then
           record_fail chain-tests "order_lifecycle failed"
         fi
 
-        # Compliance safety: invoice numbers are UK-VAT identity — two
+        # Compliance safety: invoice numbers are UK-VAT identity: two
         # invoices can never share a number. Same scratch DB.
         if cargo nextest run -p ecom-db --test invoice_numbers --locked -- --ignored 2>&1 \
              | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
@@ -508,7 +508,7 @@ if activate chain-tests; then
 
         # Trade-services vertical: gated DDL + exclusion constraint +
         # CAS transitions against a live database (ops-service owns its
-        # tables outside the chain — this is their only live coverage).
+        # tables outside the chain: this is their only live coverage).
         if cargo nextest run -p ops-service --test live_schema --locked -- --ignored 2>&1 \
              | grep -E "Summary|PASS|FAIL" | sed 's/^/   /'; then
           pass "ops_service live_schema: gated DDL, 23P01, CAS transitions"
@@ -606,7 +606,7 @@ PYEOF
       exit 2
       ;;
     *)
-      fail "GATE INVALID — the tree moved under the run"
+      fail "GATE INVALID: the tree moved under the run"
       exit 2
       ;;
   esac
