@@ -2890,6 +2890,43 @@ gate with the widened phase passes; `loop-state.json` records
 iterations, both closing gaps in the verification layer itself), or
 the next named axis.
 
+## Cycle 12: concluded (2026-10-26)
+
+Two iterations, both fixing the verification layer rather than the
+product: the suite's masked reds (iteration 1) and the gate's blind
+spot that masked them (iteration 2). The sealing full gate ran the
+widened phase as its own teeth: 1151 tests, 0 failed, validity valid
+at `6e38d10`.
+
+### The rule that closes the cycle
+
+**A gate that does not execute a binary cannot fail on it.** The
+tests phase's `--lib` scope was a silent exclusion list, and every
+test written into an integration binary after that scope was set was
+invisible to the review surface by construction. The fix is not "add
+the binaries" (that is the fix's body) but the audit habit: when a
+claim fails ("the suite is green"), ask what the suite actually
+executed before trusting the color. The parallel session finding the
+same blind spot independently, from a different crate, is the
+receipt.
+
+### State at conclusion
+
+Engine `research-cycle7` = `origin/main` (`6e38d10`, sealing full
+gate PASS, `lib_tests: 1151`, `mcp_tests: 55`, validity valid). Spec
+`research-cycle7` = `origin/master` (`25b52f7`). Fork
+`wyatt/dogfood-phase1` = `origin` (`614a9b2`), rebased onto
+upstream's tip, compile-clean. Dotfiles pushed (`42c2bbb`).
+
+### Remaining (owner-gated, unchanged)
+
+- Upstream OpenMetrics issue: draft staged in the fork, needs the
+  estate owner's upstream account.
+- Matrix phase 0: NAS SSH key provisioning; the runbook is current.
+- `acp_merchant_id` configuration: the day an agent-gated storefront
+  goes live.
+- Tier 2 fraud items: production scale.
+
 Engine `research-cycle7` = `origin/main`, full gate PASS at
 iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's
 spec landings fast-gate PASS (spec build in-gate, 18 jobs clean) and
