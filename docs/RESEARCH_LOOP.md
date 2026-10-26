@@ -2862,6 +2862,34 @@ not execute these integration tests (it passed while they were red);
 scoping that phase to include them, or adding `--no-fail-fast`, is a
 gate change that deserves its own iteration and full-gate run.
 
+### Cycle 12: iteration 2: COMPLETE: FIX: the gate's tests-phase blind spot
+
+**Root cause:** the gate's tests phase ran
+`cargo nextest run --workspace --lib`: unit tests only. Every
+`tests/` integration binary was outside the gate's run set, which is
+how the FX and discount reds sat masked behind fail-fast cancellation
+while the gate passed. The parallel session's MFA red (ecom-auth
+tests) sat in the same blind spot, fixed the same week: two sessions
+independently found the gap, which is the receipt that it was real.
+
+**The fix:** the tests phase now runs the FULL workspace suite
+(`--lib` dropped; `--no-fail-fast` kept: full-suite visibility, the
+masking lesson applied to the gate itself). Verified live: "workspace
+suite (lib + integration binaries): 1151 tests, 0 failed", and a
+pre-change survey (the same invocation, run first) confirmed zero
+latent reds would surface: iteration 1 had already cleared them.
+
+**Also:** the masking incident's lesson is now in the phase comment,
+so the next gate editor reads why the scope is what it is.
+
+**Verification:** the pre-change survey passed 1151/1151; the fast
+gate with the widened phase passes; `loop-state.json` records
+`lib_tests: 1151`.
+
+**Next axis:** conclude cycle 12 (the masked-reds cycle: two
+iterations, both closing gaps in the verification layer itself), or
+the next named axis.
+
 Engine `research-cycle7` = `origin/main`, full gate PASS at
 iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's
 spec landings fast-gate PASS (spec build in-gate, 18 jobs clean) and

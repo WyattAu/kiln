@@ -207,14 +207,18 @@ fi
 
 if activate tests; then
   phase "tests"
-  if cargo nextest run --workspace --lib --locked --no-fail-fast 2>&1 | tee /tmp/gate-tests.log \
+  # FULL scope, deliberately: --lib alone let two red integration tests
+  # (FX truncation, discount rounding) sit masked behind fail-fast
+  # cancellation for cycles (cycle 12, iteration 1). The integration
+  # binaries are part of the suite.
+  if cargo nextest run --workspace --locked --no-fail-fast 2>&1 | tee /tmp/gate-tests.log \
        | tail -5 | sed 's/^/   /'; then
     LIB_TOTAL="$(grep -oE '[0-9]+ tests run' /tmp/gate-tests.log | tail -1 | grep -oE '^[0-9]+' || true)"
     LIB_FAILED="$(grep -oE '[0-9]+ failed' /tmp/gate-tests.log | tail -1 | grep -oE '^[0-9]+' || echo 0)"
-    pass "workspace lib suite: ${LIB_TOTAL:-?} tests, ${LIB_FAILED:-0} failed"
-    [[ "${LIB_FAILED:-0}" != "0" ]] && record_fail tests "lib suite had failures"
+    pass "workspace suite (lib + integration binaries): ${LIB_TOTAL:-?} tests, ${LIB_FAILED:-0} failed"
+    [[ "${LIB_FAILED:-0}" != "0" ]] && record_fail tests "workspace suite had failures"
   else
-    record_fail tests "workspace lib suite failed (/tmp/gate-tests.log)"
+    record_fail tests "workspace suite failed (/tmp/gate-tests.log)"
     LIB_TOTAL=""
     LIB_FAILED="unknown"
   fi
