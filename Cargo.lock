@@ -4931,9 +4931,9 @@ dependencies = [
 
 [[package]]
 name = "idempotency-kit"
-version = "0.1.0"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f139909c8a8e8c0478a9fd42e317a6d31392dfa5bd7af989ca31b78b0462d712"
+checksum = "2ea1693a27df69230c09837608f501af5c2fd7d45047b23bcfdc5b2cc6efad2b"
 dependencies = [
  "async-trait",
  "blake3",
@@ -10224,9 +10224,9 @@ dependencies = [
 
 [[package]]
 name = "webhookkit"
-version = "2.2.0"
+version = "2.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af7e022382caef72d87e443b9cc288c0fd760942be474475b8ff0cf6ab084458"
+checksum = "af7b5ebe213a35a8b748e52e99e342918dc7c3b548fc190522c769f3e87a7fe7"
 dependencies = [
  "hex",
  "hmac 0.13.0",

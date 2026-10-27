@@ -178,13 +178,14 @@ clap = { version = "4", features = ["derive", "env"] }
 # published on crates.io and consumed as exact-pinned registry deps (no ^ drift).
 # Features verified against each published crate's manifest:
 #   healthkit 1.3.1  "axum"     ✓ (also default)
-#   webhookkit 2.2.0 none       ✓ (default = std + hmac-sha256)
+#   webhookkit 2.2.3 none       ✓ (default = std + hmac-sha256; 2.2.3
+#   carries the RUSTSEC-2026-0386 tokio bump, docs otherwise)
 #   loop-retry 0.1.1 none       ✓ (optional "tracing" not needed)
 #   decimal-money 1.1.1 none    ✓ (default = serde_impl)
 #   media-kit 0.2.1  "webp-lossy" ✓ (defaults gained exif+parallel vs snapshot)
 #   blobkit 0.4.2    "s3"       ✓ (default = std + memory)
 #   geo-kit 1.1.1    "regex"    ✓
-webhookkit = { version = "=2.2.0" }
+webhookkit = { version = "=2.2.3" }
 healthkit = { version = "=1.3.1", features = ["axum"] }
 retry-backoff = { version = "=0.1.1", package = "loop-retry" }
 decimal-money = { version = "=1.1.1" }
