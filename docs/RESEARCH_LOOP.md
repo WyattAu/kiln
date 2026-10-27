@@ -2927,6 +2927,42 @@ upstream's tip, compile-clean. Dotfiles pushed (`42c2bbb`).
   goes live.
 - Tier 2 fraud items: production scale.
 
+## Cycle 13: opened 2026-10-27 (the estate review cycle)
+
+Axis: portfolio-level dependency health, per the owner's standing
+direction (architecture and dependency management to the strictest
+standard). Opening state: `estate-audit` reports 247 repos, 208
+published crates, 136 exact pins across 3 consumers, ERROR 0, DEBT 0,
+DORMANT 0.
+
+### Cycle 13: iteration 1: COMPLETE: LAND: webhookkit 2.2.3 estate-wide (RUSTSEC-2026-0386)
+
+**The find:** the estate-audit's crates.io comparison surfaced
+`webhookkit 2.2.1 -> 2.2.3` published since the engine's `=2.2.0`
+pin. The range carries one real change: the tokio `1.53.3+` bump for
+**RUSTSEC-2026-0386** (AsyncFd I/O safety), plus docs-only commits.
+The signing API is unchanged throughout.
+
+**Landed:** the engine pins `=2.2.3` (lock updated, 355/355 ecom-http
+tests pass, pushed `4c9ab91`); the fork pins `=2.2.3` from the
+registry (compile-clean, pushed `8e178e3`). Zero call-site changes in
+either consumer, as expected: the API the 2.2.0 consolidation
+standardized is stable.
+
+**Also this iteration:** the fork rebase onto upstream's tip
+(12 upstream commits, 6-file overlap with the fork's surface) was
+scoped and DEFERRED to a dedicated session: it graduated from hygiene
+to real work (conflict resolution plus complement verification). The
+local estate-integration checkout was 13 commits behind origin; the
+parallel session's sweeps had already covered the entire 58-pin drift
+wave the audit first reported, so the wave work evaporated on pull
+and the audit now reports DRIFT 0.
+
+**Next axis:** iteration 2: the remaining risky pins in
+estate-integration (the eleven 0.x-minor and major jumps the
+parallel session's sweeps have not covered), or the upstream issue
+if the owner files it.
+
 Engine `research-cycle7` = `origin/main`, full gate PASS at
 iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's
 spec landings fast-gate PASS (spec build in-gate, 18 jobs clean) and
