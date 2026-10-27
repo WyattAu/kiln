@@ -2963,6 +2963,38 @@ estate-integration (the eleven 0.x-minor and major jumps the
 parallel session's sweeps have not covered), or the upstream issue
 if the owner files it.
 
+### Cycle 13: iteration 2: COMPLETE: LAND: the 44-crate patch wave in estate-integration
+
+**What:** the audit's drift re-derived from the CURRENT origin
+(after pulling the parallel session's 13 commits, which had covered
+their own sweep wave): 55 remained, split 45 patch / 10 risky. 44 of
+the 45 patch bumps applied across estate-integration's root and
+sqlite-side workspaces (45th: `script-gate-kit` 0.1.1 lives in
+`chisel-platform`, escalated: crates.io has 0.1.1 but the local and
+origin workspaces both say 0.1.0, so the publish's provenance needs
+the owner). The 10 risky jumps (five 1.0.0 graduations, signalkit
+0.1->0.3, trendkit 0.3->0.6, chisel-audit 0.x-minor) held for
+iteration 3: each needs its changelog read and its breakage fixed,
+not batched.
+
+**Supply-chain:** both workspaces check clean; the full
+estate-integration suite passes 464/464. Two exemption carryforwards
+(supply-chain/config.toml, the parallel session's precedent); the
+remaining 43 ride the imported peer-audit aggregates. `cargo vet`
+reports the honest backlog: 958 lines of first-party patch diffs
+awaiting self-review, recorded as the named review queue (a
+dedicated self-audit iteration, not batched blind).
+
+**Also:** the push infrastructure recovered (the estate Forgejo's
+tunnel returned after two days of 530s); the parallel session
+returned too, with their own masked-red fix (ecom-auth MFA env
+serialization) and 13 pin-sweep commits: rebased, pulled, and the
+audit re-derived from current origin.
+
+**Next axis:** iteration 3: the ten risky pin jumps, individually
+(changelog + breakage per crate), and the 958-line self-audit
+session.
+
 Engine `research-cycle7` = `origin/main`, full gate PASS at
 iteration 3 (`2e7aafa`, fingerprint `02581033...`); iterations 4's
 spec landings fast-gate PASS (spec build in-gate, 18 jobs clean) and
