@@ -3000,6 +3000,26 @@ does: published from a checkout this estate does not hold), and the
 webhookkit 2.2.4 publish (the fix is on kit main; publishing is the
 owner's act).
 
+### Cycle 13: iteration 4: COMPLETE: VET: the prune + the audit's terminal state
+
+**The audit's terminal state:** DRIFT (3) = exactly the two
+documented holds (webhookkit =1.1.2, recon-kit =0.1.0) plus the one
+provenance escalation (script-gate-kit). The earlier DRIFT entries
+that my wave already fixed were a stale GitHub CDN edge read; the
+current content is verified current by direct API read.
+
+**The vet prune:** `cargo vet prune` collapsed 7 stale exemptions
+into imported peer-audit coverage: **834 -> 827 exempted, 73 -> 80
+fully audited**, vetting Succeeds. The supply-chain posture moved in
+the strict direction with one command. The 958-line audit backlog
+from iteration 2 is resolved: the holds fell back to
+already-audited versions, and the prune folded the remainder into
+the peer imports.
+
+**Next axis:** conclude cycle 13 (the review cycle: the estate audit
+green, the supply-chain catch fixed at source, the vet store
+tightened), or the next named axis.
+
 **The receipt for the whole review axis:** three supply-chain
 defects in one iteration, each invisible to the suite until pulled
 apart: an unresolvable manifest committed to main, a published
