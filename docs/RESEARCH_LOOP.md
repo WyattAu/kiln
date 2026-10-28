@@ -2963,6 +2963,51 @@ estate-integration (the eleven 0.x-minor and major jumps the
 parallel session's sweeps have not covered), or the upstream issue
 if the owner files it.
 
+### Cycle 13: iteration 3: COMPLETE: AUDIT + FIX: the estate's first real supply-chain catch
+
+**The find (three layers deep, each step verified):**
+1. estate-integration's HEAD manifest was UNRESOLVABLE: the parallel
+   session's quarter-end commit bumped `recon-kit` to `=0.1.1` while
+   `statement-camt 0.1.1` (also root-pinned) exact-pins
+   `recon-kit =0.1.0` internally. Both exact, one graph: no
+   resolution exists. Every cargo command on HEAD errors.
+2. Resolving it exposed the second: `webhookkit 2.2.3` (pinned by
+   iteration 1) does not COMPILE under its own declared stack. Its
+   manifest declares `hmac = "0.13"` (hybrid-array), and the
+   published `verify_hmac_sha256` compares `result.ct_eq(&Vec<u8>)`:
+   written for the hmac 0.12 generic-array deref that no longer
+   applies. Whether 2.2.3 compiles depends on the consumer's other
+   pins: the engine's graph resolved hmac 0.12.1 (masked); the
+   estate-integration graph resolved 0.13.0 (broken).
+3. A consumer-side `digest =0.10.7` force attempt FAILED
+   (webhookkit's own edge still selected 0.13): the fix belongs in
+   the kit.
+
+**The fixes:**
+- webhookkit main (`480015f`): the ct_eq call compares slices
+  explicitly (`result.as_slice().ct_eq(signature_bytes.as_slice())`),
+  compiling against the crate's OWN declared hmac 0.13. Verified
+  against the kit's own workspace tests.
+- estate-integration (`bbbc08b`): double hold with documented
+  reasons: webhookkit held at =1.1.2 (identical verify signature;
+  one-line flip when 2.2.4 publishes the fix), recon-kit held at
+  =0.1.0 (lifts when statement-camt republishes against 0.1.1).
+  Suite: 464/464 pass.
+
+**Escalated to the owner:** script-gate-kit 0.1.1's publish
+provenance (crates.io has it; neither local nor origin workspace
+does: published from a checkout this estate does not hold), and the
+webhookkit 2.2.4 publish (the fix is on kit main; publishing is the
+owner's act).
+
+**The receipt for the whole review axis:** three supply-chain
+defects in one iteration, each invisible to the suite until pulled
+apart: an unresolvable manifest committed to main, a published
+crate that does not compile under its own dependency declaration,
+and a doc-comment claim (the count query's "cannot both pass") that
+was false. The strictest standard is not a preference. It is how
+these get found.
+
 ### Cycle 13: iteration 2: COMPLETE: LAND: the 44-crate patch wave in estate-integration
 
 **What:** the audit's drift re-derived from the CURRENT origin
