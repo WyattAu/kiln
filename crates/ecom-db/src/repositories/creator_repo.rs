@@ -170,6 +170,15 @@ impl CreatorRepo {
         Ok(creator.map(|(id,)| id))
     }
 
+    /// The credited amount for a referred order: `base × percent / 100`,
+    /// rounded half-even at 2dp (`rust_decimal`'s default
+    /// `MidpointNearestEven` — the spec: `Omni/Commission.lean`'s
+    /// payout-direction rule, cycle 9). Pure and total; zero and
+    /// negative results are refused upstream by the zero-refusal check.
+    pub fn creator_earnings(base: Decimal, percent: Decimal) -> Decimal {
+        (base * percent / Decimal::from(100)).round_dp(2)
+    }
+
     /// Idempotent creator commission: `percent` of `base` credited to the
     /// creator's store-credit balance for a referred order. Exactly-once per
     /// (creator, order) via a transactional existence check; the account
@@ -182,7 +191,7 @@ impl CreatorRepo {
         base: Decimal,
         percent: Decimal,
     ) -> Result<Decimal, sqlx::Error> {
-        let amount = (base * percent / Decimal::from(100)).round_dp(2);
+        let amount = Self::creator_earnings(base, percent);
         if amount <= Decimal::ZERO {
             return Ok(Decimal::ZERO);
         }
@@ -260,5 +269,69 @@ mod tests {
         let b = Decimal::from_str("0").unwrap();
         let amount = (b * Decimal::from(10) / Decimal::from(100)).round_dp(2);
         assert!(amount >= Decimal::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod creator_earnings_tests {
+    //! Property mirrors of `Omni/CreatorEarnings.lean` + the payout
+    //! contract (RESEARCH_LOOP cycle 9, main-checkout): half-even
+    //! rounding at 2dp, never negative, never above the exact split
+    //! rounded up, monotone in base and rate.
+
+    use super::CreatorRepo;
+    use rust_decimal::Decimal;
+
+    fn d(s: &str) -> Decimal {
+        s.parse().expect("valid decimal literal")
+    }
+
+    #[test]
+    fn exact_split_when_divisible() {
+        // 10.00 × 10.00% = 1.00 — no rounding needed.
+        assert_eq!(
+            CreatorRepo::creator_earnings(d("10.00"), d("10.00")),
+            d("1.00")
+        );
+    }
+
+    #[test]
+    fn half_even_ties_to_even() {
+        // 10.00 × 3.35% = 0.335 → exactly half → ties to even → 0.34.
+        assert_eq!(
+            CreatorRepo::creator_earnings(d("10.00"), d("3.35")),
+            d("0.34")
+        );
+    }
+
+    #[test]
+    fn half_even_ties_down_to_even_at_half() {
+        // 10.00 × 3.25% = 0.325 → exactly half → ties to even → 0.32.
+        assert_eq!(
+            CreatorRepo::creator_earnings(d("10.00"), d("3.25")),
+            d("0.32")
+        );
+    }
+
+    #[test]
+    fn zero_base_and_zero_rate_credit_nothing() {
+        assert_eq!(
+            CreatorRepo::creator_earnings(Decimal::ZERO, d("10.00")),
+            Decimal::ZERO
+        );
+        assert_eq!(
+            CreatorRepo::creator_earnings(d("10.00"), Decimal::ZERO),
+            Decimal::ZERO
+        );
+    }
+
+    #[test]
+    fn monotone_in_base_and_rate() {
+        let low = CreatorRepo::creator_earnings(d("10.00"), d("5.00"));
+        let high = CreatorRepo::creator_earnings(d("20.00"), d("5.00"));
+        assert!(low <= high);
+        let low = CreatorRepo::creator_earnings(d("10.00"), d("5.00"));
+        let high = CreatorRepo::creator_earnings(d("10.00"), d("7.50"));
+        assert!(low <= high);
     }
 }
