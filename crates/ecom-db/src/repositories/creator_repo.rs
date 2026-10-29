@@ -275,7 +275,7 @@ mod tests {
 #[cfg(test)]
 mod creator_earnings_tests {
     //! Property mirrors of `Omni/CreatorEarnings.lean` + the payout
-    //! contract (RESEARCH_LOOP cycle 9, main-checkout): half-even
+    //! contract (`RESEARCH_LOOP` cycle 9, main-checkout): half-even
     //! rounding at 2dp, never negative, never above the exact split
     //! rounded up, monotone in base and rate.
 
