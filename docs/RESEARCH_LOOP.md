@@ -2927,6 +2927,47 @@ upstream's tip, compile-clean. Dotfiles pushed (`42c2bbb`).
   goes live.
 - Tier 2 fraud items: production scale.
 
+## Cycle 13: concluded (2026-10-29)
+
+Sealed before conclusion: the full gate PASS at `879942f`
+(fingerprint `031ef531...`, validity valid, 1151 lib + 55 MCP tests,
+tree unchanged for the whole run). Four iterations: the admission
+site, the MCP tool, the cap constraint, the dominance theorems : 
+plus the supply-chain catch recorded under iteration 3.
+
+### Conclusion addendum: the estate review's fresh audit (2026-10-29)
+
+The fresh audit re-run this morning found the publisher still
+landing and the estate absorbing it:
+
+- **ERROR (1), fixed**: `accounting-spec`: a new Lean repo (created
+  2026-10-29 by the parallel session) missing from `estate.yml`.
+  Added as `area: money, status: research`: its 15 theorems carry 4
+  honest sorries (mathlib closure deferred by the repo's own
+  header) and its lakefile has no default target; the module
+  compiles via `lake env lean` (verified). Core status waits for
+  the mathlib closure and a default target.
+- **DRIFT (8), waved**: `envstack 1.0.1`, `fx-kit 0.1.5`,
+  `oauth-toolkit 0.4.2`, `worker-kit 0.3.2` (published 2026-10-29),
+  `trendkit 0.6.2` (10-28), plus the known holds and the
+  script-gate-kit escalation. The wave is deliberately deferred:
+  the publisher landed three versions TODAY and is still landing;
+  bumping mid-wave re-drifts tomorrow. The wave runs when the
+  publisher pauses.
+- **DEBT (1), fixed**: `crdts-kit` was range-pinned
+  (`crdts-kit = "1.0.0"`): nothing proved the published artifact
+  still composed. Now exact (`=1.0.0`); the composition tests
+  (`collab_docs`, RGA convergence) pass against the published
+  crate.
+
+### The rule the addendum buys
+
+**The audit reads GitHub; the work happens on the Forgejo.** An
+audit run before the mirror syncs reports yesterday's estate, and a
+wave published mid-review re-drifts under the reviewer. The cadence
+that works: pull the consumer first, audit second, wave third: and
+defer the wave when the publisher is mid-landing.
+
 ## Cycle 13: opened 2026-10-27 (the estate review cycle)
 
 Axis: portfolio-level dependency health, per the owner's standing
