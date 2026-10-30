@@ -197,6 +197,17 @@ impl CreatorRepo {
         }
         let mut tx = self.pool.begin().await?;
 
+        // Serialize the check-then-act idempotency per (creator, order):
+        // two concurrent issuances (both confirmation rails firing for the
+        // same order) must not both pass the existence check. Transaction-
+        // scoped, auto-released at commit/rollback; mirrors the hardened
+        // refund admission (refund_repo.rs).
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('creator_commission:' || $1::text || ':' || $2::text, 0))")
+            .bind(creator_user_id)
+            .bind(order_id)
+            .execute(&mut *tx)
+            .await?;
+
         let already: Option<(Decimal,)> = sqlx::query_as(
             r"SELECT amount FROM store_credit_transactions
                 WHERE user_id = $1 AND order_id = $2 AND reason = 'creator_earning'",
