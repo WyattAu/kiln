@@ -106,6 +106,8 @@ pub struct AppState {
     /// construction; empty = no brand policy). See `ecom_core::hooks`.
     payment_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn PaymentConfirmedHook>>>,
     user_registered_hooks: std::sync::OnceLock<Vec<std::sync::Arc<dyn UserRegisteredHook>>>,
+    user_email_verified_hooks:
+        std::sync::OnceLock<Vec<std::sync::Arc<dyn ecom_core::hooks::UserEmailVerifiedHook>>>,
     /// Admin terminal feed (single-poller broadcast fanout).
     admin_feed: crate::admin_feed::AdminFeedHub,
     fx_rates: Arc<dyn FxRatesPort>,
@@ -244,6 +246,7 @@ impl AppState {
             fena: Arc::new(FenaAdapter::new(pool.clone())),
             payment_hooks: std::sync::OnceLock::new(),
             user_registered_hooks: std::sync::OnceLock::new(),
+            user_email_verified_hooks: std::sync::OnceLock::new(),
             admin_feed: crate::admin_feed::AdminFeedHub::new(),
             fx_rates: Arc::new(FxRatesAdapter::new(pool.clone())),
             purchase_orders: Arc::new(PurchaseOrderAdapter::new(pool.clone())),
@@ -745,6 +748,25 @@ impl AppState {
         if let Some(hooks) = self.user_registered_hooks.get() {
             for hook in hooks {
                 hook.on_user_registered(user).await;
+            }
+        }
+    }
+
+    /// Register brand email-verified hooks. Set once; later calls ignored.
+    pub fn set_user_email_verified_hooks(
+        &self,
+        hooks: Vec<std::sync::Arc<dyn ecom_core::hooks::UserEmailVerifiedHook>>,
+    ) {
+        let _ = self.user_email_verified_hooks.set(hooks);
+    }
+
+    /// Invoke every registered email-verified hook (warn-only). Fired
+    /// AFTER `mark_verified` — brand policy keyed on email identity is
+    /// only sound once the email is proven (KP cycle 14, iteration 8).
+    pub async fn run_user_email_verified(&self, user: &ecom_core::hooks::UserEmailVerified) {
+        if let Some(hooks) = self.user_email_verified_hooks.get() {
+            for hook in hooks {
+                hook.on_user_email_verified(user).await;
             }
         }
     }

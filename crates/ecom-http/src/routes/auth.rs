@@ -1312,6 +1312,30 @@ pub async fn verify_email(
         .parse()
         .map_err(|_| CoreError::BadRequest("Invalid verification token".into()))?;
     state.email_verification().mark_verified(user_id).await?;
+
+    // Brand policy hook: fires AFTER verification completes (the
+    // registration-time `UserRegistered` deliberately precedes it —
+    // email-identity brand policy is only sound on a PROVEN email; KP
+    // cycle 14, iteration 8). Idempotent: the endpoint may be called for
+    // an already-verified account, and the hook contract is
+    // at-least-once. A missing row or a lookup failure skips the fire —
+    // warn-only, never fails the verification response.
+    match state.user_repo().find_by_id(user_id).await {
+        Ok(Some(user_row)) => {
+            state
+                .run_user_email_verified(&ecom_core::hooks::UserEmailVerified {
+                    user_id,
+                    email: user_row.email.clone(),
+                    first_name: user_row.first_name.clone(),
+                    last_name: user_row.last_name.clone(),
+                })
+                .await;
+        }
+        _ => {
+            tracing::warn!(user_id = %user_id, "email verified but user row unavailable — brand verified-hooks skipped");
+        }
+    }
+
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "message": "Email verified"
     }))))

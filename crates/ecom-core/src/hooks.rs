@@ -77,3 +77,34 @@ pub trait UserRegisteredHook: Send + Sync {
     /// and never propagate failures.
     async fn on_user_registered(&self, user: &UserRegistered);
 }
+
+/// Fired once when a user completes email verification.
+#[derive(Debug, Clone)]
+pub struct UserEmailVerified {
+    /// Verified account id.
+    pub user_id: Uuid,
+    /// Normalized account email.
+    pub email: String,
+    /// Given name (may be empty).
+    pub first_name: String,
+    /// Family name (may be empty).
+    pub last_name: String,
+}
+
+/// Fired when a user completes email verification (`POST
+/// /auth/verify-email`). May fire more than once if the endpoint is
+/// called for an already-verified account — implementations must be
+/// idempotent (the Kingston consumer: guest-order linking, which is a
+/// CAS on the order's owner, and exactly-once cashback grants).
+///
+/// Rationale (KP cycle 14, iteration 8 — the verified-email gate):
+/// brand policy keyed on email identity is only sound once the email
+/// is PROVEN. Registration-time email claims are not proof (the
+/// pre-registration linking class: an attacker registering a victim's
+/// email inherits their guest orders). Fires AFTER `mark_verified`.
+#[async_trait::async_trait]
+pub trait UserEmailVerifiedHook: Send + Sync {
+    /// Called after verification completes. Implementations must be
+    /// idempotent and never propagate failures.
+    async fn on_user_email_verified(&self, user: &UserEmailVerified);
+}

@@ -1122,6 +1122,13 @@ pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // widening is re-applied here every boot (idempotent).
         "ALTER TABLE store_credit_transactions DROP CONSTRAINT IF EXISTS store_credit_transactions_reason_check",
         "ALTER TABLE store_credit_transactions ADD CONSTRAINT store_credit_transactions_reason_check CHECK (reason IN ('refund','redemption','release','adjustment','admin_grant','creator_earning','crypto_cashback_10pct'))",
+        // ── v1.106.0 crypto-cashback exactly-once (from
+        // 1793448000_cashback_unique_order). One crypto_cashback_10pct
+        // grant per order at the schema layer (KP cycle 14 iteration 1
+        // escalation); the brand hook's advisory lock + COUNT remain the
+        // pre-check layer. order_id is NULL for non-order credits, which
+        // may repeat legitimately.
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_store_credit_cashback_order ON store_credit_transactions (order_id) WHERE reason = 'crypto_cashback_10pct' AND order_id IS NOT NULL",
         // ── v1.54.19 NiftiPay card-to-crypto rows (from
         // 17900000161_niftipay_payments). Boot-patched because long-lived
         // databases stall the sqlx chain at the 1700000020 checksum
