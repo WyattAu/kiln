@@ -2242,6 +2242,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "breaker"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1ea7cb83eba349c1c4ba8978fecd16598b6c1d8d3dde7c0d0fe637157eb4469"
+dependencies = [
+ "loom",
+ "parking_lot",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "brotli"
 version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3458,6 +3469,7 @@ dependencies = [
  "axum-extra",
  "base64 0.22.1",
  "blobkit",
+ "breaker",
  "bytes",
  "chrono",
  "clap",

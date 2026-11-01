@@ -196,6 +196,13 @@ media-kit = { version = "=0.2.1", features = ["webp-lossy"] }
 blobkit = { version = "=0.4.2", features = ["s3"] }
 geo-kit = { version = "=1.1.1", features = ["regex"] }
 
+# Estate kit adopted 2026-11 (dogfood cycle): breaker =2.0.2 replaces the
+# in-tree circuit_breaker.rs state machine. Consecutive-streak contract
+# preserved via failure_rate_threshold(0.0); BackoffStrategy::Fixed is the
+# 1.x wait_duration behavior. Default features (std only): metrics/tower/
+# timeout stay off.
+breaker = { version = "=2.0.2" }
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

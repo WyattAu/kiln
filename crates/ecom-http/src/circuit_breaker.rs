@@ -1,54 +1,39 @@
 //! Circuit breaker for external payment provider calls.
 //!
-//! Prevents cascade failures when a payment provider (Wallid, Stripe,
-//! `GoCardless`) is down. After N consecutive failures, the circuit opens
-//! and all subsequent requests fail fast instead of waiting for a timeout.
+//! Thin adapter over the estate's [`breaker`] crate (exact-pinned
+//! `=2.0.2`): the crate owns the state machine, the half-open permit
+//! accounting, and the model-checked transition logic; this module keeps
+//! the engine's historical consecutive-failure surface (`allow()` gate +
+//! manual `record_*`) so routes and `AppState` are untouched.
 //!
-//! Pattern: Netflix Hystrix
-//! States: Closed → Open → Half-Open → Closed
+//! Mapping (why behavior is unchanged):
+//! - consecutive-streak tripping only: `failure_rate_threshold(0.0)`
+//!   disables the crate's sliding-window rate path (`should_trip`
+//!   short-circuits on `threshold > 0.0`).
+//! - `allow()` is `!is_open()`: the crate's `current()` lazily upgrades
+//!   `Open` to `HalfOpen` once the fixed wait elapses, reproducing the
+//!   trial-request flow the routes implement.
+//! - `success_threshold(1)` closes the circuit on the first successful
+//!   half-open probe; any failed probe re-trips immediately: as before.
+//! - the trip warn-log is re-emitted from the builder callback.
+//!
+//! Known divergence (unreachable here): `record_success()` while `Open`
+//! closed the circuit in the old implementation and is a no-op in the
+//! crate. No call site records success without a passing `allow()`.
+//!
+//! Pattern: Netflix Hystrix. States: Closed -> Open -> Half-Open -> Closed.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
-
-const CLOSED: u8 = 0;
-const OPEN: u8 = 1;
-const HALF_OPEN: u8 = 2;
-
-/// Inner state shared via Arc.
-struct Inner {
-    state: AtomicU8,
-    consecutive_failures: AtomicU32,
-    failure_threshold: u32,
-    reset_timeout: Duration,
-    /// Unix millis of the last recorded failure (0 = never). Atomic:
-    /// this is read on every `allow()` in async context — a std
-    /// `Mutex` here blocked executor threads (audit P1).
-    last_failure_millis: AtomicI64,
-}
-
-fn unix_millis_now() -> i64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-    i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()),
-    )
-    .unwrap_or(i64::MAX)
-}
 
 /// Circuit breaker for a single external service.
 ///
-/// Thread-safe via atomics only (no locks on the allow path). When the
-/// failure threshold is reached, the circuit opens and `allow()` returns
-/// false for `reset_timeout` duration. After the timeout, one trial
-/// request is allowed (half-open). If it succeeds, the circuit closes.
-/// If it fails, it re-opens.
-///
-/// Cheaply cloneable (Arc-backed).
+/// Thread-safety and half-open permits are owned by the crate (lock-free
+/// admission; state transitions under a `parking_lot` `RwLock`). Cheaply
+/// cloneable (Arc-backed).
 #[derive(Clone)]
 pub struct CircuitBreaker {
-    inner: Arc<Inner>,
+    inner: Arc<breaker::CircuitBreaker>,
 }
 
 impl CircuitBreaker {
@@ -59,75 +44,59 @@ impl CircuitBreaker {
     /// * `reset_timeout` — How long to wait before allowing a trial request
     #[must_use]
     pub fn new(failure_threshold: u32, reset_timeout: Duration) -> Self {
+        let config = breaker::CircuitBreakerConfig::builder()
+            .consecutive_failures(failure_threshold)
+            // 0.0 disables window-rate tripping: the engine contract is the
+            // consecutive streak alone.
+            .failure_rate_threshold(0.0)
+            .backoff(breaker::BackoffStrategy::Fixed(reset_timeout))
+            .success_threshold(1)
+            .build();
+        let threshold = failure_threshold;
+        let inner = breaker::CircuitBreaker::builder(config)
+            .on_state_change(move |prev, next| {
+                if !matches!(prev, breaker::State::Open) && matches!(next, breaker::State::Open) {
+                    tracing::warn!(
+                        failures = threshold,
+                        threshold,
+                        "Circuit breaker opened — external service unhealthy"
+                    );
+                }
+            })
+            .build();
         Self {
-            inner: Arc::new(Inner {
-                state: AtomicU8::new(CLOSED),
-                consecutive_failures: AtomicU32::new(0),
-                failure_threshold,
-                reset_timeout,
-                last_failure_millis: AtomicI64::new(0),
-            }),
+            inner: Arc::new(inner),
         }
     }
 
     /// Returns true if the request should be allowed through.
     ///
-    /// When the circuit is OPEN, returns false unless the reset timeout
-    /// has elapsed, in which case the circuit transitions to `HALF_OPEN`
-    /// and allows exactly one trial request.
+    /// When the circuit is OPEN, returns false until the reset timeout
+    /// has elapsed, after which the circuit reads as `HalfOpen` and the
+    /// trial request is allowed.
     pub fn allow(&self) -> bool {
-        let state = self.inner.state.load(Ordering::Acquire);
-        match state {
-            OPEN => {
-                let last = self.inner.last_failure_millis.load(Ordering::Acquire);
-                let elapsed = unix_millis_now().saturating_sub(last);
-                #[allow(clippy::cast_possible_truncation)]
-                if elapsed >= self.inner.reset_timeout.as_millis() as i64 {
-                    self.inner.state.store(HALF_OPEN, Ordering::Release);
-                    return true;
-                }
-                false
-            }
-            _ => true,
-        }
+        !self.inner.is_open()
     }
 
     /// Record a successful request. Resets the failure counter and
     /// closes the circuit.
     pub fn record_success(&self) {
-        self.inner.consecutive_failures.store(0, Ordering::Release);
-        self.inner.state.store(CLOSED, Ordering::Release);
+        self.inner.record_success();
     }
 
     /// Record a failed request. If the failure count reaches the
     /// threshold, the circuit opens.
     pub fn record_failure(&self) {
-        let failures = self
-            .inner
-            .consecutive_failures
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
-        if failures >= self.inner.failure_threshold {
-            self.inner.state.store(OPEN, Ordering::Release);
-            self.inner
-                .last_failure_millis
-                .store(unix_millis_now(), Ordering::Release);
-            tracing::warn!(
-                failures,
-                threshold = self.inner.failure_threshold,
-                "Circuit breaker opened — external service unhealthy"
-            );
-        }
+        self.inner.record_failure();
     }
 
     /// Current state as a string for logging/metrics.
     #[must_use]
     pub fn state_str(&self) -> &'static str {
-        match self.inner.state.load(Ordering::Acquire) {
-            CLOSED => "closed",
-            OPEN => "open",
-            HALF_OPEN => "half_open",
-            _ => "unknown",
+        match self.inner.state() {
+            breaker::State::Closed => "closed",
+            breaker::State::Open => "open",
+            breaker::State::HalfOpen => "half_open",
         }
     }
 }
