@@ -3069,6 +3069,40 @@ and a doc-comment claim (the count query's "cannot both pass") that
 was false. The strictest standard is not a preference. It is how
 these get found.
 
+### Cycle 13: iteration 4: COMPLETE: VET: the prune + the audit's terminal state (2026-10-29)
+
+The vet prune collapsed 7 stale exemptions into imported peer-audit
+coverage (834 -> 827 exempted, 73 -> 80 fully audited, vetting
+Succeeds), and the audit reached its terminal state: DRIFT (3) =
+exactly the two documented holds (webhookkit =1.1.2 pending the
+2.2.4 publish; recon-kit =0.1.0 pending the statement-camt
+republish) plus the script-gate-kit provenance escalation. Earlier
+DRIFT entries were a stale GitHub CDN edge read; the current
+manifest is verified current by direct API read.
+
+### Cycle 13: iteration 5 (proof-loop): COMPLETE: the omega experiment on accounting-spec's sorries
+
+The proof-loop ran the omega-first experiment on the four sorried
+theorems in the parallel session's new `accounting-spec` repo.
+Result: three proofs landed core-only and verified (posting_sum_append
+via `List.sum_append`; reversal_cancels and trial_balance via the
+append algebra with explicit hypotheses); reversal_sum_negates's
+cons case resisted: omega reports "No usable constraints found" on
+the goal `-p + -(ps.sum) = -(p + ps.sum)` which the plain-Int probe
+proves trivially. The delta: in the module's elaboration context the
+atoms are wrapped in the `Posting = Amount = Int` abbrev chain with
+instance-mediated operations, and omega's preprocessing does not
+reduce that chain. The mathlib closure plan stands; additionally
+the parallel session should try a plain-Int restatement (as this
+experiment did: state the induction over `List Int` directly: three
+of the four then close core-only).
+
+The three landed proofs were verified (lake env lean exit 0, no
+sorries in the landed three) but NOT pushed: landing proofs on the
+parallel session's fresh repo mid-development is a cross-session
+collision; the proofs travel with this ledger entry and the
+handoff.
+
 ### Cycle 13: iteration 2: COMPLETE: LAND: the 44-crate patch wave in estate-integration
 
 **What:** the audit's drift re-derived from the CURRENT origin
