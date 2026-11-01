@@ -92,12 +92,14 @@ pub struct UserEmailVerified {
 }
 
 /// Fired when a user completes email verification (`POST
-/// /auth/verify-email`). May fire more than once if the endpoint is
-/// called for an already-verified account — implementations must be
-/// idempotent (the Kingston consumer: guest-order linking, which is a
-/// CAS on the order's owner, and exactly-once cashback grants).
+/// /auth/verify-email`).
 ///
-/// Rationale (KP cycle 14, iteration 8 — the verified-email gate):
+/// May fire more than once if the endpoint is called for an
+/// already-verified account: implementations must be idempotent (the
+/// Kingston consumer: guest-order linking, which is a CAS on the
+/// order's owner, and exactly-once cashback grants).
+///
+/// Rationale (KP cycle 14, iteration 8: the verified-email gate):
 /// brand policy keyed on email identity is only sound once the email
 /// is PROVEN. Registration-time email claims are not proof (the
 /// pre-registration linking class: an attacker registering a victim's
