@@ -173,14 +173,15 @@ catch you.
 | `ecom-http` | 278 | `ops-devices` | 16 |
 | `ecom-core` | 272 | `ecom-wallet` | 17 |
 | `ecom-worker` | 152 | `ops-dispatch` | 10 |
-| `ecom-db` | 76 | `ecom-realtime` | 7 |
+| `ecom-db` | 81 | `ecom-realtime` | 7 |
 | `ecom-email` | 60 | `ops-vendor` | 8 |
 | `ecom-auth` | 34 | `ecom-identity` | 2 |
 | `ecom-mcp` | 43 | `ecom-notify` / `ecom-fulfilment` | 1 / 1 |
 | `ops-service` | 45 | | |
 
-**1010 lib tests total** (re-measured 2026-10-17: cycle 7 iterations 1
-and 3 add the idempotency-fingerprint and FxQuote provenance tests), per-crate verified by the
+**1027 lib tests total** (re-measured 2026-11-01: ecom-db 76 -> 81; the
+previous headline of 1010 disagreed with its own rows, which summed to
+1022: the exact drift the inventory phase exists to catch), per-crate verified by the
 gate's inventory phase, plus the 12-test MCP protocol suite
 (`crates/ecom-mcp/tests/protocol.rs`, run separately: it needs the `testing`
 feature and is not part of `--lib`), plus integration tests: `fresh_chain`,
