@@ -3449,13 +3449,13 @@ different shape stated, or (c) drift. Every spec constant gets one of
 the three labels; the freshness audit found Fx's maxAgeFor was (b) and
 stated it.
 
-## Cycle 9 (main-checkout) — iteration 1 implementation half — the payout contract mirrored
+## Cycle 9 (main-checkout): iteration 1 implementation half, the payout contract mirrored
 
 The Rust half of the FX lock-window cycle: `creator_repo::issue_commission`
 now delegates to the extracted pure `CreatorRepo::creator_earnings`, with
 five tests mirroring the payout contract (exact splits, both half-even
 tie directions, zero refusal, monotonicity in base and rate). The
-research phase's finding (the check-then-act idempotency race — no
+research phase's finding (the check-then-act idempotency race: no
 unique constraint, no advisory lock, reachable from both confirmation
 rails) is recorded in `.loop/research.md` on the KP checkout; the fix
 (advisory lock mirroring refund_repo) is the planned follow-up.
