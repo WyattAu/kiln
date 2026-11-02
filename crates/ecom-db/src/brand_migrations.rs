@@ -252,6 +252,24 @@ mod tests {
             .await
             .expect("connect");
 
+        // Same reused-CI-database hygiene as brand_chain: this suite shares
+        // the `_brand_migrations` version namespace (1, 2) with every other
+        // suite, and brand_chain's cleanup deletes those rows. A prior run's
+        // probe tables can therefore outlive their ledger rows, and 0002's
+        // plain INSERTs are not idempotent: without this prelude the next
+        // run double-applies and fails. Drop our objects and rows so every
+        // run starts clean (found by the first gate run on a reused scratch
+        // instance: rows doubled 2 -> 4).
+        let _ = sqlx::query("DELETE FROM _brand_migrations WHERE version IN (1, 2)")
+            .execute(&pool)
+            .await;
+        let _ = sqlx::query("DROP TABLE IF EXISTS brand_lock_probe")
+            .execute(&pool)
+            .await;
+        let _ = sqlx::query("DROP TABLE IF EXISTS brand_multi_probe")
+            .execute(&pool)
+            .await;
+
         let dir = std::env::temp_dir().join(format!("brand_lock_{}", std::process::id()));
         let dir_str = dir.to_str().expect("utf8").to_string();
         let _ = std::fs::remove_dir_all(&dir);
@@ -305,6 +323,14 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         sqlx::query("DROP TABLE IF EXISTS brand_lock_probe")
+            .execute(&pool)
+            .await
+            .ok();
+        sqlx::query("DROP TABLE IF EXISTS brand_multi_probe")
+            .execute(&pool)
+            .await
+            .ok();
+        sqlx::query("DELETE FROM _brand_migrations WHERE version IN (1, 2)")
             .execute(&pool)
             .await
             .ok();
