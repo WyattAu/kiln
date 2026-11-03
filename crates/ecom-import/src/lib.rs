@@ -21,6 +21,8 @@
 use std::collections::HashMap;
 use std::io::Read;
 
+pub mod sink_db;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NormalizedVariant {
     pub sku: String,

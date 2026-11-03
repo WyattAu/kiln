@@ -3,14 +3,24 @@ name = "ecom-import"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Merchant migration importer: normalize Shopify/WooCommerce exports into engine-ready records (G-AGENCY-01)"
+description = "Merchant migration importer: normalize Shopify/WooCommerce exports into engine-ready records and sink them via ProductRepo (G-AGENCY-01)"
 
 [dependencies]
 csv = "1.3"
 thiserror = "2"
+serde = { workspace = true }
+serde_json.workspace = true
+ecom-db = { path = "../ecom-db" }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+uuid.workspace = true
+anyhow.workspace = true
+rust_decimal = { workspace = true }
+clap = { version = "4", features = ["derive", "env"] }
 
-[dev-dependencies]
-serde_json = "1"
+[[bin]]
+name = "ecom-import"
+path = "src/main.rs"
 
 [lints]
 workspace = true
