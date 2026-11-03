@@ -1,0 +1,246 @@
+//! Merchant migration importer (G-AGENCY-01 in janus_docs
+//! docs/product-completeness-map.md).
+//!
+//! Milestone M1: an agency must be able to onboard an existing merchant in
+//! a day. This crate normalizes platform exports (Shopify CSV dialect
+//! first, WooCommerce next) into `NormalizedProduct` records that map onto
+//! the ecom-db product schema.
+//!
+//! Status: parse and normalize are implemented and golden-tested; the DB
+//! write path is deliberately absent until the product_repo upsert
+//! contract lands (planned: `ImportSink` trait implemented by ecom-db).
+//!
+//! Shopify dialect notes (products export, one row per variant):
+//! - rows group by identical `Handle`; first row carries product fields;
+//! - `Variant Price` / `Variant Compare At Price` are decimal strings,
+//!   possibly with currency symbols or thousands separators;
+//! - `Image Src` repeats per image row; `Variant Image` binds one image
+//!   to one variant;
+//! - `Tags` is comma-separated; `Status` is active/draft/archived.
+
+use std::collections::HashMap;
+use std::io::Read;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedVariant {
+    pub sku: String,
+    pub title: String,
+    /// Minor units (pence/cents). Shopify CSV prices are major-unit
+    /// decimals; converted here so the engine sees integer minor units.
+    pub price_minor: i64,
+    pub compare_at_minor: Option<i64>,
+    pub quantity: i64,
+    pub image_src: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedProduct {
+    pub handle: String,
+    pub title: String,
+    pub description_html: String,
+    pub vendor: String,
+    pub product_type: String,
+    pub tags: Vec<String>,
+    /// active | draft | archived (lowercased; unknown -> draft)
+    pub status: String,
+    pub variants: Vec<NormalizedVariant>,
+    pub images: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("csv: {0}")]
+    Csv(#[from] csv::Error),
+    #[error("row {row}: missing Handle column value")]
+    MissingHandle { row: usize },
+    #[error("row {row}: unparsable price '{value}' in column '{column}'")]
+    BadPrice { row: usize, value: String, column: &'static str },
+}
+
+/// Parse a decimal string ("29.99", "£1,299.00", "12.5") into minor units.
+/// Truncates sub-minor precision (never rounds up a price).
+pub fn parse_price_to_minor(raw: &str) -> Option<i64> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-')
+        .collect();
+    let normalized = if cleaned.contains(',') && !cleaned.contains('.') {
+        cleaned.replace(',', ".") // "29,99" European decimal comma
+    } else {
+        cleaned.replace(',', "") // "1,299.00" thousands separator
+    };
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() || trimmed == "-" {
+        return None;
+    }
+    let (major, minor) = match trimmed.split_once('.') {
+        Some((m, frac)) => {
+            let frac2: String = frac.chars().take(2).collect();
+            let padded = format!("{frac2:0<2}");
+            (m, padded)
+        }
+        None => (trimmed, "00".to_string()),
+    };
+    let major_i: i64 = major.parse().ok()?;
+    let minor_i: i64 = minor.parse().ok()?;
+    let sign = if major_i < 0 { -1 } else { 1 };
+    Some(major_i * 100 + sign * minor_i)
+}
+
+fn cell(rec: &csv::StringRecord, headers: &HashMap<String, usize>, col: &str) -> String {
+    headers
+        .get(col)
+        .and_then(|i| rec.get(*i))
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn opt_minor(
+    rec: &csv::StringRecord,
+    headers: &HashMap<String, usize>,
+    col: &'static str,
+    row: usize,
+) -> Result<Option<i64>, ImportError> {
+    let raw = cell(rec, headers, col);
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    parse_price_to_minor(&raw)
+        .map(Some)
+        .ok_or(ImportError::BadPrice { row, value: raw, column: col })
+}
+
+/// Parse a Shopify products CSV export from `reader`.
+pub fn parse_shopify_csv<R: Read>(reader: R) -> Result<Vec<NormalizedProduct>, ImportError> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers: HashMap<String, usize> = reader
+        .headers()?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_string(), i))
+        .collect();
+
+    let mut order: Vec<String> = Vec::new();
+    let mut by_handle: HashMap<String, NormalizedProduct> = HashMap::new();
+
+    for (idx, rec) in reader.records().enumerate() {
+        let rec = rec?;
+        let row = idx + 2; // 1-based data row number for error messages
+        let handle = cell(&rec, &headers, "Handle");
+        if handle.is_empty() {
+            return Err(ImportError::MissingHandle { row });
+        }
+        let entry = by_handle.entry(handle.clone()).or_insert_with(|| {
+            order.push(handle.clone());
+            NormalizedProduct {
+                title: cell(&rec, &headers, "Title"),
+                description_html: cell(&rec, &headers, "Body (HTML)"),
+                vendor: cell(&rec, &headers, "Vendor"),
+                product_type: cell(&rec, &headers, "Type"),
+                tags: cell(&rec, &headers, "Tags")
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                status: {
+                    let s = cell(&rec, &headers, "Status").to_lowercase();
+                    if s.is_empty() { "draft".into() } else { s }
+                },
+                variants: Vec::new(),
+                images: Vec::new(),
+                handle,
+            }
+        });
+
+        let sku = cell(&rec, &headers, "Variant SKU");
+        let price_raw = cell(&rec, &headers, "Variant Price");
+        // A row with no SKU and no price is a pure image row.
+        if !sku.is_empty() || !price_raw.is_empty() {
+            let price_minor = opt_minor(&rec, &headers, "Variant Price", row)?
+                .unwrap_or(0);
+            let compare_at = opt_minor(&rec, &headers, "Variant Compare At Price", row)?;
+            let qty = cell(&rec, &headers, "Variant Inventory Qty")
+                .parse::<i64>()
+                .unwrap_or(0);
+            let variant_image = {
+                let v = cell(&rec, &headers, "Variant Image");
+                if v.is_empty() { None } else { Some(v) }
+            };
+            entry.variants.push(NormalizedVariant {
+                sku,
+                title: cell(&rec, &headers, "Option1 Value"),
+                price_minor,
+                compare_at_minor: compare_at,
+                quantity: qty,
+                image_src: variant_image,
+            });
+        }
+
+        let image = cell(&rec, &headers, "Image Src");
+        if !image.is_empty() && !entry.images.contains(&image) {
+            entry.images.push(image);
+        }
+    }
+
+    Ok(order
+        .into_iter()
+        .map(|h| by_handle.remove(&h).expect("handle present"))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    const FIXTURE: &str = "\
+Handle,Title,Body (HTML),Vendor,Type,Tags,Status,Option1 Value,Variant SKU,Variant Inventory Qty,Variant Price,Variant Compare At Price,Variant Image,Image Src
+grip-degreaser,Grip Degreaser,<p>Heavy duty.</p>,Apex,Chemical,\"industrial,degreaser\",active,500ml,APX-GD-500,42,12.99,16.99,,https://cdn.example/gd.jpg
+grip-degreaser,,,,,,,1L,APX-GD-1000,18,22.50,,,
+grip-degreaser,,,,,,,,,,,,,https://cdn.example/gd-life.jpg
+iso-wipe,Iso Wipe,,Apex,Chemical,,draft,Single,APX-IW-1,0,\"1,299.00\",,,
+";
+
+    #[test]
+    fn groups_rows_by_handle_and_converts_prices() {
+        let products = parse_shopify_csv(Cursor::new(FIXTURE)).expect("parse");
+        assert_eq!(products.len(), 2);
+
+        let gd = &products[0];
+        assert_eq!(gd.handle, "grip-degreaser");
+        assert_eq!(gd.title, "Grip Degreaser");
+        assert_eq!(gd.tags, vec!["industrial", "degreaser"]);
+        assert_eq!(gd.status, "active");
+        assert_eq!(gd.images.len(), 2, "dedupes repeated first-row image");
+        assert_eq!(gd.variants.len(), 2);
+        assert_eq!(gd.variants[0].price_minor, 1299);
+        assert_eq!(gd.variants[0].compare_at_minor, Some(1699));
+        assert_eq!(gd.variants[1].price_minor, 2250);
+        assert_eq!(gd.variants[1].quantity, 18);
+    }
+
+    #[test]
+    fn thousands_separator_and_draft_status() {
+        let products = parse_shopify_csv(Cursor::new(FIXTURE)).expect("parse");
+        let iso = &products[1];
+        assert_eq!(iso.status, "draft");
+        assert_eq!(iso.variants[0].price_minor, 129_900, "1,299.00 -> minor units");
+        assert_eq!(iso.variants[0].quantity, 0);
+    }
+
+    #[test]
+    fn european_decimal_comma_parses() {
+        assert_eq!(parse_price_to_minor("29,99"), Some(2999));
+        assert_eq!(parse_price_to_minor("£1,299.00"), Some(129_900));
+        assert_eq!(parse_price_to_minor(""), None);
+    }
+
+    #[test]
+    fn missing_handle_fails_closed() {
+        let bad = "Title\nNo Handle Here\n";
+        let err = parse_shopify_csv(Cursor::new(bad)).expect_err("must fail");
+        assert!(matches!(err, ImportError::MissingHandle { row: 2 }));
+    }
+}
