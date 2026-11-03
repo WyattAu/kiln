@@ -51,12 +51,25 @@ ls -lh "$DUMP" | awk '{print "  dump size: "$5}'
 # best-effort creates the common ones; pass EXTENSIONS="a,b" to
 # override. Use a scratch image matching the source (supabase/postgres
 # for Supabase sources).
+#
+# PG15+ custom-format dumps carry their own "CREATE SCHEMA public" TOC
+# entry; restoring one into a pre-created public aborts in data mode
+# (--exit-on-error). If the dump owns schema creation, the wipe only
+# drops; otherwise it drops and recreates. Found live 2026-11-03 via
+# janus_docs dr_quarterly_exercise.sh --self-check (host pg_dump 18.6).
 echo "── wiping scratch public schema"
-psql "$RESTORE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+if pg_restore --list "$DUMP" 2>/dev/null | grep -qE '(SCHEMA|schema) public'; then
+  echo "  (dump carries its own CREATE SCHEMA public — wipe drops only)"
+  psql "$RESTORE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+DROP SCHEMA IF EXISTS public CASCADE;
+SQL
+else
+  psql "$RESTORE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
 DROP SCHEMA IF EXISTS public CASCADE;
 CREATE SCHEMA public;
 GRANT ALL ON SCHEMA public TO PUBLIC;
 SQL
+fi
 
 EXTENSIONS="${EXTENSIONS:-vector,pg_trgm,postgis}"
 echo "── best-effort extensions: ${EXTENSIONS}"
