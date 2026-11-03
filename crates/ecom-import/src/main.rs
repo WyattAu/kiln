@@ -40,7 +40,8 @@ async fn main() -> anyhow::Result<()> {
     let pool = ecom_db::create_pool(&args.database_url).await?;
     if args.migrate {
         ecom_db::run_migrations(&pool).await?;
-        eprintln!("migrations applied");
+        ecom_db::apply_schema_patches(&pool).await;
+        eprintln!("migrations and schema patches applied");
     }
 
     let raw = std::fs::read(&args.csv)?;
