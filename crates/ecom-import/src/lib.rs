@@ -18,7 +18,7 @@
 //!   to one variant;
 //! - `Tags` is comma-separated; `Status` is active/draft/archived.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 pub mod sink_db;
@@ -192,6 +192,49 @@ pub fn parse_shopify_csv<R: Read>(reader: R) -> Result<Vec<NormalizedProduct>, I
         .collect())
 }
 
+/// Parse a Shopify customers CSV export (`First Name, Last Name, Email,
+/// Accepts Email Marketing, ...`). Rows without an email are skipped.
+pub fn parse_shopify_customers_csv<R: Read>(
+    reader: R,
+) -> Result<Vec<NormalizedCustomer>, ImportError> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers: HashMap<String, usize> = reader
+        .headers()?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_string(), i))
+        .collect();
+
+    let mut out: Vec<NormalizedCustomer> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for rec in reader.records() {
+        let rec = rec?;
+        let email = cell(&rec, &headers, "Email").to_lowercase();
+        if email.is_empty() || !seen.insert(email.clone()) {
+            continue; // no email, or duplicate row for the same customer
+        }
+        let marketing = cell(&rec, &headers, "Accepts Email Marketing")
+            .eq_ignore_ascii_case("yes")
+            || cell(&rec, &headers, "Accepts Email Marketing")
+                .eq_ignore_ascii_case("true");
+        out.push(NormalizedCustomer {
+            email,
+            first_name: cell(&rec, &headers, "First Name"),
+            last_name: cell(&rec, &headers, "Last Name"),
+            accepts_marketing: marketing,
+        });
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedCustomer {
+    pub email: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub accepts_marketing: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +248,14 @@ grip-degreaser,,,,,,,,,,,,,https://cdn.example/gd-life.jpg
 iso-wipe,Iso Wipe,,Apex,Chemical,,draft,Single,APX-IW-1,0,\"1,299.00\",,,
 ";
 
+    const CUSTOMERS_FIXTURE: &str = "\
+First Name,Last Name,Email,Accepts Email Marketing,Total Spent
+Ada,Lovelace,ada@example.com,yes,129.00
+Grace,,grace@example.com,no,0
+Ada,Lovelace,ada@example.com,yes,200.00
+,noreply,noreply@example.com,no,0
+";
+
     #[test]
     fn groups_rows_by_handle_and_converts_prices() {
         let products = parse_shopify_csv(Cursor::new(FIXTURE)).expect("parse");
@@ -215,7 +266,7 @@ iso-wipe,Iso Wipe,,Apex,Chemical,,draft,Single,APX-IW-1,0,\"1,299.00\",,,
         assert_eq!(gd.title, "Grip Degreaser");
         assert_eq!(gd.tags, vec!["industrial", "degreaser"]);
         assert_eq!(gd.status, "active");
-        assert_eq!(gd.images.len(), 2, "dedupes repeated first-row image");
+        assert_eq!(gd.images.len(), 2, "keeps first-row + pure-image-row srcs");
         assert_eq!(gd.variants.len(), 2);
         assert_eq!(gd.variants[0].price_minor, 1299);
         assert_eq!(gd.variants[0].compare_at_minor, Some(1699));
@@ -244,5 +295,19 @@ iso-wipe,Iso Wipe,,Apex,Chemical,,draft,Single,APX-IW-1,0,\"1,299.00\",,,
         let bad = "Title\nNo Handle Here\n";
         let err = parse_shopify_csv(Cursor::new(bad)).expect_err("must fail");
         assert!(matches!(err, ImportError::MissingHandle { row: 2 }));
+    }
+
+    #[test]
+    fn customers_dedupe_by_email_and_skip_empty() {
+        let customers = parse_shopify_customers_csv(Cursor::new(CUSTOMERS_FIXTURE))
+            .expect("parse");
+        assert_eq!(customers.len(), 3, "duplicate email dropped; all rows keep emails");
+        assert_eq!(customers[0].email, "ada@example.com");
+        assert_eq!(customers[0].first_name, "Ada");
+        assert!(customers[0].accepts_marketing);
+        assert_eq!(customers[1].email, "grace@example.com");
+        assert!(!customers[1].accepts_marketing);
+        assert_eq!(customers[2].email, "noreply@example.com");
+        assert_eq!(customers[2].last_name, "noreply");
     }
 }

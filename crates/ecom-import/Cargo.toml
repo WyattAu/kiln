@@ -8,7 +8,7 @@ description = "Merchant migration importer: normalize Shopify/WooCommerce export
 [dependencies]
 csv = "1.3"
 thiserror = "2"
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 ecom-db = { path = "../ecom-db" }
 sqlx = { workspace = true }

@@ -19,6 +19,7 @@ pub struct ImportReport {
     pub created: u32,
     pub updated: u32,
     pub variants_added: u32,
+    pub variants_updated: u32,
     pub variants_skipped: u32,
     pub dry_run: bool,
     pub notes: Vec<String>,
@@ -165,16 +166,66 @@ pub async fn import_products(
                 (None, false) => HashSet::new(),
             };
             for v in &product.variants {
-                if existing_skus.contains(&v.sku) {
-                    report.variants_skipped += 1;
-                    continue;
-                }
                 if v.sku.is_empty() {
                     report.note(format!(
                         "{}: variant '{}' has no SKU; skipped",
                         slug, v.title
                     ));
                     report.variants_skipped += 1;
+                    continue;
+                }
+                let price = to_decimal(v.price_minor);
+                let compare = v.compare_at_minor.map(to_decimal);
+                let stock = clamp_stock(v.quantity);
+                if existing_skus.contains(&v.sku) {
+                    // Sync path: update when a mutable field drifted.
+                    let found = existing
+                        .as_ref()
+                        .and_then(|f| f.variants.iter().find(|ev| ev.sku == v.sku));
+                    let Some(ev) = found else {
+                        report.variants_skipped += 1;
+                        continue;
+                    };
+                    let drifted = ev.price != price
+                        || ev.compare_at_price != compare
+                        || ev.stock != stock
+                        || ev.name != v.title
+                        || ev.image_url != v.image_src;
+                    if !drifted {
+                        report.variants_skipped += 1;
+                        continue;
+                    }
+                    if dry_run {
+                        report.note(format!("{}: would update variant {}", slug, v.sku));
+                        report.variants_updated += 1;
+                        continue;
+                    }
+                    if let Err(e) = repo
+                        .update_variant(
+                            ev.id,
+                            Some(&v.title),
+                            None,
+                            Some(price),
+                            Some(stock),
+                            None,
+                            None,
+                            v.image_src.as_deref(),
+                            compare,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .await
+                    {
+                        report.note(format!(
+                            "{}: variant {} update failed: {e}",
+                            slug, v.sku
+                        ));
+                        continue;
+                    }
+                    report.variants_updated += 1;
                     continue;
                 }
                 if dry_run {
@@ -186,10 +237,10 @@ pub async fn import_products(
                         pid,
                         &v.title,
                         &v.sku,
-                        to_decimal(v.price_minor),
-                        clamp_stock(v.quantity),
+                        price,
+                        stock,
                         None,
-                        v.compare_at_minor.map(to_decimal),
+                        compare,
                         v.image_src.as_deref(),
                         None,
                         None,
@@ -204,6 +255,61 @@ pub async fn import_products(
                 report.variants_added += 1;
             }
         }
+    }
+    Ok(report)
+}
+
+/// Import (upsert) customers through `UserRepo`. Existing emails are
+/// never touched (passwords, roles); only new emails create rows, with an
+/// unusable password hash: migrated customers reset their password on
+/// first login through the storefront flow.
+pub async fn import_customers(
+    pool: &PgPool,
+    customers: &[crate::NormalizedCustomer],
+    dry_run: bool,
+) -> anyhow::Result<ImportReport> {
+    use ecom_db::repositories::user_repo::UserRepo;
+
+    let repo = UserRepo::new(pool.clone());
+    let mut report = ImportReport { dry_run, ..Default::default() };
+    // Argon2 verification only succeeds on a valid PHC string; '*' never
+    // validates, so the account cannot be logged into until a reset.
+    const NO_LOGIN_HASH: &str = "*";
+    report.notes.push(format!(
+        "customers: {} row(s); imported accounts get no-login password hashes",
+        customers.len()
+    ));
+
+    for c in customers {
+        match repo.find_by_email(&c.email).await {
+            Ok(Some(_)) => {
+                report.variants_skipped += 1; // existing email: untouched
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                report.note(format!("{}: lookup failed: {e}", c.email));
+                continue;
+            }
+        }
+        if dry_run {
+            report.created += 1;
+            continue;
+        }
+        if let Err(e) = repo
+            .create(
+                &c.email,
+                NO_LOGIN_HASH,
+                "customer",
+                &c.first_name,
+                &c.last_name,
+            )
+            .await
+        {
+            report.note(format!("{}: create failed: {e}", c.email));
+            continue;
+        }
+        report.created += 1;
     }
     Ok(report)
 }
