@@ -443,3 +443,48 @@ pub async fn import_orders_history(
     }
     Ok(report)
 }
+
+/// Import redirect pairs through `SeoRedirectRepo` (the kernel's
+/// redirect middleware reads this table). Idempotent: an active redirect
+/// for an existing source path is skipped, matching the table's unique
+/// active-per-source constraint.
+pub async fn import_redirects(
+    pool: &PgPool,
+    redirects: &[crate::NormalizedRedirect],
+    dry_run: bool,
+) -> anyhow::Result<ImportReport> {
+    use ecom_db::repositories::seo_redirect_repo::{CreateSeoRedirect, SeoRedirectRepo};
+
+    let repo = SeoRedirectRepo::new(pool.clone());
+    let mut report = ImportReport { dry_run, ..Default::default() };
+
+    for r in redirects {
+        match repo.lookup(&r.source_path).await {
+            Ok(Some(_)) => {
+                report.variants_skipped += 1; // active source already present
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                report.note(format!("{}: lookup failed: {e}", r.source_path));
+                continue;
+            }
+        }
+        if dry_run {
+            report.created += 1;
+            continue;
+        }
+        let input = CreateSeoRedirect {
+            source_path: r.source_path.clone(),
+            target_path: r.target_path.clone(),
+            status_code: Some(r.status_code),
+            notes: Some("janus migration import".into()),
+        };
+        if let Err(e) = repo.insert(&input).await {
+            report.note(format!("{}: insert failed: {e}", r.source_path));
+            continue;
+        }
+        report.created += 1;
+    }
+    Ok(report)
+}

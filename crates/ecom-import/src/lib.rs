@@ -370,6 +370,199 @@ pub fn parse_shopify_orders_csv<R: Read>(
         .collect())
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedRedirect {
+    pub source_path: String,
+    pub target_path: String,
+    pub status_code: i32,
+}
+
+/// Parse a redirects CSV: either Shopify's admin export (`Redirect from`,
+/// `Redirect to`) or a generic (`source_path, target_path[, status_code]`).
+/// Drops empty rows, self-redirects, and duplicates within the file.
+/// Paths are normalized to a leading slash.
+pub fn parse_redirects_csv<R: Read>(reader: R) -> Result<Vec<NormalizedRedirect>, ImportError> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers: HashMap<String, usize> = reader
+        .headers()?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_string(), i))
+        .collect();
+
+    let source_col = ["Redirect from", "source_path", "source"]
+        .iter()
+        .find_map(|c| headers.get(*c).copied());
+    let target_col = ["Redirect to", "target_path", "target"]
+        .iter()
+        .find_map(|c| headers.get(*c).copied());
+    let status_col = headers.get("status_code").copied();
+    let (Some(sc), Some(tc)) = (source_col, target_col) else {
+        return Err(ImportError::MissingHandle { row: 1 });
+    };
+
+    let normalize = |p: &str| -> String {
+        let t = p.trim();
+        if t.is_empty() || t.contains("://") {
+            t.to_string()
+        } else if t.starts_with('/') {
+            t.to_string()
+        } else {
+            format!("/{t}")
+        }
+    };
+
+    let mut out: Vec<NormalizedRedirect> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for rec in reader.records() {
+        let rec = rec?;
+        let source_path = normalize(&rec.get(sc).unwrap_or_default());
+        let target_path = normalize(&rec.get(tc).unwrap_or_default());
+        if source_path.is_empty() || target_path.is_empty() || source_path == target_path {
+            continue;
+        }
+        let key = format!("{source_path}->{target_path}");
+        if !seen.insert(key) {
+            continue;
+        }
+        let status_code = status_col
+            .and_then(|i| rec.get(i))
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(301);
+        out.push(NormalizedRedirect { source_path, target_path, status_code });
+    }
+    Ok(out)
+}
+
+/// Parse a WooCommerce built-in product export CSV (Woo native dialect:
+/// `Type` is simple/variable/variation, variations reference `Parent`,
+/// prices are `Regular price` / `Sale price`, `Published` is 1/-1).
+pub fn parse_woo_products_csv<R: Read>(
+    reader: R,
+) -> Result<Vec<NormalizedProduct>, ImportError> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers: HashMap<String, usize> = reader
+        .headers()?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_string(), i))
+        .collect();
+
+    let mut order: Vec<String> = Vec::new();
+    let mut by_slug: HashMap<String, NormalizedProduct> = HashMap::new();
+
+    for rec in reader.records() {
+        let rec = rec?;
+        let row_type = cell(&rec, &headers, "Type");
+        let published = cell(&rec, &headers, "Published");
+        let status = if published == "1" { "active" } else { "draft" };
+        let images: Vec<String> = cell(&rec, &headers, "Images")
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        let tags: Vec<String> = cell(&rec, &headers, "Tags")
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect();
+
+        if row_type == "variation" {
+            // Variation row: attach to the parent product by slug.
+            let parent = cell(&rec, &headers, "Parent");
+            let slug = parent.rsplit('/').next().unwrap_or(&parent).to_string();
+            let Some(product) = by_slug.get_mut(&slug) else {
+                continue; // parent not in this export; orphan variation
+            };
+            let sku = cell(&rec, &headers, "SKU");
+            if sku.is_empty() {
+                continue;
+            }
+            let sale = cell(&rec, &headers, "Sale price");
+            let price = if sale.is_empty() {
+                cell(&rec, &headers, "Regular price")
+            } else {
+                sale
+            };
+            let attribute_name = cell(&rec, &headers, "Attribute 1 name");
+            let attribute_value = cell(&rec, &headers, "Attribute 1 value(s)");
+            let title = if attribute_name.is_empty() {
+                attribute_value
+            } else {
+                format!("{attribute_name}: {attribute_value}")
+            };
+            if let Some(img) = images.first() {
+                if !product.images.contains(img) {
+                    product.images.push(img.clone());
+                }
+            }
+            product.variants.push(NormalizedVariant {
+                sku,
+                title,
+                price_minor: parse_price_to_minor(&price).unwrap_or(0),
+                compare_at_minor: None,
+                quantity: 0,
+                image_src: images.first().cloned(),
+            });
+            continue;
+        }
+
+        // Parent row: simple or variable product.
+        let name = cell(&rec, &headers, "Name");
+        let slug_in = cell(&rec, &headers, "Slug");
+        let slug = if slug_in.is_empty() {
+            name.to_lowercase().replace(' ', "-")
+        } else {
+            slug_in
+        };
+        if slug.is_empty() || by_slug.contains_key(&slug) {
+            continue;
+        }
+        let description = cell(&rec, &headers, "Description");
+        let short = cell(&rec, &headers, "Short description");
+        let sku = cell(&rec, &headers, "SKU");
+        let regular = cell(&rec, &headers, "Regular price");
+        let product = NormalizedProduct {
+            handle: slug.clone(),
+            title: name,
+            description_html: description,
+            vendor: String::new(),
+            product_type: cell(&rec, &headers, "Categories"),
+            tags,
+            status: status.to_string(),
+            variants: Vec::new(),
+            images,
+        };
+        order.push(slug.clone());
+        by_slug.insert(slug.clone(), product);
+        let entry = by_slug.get_mut(&slug).expect("just inserted");
+        // Kernel short description: prefer Woo's short description, fall
+        // back to the long description (already in place).
+        if !short.is_empty() {
+            entry.description_html = short;
+        }
+        // Simple products carry their own price/SKU: synthesize the
+        // kernel's required variant.
+        if row_type != "variable" && !sku.is_empty() && !regular.is_empty() {
+            entry.variants.push(NormalizedVariant {
+                sku,
+                title: "Default".into(),
+                price_minor: parse_price_to_minor(&regular).unwrap_or(0),
+                compare_at_minor: None,
+                quantity: 0,
+                image_src: entry.images.first().cloned(),
+            });
+        }
+    }
+
+    Ok(order
+        .into_iter()
+        .map(|s| by_slug.remove(&s).expect("slug present"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +676,76 @@ Name,Email,Financial Status,Paid at,Fulfillment Status,Fulfilled at,Currency,Sub
         let unmatched = &orders[2];
         assert_eq!(unmatched.items.len(), 1, "money row without email still parses");
         assert_eq!(unmatched.email, "", "guest checkout has no email");
+    }
+
+    const WOO_FIXTURE: &str = "\
+ID,Type,SKU,Name,Published,Is featured?,Visibility in catalog,Short description,Description,In stock?,Stock,Regular price,Sale price,Categories,Tags,Images,Position,Attribute 1 name,Attribute 1 value(s),Parent
+100,simple,WO-SIMPLE-1,Simple Widget,1,no,visible,Short text,<p>Long text</p>,1,15,19.99,,Hardware,widget,https://img/simple.jpg,0,,,0
+101,variable,WO-VAR,Var Widget,1,no,visible,,<p>Variable long</p>,1,,24.99,,Hardware,var,https://img/var.jpg,1,,,0
+,variation,WO-VAR-RED,,,,,,,1,,24.99,19.99,,,,2,Size,Red,var-widget
+,variation,WO-VAR-BLUE,,,,,,,1,,24.99,,,,3,Size,Blue,,var-widget
+102,simple,WO-DRAFT,Draft Widget,-1,no,hidden,Draft short,<p>Draft long</p>,0,0,9.99,,Hardware,,https://img/draft.jpg,4,,,0
+";
+
+    #[test]
+    fn woo_simple_variable_and_draft() {
+        let products = parse_woo_products_csv(Cursor::new(WOO_FIXTURE)).expect("parse");
+        assert_eq!(products.len(), 3);
+
+        let simple = &products[0];
+        assert_eq!(simple.handle, "simple-widget");
+        assert!(simple.description_html.starts_with("Short text"));
+        assert_eq!(simple.variants.len(), 1, "simple synthesizes default variant");
+        assert_eq!(simple.variants[0].sku, "WO-SIMPLE-1");
+        assert_eq!(simple.variants[0].price_minor, 1999);
+        assert_eq!(simple.status, "active");
+
+        let variable = &products[1];
+        assert_eq!(variable.handle, "var-widget");
+        assert_eq!(variable.variants.len(), 2);
+        assert_eq!(variable.variants[0].sku, "WO-VAR-RED");
+        assert_eq!(variable.variants[0].title, "Size: Red");
+        assert_eq!(variable.variants[0].price_minor, 1999, "sale price wins");
+        assert_eq!(variable.variants[1].sku, "WO-VAR-BLUE");
+        assert_eq!(variable.variants[1].price_minor, 2499);
+        assert!(variable.images.contains(&"https://img/var.jpg".to_string()));
+
+        let draft = &products[2];
+        assert_eq!(draft.status, "draft", "Published -1 maps to draft");
+        assert_eq!(draft.variants[0].price_minor, 999);
+    }
+
+    const REDIRECTS_FIXTURE: &str = "\
+Redirect from,Redirect to
+/old-product,/products/grip-degreaser
+old-page,/pages/new
+/dup,/x
+/dup,/x
+/self,/self
+";
+
+    #[test]
+    fn redirects_normalize_dedupe_and_drop_self() {
+        let redirects = parse_redirects_csv(Cursor::new(REDIRECTS_FIXTURE)).expect("parse");
+        assert_eq!(redirects.len(), 3, "dup dropped, self dropped, slash added");
+        assert_eq!(redirects[0].source_path, "/old-product");
+        assert_eq!(redirects[1].source_path, "/old-page", "leading slash added");
+        assert_eq!(redirects[1].status_code, 301);
+    }
+
+    #[test]
+    fn redirects_generic_dialect_with_status() {
+        let generic = "source_path,target_path,status_code\n/a,/b,302\n";
+        let redirects = parse_redirects_csv(Cursor::new(generic)).expect("parse");
+        assert_eq!(redirects.len(), 1);
+        assert_eq!(redirects[0].status_code, 302);
+    }
+
+    #[test]
+    fn redirects_fail_closed_without_known_columns() {
+        let bad = "from,to\n/a,/b\n";
+        let err = parse_redirects_csv(Cursor::new(bad)).expect_err("must fail");
+        assert!(matches!(err, ImportError::MissingHandle { row: 1 }));
     }
 
     #[test]

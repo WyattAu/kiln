@@ -17,18 +17,29 @@
 use std::io::Cursor;
 
 use clap::Parser;
+use ecom_import::parse_redirects_csv;
 use ecom_import::parse_shopify_csv;
 use ecom_import::parse_shopify_customers_csv;
 use ecom_import::parse_shopify_orders_csv;
-use ecom_import::sink_db::{import_customers, import_orders_history, import_products};
+use ecom_import::parse_woo_products_csv;
+use ecom_import::sink_db::{
+    import_customers, import_orders_history, import_products, import_redirects,
+};
 use sqlx::migrate::MigrateDatabase;
 
 #[derive(Parser)]
-#[command(about = "Import a Shopify products/customers CSV into an ecom-engine database")]
+#[command(about = "Import a Shopify/WooCommerce products CSV into an ecom-engine database")]
 struct Args {
-    /// Path to the Shopify products CSV export
+    /// Product export dialect: shopify or woo
+    #[arg(long, value_enum, default_value = "shopify")]
+    format: Format,
+    /// Path to the products CSV export
     #[arg(long)]
     csv: String,
+    /// Optional path to a redirects CSV (Shopify admin export or generic
+    /// source_path,target_path[,status_code])
+    #[arg(long)]
+    redirects_csv: Option<String>,
     /// Optional path to the Shopify customers CSV export
     #[arg(long)]
     customers_csv: Option<String>,
@@ -51,6 +62,19 @@ struct Args {
     /// Overwrite DATABASE_URL from this value instead of the environment
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
+}
+
+/// Product export dialect.
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Format {
+    Shopify,
+    Woo,
+}
+
+impl Format {
+    const fn default() -> Self {
+        Self::Shopify
+    }
 }
 
 /// Fresh-DB shortfall check: applied migrations must equal the embedded
@@ -101,11 +125,21 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let raw = std::fs::read(&args.csv)?;
-    let products = parse_shopify_csv(Cursor::new(raw))?;
+    let products = match args.format {
+        Format::Shopify => parse_shopify_csv(Cursor::new(raw))?,
+        Format::Woo => parse_woo_products_csv(Cursor::new(raw))?,
+    };
     eprintln!("parsed {} product(s)", products.len());
     let report = import_products(&pool, &products, args.dry_run).await?;
 
     let mut report = serde_json::to_value(&report)?;
+    if let Some(path) = &args.redirects_csv {
+        let raw = std::fs::read(path)?;
+        let redirects = parse_redirects_csv(Cursor::new(raw))?;
+        eprintln!("parsed {} redirect pair(s)", redirects.len());
+        let rr = import_redirects(&pool, &redirects, args.dry_run).await?;
+        report["redirects"] = serde_json::to_value(&rr)?;
+    }
     if let Some(path) = &args.orders_csv {
         let raw = std::fs::read(path)?;
         let orders = parse_shopify_orders_csv(Cursor::new(raw))?;
