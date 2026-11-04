@@ -19,7 +19,8 @@ use std::io::Cursor;
 use clap::Parser;
 use ecom_import::parse_shopify_csv;
 use ecom_import::parse_shopify_customers_csv;
-use ecom_import::sink_db::{import_customers, import_products};
+use ecom_import::parse_shopify_orders_csv;
+use ecom_import::sink_db::{import_customers, import_orders_history, import_products};
 use sqlx::migrate::MigrateDatabase;
 
 #[derive(Parser)]
@@ -31,6 +32,9 @@ struct Args {
     /// Optional path to the Shopify customers CSV export
     #[arg(long)]
     customers_csv: Option<String>,
+    /// Optional path to the Shopify orders CSV export
+    #[arg(long)]
+    orders_csv: Option<String>,
     /// Create the database if it does not exist
     #[arg(long)]
     create_db: bool,
@@ -102,6 +106,13 @@ async fn main() -> anyhow::Result<()> {
     let report = import_products(&pool, &products, args.dry_run).await?;
 
     let mut report = serde_json::to_value(&report)?;
+    if let Some(path) = &args.orders_csv {
+        let raw = std::fs::read(path)?;
+        let orders = parse_shopify_orders_csv(Cursor::new(raw))?;
+        eprintln!("parsed {} order(s)", orders.len());
+        let or = import_orders_history(&pool, &orders, args.dry_run).await?;
+        report["orders"] = serde_json::to_value(&or)?;
+    }
     if let Some(path) = &args.customers_csv {
         let raw = std::fs::read(path)?;
         let customers = parse_shopify_customers_csv(Cursor::new(raw))?;

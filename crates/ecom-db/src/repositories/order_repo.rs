@@ -1945,3 +1945,161 @@ mod tests {
         assert_eq!(OrderRepo::invoice_number_for_order_number(""), "INV-");
     }
 }
+
+// ── Historical order import (migration tooling; G-AGENCY-01) ────────────
+//
+// The checkout path (`create_with_input`) is wired to live behaviour:
+// payment intents, emails, FX locks, consent capture, stock effects.
+// History import must not fake any of that, so it gets its own narrow
+// insert path: explicit timestamps, kernel-enum status mapping done by
+// the caller, no payment rows, no emails, no stock/batch side effects.
+
+/// One historical order line item, resolved by SKU at import time.
+#[derive(Debug, Clone)]
+pub struct HistoricalOrderItem<'a> {
+    pub sku: &'a str,
+    pub name: &'a str,
+    pub price: Decimal,
+    pub quantity: i32,
+}
+
+/// Input for importing one historical order.
+#[derive(Debug)]
+pub struct CreateHistoricalOrder<'a> {
+    pub order_number: &'a str,
+    pub email: &'a str,
+    pub first_name: &'a str,
+    pub last_name: &'a str,
+    pub subtotal: Decimal,
+    pub shipping_cost: Decimal,
+    pub total: Decimal,
+    pub discount_amount: Decimal,
+    /// Kernel order_status enum value as text (validated by the cast;
+    /// callers map platform statuses to the kernel set).
+    pub status: &'a str,
+    pub payment_method: &'a str,
+    /// Historical placement time (the platform's original order date).
+    pub created_at: DateTime<Utc>,
+    pub tracking_number: Option<&'a str>,
+    pub items: &'a [HistoricalOrderItem<'a>],
+}
+
+/// Result of one historical-order import.
+#[derive(Debug)]
+pub struct HistoricalOrderOutcome {
+    pub order_id: Uuid,
+    pub items_inserted: u32,
+    pub items_skipped_no_sku: u32,
+    /// The SKUs that did not resolve (evidence for the import report).
+    pub skipped_skus: Vec<String>,
+}
+
+impl OrderRepo {
+    /// Insert one historical order with explicit placement time.
+    ///
+    /// Links `user_id` when the email matches an existing account.
+    /// Every item's SKU must resolve to an existing `product_variants`
+    /// row; unmatched SKUs are reported in the outcome and the item is
+    /// skipped (order is still inserted). An order whose items all fail
+    /// to resolve is not inserted.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `sqlx::Error` (including unique violations on
+    /// `order_number`, which callers use to skip already-imported
+    /// orders).
+    pub async fn create_historical(
+        &self,
+        input: CreateHistoricalOrder<'_>,
+    ) -> Result<HistoricalOrderOutcome, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        let user_id: Option<Uuid> = sqlx::query_as(
+            "SELECT id FROM users WHERE LOWER(email) = LOWER($1)",
+        )
+        .bind(input.email)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|(id,)| id);
+
+        let (order_id,): (Uuid,) = sqlx::query_as(
+            r"INSERT INTO orders (order_number, email, first_name, last_name,
+                                   subtotal, shipping_cost, total, status,
+                                   payment_method, created_at, updated_at,
+                                   tracking_number, user_id,
+                                   display_currency, display_total,
+                                   discount_amount, fulfilment_method)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::order_status, $9,
+                       $10, $10, $11, $12, 'GBP', $7, $13, 'shipment')
+               RETURNING id",
+        )
+        .bind(input.order_number)
+        .bind(input.email)
+        .bind(input.first_name)
+        .bind(input.last_name)
+        .bind(input.subtotal)
+        .bind(input.shipping_cost)
+        .bind(input.total)
+        .bind(input.status)
+        .bind(input.payment_method)
+        .bind(input.created_at)
+        .bind(input.tracking_number)
+        .bind(user_id)
+        .bind(input.discount_amount)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let mut inserted: u32 = 0;
+        let mut skipped: u32 = 0;
+        let mut skipped_skus: Vec<String> = Vec::new();
+        for item in input.items {
+            let variant: Option<(Uuid, String)> = sqlx::query_as(
+                r"SELECT v.id, p.name FROM product_variants v
+                    JOIN products p ON p.id = v.product_id
+                   WHERE v.sku = $1",
+            )
+            .bind(item.sku)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((variant_id, product_name)) = variant else {
+                skipped += 1;
+                skipped_skus.push(item.sku.to_string());
+                continue;
+            };
+            sqlx::query(
+                r"INSERT INTO order_items (order_id, product_variant_id,
+                                           product_name, variant_name,
+                                           price, quantity, created_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(order_id)
+            .bind(variant_id)
+            .bind(&product_name)
+            .bind(item.name)
+            .bind(item.price)
+            .bind(item.quantity)
+            .bind(input.created_at)
+            .execute(&mut *tx)
+            .await?;
+            inserted += 1;
+        }
+
+        if inserted == 0 {
+            tx.rollback().await?;
+            return Ok(HistoricalOrderOutcome {
+                order_id,
+                items_inserted: 0,
+                items_skipped_no_sku: skipped,
+                skipped_skus,
+            });
+        }
+
+        tx.commit().await?;
+        Ok(HistoricalOrderOutcome {
+            order_id,
+            items_inserted: inserted,
+            items_skipped_no_sku: skipped,
+            skipped_skus,
+        })
+    }
+}

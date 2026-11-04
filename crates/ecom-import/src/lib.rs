@@ -235,6 +235,141 @@ pub struct NormalizedCustomer {
     pub accepts_marketing: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedOrderItem {
+    pub sku: String,
+    pub name: String,
+    pub price_minor: i64,
+    pub quantity: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedOrder {
+    pub name: String,
+    pub email: String,
+    pub first_name: String,
+    pub last_name: String,
+    /// Kernel order_status value after mapping (paid, shipped, refunded, ...)
+    pub status: String,
+    pub subtotal_minor: i64,
+    pub shipping_minor: i64,
+    pub total_minor: i64,
+    pub discount_minor: i64,
+    pub currency: String,
+    pub created_at: Option<String>,
+    pub tracking_number: Option<String>,
+    pub items: Vec<NormalizedOrderItem>,
+}
+
+/// Map Shopify (financial, fulfillment) to the kernel order_status set:
+/// {pending_payment, paid, processing, under_review, shipped,
+///  ready_for_collection, delivered, collected, cancelled, refunded}.
+#[must_use]
+pub fn map_order_status(financial: &str, fulfillment: &str) -> &'static str {
+    let f = financial.to_lowercase();
+    let ff = fulfillment.to_lowercase();
+    match f.as_str() {
+        "refunded" | "partially_refunded" => "refunded",
+        "voided" | "cancelled" => "cancelled",
+        _ if ff == "delivered" => "delivered",
+        _ if ff == "fulfilled" => "shipped",
+        "paid" | "authorized" | "partially_paid" => "paid",
+        _ => "pending_payment",
+    }
+}
+
+/// Parse a Shopify orders CSV export (one row per line item, grouped by
+/// `Name`). Non-GBP orders are parsed but flagged by the sink via their
+/// currency field. Rows with no `Lineitem sku` contribute no items.
+pub fn parse_shopify_orders_csv<R: Read>(
+    reader: R,
+) -> Result<Vec<NormalizedOrder>, ImportError> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers: HashMap<String, usize> = reader
+        .headers()?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_string(), i))
+        .collect();
+
+    let mut order: Vec<String> = Vec::new();
+    let mut by_name: HashMap<String, NormalizedOrder> = HashMap::new();
+
+    for rec in reader.records() {
+        let rec = rec?;
+        let name = cell(&rec, &headers, "Name");
+        if name.is_empty() {
+            continue;
+        }
+        let money = |col: &str| -> i64 {
+            parse_price_to_minor(&cell(&rec, &headers, col)).unwrap_or(0)
+        };
+        let entry = by_name.entry(name.clone()).or_insert_with(|| {
+            order.push(name.clone());
+            NormalizedOrder {
+                status: map_order_status(
+                    &cell(&rec, &headers, "Financial Status"),
+                    &cell(&rec, &headers, "Fulfillment Status"),
+                )
+                .to_string(),
+                currency: {
+                    let c = cell(&rec, &headers, "Currency");
+                    if c.is_empty() { "GBP".into() } else { c }
+                },
+                created_at: {
+                    let c = cell(&rec, &headers, "Created at");
+                    if c.is_empty() { None } else { Some(c) }
+                },
+                tracking_number: {
+                    let t = cell(&rec, &headers, "Tracking Number");
+                    if t.is_empty() { None } else { Some(t) }
+                },
+                name,
+                email: cell(&rec, &headers, "Email"),
+                first_name: cell(&rec, &headers, "Billing Name")
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                last_name: cell(&rec, &headers, "Billing Name")
+                    .split_whitespace()
+                    .skip(1)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                subtotal_minor: money("Subtotal"),
+                shipping_minor: money("Shipping"),
+                total_minor: money("Total"),
+                discount_minor: money("Discount Amount"),
+                items: Vec::new(),
+            }
+        });
+
+        let sku = cell(&rec, &headers, "Lineitem sku");
+        if sku.is_empty() {
+            continue;
+        }
+        let qty = cell(&rec, &headers, "Lineitem quantity")
+            .parse::<i64>()
+            .unwrap_or(1)
+            .max(1);
+        let price = money("Lineitem price");
+        if price <= 0 {
+            continue; // kernel CHECK: order_items.price > 0
+        }
+        entry.items.push(NormalizedOrderItem {
+            sku,
+            name: cell(&rec, &headers, "Lineitem name"),
+            price_minor: price,
+            quantity: qty,
+        });
+    }
+
+    Ok(order
+        .into_iter()
+        .map(|n| by_name.remove(&n).expect("name present"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +444,55 @@ Ada,Lovelace,ada@example.com,yes,200.00
         assert!(!customers[1].accepts_marketing);
         assert_eq!(customers[2].email, "noreply@example.com");
         assert_eq!(customers[2].last_name, "noreply");
+    }
+
+    const ORDERS_FIXTURE: &str = "\
+Name,Email,Financial Status,Paid at,Fulfillment Status,Fulfilled at,Currency,Subtotal,Shipping,Taxes,Total,Discount Amount,Shipping Method,Created at,Lineitem quantity,Lineitem name,Lineitem price,Lineitem sku,Tracking Number,Billing Name
+#1001,ada@example.com,paid,2026-01-05 14:03:11 +0000,fulfilled,2026-01-06 09:00:00 +0000,GBP,35.49,4.99,0,40.48,0,Standard,2026-01-05 14:03:11 +0000,1,Grip Degreaser 500ml,12.99,APX-GD-500,TRK123,Ada Lovelace
+#1001,,,,,,,,,,,,,,,,1,Iso Wipe Single,22.50,APX-IW-1,,
+#1002,grace@example.com,refunded,,unfulfilled,,GBP,12.99,0,0,12.99,0,Standard,2026-02-01 10:00:00 +0000,1,Grip Degreaser 500ml,12.99,APX-GD-500,,Grace Hopper
+#1003,,paid,,fulfilled,,GBP,10.00,0,0,10.00,0,,2026-02-02 10:00:00 +0000,2,Mystery Item,5.00,NO-SUCH-SKU,,
+";
+
+    #[test]
+    fn orders_group_and_map_status() {
+        let orders = parse_shopify_orders_csv(Cursor::new(ORDERS_FIXTURE)).expect("parse");
+        assert_eq!(orders.len(), 3);
+
+        let paid_shipped = &orders[0];
+        assert_eq!(paid_shipped.name, "#1001");
+        assert_eq!(paid_shipped.status, "shipped", "paid + fulfilled -> shipped");
+        assert_eq!(paid_shipped.email, "ada@example.com");
+        assert_eq!(paid_shipped.first_name, "Ada");
+        assert_eq!(paid_shipped.last_name, "Lovelace");
+        assert_eq!(paid_shipped.items.len(), 2);
+        assert_eq!(paid_shipped.items[0].sku, "APX-GD-500");
+        assert_eq!(paid_shipped.items[0].price_minor, 1299);
+        assert_eq!(paid_shipped.total_minor, 4048);
+        assert_eq!(
+            paid_shipped.tracking_number.as_deref(),
+            Some("TRK123")
+        );
+
+        let refunded = &orders[1];
+        assert_eq!(refunded.status, "refunded");
+        assert_eq!(refunded.items.len(), 1);
+
+        // Zero-SKU item rows are dropped; the kernel CHECK requires
+        // positive item prices, so a single-item order survives here.
+        let unmatched = &orders[2];
+        assert_eq!(unmatched.items.len(), 1, "money row without email still parses");
+        assert_eq!(unmatched.email, "", "guest checkout has no email");
+    }
+
+    #[test]
+    fn status_mapping_table() {
+        assert_eq!(map_order_status("paid", "fulfilled"), "shipped");
+        assert_eq!(map_order_status("paid", ""), "paid");
+        assert_eq!(map_order_status("pending", ""), "pending_payment");
+        assert_eq!(map_order_status("refunded", "fulfilled"), "refunded");
+        assert_eq!(map_order_status("cancelled", ""), "cancelled");
+        assert_eq!(map_order_status("", "delivered"), "delivered");
+        assert_eq!(map_order_status("weird", "weird"), "pending_payment");
     }
 }

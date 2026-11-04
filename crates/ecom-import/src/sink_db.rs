@@ -7,6 +7,7 @@
 //! import is safe. `dry_run` computes the report without any writes.
 
 use crate::NormalizedProduct;
+use chrono::{DateTime, Utc};
 use ecom_db::repositories::product_repo::{
     CreateProduct, ProductRepo, ProductWithVariants, UpdateProduct,
 };
@@ -316,4 +317,129 @@ pub async fn import_customers(
 
 fn non_empty(s: &str) -> Option<String> {
     if s.is_empty() { None } else { Some(s.to_string()) }
+}
+
+/// Import historical orders through `OrderRepo::create_historical`.
+/// Idempotent by `order_number` (already-imported orders skip). Non-GBP
+/// orders are skipped with a note: the kernel stores a single base
+/// currency, and FX-locked display totals do not exist historically.
+pub async fn import_orders_history(
+    pool: &PgPool,
+    orders: &[crate::NormalizedOrder],
+    dry_run: bool,
+) -> anyhow::Result<ImportReport> {
+    use ecom_db::repositories::order_repo::{
+        HistoricalOrderItem, OrderRepo,
+    };
+
+    let repo = OrderRepo::new(pool.clone());
+    let mut report = ImportReport { dry_run, ..Default::default() };
+
+    for o in orders {
+        if o.currency != "GBP" {
+            report.note(format!(
+                "{}: currency {} is not GBP; skipped (FX history not supported)",
+                o.name, o.currency
+            ));
+            continue;
+        }
+        if o.items.is_empty() {
+            report.note(format!("{}: no importable items; skipped", o.name));
+            continue;
+        }
+        let exists: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM orders WHERE order_number = $1",
+        )
+        .bind(&o.name)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+        if exists.is_some() {
+            report.variants_skipped += 1;
+            continue;
+        }
+
+        let created_at = o
+            .created_at
+            .as_deref()
+            .and_then(|s| {
+                chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S %z")
+                    .ok()
+            })
+            .or_else(|| {
+                o.created_at.as_deref().and_then(|s| {
+                    chrono::NaiveDateTime::parse_from_str(
+                        s,
+                        "%Y-%m-%d %H:%M:%S",
+                    )
+                    .ok()
+                })
+            })
+            .map(|naive| {
+                chrono::DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
+            })
+            .unwrap_or_else(Utc::now);
+
+        let items: Vec<HistoricalOrderItem> = o
+            .items
+            .iter()
+            .map(|i| HistoricalOrderItem {
+                sku: &i.sku,
+                name: &i.name,
+                price: to_decimal(i.price_minor),
+                quantity: i.quantity.clamp(1, i64::from(i32::MAX)) as i32,
+            })
+            .collect();
+
+        if dry_run {
+            report.created += 1;
+            report.variants_added += u32::try_from(items.len()).unwrap_or(u32::MAX);
+            continue;
+        }
+
+        let input = ecom_db::repositories::order_repo::CreateHistoricalOrder {
+            order_number: &o.name,
+            email: &o.email,
+            first_name: &o.first_name,
+            last_name: &o.last_name,
+            subtotal: to_decimal(o.subtotal_minor),
+            shipping_cost: to_decimal(o.shipping_minor),
+            total: to_decimal(o.total_minor),
+            discount_amount: to_decimal(o.discount_minor),
+            status: o.status.as_str(),
+            payment_method: "import",
+            created_at,
+            tracking_number: o.tracking_number.as_deref(),
+            items: &items,
+        };
+        match repo.create_historical(input).await {
+            Ok(outcome) => {
+                if outcome.items_inserted == 0 {
+                    // Kernel rolled back: nothing to report as created.
+                    report.note(format!(
+                        "{}: no items resolved ({}); order not inserted",
+                        o.name,
+                        outcome.skipped_skus.join(", ")
+                    ));
+                    report.variants_skipped += outcome.items_skipped_no_sku;
+                } else {
+                    report.created += 1;
+                    report.variants_added += outcome.items_inserted;
+                    if outcome.items_skipped_no_sku > 0 {
+                        report.note(format!(
+                            "{}: {} item(s) skipped, SKU not in catalog: {}",
+                            o.name,
+                            outcome.items_skipped_no_sku,
+                            outcome.skipped_skus.join(", ")
+                        ));
+                        report.variants_skipped += outcome.items_skipped_no_sku;
+                    }
+                }
+            }
+            Err(e) => {
+                report.note(format!("{}: order insert failed: {e}", o.name));
+            }
+        }
+    }
+    Ok(report)
 }
