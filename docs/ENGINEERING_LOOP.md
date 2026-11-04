@@ -855,3 +855,49 @@ consistency theorems pin them to the table, and the routes pin themselves
 to the predicates. The three-way drift (table vs predicate vs route) is
 structurally closed: and the consistency theorem caught its first real
 drift within the module's first session, exactly its job.
+
+## Iteration 25, completed: the kit dogfood wave (2026-11-01 to 11-04)
+
+The breaker swap landed on main (699f605): 361 lines of in-tree atomics
+state machine replaced by the estate's `breaker` =2.0.2, consecutive-
+failure semantics preserved via `failure_rate_threshold(0.0)`, all 9
+module tests including both wiremock integration tests passing verbatim
+as the differential oracle. En route the gate caught three masked reds
+on main (clippy 1.96 doc lint, inventory drift 1027 vs 1010, an
+em-dash) and the chain phase caught a fourth: the advisory-lock test
+double-applied on reused databases (brand_chain deletes ledger v1-3;
+fixed 4e7d426, test-only hygiene).
+
+The kit-alignment batch published four versions in one day:
+typedids 0.1.0 (first release of the ID crate), cache-pal 0.5.0 (redis
+0.27), otelkit 3.0.1 (sentry 0.37), api-paginate 0.2.0 (utoipa 5).
+otelkit 3.0.1 shipped two real kit fixes its own tests forced: the
+sentry feature had never initialized Sentry (guard permanently None),
+and init() with no export path silently installed a record-nowhere
+subscriber. Four blocker issues filed and closed; throttle-kit pending
+on an agent-contested checkout, fetch-kit deferred to the reqwest 0.13
+cycle.
+
+Then the swap wave itself falsified two of its three candidates, which
+is the loop working:
+
+- **pagination: rejected on wire contract.** api-paginate serializes
+  `items` and u64 total_pages via f64 ceil; the engine serializes
+  `data` and uses integer saturating math specifically to avoid that
+  precision loss. Swapping breaks every brand frontend's API contract.
+  Dogfooding requires API-shape compatibility, not version alignment.
+- **telemetry: rejected on architecture.** The engine's
+  `build_otel_layer` is composable (returns a layer generic over the
+  subscriber type; the binary owns composition). otelkit's public API
+  is `init`/`from_env`: it installs its own global subscriber. Feature
+  request filed upstream for a composable API; the engine's 116 lines
+  stay until then.
+- **cache: deferred.** 629 lines of Fred-backed cache is a backend
+  migration design decision, not a swap.
+
+Lesson: a dogfood candidate falsifies at the diff level in minutes:
+field names, constructor signatures, layer-vs-installer. The alignment
+batch's real product was not the swaps: it was four unblocked crates,
+two kit bugs fixed by their own test suites, four closed issues, and
+the evidence for which seams are real (ledger/accounting cluster,
+typedids when the ID reconciliation is scheduled).
