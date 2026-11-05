@@ -119,7 +119,7 @@ impl JobQueue {
     ///
     /// Keys are the canonical module constants (`kp:jobs:*`).
     #[must_use]
-    pub fn new(pool: Pool) -> Self {
+    pub const fn new(pool: Pool) -> Self {
         Self {
             pool,
             key_prefix: String::new(),

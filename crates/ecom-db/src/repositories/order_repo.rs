@@ -1974,7 +1974,7 @@ pub struct CreateHistoricalOrder<'a> {
     pub shipping_cost: Decimal,
     pub total: Decimal,
     pub discount_amount: Decimal,
-    /// Kernel order_status enum value as text (validated by the cast;
+    /// Kernel `order_status` enum value as text (validated by the cast;
     /// callers map platform statuses to the kernel set).
     pub status: &'a str,
     pub payment_method: &'a str,
