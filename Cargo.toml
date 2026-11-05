@@ -205,6 +205,11 @@ geo-kit = { version = "=1.1.1", features = ["regex"] }
 # timeout stay off.
 breaker = { version = "=2.0.2" }
 
+# Estate crate adopted 2026-11 (dogfood cycle): typedids =0.1.0 (derive
+# crate 0.1.2 carries the #[id(new = false, as_uuid = false)] suppression
+# knobs) unifies the two ID macros on one estate mechanism.
+typedids = { version = "=0.1.0" }
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

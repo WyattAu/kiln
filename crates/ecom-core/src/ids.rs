@@ -15,13 +15,32 @@ use sqlx::Type;
 use uuid::Uuid;
 
 /// Generates a newtype wrapper around `Uuid` for a specific entity.
+///
+/// Unified on the estate's `typedids::TypedId` derive (0.1.x): the derive
+/// emits `parse`/`nil`/`is_nil`/`Display`/`From<Uuid>`/`Into<Uuid>`/`as_uuid`;
+/// this macro keeps the engine's ID-version policy (`new()` random v4),
+/// `sqlx` transparent mapping, serde, ordering, `Default`, and `FromStr`
+/// for HTTP path extraction. `#[id(new = false)]` suppresses the derive's
+/// constructor so the engine's random generator owns the name.
 macro_rules! define_id {
     ($name:ident, $entity:literal) => {
         #[doc = concat!("Type-safe identifier for a ", $entity, ".")]
         #[derive(
-            Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Type,
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            Serialize,
+            Deserialize,
+            Type,
+            typedids::TypedId,
         )]
         #[sqlx(transparent)]
+        #[id(new = false)]
         pub struct $name(pub Uuid);
 
         impl $name {
@@ -36,12 +55,6 @@ macro_rules! define_id {
             pub const fn from_uuid(u: Uuid) -> Self {
                 Self(u)
             }
-
-            /// Extract the inner [`Uuid`].
-            #[must_use]
-            pub const fn as_uuid(&self) -> Uuid {
-                self.0
-            }
         }
 
         impl Default for $name {
@@ -50,28 +63,10 @@ macro_rules! define_id {
             }
         }
 
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(f, "{}", self.0)
-            }
-        }
-
         impl std::str::FromStr for $name {
             type Err = uuid::Error;
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Ok(Self(Uuid::parse_str(s)?))
-            }
-        }
-
-        impl From<Uuid> for $name {
-            fn from(u: Uuid) -> Self {
-                Self(u)
-            }
-        }
-
-        impl From<$name> for Uuid {
-            fn from(id: $name) -> Self {
-                id.0
             }
         }
 

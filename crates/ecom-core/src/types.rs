@@ -33,9 +33,11 @@ macro_rules! newtype_uuid {
             sqlx::Type,
             PartialOrd,
             Ord,
+            typedids::TypedId,
         )]
         #[sqlx(transparent)]
         #[allow(missing_docs)]
+        #[id(new = false, as_uuid = false)]
         pub struct $name(pub Uuid);
 
         impl Default for $name {
@@ -55,28 +57,10 @@ macro_rules! newtype_uuid {
             }
         }
 
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(f, "{}", self.0)
-            }
-        }
-
         impl std::str::FromStr for $name {
             type Err = uuid::Error;
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Ok(Self(s.parse()?))
-            }
-        }
-
-        impl From<Uuid> for $name {
-            fn from(id: Uuid) -> Self {
-                Self(id)
-            }
-        }
-
-        impl From<$name> for Uuid {
-            fn from(id: $name) -> Self {
-                id.0
             }
         }
     };

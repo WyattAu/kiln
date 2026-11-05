@@ -3426,6 +3426,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tracing",
+ "typedids",
  "utoipa",
  "uuid",
 ]
@@ -9801,6 +9802,26 @@ dependencies = [
  "rand 0.9.5",
  "sha1 0.10.7",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "typed-id-derive"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7255aed8de549f4578038c07e215dd507bbe831c81c1bfce7aab6313d6bec044"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "typedids"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0184033418515d492f235648f7790561b16972914b52a47de44183a9ec78ec8"
+dependencies = [
+ "typed-id-derive",
+ "uuid",
 ]
 
 [[package]]
