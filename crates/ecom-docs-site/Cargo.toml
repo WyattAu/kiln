@@ -1,0 +1,17 @@
+[package]
+name = "ecom-docs-site"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Developer docs portal generator: engine markdown -> static HTML via docs-core (G-AGENCY-04)"
+
+[dependencies]
+docs-core = "0.1"
+anyhow.workspace = true
+
+[[bin]]
+name = "ecom-docs-site"
+path = "src/main.rs"
+
+[lints]
+workspace = true

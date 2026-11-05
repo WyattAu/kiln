@@ -3323,6 +3323,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "docs-core"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a876d80950a42bd607abc8424fd0ee2486d449fc6c35f3fb541fad36228c4d9d"
+dependencies = [
+ "pulldown-cmark 0.13.6",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3447,6 +3457,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecom-docs-site"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "docs-core",
+]
+
+[[package]]
 name = "ecom-email"
 version = "0.1.0"
 dependencies = [
@@ -3531,7 +3549,7 @@ dependencies = [
  "ops-service",
  "ops-vendor",
  "prometheus",
- "pulldown-cmark",
+ "pulldown-cmark 0.9.6",
  "rand 0.9.5",
  "redis",
  "regex",
@@ -7194,6 +7212,24 @@ dependencies = [
  "memchr",
  "unicase",
 ]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "pulldown-cmark-escape",
+ "unicase",
+]
+
+[[package]]
+name = "pulldown-cmark-escape"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pulp"
