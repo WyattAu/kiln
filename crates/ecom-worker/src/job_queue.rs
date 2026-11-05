@@ -107,13 +107,47 @@ pub mod job_types {
 #[derive(Clone)]
 pub struct JobQueue {
     pool: Pool,
+    /// Prefixed onto every Redis key. Empty in production: keys are then
+    /// exactly the module constants. Test suites set a unique prefix per
+    /// process so parallel runs (multiple agents, multiple nextest
+    /// invocations) never share queue state through a live Redis.
+    key_prefix: String,
 }
 
 impl JobQueue {
     /// Create a new job queue from an existing Redis connection pool.
+    ///
+    /// Keys are the canonical module constants (`kp:jobs:*`).
     #[must_use]
-    pub const fn new(pool: Pool) -> Self {
-        Self { pool }
+    pub fn new(pool: Pool) -> Self {
+        Self {
+            pool,
+            key_prefix: String::new(),
+        }
+    }
+
+    /// Scope this queue's keys under `prefix`, for test isolation or
+    /// multi-tenant queue separation. Production code uses [`Self::new`].
+    #[must_use]
+    pub fn with_key_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.key_prefix = prefix.into();
+        self
+    }
+
+    fn queue_key(&self) -> String {
+        format!("{}{QUEUE_KEY}", self.key_prefix)
+    }
+
+    fn dead_letter_key(&self) -> String {
+        format!("{}{DEAD_LETTER_KEY}", self.key_prefix)
+    }
+
+    fn retry_key(&self) -> String {
+        format!("{}{RETRY_KEY}", self.key_prefix)
+    }
+
+    fn inflight_key(&self) -> String {
+        format!("{}{INFLIGHT_KEY}", self.key_prefix)
     }
 
     /// Create a job queue by connecting to Redis at the given URL.
@@ -133,7 +167,7 @@ impl JobQueue {
             .await
             .context("Redis PING failed")?;
         tracing::info!("Redis job queue connected");
-        Ok(Self { pool })
+        Ok(Self::new(pool))
     }
 
     /// Enqueue a job for background processing.
@@ -159,7 +193,7 @@ impl JobQueue {
             .get()
             .await
             .context("Failed to get Redis connection")?;
-        conn.lpush::<_, _, ()>(QUEUE_KEY, &json)
+        conn.lpush::<_, _, ()>(self.queue_key(), &json)
             .await
             .context("Failed to enqueue job")?;
 
@@ -197,7 +231,7 @@ impl JobQueue {
 
         // BRPOP blocks for up to 5 seconds
         let result: Option<(String, String)> = conn
-            .brpop(QUEUE_KEY, 5.0)
+            .brpop(self.queue_key(), 5.0)
             .await
             .context("Failed to dequeue job")?;
 
@@ -213,9 +247,13 @@ impl JobQueue {
         let now = Utc::now();
         job.dequeued_at = Some(now);
         let inflight_json = serde_json::to_string(&job).context("Failed to serialize job")?;
-        conn.zadd::<_, _, _, ()>(INFLIGHT_KEY, &inflight_json, now.timestamp_millis() as f64)
-            .await
-            .context("Failed to register job as in-flight")?;
+        conn.zadd::<_, _, _, ()>(
+            self.inflight_key(),
+            &inflight_json,
+            now.timestamp_millis() as f64,
+        )
+        .await
+        .context("Failed to register job as in-flight")?;
 
         Ok(Some(job))
     }
@@ -236,7 +274,7 @@ impl JobQueue {
             .get()
             .await
             .context("Failed to get Redis connection")?;
-        conn.zrem::<_, _, ()>(INFLIGHT_KEY, json.as_str())
+        conn.zrem::<_, _, ()>(self.inflight_key(), json.as_str())
             .await
             .context("Failed to acknowledge job")?;
         tracing::debug!(job_id = %job.id, "Job acknowledged");
@@ -268,8 +306,8 @@ impl JobQueue {
             // prevents a duplicate if another worker already reclaimed
             // the job.
             redis::Script::new(PROMOTE_TO_LIST)
-                .key(INFLIGHT_KEY)
-                .key(DEAD_LETTER_KEY)
+                .key(self.inflight_key())
+                .key(self.dead_letter_key())
                 .arg(json.as_str())
                 .invoke_async::<i32>(&mut conn)
                 .await
@@ -298,8 +336,8 @@ impl JobQueue {
 
         // Atomically move in-flight -> retry zset (scored by retry_at).
         redis::Script::new(PROMOTE_TO_ZSET)
-            .key(INFLIGHT_KEY)
-            .key(RETRY_KEY)
+            .key(self.inflight_key())
+            .key(self.retry_key())
             .arg(json.as_str())
             .arg(retried_json.as_str())
             .arg(retry_timestamp)
@@ -330,7 +368,7 @@ impl JobQueue {
             .await
             .context("Failed to get Redis connection")?;
         let len: usize = conn
-            .llen(QUEUE_KEY)
+            .llen(self.queue_key())
             .await
             .context("Failed to get queue length")?;
         Ok(len)
@@ -348,7 +386,7 @@ impl JobQueue {
             .await
             .context("Failed to get Redis connection")?;
         let len: usize = conn
-            .llen(DEAD_LETTER_KEY)
+            .llen(self.dead_letter_key())
             .await
             .context("Failed to get DLQ length")?;
         Ok(len)
@@ -387,7 +425,7 @@ impl JobQueue {
         let mut scanned = 0usize;
         loop {
             let page: Vec<String> = redis::cmd("ZRANGEBYSCORE")
-                .arg(INFLIGHT_KEY)
+                .arg(self.inflight_key())
                 .arg(0.0)
                 .arg(cutoff_ms)
                 .arg("LIMIT")
@@ -403,8 +441,8 @@ impl JobQueue {
 
             for json in &page {
                 let moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
-                    .key(INFLIGHT_KEY)
-                    .key(QUEUE_KEY)
+                    .key(self.inflight_key())
+                    .key(self.queue_key())
                     .arg(json.as_str())
                     .invoke_async(&mut conn)
                     .await
@@ -443,7 +481,7 @@ impl JobQueue {
         loop {
             // Get due jobs where score (retry_at) <= now, bounded to a page.
             let page: Vec<String> = redis::cmd("ZRANGEBYSCORE")
-                .arg(RETRY_KEY)
+                .arg(self.retry_key())
                 .arg(0.0)
                 .arg(now)
                 .arg("LIMIT")
@@ -462,8 +500,8 @@ impl JobQueue {
                 // duplicate nor drop the job (the old three-round-trip
                 // version could do both).
                 let _moved: i32 = redis::Script::new(PROMOTE_TO_LIST)
-                    .key(RETRY_KEY)
-                    .key(QUEUE_KEY)
+                    .key(self.retry_key())
+                    .key(self.queue_key())
                     .arg(json.as_str())
                     .invoke_async(conn)
                     .await
@@ -531,7 +569,8 @@ mod tests {
             return;
         };
 
-        let queue = JobQueue::new(pool);
+        let queue =
+            JobQueue::new(pool).with_key_prefix(format!("jq:{}:dequeue:", std::process::id()));
         let job_id = queue
             .enqueue_job(job_types::SEND_EMAIL, serde_json::json!({"test": true}))
             .await
@@ -557,13 +596,14 @@ mod tests {
             return;
         };
 
-        let queue = JobQueue::new(pool.clone());
+        let prefix = format!("jq:{}:reclaim:", std::process::id());
+        let queue = JobQueue::new(pool.clone()).with_key_prefix(prefix.clone());
         // Simulate a worker that died mid-processing: a job sits in the
         // in-flight zset with an ancient score and is never acked.
         let mut conn = pool.get().await.unwrap();
         redis::AsyncCommands::zadd::<_, _, _, ()>(
             &mut conn,
-            INFLIGHT_KEY,
+            format!("{prefix}{INFLIGHT_KEY}"),
             r#"{"id":"00000000-0000-7000-8000-000000000000","job_type":"send_email","payload":{},"created_at":"2020-01-01T00:00:00Z","retry_count":0,"dequeued_at":"2020-01-01T00:00:00Z"}"#,
             1.0,
         )
@@ -579,10 +619,6 @@ mod tests {
             before + 1,
             "reclaimed job must be back on the main queue"
         );
-
-        // Drain the reclaimed entry so the shared test queue stays clean.
-        let mut conn = pool.get().await.unwrap();
-        let _ = redis::AsyncCommands::rpop::<_, Option<String>>(&mut conn, QUEUE_KEY, None).await;
     }
 
     #[tokio::test]
@@ -592,15 +628,48 @@ mod tests {
             return;
         };
 
-        let queue = JobQueue::new(pool);
-        // The job must be in-flight (dequeued) for retry_job's atomic
-        // in-flight -> DLQ move to fire.
+        let prefix = format!("jq:{}:retry_dlq:", std::process::id());
+        let queue = JobQueue::new(pool.clone()).with_key_prefix(prefix.clone());
         let _id = queue
             .enqueue_job(job_types::SEND_EMAIL, serde_json::json!({}))
             .await
             .unwrap();
-        let mut job = queue.dequeue_job().await.unwrap().expect("job dequeued");
-        job.retry_count = MAX_RETRIES;
+
+        // Walk the REAL protocol to reach the DLQ branch: each failed
+        // attempt goes in-flight -> retry zset (retry_job), the scheduled
+        // promotion consumer pops the zset back onto the queue, and the
+        // next dequeue carries retry_count + 1. The old test mutated
+        // retry_count on the dequeued job instead; the scripts match
+        // in-flight members by exact serialized value, so a mutated job
+        // can never ZREM-match and the DLQ branch was unreachable through
+        // that door. Passing the job unmutated (as real workers do) is the
+        // contract the scripts are built on.
+        let retry_zset = format!("{prefix}{RETRY_KEY}");
+        let main_queue = format!("{prefix}{QUEUE_KEY}");
+        let mut conn = pool.get().await.unwrap();
+        let mut job;
+        loop {
+            job = queue
+                .dequeue_job()
+                .await
+                .unwrap()
+                .expect("job must be dequeued");
+            if job.retry_count >= MAX_RETRIES {
+                break;
+            }
+            queue.retry_job(&job).await.expect("retry must schedule");
+            let promoted: Vec<(String, f64)> =
+                redis::AsyncCommands::zpopmin(&mut conn, &retry_zset, 1)
+                    .await
+                    .unwrap();
+            let Some((json, _)) = promoted.first() else {
+                panic!("retry zset must hold the scheduled job");
+            };
+            redis::AsyncCommands::lpush::<_, _, ()>(&mut conn, &main_queue, json)
+                .await
+                .unwrap();
+        }
+        drop(conn);
 
         let dlq_before = queue.dead_letter_length().await.unwrap();
         queue.retry_job(&job).await.unwrap();
@@ -611,8 +680,5 @@ mod tests {
             dlq_before + 1,
             "Job should be in dead letter queue"
         );
-
-        // Drain the DLQ entry so shared-state tests stay deterministic.
-        // (Best effort — a stray DLQ entry only inflates later counts.)
     }
 }
