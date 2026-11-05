@@ -22,11 +22,26 @@ struct Page {
 }
 
 const PAGES: &[Page] = &[
-    Page { slug: "index", title: "Kiln ecom-engine" },
-    Page { slug: "quickstart", title: "Quickstart" },
-    Page { slug: "importer", title: "Importer guide" },
-    Page { slug: "admin-api", title: "Admin API" },
-    Page { slug: "deployment", title: "Deployment and operations" },
+    Page {
+        slug: "index",
+        title: "Kiln ecom-engine",
+    },
+    Page {
+        slug: "quickstart",
+        title: "Quickstart",
+    },
+    Page {
+        slug: "importer",
+        title: "Importer guide",
+    },
+    Page {
+        slug: "admin-api",
+        title: "Admin API",
+    },
+    Page {
+        slug: "deployment",
+        title: "Deployment and operations",
+    },
 ];
 
 const CSS: &str = "\
@@ -56,10 +71,15 @@ fn shell(title: &str, slug: &str, body: &str) -> String {
             } else {
                 format!("{}.html", p.slug)
             };
-            let mark = if p.slug == slug { " style=\"color:var(--accent)\"" } else { "" };
+            let mark = if p.slug == slug {
+                " style=\"color:var(--accent)\""
+            } else {
+                ""
+            };
             format!("<a href=\"{href}\"{mark}>{}</a>", p.title)
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -81,8 +101,8 @@ fn main() -> anyhow::Result<()> {
 
     for page in PAGES {
         let md_path = content_dir.join(format!("{}.md", page.slug));
-        let md = fs::read_to_string(&md_path)
-            .with_context(|| format!("read {}", md_path.display()))?;
+        let md =
+            fs::read_to_string(&md_path).with_context(|| format!("read {}", md_path.display()))?;
         let body = docs_core::render(&md, BASE)
             .map_err(|e| anyhow::anyhow!("render {}: {e}", page.slug))?;
         let html = shell(page.title, page.slug, &body);
