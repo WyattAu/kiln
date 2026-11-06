@@ -30,6 +30,7 @@ mod admin_subscriptions;
 mod admin_vendors;
 mod admin_views;
 mod admin_workers;
+mod internal_rollup;
 mod affiliates;
 mod alerts;
 mod analytics;
@@ -1258,6 +1259,11 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/admin/seo/redirects",
             get(seo::list_redirects).post(seo::create_redirect),
+        )
+        // ── Internal rollup (tenant billing KC-3; API-key scoped) ──
+        .route(
+            "/internal/rollup/monthly",
+            get(internal_rollup::monthly_rollup),
         )
         .route(
             "/admin/seo/redirects/bulk",
