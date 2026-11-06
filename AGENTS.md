@@ -148,19 +148,22 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 
 `lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage, miri, semgrep, typos, udeps and the cargo-audit step are `continue-on-error: true` (advisory). Gating: lint, unit tests, `test-integration` (live Postgres), `fresh-chain`, `deny`, release build.
 
-> **⚠️ CI STATUS (2026-11-06): runners restored — trust pending a verified green run.**
-> The `kp-ecomm` Forgejo runner (cachyos, systemd `forgejo-runner@kp-ecomm`) is
-> online again and executing the estate backlog: homebite and ecom-engine jobs
-> run end-to-end to conclusions. Restoration: the runner connection is declared
-> in `/opt/forgejo-runners/kp-ecomm/daemon.yml` via `server.connections` (Forgejo
-> runner v12 deprecates registration; runners are provisioned through the admin
-> API and the connection lives in the daemon config). What is NOT yet certified:
-> whether a full green run of this repo's gate is trustworthy on that host
-> (toolchain 1.96, nextest, scratch pgvector present?). Recent billing-branch
-> runs failed — that is now *visible content*, not invisible cancellation.
-> Per-brand runners (`general`, `questhive`, `peptide-web`, `kp-ecomm` id 122)
-> remain offline. The authoritative gate is still LOCAL until one full green
-> run is inspected.
+> **⚠️ CI STATUS (2026-11-06): runner restored, then PAUSED — the runner host ran out of disk.**
+> The `kp-ecomm` Forgejo runner (cachyos desktop, systemd `forgejo-runner@kp-ecomm`) was
+> restored (connection declared in `/opt/forgejo-runners/kp-ecomm/daemon.yml` via
+> `server.connections`; Forgejo runner v12 deprecates registration — provision runners
+> through the admin API) and it immediately drained the estate-wide job backlog
+> correctly (homebite Fresh-DB chain, ecom-engine Miri/Semgrep/audit/typos/udeps).
+> It then got PAUSED: cachyos root hit 100% (3.4G -> 0 free at ~10GB/hour) while the
+> runner drained queued heavy-Rust jobs; every job failed on ENOSPC image pulls (the
+> real September failure mode). Stopping the runner stabilized the disk at ~5G free.
+> The box runs production containers (kp-api, homebite-*, tachyon-postgres): disk-full
+> there would wedge them. Recovery needs a human decision on cachyos: reclaim the
+> ~15GB of stale docker images/volumes (KEEP `kp-api:rollback-2026-09-25` — production
+> rollback insurance; KEEP all volumes until checked) or move the runners off the
+> desktop to a dedicated host. Per-brand runners (`general`, `questhive`,
+> `peptide-web`, `kp-ecomm` id 122) remain offline. The authoritative gate is still
+> LOCAL. Do not re-enable the runner until cachyos has >= 30GB free.
 
 ## Test Inventory (per-crate lib test count)
 
