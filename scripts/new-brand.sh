@@ -261,6 +261,7 @@ Brand composition root on [ecom-engine](https://forgejo.wyattau.com/Kiln/ecom-en
       data weekly (see janus_docs docs/ops-dr-runbook.md)
 - [ ] Create the Forgejo remote via \`bootstrap-brand-repos.sh\` or manually;
       push this repo
+- [ ] Optional (hosted tenants): wire the suspension guard (ecom-http middleware/suspension.rs) with CONTROL_PLANE_URL + brand domain (KC-4)
 EOF
 
 cat > "$DEST/.gitignore" <<'EOF'
