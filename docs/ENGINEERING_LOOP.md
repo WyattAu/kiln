@@ -901,3 +901,19 @@ batch's real product was not the swaps: it was four unblocked crates,
 two kit bugs fixed by their own test suites, four closed issues, and
 the evidence for which seams are real (ledger/accounting cluster,
 typedids when the ID reconciliation is scheduled).
+
+### Iteration 25 addendum: the rate_limit dogfood candidate falsified too (2026-11-06)
+
+The third swap candidate (tower_governor + hand-rolled limiter ->
+throttle-kit) dissolved at the dependency audit: tower_governor was a
+vestigial dependency (declared, imported nowhere; removed), and the
+"hand-rolled limiter" is a hardened sliding-window implementation whose
+test suite encodes real incident lessons: XFF first-value spoofing
+defeat, same-ms burst member-collision fixed by the atomic Lua script,
+unbounded-map bounding by amortized sweep, Redis-unreachable degradation
+to per-instance limits. throttle-kit adoption would change semantics
+(GCRA vs sliding-window log) and add a redis-crate stack alongside
+deadpool-redis/Fred, for near-zero gain. It stays available for a
+future distributed-GCRA migration if rate-limiting requirements change.
+Lesson (twice in one wave): audit the dependency tree and read the
+module before believing a swap rationale.
