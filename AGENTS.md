@@ -148,15 +148,19 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 
 `lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage, miri, semgrep, typos, udeps and the cargo-audit step are `continue-on-error: true` (advisory). Gating: lint, unit tests, `test-integration` (live Postgres), `fresh-chain`, `deny`, release build.
 
-> **⚠️ RUNNERS NON-FUNCTIONAL (2026-09-25):** every Actions job fails
-> within seconds of starting: runner infrastructure, not code (all-time
-> record: 0 green runs). Do NOT treat CI status as a signal. The
-> authoritative gate is LOCAL: `cargo fmt --all --check` +
-> `cargo clippy --workspace -- -D warnings` +
-> `cargo nextest run --workspace --lib --locked` +
-> the `#[ignore]`d DB tests (`fresh_chain`, `brand_chain`) against a
-> scratch pgvector Postgres. Fix the runner registration on the Forgejo
-> host before trusting red/green here again.
+> **⚠️ CI STATUS (2026-11-06): runners restored — trust pending a verified green run.**
+> The `kp-ecomm` Forgejo runner (cachyos, systemd `forgejo-runner@kp-ecomm`) is
+> online again and executing the estate backlog: homebite and ecom-engine jobs
+> run end-to-end to conclusions. Restoration: the runner connection is declared
+> in `/opt/forgejo-runners/kp-ecomm/daemon.yml` via `server.connections` (Forgejo
+> runner v12 deprecates registration; runners are provisioned through the admin
+> API and the connection lives in the daemon config). What is NOT yet certified:
+> whether a full green run of this repo's gate is trustworthy on that host
+> (toolchain 1.96, nextest, scratch pgvector present?). Recent billing-branch
+> runs failed — that is now *visible content*, not invisible cancellation.
+> Per-brand runners (`general`, `questhive`, `peptide-web`, `kp-ecomm` id 122)
+> remain offline. The authoritative gate is still LOCAL until one full green
+> run is inspected.
 
 ## Test Inventory (per-crate lib test count)
 
