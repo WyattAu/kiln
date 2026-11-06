@@ -57,7 +57,6 @@ totp-rs = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tera.workspace = true
-tower_governor = { workspace = true }
 rand.workspace = true
 dotenvy.workspace = true
 async-stream = "0.3"

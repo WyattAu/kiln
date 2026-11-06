@@ -135,7 +135,6 @@ metrics-exporter-prometheus = "0.16"
 axum-prometheus = "0.8"
 
 # Security
-tower_governor = { version = "0.7", features = ["tracing"] }
 rustls = { version = "0.23", features = ["ring"] }
 tokio-rustls = "0.26"
 rustls-pemfile = "2.2"
