@@ -158,12 +158,15 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 > runner drained queued heavy-Rust jobs; every job failed on ENOSPC image pulls (the
 > real September failure mode). Stopping the runner stabilized the disk at ~5G free.
 > The box runs production containers (kp-api, homebite-*, tachyon-postgres): disk-full
-> there would wedge them. Recovery needs a human decision on cachyos: reclaim the
-> ~15GB of stale docker images/volumes (KEEP `kp-api:rollback-2026-09-25` — production
-> rollback insurance; KEEP all volumes until checked) or move the runners off the
-> desktop to a dedicated host. Per-brand runners (`general`, `questhive`,
-> `peptide-web`, `kp-ecomm` id 122) remain offline. The authoritative gate is still
-> LOCAL. Do not re-enable the runner until cachyos has >= 30GB free.
+> there would wedge them. Verified 2026-11-06/07 via balance ladder (d5, d50, d90,
+> d95: relocated 16 chunks, ~4G reclaimed) and qgroup accounting: the disk is
+> genuinely full of real compressed data (~84GiB stored = ~137GiB logical; no btrfs
+> bloat). Recovery needs a human decision on cachyos: the biggest named reclaimables
+> are `/home/wyatt/tachyon-staging` (18G) and `/home/wyatt/ferro-data` (13G), or
+> move the runners off the desktop to a dedicated host. Per-brand runners
+> (`general`, `questhive`, `peptide-web`, `kp-ecomm` id 122) remain offline. The
+> authoritative gate is still LOCAL. Do not re-enable the runner until cachyos has
+> >= 30GB free.
 
 ## Test Inventory (per-crate lib test count)
 
