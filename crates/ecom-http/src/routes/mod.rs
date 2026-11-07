@@ -15,6 +15,7 @@ mod admin_abandoned_carts;
 mod admin_abandoned_checkouts;
 mod admin_api_keys;
 mod admin_batches;
+mod admin_campaigns;
 mod admin_blog_posts;
 mod admin_claims;
 mod admin_emails;
@@ -1069,6 +1070,19 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(reviews::admin_respond_to_review),
         )
         .route("/admin/reviews/{id}", delete(reviews::delete_review))
+        // Admin Email Campaigns
+        .route(
+            "/admin/campaigns",
+            get(admin_campaigns::list_campaigns).post(admin_campaigns::create_campaign),
+        )
+        .route(
+            "/admin/campaigns/{id}",
+            delete(admin_campaigns::delete_campaign),
+        )
+        .route(
+            "/admin/campaigns/{id}/send",
+            post(admin_campaigns::send_campaign),
+        )
         // Admin Promo Codes
         .route(
             "/admin/promo-codes",

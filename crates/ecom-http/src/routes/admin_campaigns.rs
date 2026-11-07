@@ -1,0 +1,202 @@
+//! Admin email campaigns (M2 retention stack).
+//!
+//! Draft -> send lifecycle over the `email_campaigns` table. Send path
+//! uses the kernel `EmailSender` queue to marketing-consented users
+//! (excluding suppressed emails) and flips the campaign to `sent` with
+//! the recipient count.
+
+use axum::extract::{Path, Query, State};
+use axum::Json;
+use ecom_core::{ApiResponse, CoreError};
+use ecom_db::repositories::campaign_repo::CampaignRepo;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use anyhow::anyhow;
+
+use crate::middleware::auth::RequireAdmin;
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCampaignRequest {
+    pub name: String,
+    pub subject: String,
+    pub body_html: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendCampaignRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CampaignSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub subject: String,
+    pub status: String,
+    pub recipient_count: i32,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// GET /api/v1/admin/campaigns
+pub async fn list_campaigns(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<CampaignSummary>>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let rows = repo.list().await.map_err(|e| CoreError::Internal(e.into()))?;
+    let items: Vec<CampaignSummary> = rows
+        .iter()
+        .map(|c| CampaignSummary {
+            id: c.id,
+            name: c.name.clone(),
+            subject: c.subject.clone(),
+            status: c.status.clone(),
+            recipient_count: c.recipient_count,
+            created_at: c.created_at,
+            sent_at: c.sent_at,
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(items)))
+}
+
+/// POST /api/v1/admin/campaigns — create a draft.
+pub async fn create_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<CreateCampaignRequest>,
+) -> Result<Json<ApiResponse<CampaignSummary>>, CoreError> {
+    if body.name.trim().is_empty() || body.subject.trim().is_empty() {
+        return Err(CoreError::BadRequest(
+            "name and subject are required".into(),
+        ));
+    }
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .create(body.name.trim(), body.subject.trim(), &body.body_html)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(CampaignSummary {
+        id: row.id,
+        name: row.name,
+        subject: row.subject,
+        status: row.status,
+        recipient_count: row.recipient_count,
+        created_at: row.created_at,
+        sent_at: row.sent_at,
+    })))
+}
+
+/// DELETE /api/v1/admin/campaigns/{id} — delete a draft only.
+pub async fn delete_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let deleted = repo
+        .delete_draft(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if deleted {
+        Ok(Json(ApiResponse::ok(serde_json::json!({ "deleted": true }))))
+    } else {
+        Err(CoreError::BadRequest(
+            "only draft campaigns can be deleted".into(),
+        ))
+    }
+}
+
+/// POST /api/v1/admin/campaigns/{id}/send — send to all
+/// marketing-consented users (excluding suppressed emails).
+///
+/// `dry_run` reports the recipient count without sending.
+pub async fn send_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SendCampaignRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+
+    if row.status != "draft" {
+        return Err(CoreError::BadRequest(
+            "only draft campaigns can be sent".into(),
+        ));
+    }
+
+    let recipients = repo
+        .marketing_recipients()
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let recipient_count = i32::try_from(recipients.len())
+        .map_err(|_| CoreError::BadRequest("recipient count overflow".into()))?;
+
+    if body.dry_run {
+        return Ok(Json(ApiResponse::ok(serde_json::json!({
+            "campaign_id": id,
+            "dry_run": true,
+            "recipient_count": recipient_count,
+        }))));
+    }
+
+    let Some(sender) = state.email_sender() else {
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "email sender not configured on this deployment"
+        )));
+    };
+
+    repo.mark_sending(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let mut sent = 0u32;
+    let mut failed = 0u32;
+    for recipient in &recipients {
+        match sender.send(&recipient.email, &row.subject, &row.body_html).await {
+            Ok(()) => sent += 1,
+            Err(e) => {
+                failed += 1;
+                tracing::warn!(
+                    campaign = %id,
+                    recipient = %recipient.email,
+                    error = %e,
+                    "campaign email send failed"
+                );
+            }
+        }
+    }
+
+    let final_status = if failed == 0 { "sent" } else { "failed" };
+    repo.mark_sent(id, recipient_count)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if final_status == "failed" {
+        repo.mark_failed(id)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+    }
+
+    tracing::info!(
+        campaign = %id,
+        sent = sent,
+        failed = failed,
+        "email campaign send complete"
+    );
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaign_id": id,
+        "status": final_status,
+        "recipient_count": recipient_count,
+        "sent": sent,
+        "failed": failed,
+    }))))
+}

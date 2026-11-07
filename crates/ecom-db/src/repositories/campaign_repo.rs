@@ -1,0 +1,170 @@
+//! Email campaign repository (M2 retention stack).
+//!
+//! A campaign is drafted in the admin, targeted at users with
+//! `marketing_promotional = true` (excluding suppressed emails), and
+//! sent through the kernel `EmailSender` queue. Send results are
+//! reflected in `email_log` by the delivery worker.
+
+use chrono::{DateTime, Utc};
+use sqlx::postgres::PgPool;
+use sqlx::Row;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct CampaignRow {
+    pub id: Uuid,
+    pub name: String,
+    pub subject: String,
+    pub body_html: String,
+    pub status: String,
+    pub recipient_count: i32,
+    pub created_at: DateTime<Utc>,
+    pub sent_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug)]
+pub struct CreateCampaign {
+    pub name: String,
+    pub subject: String,
+    pub body_html: String,
+}
+
+#[derive(Debug)]
+pub struct CampaignRecipient {
+    pub email: String,
+}
+
+pub struct CampaignRepo {
+    pool: PgPool,
+}
+
+impl CampaignRepo {
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Create a draft campaign.
+    pub async fn create(
+        &self,
+        name: &str,
+        subject: &str,
+        body_html: &str,
+    ) -> Result<CampaignRow, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRow>(
+            r"INSERT INTO email_campaigns (name, subject, body_html, status)
+               VALUES ($1, $2, $3, 'draft')
+               RETURNING id, name, subject, body_html, status,
+                         recipient_count, created_at, sent_at",
+        )
+        .bind(name)
+        .bind(subject)
+        .bind(body_html)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// List campaigns, newest first.
+    pub async fn list(&self) -> Result<Vec<CampaignRow>, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRow>(
+            r"SELECT id, name, subject, body_html, status,
+                      recipient_count, created_at, sent_at
+                 FROM email_campaigns ORDER BY created_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Fetch one campaign.
+    pub async fn get(&self, id: Uuid) -> Result<Option<CampaignRow>, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRow>(
+            r"SELECT id, name, subject, body_html, status,
+                      recipient_count, created_at, sent_at
+                 FROM email_campaigns WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Delete a draft. Sent campaigns are retained for the audit trail.
+    pub async fn delete_draft(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "DELETE FROM email_campaigns WHERE id = $1 AND status = 'draft'",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Marketing-consented recipients: users with
+    /// `notification_prefs.marketing_promotional = true`, excluding
+    /// suppressed emails.
+    pub async fn marketing_recipients(
+        &self,
+    ) -> Result<Vec<CampaignRecipient>, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRecipient>(
+            r#"SELECT u.email AS "email"
+                 FROM users u
+                 JOIN notification_preferences np ON np.user_id = u.id
+                WHERE np.marketing_promotional = true
+                  AND NOT EXISTS (
+                      SELECT 1 FROM email_suppressions s
+                       WHERE lower(s.email) = lower(u.email)
+                  )
+                ORDER BY u.created_at"#,
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Mark a campaign sent with the recipient count.
+    pub async fn mark_sent(
+        &self,
+        id: Uuid,
+        recipient_count: i32,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"UPDATE email_campaigns
+                 SET status = 'sent', recipient_count = $2, sent_at = now()
+               WHERE id = $1",
+        )
+        .bind(id)
+        .bind(recipient_count)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Mark a campaign failed after a partial/aborted send attempt.
+    pub async fn mark_failed(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE email_campaigns SET status = 'failed' WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+use sqlx::postgres::PgRow;
+
+impl<'r> sqlx::FromRow<'r, PgRow> for CampaignRecipient {
+    fn from_row(row: &'r PgRow) -> Result<Self, sqlx::Error> {
+        Ok(CampaignRecipient {
+            email: row.try_get("email")?,
+        })
+    }
+}
+
+impl CampaignRepo {
+    /// Transition to `sending` before dispatching (guard re-sends).
+    pub async fn mark_sending(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE email_campaigns SET status = 'sending' WHERE id = $1 AND status = 'draft'",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
