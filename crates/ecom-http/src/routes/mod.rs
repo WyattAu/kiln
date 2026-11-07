@@ -1083,6 +1083,11 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/campaigns/{id}/send",
             post(admin_campaigns::send_campaign),
         )
+        .route(
+            "/admin/campaigns/{id}/schedule",
+            post(admin_campaigns::schedule_campaign)
+                .delete(admin_campaigns::cancel_schedule),
+        )
         // Admin Promo Codes
         .route(
             "/admin/promo-codes",

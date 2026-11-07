@@ -30,6 +30,12 @@ pub struct SendCampaignRequest {
     pub dry_run: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ScheduleRequest {
+    /// When to dispatch (UTC). Must be in the future.
+    pub scheduled_at: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct CampaignSummary {
     pub id: Uuid,
@@ -108,6 +114,58 @@ pub async fn delete_campaign(
             "only draft campaigns can be deleted".into(),
         ))
     }
+}
+
+/// POST /api/v1/admin/campaigns/{id}/schedule — schedule a draft for a
+/// future send (dispatched by the campaign worker when due).
+pub async fn schedule_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ScheduleRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    if body.scheduled_at <= chrono::Utc::now() {
+        return Err(CoreError::BadRequest(
+            "scheduled_at must be in the future".into(),
+        ));
+    }
+    let repo = CampaignRepo::new(state.pool().clone());
+    let scheduled = repo
+        .schedule(id, body.scheduled_at)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !scheduled {
+        return Err(CoreError::BadRequest(
+            "only draft campaigns can be scheduled".into(),
+        ));
+    }
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaign_id": id,
+        "status": "scheduled",
+        "scheduled_at": body.scheduled_at,
+    }))))
+}
+
+/// DELETE /api/v1/admin/campaigns/{id}/schedule — cancel a schedule,
+/// returning the campaign to draft.
+pub async fn cancel_schedule(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let cancelled = repo
+        .clear_schedule(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !cancelled {
+        return Err(CoreError::BadRequest(
+            "campaign is not scheduled".into(),
+        ));
+    }
+    Ok(Json(ApiResponse::ok(
+        serde_json::json!({ "campaign_id": id, "status": "draft" }),
+    )))
 }
 
 /// POST /api/v1/admin/campaigns/{id}/send — send to all

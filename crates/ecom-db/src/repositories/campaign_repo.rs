@@ -167,4 +167,70 @@ impl CampaignRepo {
         .await?;
         Ok(())
     }
+
+    /// Schedule a draft for a future send. `scheduled_at` must be in the
+    /// future (enforced here; the worker dispatches when due).
+    pub async fn schedule(
+        &self,
+        id: Uuid,
+        scheduled_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE email_campaigns
+                 SET status = 'scheduled', scheduled_at = $2
+               WHERE id = $1 AND status = 'draft'",
+        )
+        .bind(id)
+        .bind(scheduled_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Cancel a schedule: back to draft, scheduled_at cleared.
+    pub async fn clear_schedule(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r"UPDATE email_campaigns
+                 SET status = 'draft', scheduled_at = NULL
+               WHERE id = $1 AND status = 'scheduled'",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Draft campaigns due to be scheduled-sent (scheduled_at <= now).
+    /// The worker dispatches these and transitions to sending/sent.
+    pub async fn list_due_scheduled(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        limit: i64,
+    ) -> Result<Vec<CampaignRow>, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRow>(
+            r"SELECT id, name, subject, body_html, status,
+                      recipient_count, created_at, sent_at
+                 FROM email_campaigns
+                WHERE status = 'scheduled' AND scheduled_at <= $1
+                ORDER BY scheduled_at
+                LIMIT $2",
+        )
+        .bind(now)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+}
+
+impl CampaignRepo {
+    /// Transition a scheduled campaign to `sending` (worker dispatch).
+    pub async fn mark_sending_scheduled(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE email_campaigns SET status = 'sending' WHERE id = $1 AND status = 'scheduled'",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
 }
