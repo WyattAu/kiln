@@ -148,7 +148,7 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 
 `lint` → `test` → `build` (release). Parallel jobs: coverage (tarpaulin), miri, semgrep, typos, security (audit + deny), udeps. Coverage, miri, semgrep, typos, udeps and the cargo-audit step are `continue-on-error: true` (advisory). Gating: lint, unit tests, `test-integration` (live Postgres), `fresh-chain`, `deny`, release build.
 
-> **⚠️ CI STATUS (2026-11-06): runner restored, then PAUSED — the runner host ran out of disk.**
+> **⚠️ CI STATUS (2026-11-07): runners restored; 28G free on cachyos after reclaiming 31G of stale staging/data (archived to truenas `pool_HDD_x2:/archive/cachyos-2026-11/`).**
 > The `kp-ecomm` Forgejo runner (cachyos desktop, systemd `forgejo-runner@kp-ecomm`) was
 > restored (connection declared in `/opt/forgejo-runners/kp-ecomm/daemon.yml` via
 > `server.connections`; Forgejo runner v12 deprecates registration — provision runners
