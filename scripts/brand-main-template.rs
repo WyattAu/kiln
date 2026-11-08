@@ -1,17 +1,20 @@
 //! Photonix — brand binary (composition root).
 //!
-//! Wires the ecom-engine crates and serves the HTTP router.
+//! Wires the ecom-engine crates and serves the HTTP router. Kept
+//! compile-verified against the current engine: `routes(state)`,
+//! brand-wide `EmailGlobals`, worker constructors, and the KC-4
+//! suspension guard (env-gated) are pre-wired.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
-use axum_stack::cors::cors_restrictive;
+use clap::Parser;
 use tower_http::compression::CompressionLayer;
 use tower_http::normalize_path::NormalizePathLayer;
-
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
@@ -52,7 +55,8 @@ async fn main() -> anyhow::Result<()> {
     // Application state with port trait objects
     let mut state = AppState::new(pool.clone(), config.clone()).await;
 
-    // HD Wallet (optional)
+    // HD Wallet (optional; enable the `wallet` feature for crypto rails)
+    #[cfg(feature = "wallet")]
     if !config.wallet_mnemonic.is_empty() {
         if let Ok(wallet) = ecom_wallet::HdWallet::from_mnemonic(&config.wallet_mnemonic) {
             state = state.with_wallet(wallet);
@@ -60,12 +64,22 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    // Email (optional)
+    // Brand-wide email globals (Tera templates) — independent of whether
+    // an email provider is configured; shared by NotificationService and
+    // the abandoned-cart worker.
+    let email_globals = Arc::new(ecom_email::templates::EmailGlobals::from_brand(
+        state.brand_config(),
+        config.public_base_url.clone(),
+        state.brand_config().localization.default_locale.clone(),
+    ));
+    state = state.with_email_globals(email_globals.clone());
+
+    // Email (optional): Resend client via env; queue drains in background.
     if let Ok(client) = ecom_email::EmailClient::from_env() {
-        let queue = ecom_worker::EmailQueue::new(client.clone());
+        let queue = ecom_worker::EmailQueue::new(client.clone()).with_pool(pool.clone());
         let sender = queue.sender();
         let ns =
-            ecom_worker::NotificationService::new(sender.clone(), config.public_base_url.clone());
+            ecom_worker::NotificationService::new(sender.clone(), email_globals.clone());
         state = state
             .with_email(client)
             .with_email_sender(sender)
@@ -75,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Background workers
-    spawn_workers(&pool, &config, &state);
+    spawn_workers(&pool, &config, &state, email_globals);
 
     // Rate limiter
     let limiter = RateLimiter::default_limiter();
@@ -115,15 +129,17 @@ async fn main() -> anyhow::Result<()> {
         _ => ecom_http::middleware::suspension::TenantSuspension::default(),
     };
 
-    // Health check routes
-    let health_registry = healthkit::HealthRegistry::new();
+    // CORS: `cors_restrictive` validates origins and returns Result.
+    let cors_origins: Vec<&str> = config.cors_origins.split(',').map(str::trim).collect();
+    let cors = axum_stack::cors::cors_restrictive(&cors_origins, true)?;
 
-    // HTTP server
+    // HTTP server. The engine's `routes::routes()` already registers
+    // top-level GET /health — do NOT merge axum-stack health routes
+    // here (axum panics on the overlapping route at boot).
     let app = Router::new()
-        .merge(routes::routes())
-        .merge(axum_stack::health::health_routes(health_registry))
+        .merge(routes::routes(state.clone()).with_state(state.clone()))
         .layer(axum::middleware::from_fn_with_state(
-            suspension.clone(),
+            suspension,
             ecom_http::middleware::suspension::suspension_guard,
         ))
         .layer(RateLimitLayer::new(limiter))
@@ -138,12 +154,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .layer(axum_stack::request_id::request_id_layer().0)
-        .layer({
-            let origins: Vec<&str> = config.cors_origins.split(',').map(str::trim).collect();
-            cors_restrictive(&origins, true)
-        })
-        .layer(NormalizePathLayer::trim_trailing_slash())
-        .with_state(state);
+        .layer(cors)
+        .layer(NormalizePathLayer::trim_trailing_slash());
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     tracing::info!("photonix-server listening on {addr}");
@@ -154,7 +166,12 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn spawn_workers(pool: &sqlx::PgPool, config: &Config, state: &AppState) {
+fn spawn_workers(
+    pool: &sqlx::PgPool,
+    config: &Config,
+    state: &AppState,
+    email_globals: Arc<ecom_email::templates::EmailGlobals>,
+) {
     // Payment poller
     let p = ecom_worker::PaymentPoller::new(pool.clone(), Default::default());
     tokio::spawn(async move {
@@ -177,8 +194,10 @@ fn spawn_workers(pool: &sqlx::PgPool, config: &Config, state: &AppState) {
     let ac = ecom_worker::AbandonedCartWorker::new(
         pool.clone(),
         Default::default(),
-        config.public_base_url.clone(),
+        email_globals,
     );
+    let _ = config;
+    let _ = state;
     tokio::spawn(async move {
         let _ = ac.run().await;
     });

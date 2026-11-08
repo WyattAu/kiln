@@ -13,14 +13,14 @@
 #
 # After generation: python tomllib validates the TOML files; grep verifies
 # no __PLACEHOLDER__ tokens survived. ENGINE_TAG pins the engine (default
-# v1.2.0, matching live brands). WyattAu support crates default to git
+# v1.106.0, current release). WyattAu support crates default to git
 # deps on github main so the repo builds outside this machine; switch to
 # path deps locally if you edit them.
 set -euo pipefail
 
 SLUG="${1:-}"; NAME="${2:-}"; DOMAIN="${3:-}"; LEGAL="${4:-${NAME} Ltd}"; TAGLINE="${5:-${NAME} store}"
 OUT_DIR="${OUT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
-ENGINE_TAG="${ENGINE_TAG:-v1.2.0}"
+ENGINE_TAG="${ENGINE_TAG:-v1.106.0}"
 [[ -n "$SLUG" && -n "$NAME" && -n "$DOMAIN" ]] || { echo "usage: $0 <slug> \"<Brand Name>\" <domain> [legal] [tagline]" >&2; exit 2; }
 DEST="$OUT_DIR/${SLUG}_ecom"
 [[ -e "$DEST" ]] && { echo "error: $DEST exists" >&2; exit 1; }
@@ -79,7 +79,6 @@ tracing = "0.1"
 otelkit = { workspace = true }
 tower-http = { version = "0.6", features = ["cors", "trace", "compression-gzip", "timeout", "request-id", "normalize-path"] }
 axum-stack = { git = "https://github.com/WyattAu/axum-stack.git", branch = "main" }
-healthkit = { git = "https://github.com/WyattAu/healthkit.git", branch = "main" }
 clap = { version = "4", features = ["derive", "env"] }
 dotenvy = "0.15"
 anyhow = "1"
