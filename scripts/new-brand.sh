@@ -261,38 +261,25 @@ Brand composition root on [ecom-engine](https://forgejo.wyattau.com/Kiln/ecom-en
       data weekly (see janus_docs docs/ops-dr-runbook.md)
 - [ ] Create the Forgejo remote via \`bootstrap-brand-repos.sh\` or manually;
       push this repo
-- [ ] Optional (hosted tenants): wire the suspension guard per the generated SUSPENSION-WIRING.md (KC-4)
+- [ ] Hosted tenants: suspension guard is pre-wired in api/src/main.rs (KC-4) - set \`CONTROL_PLANE_URL\` to activate it
 EOF
 
 cat > "$DEST/SUSPENSION-WIRING.md" <<'WIRE'
 # Suspension guard wiring (KC-4; hosted tenants only)
 
-Optional: when this brand is a hosted tenant of the platform, wire the
-guard so billing suspension flips the storefront read-only (mutations
-503, GETs pass). Inert without CONTROL_PLANE_URL.
+Pre-wired: api/src/main.rs already builds the guard and layers it
+closest to the routes. While suspended, storefront mutations get 503
+and GETs pass; control-plane outages keep the last known state
+(fail-open). Inert without CONTROL_PLANE_URL.
 
-1. api/src/main.rs - build the guard after config, layer it closest
-   to the routes:
+To activate on the platform:
 
-```rust
-use ecom_http::middleware::suspension::{SuspensionConfig, TenantSuspension};
-
-let suspension = TenantSuspension::spawn(SuspensionConfig {
-    control_plane_url: std::env::var("CONTROL_PLANE_URL")?,
-    brand_domain: "mybrand.example".into(), // set from brand.toml
-    interval: std::time::Duration::from_secs(300),
-})?;
-
-// later, on the Router:
-.layer(axum::middleware::from_fn_with_state(
-    suspension.clone(),
-    ecom_http::middleware::suspension::suspension_guard,
-))
-```
-
-2. Set CONTROL_PLANE_URL in the environment (Render env var).
-3. While suspended: mutations get 503 + Retry-After, GETs pass.
-   Control-plane outages keep the last known state (fail-open).
+1. Set \`CONTROL_PLANE_URL\` in the environment (Render env var), e.g.
+   \`https://control.example\`.
+2. The guard identifies this tenant by the host of \`PUBLIC_BASE_URL\`
+   - make sure it matches the domain registered in the control plane.
+3. Test: suspend the tenant in the control plane, confirm storefront
+   mutations return 503 while product pages still render.
 
 Design: janus_docs docs/tenant-billing-design.md (KC-4).
 WIRE
