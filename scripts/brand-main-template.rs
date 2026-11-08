@@ -75,6 +75,8 @@ async fn main() -> anyhow::Result<()> {
     state = state.with_email_globals(email_globals.clone());
 
     // Email (optional): Resend client via env; queue drains in background.
+    // The campaign dispatch worker lives here too: scheduled sends need
+    // an email provider, so without one they stay `scheduled` by design.
     if let Ok(client) = ecom_email::EmailClient::from_env() {
         let queue = ecom_worker::EmailQueue::new(client.clone()).with_pool(pool.clone());
         let sender = queue.sender();
@@ -82,9 +84,17 @@ async fn main() -> anyhow::Result<()> {
             ecom_worker::NotificationService::new(sender.clone(), email_globals.clone());
         state = state
             .with_email(client)
-            .with_email_sender(sender)
+            .with_email_sender(sender.clone())
             .with_notifications(ns);
         tokio::spawn(async move { queue.run().await });
+
+        // Scheduled campaign dispatch (M2 retention stack)
+        let campaign_worker = ecom_worker::CampaignWorker::new(
+            pool.clone(),
+            sender,
+            ecom_worker::CampaignWorkerConfig::default(),
+        );
+        tokio::spawn(async move { campaign_worker.run().await });
         tracing::info!("Email client initialized");
     }
 
