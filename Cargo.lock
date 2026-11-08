@@ -10234,9 +10234,9 @@ dependencies = [
 
 [[package]]
 name = "webhookkit"
-version = "2.2.3"
+version = "2.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af7b5ebe213a35a8b748e52e99e342918dc7c3b548fc190522c769f3e87a7fe7"
+checksum = "299b8cdeb3051bcd419c991f0d7b4f506fd31251f2c8cb0d9ff14fac5cdae9b9"
 dependencies = [
  "hex",
  "hmac 0.13.0",
