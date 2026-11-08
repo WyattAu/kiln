@@ -28,7 +28,10 @@ redis = { workspace = true }
 rust_decimal = { workspace = true }
 sha2 = { workspace = true }
 hex.workspace = true
-printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }
+printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }# lopdf ^0.31 (transitive): GHSA-6fj4-rcr3-r7rr HIGH (parse-path stack
+# overflow) is NOT reachable from this crate: we only WRITE invoices via
+# printpdf; no PDF parsing of untrusted input exists. Accepted risk;
+# revisit when printpdf releases on lopdf >= 0.42.
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

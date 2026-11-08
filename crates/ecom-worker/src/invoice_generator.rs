@@ -22,6 +22,11 @@ use uuid::Uuid;
 // Page geometry (A4 portrait)
 // ────────────────────────────────────────────────────────────────────
 //
+// Supply-chain note (trivy, 2026-11-06): lopdf ^0.31 carries
+// GHSA-6fj4-rcr3-r7rr (HIGH, parse-path stack overflow). Unreachable
+// here: this generator only WRITES PDFs; no untrusted PDF parsing
+// exists in the workspace. Accepted risk; tracked until printpdf
+// ships on lopdf >= 0.42.
 // `printpdf` works in `f32` internally, so all geometry and colour constants
 // are `f32` to avoid pervasive casts at every drawing call.
 
