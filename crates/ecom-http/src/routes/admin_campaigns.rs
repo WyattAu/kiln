@@ -22,6 +22,38 @@ pub struct CreateCampaignRequest {
     pub name: String,
     pub subject: String,
     pub body_html: String,
+    /// Audience segment. Default `all` (every marketing-consented user).
+    #[serde(default = "default_segment")]
+    pub segment: String,
+}
+
+fn default_segment() -> String {
+    "all".to_string()
+}
+
+/// `Some(valid name)` for a known segment name, else `None`.
+fn valid_segment(segment: &str) -> Option<&'static str> {
+    match segment {
+        "all" => Some("all"),
+        "customers" => Some("customers"),
+        "recent_customers" => Some("recent_customers"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCampaignRequest {
+    pub name: String,
+    pub subject: String,
+    pub body_html: String,
+    #[serde(default = "default_segment")]
+    pub segment: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TestSendRequest {
+    /// Address to deliver the preview to.
+    pub email: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +74,7 @@ pub struct CampaignSummary {
     pub name: String,
     pub subject: String,
     pub status: String,
+    pub segment: String,
     pub recipient_count: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -61,6 +94,7 @@ pub async fn list_campaigns(
             name: c.name.clone(),
             subject: c.subject.clone(),
             status: c.status.clone(),
+            segment: c.segment.clone(),
             recipient_count: c.recipient_count,
             created_at: c.created_at,
             sent_at: c.sent_at,
@@ -80,9 +114,14 @@ pub async fn create_campaign(
             "name and subject are required".into(),
         ));
     }
+    let Some(segment) = valid_segment(&body.segment) else {
+        return Err(CoreError::BadRequest(
+            "segment must be one of: all, customers, recent_customers".into(),
+        ));
+    };
     let repo = CampaignRepo::new(state.pool().clone());
     let row = repo
-        .create(body.name.trim(), body.subject.trim(), &body.body_html)
+        .create(body.name.trim(), body.subject.trim(), &body.body_html, segment)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(CampaignSummary {
@@ -90,6 +129,7 @@ pub async fn create_campaign(
         name: row.name,
         subject: row.subject,
         status: row.status,
+        segment: row.segment,
         recipient_count: row.recipient_count,
         created_at: row.created_at,
         sent_at: row.sent_at,
@@ -114,6 +154,114 @@ pub async fn delete_campaign(
             "only draft campaigns can be deleted".into(),
         ))
     }
+}
+
+/// PUT /api/v1/admin/campaigns/{id} — edit a draft (name/subject/body/
+/// segment). Sent campaigns are immutable.
+pub async fn update_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateCampaignRequest>,
+) -> Result<Json<ApiResponse<CampaignSummary>>, CoreError> {
+    if body.name.trim().is_empty() || body.subject.trim().is_empty() {
+        return Err(CoreError::BadRequest(
+            "name and subject are required".into(),
+        ));
+    }
+    let Some(segment) = valid_segment(&body.segment) else {
+        return Err(CoreError::BadRequest(
+            "segment must be one of: all, customers, recent_customers".into(),
+        ));
+    };
+    let repo = CampaignRepo::new(state.pool().clone());
+    let updated = repo
+        .update_draft(id, body.name.trim(), body.subject.trim(), &body.body_html, segment)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    if !updated {
+        return Err(CoreError::BadRequest(
+            "only draft campaigns can be edited".into(),
+        ));
+    }
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+    Ok(Json(ApiResponse::ok(CampaignSummary {
+        id: row.id,
+        name: row.name,
+        subject: row.subject,
+        status: row.status,
+        segment: row.segment,
+        recipient_count: row.recipient_count,
+        created_at: row.created_at,
+        sent_at: row.sent_at,
+    })))
+}
+
+/// POST /api/v1/admin/campaigns/{id}/duplicate — clone any campaign as a
+/// new draft named "<name> (copy)".
+pub async fn duplicate_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<CampaignSummary>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .duplicate(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+    Ok(Json(ApiResponse::ok(CampaignSummary {
+        id: row.id,
+        name: row.name,
+        subject: row.subject,
+        status: row.status,
+        segment: row.segment,
+        recipient_count: row.recipient_count,
+        created_at: row.created_at,
+        sent_at: row.sent_at,
+    })))
+}
+
+/// POST /api/v1/admin/campaigns/{id}/test — deliver the campaign to one
+/// address as a preview. Does not change the campaign lifecycle.
+pub async fn test_send_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<TestSendRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let email = body.email.trim();
+    if email.is_empty() || !email.contains('@') {
+        return Err(CoreError::BadRequest("a valid email is required".into()));
+    }
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+    if row.status == "sending" {
+        return Err(CoreError::BadRequest(
+            "cannot test a campaign mid-send".into(),
+        ));
+    }
+    let Some(sender) = state.email_sender() else {
+        return Err(CoreError::Internal(anyhow::anyhow!(
+            "email sender not configured on this deployment"
+        )));
+    };
+    sender
+        .send(email, &format!("[TEST] {}", row.subject), &row.body_html)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaign_id": id,
+        "test_sent_to": email,
+    }))))
 }
 
 /// POST /api/v1/admin/campaigns/{id}/schedule — schedule a draft for a
@@ -192,7 +340,7 @@ pub async fn send_campaign(
     }
 
     let recipients = repo
-        .marketing_recipients()
+        .marketing_recipients(&row.segment)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     let recipient_count = i32::try_from(recipients.len())

@@ -80,7 +80,7 @@ impl CampaignWorker {
             }
 
             let recipients = repo
-                .marketing_recipients()
+                .marketing_recipients(&campaign.segment)
                 .await
                 .map_err(|e| anyhow::anyhow!("recipients {}: {e}", campaign.id))?;
             let recipient_count = i32::try_from(recipients.len()).unwrap_or(i32::MAX);

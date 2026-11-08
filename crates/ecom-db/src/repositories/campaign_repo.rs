@@ -17,6 +17,7 @@ pub struct CampaignRow {
     pub subject: String,
     pub body_html: String,
     pub status: String,
+    pub segment: String,
     pub recipient_count: i32,
     pub created_at: DateTime<Utc>,
     pub sent_at: Option<DateTime<Utc>>,
@@ -49,16 +50,18 @@ impl CampaignRepo {
         name: &str,
         subject: &str,
         body_html: &str,
+        segment: &str,
     ) -> Result<CampaignRow, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"INSERT INTO email_campaigns (name, subject, body_html, status)
-               VALUES ($1, $2, $3, 'draft')
-               RETURNING id, name, subject, body_html, status,
+            r"INSERT INTO email_campaigns (name, subject, body_html, segment, status)
+               VALUES ($1, $2, $3, $4, 'draft')
+               RETURNING id, name, subject, body_html, status, segment,
                          recipient_count, created_at, sent_at",
         )
         .bind(name)
         .bind(subject)
         .bind(body_html)
+        .bind(segment)
         .fetch_one(&self.pool)
         .await
     }
@@ -66,7 +69,7 @@ impl CampaignRepo {
     /// List campaigns, newest first.
     pub async fn list(&self) -> Result<Vec<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status,
+            r"SELECT id, name, subject, body_html, status, segment,
                       recipient_count, created_at, sent_at
                  FROM email_campaigns ORDER BY created_at DESC",
         )
@@ -77,7 +80,7 @@ impl CampaignRepo {
     /// Fetch one campaign.
     pub async fn get(&self, id: Uuid) -> Result<Option<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status,
+            r"SELECT id, name, subject, body_html, status, segment,
                       recipient_count, created_at, sent_at
                  FROM email_campaigns WHERE id = $1",
         )
@@ -97,13 +100,62 @@ impl CampaignRepo {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Marketing-consented recipients: users with
-    /// `notification_prefs.marketing_promotional = true`, excluding
-    /// suppressed emails.
+    /// Update a draft (name/subject/body/segment). Sent campaigns are
+    /// immutable for the audit trail.
+    pub async fn update_draft(
+        &self,
+        id: Uuid,
+        name: &str,
+        subject: &str,
+        body_html: &str,
+        segment: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r#"UPDATE email_campaigns
+                  SET name = $2, subject = $3, body_html = $4, segment = $5
+                WHERE id = $1 AND status = 'draft'"#,
+        )
+        .bind(id)
+        .bind(name)
+        .bind(subject)
+        .bind(body_html)
+        .bind(segment)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Duplicate a campaign as a new draft named "<name> (copy)". Works
+    /// from any source status; the copy is always a draft.
+    pub async fn duplicate(&self, src_id: Uuid) -> Result<Option<CampaignRow>, sqlx::Error> {
+        sqlx::query_as::<_, CampaignRow>(
+            r#"INSERT INTO email_campaigns (name, subject, body_html, segment, status)
+               SELECT name || ' (copy)', subject, body_html, segment, 'draft'
+                 FROM email_campaigns WHERE id = $1
+               RETURNING id, name, subject, body_html, status, segment,
+                         recipient_count, created_at, sent_at"#,
+        )
+        .bind(src_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Marketing-consented recipients for a campaign segment: users
+    /// with `notification_prefs.marketing_promotional = true`, excluding
+    /// suppressed emails. Segments:
+    ///   all              - every consented user
+    ///   customers        - + at least one monetized order
+    ///   recent_customers - + monetized order within 30 days
     pub async fn marketing_recipients(
         &self,
+        segment: &str,
     ) -> Result<Vec<CampaignRecipient>, sqlx::Error> {
-        sqlx::query_as::<_, CampaignRecipient>(
+        let order_filter = match segment {
+            "customers" => " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered'))",
+            "recent_customers" => " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered')                             AND o.created_at > now() - interval '30 days')",
+            _ => "",
+        };
+        let query = format!(
             r#"SELECT u.email AS "email"
                  FROM users u
                  JOIN notification_preferences np ON np.user_id = u.id
@@ -111,11 +163,12 @@ impl CampaignRepo {
                   AND NOT EXISTS (
                       SELECT 1 FROM email_suppressions s
                        WHERE lower(s.email) = lower(u.email)
-                  )
-                ORDER BY u.created_at"#,
-        )
-        .fetch_all(&self.pool)
-        .await
+                  ){order_filter}
+                ORDER BY u.created_at"#
+        );
+        sqlx::query_as::<_, CampaignRecipient>(&query)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// Mark a campaign sent with the recipient count.
@@ -208,7 +261,7 @@ impl CampaignRepo {
         limit: i64,
     ) -> Result<Vec<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status,
+            r"SELECT id, name, subject, body_html, status, segment,
                       recipient_count, created_at, sent_at
                  FROM email_campaigns
                 WHERE status = 'scheduled' AND scheduled_at <= $1

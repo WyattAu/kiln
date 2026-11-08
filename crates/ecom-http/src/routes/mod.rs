@@ -1077,7 +1077,15 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route(
             "/admin/campaigns/{id}",
-            delete(admin_campaigns::delete_campaign),
+            put(admin_campaigns::update_campaign).delete(admin_campaigns::delete_campaign),
+        )
+        .route(
+            "/admin/campaigns/{id}/duplicate",
+            post(admin_campaigns::duplicate_campaign),
+        )
+        .route(
+            "/admin/campaigns/{id}/test",
+            post(admin_campaigns::test_send_campaign),
         )
         .route(
             "/admin/campaigns/{id}/send",
