@@ -81,6 +81,7 @@ tower-http = { version = "0.6", features = ["cors", "trace", "compression-gzip",
 axum-stack = { git = "https://github.com/WyattAu/axum-stack.git", branch = "main" }
 clap = { version = "4", features = ["derive", "env"] }
 toml = "0.9"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 anyhow = "1"
 

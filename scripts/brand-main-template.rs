@@ -60,15 +60,27 @@ fn load_brand(config: &Config) -> anyhow::Result<ecom_core::BrandConfig> {
 }
 
 fn init_tracing(config: &Config) -> Option<otelkit::TelemetryGuard> {
-    let config = otelkit::TelemetryConfig::default()
+    let rust_log = config.rust_log.clone();
+    let telemetry = otelkit::TelemetryConfig::default()
         .service_name("photonix-server")
         .service_version(env!("CARGO_PKG_VERSION"))
-        .log_level(&config.rust_log);
+        .log_level(&rust_log);
 
-    match otelkit::init(config) {
+    match otelkit::init(telemetry) {
         Ok(guard) => Some(guard),
         Err(e) => {
-            eprintln!("Failed to initialise otelkit: {e}");
+            // Telemetry refused (no OTLP endpoint / Sentry DSN configured):
+            // otelkit installs nothing on refusal, so without this fallback
+            // the process is log-blind. Keep a plain stderr subscriber.
+            eprintln!("otelkit init refused ({e}); stderr logging fallback active");
+            use tracing_subscriber::EnvFilter;
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(
+                    EnvFilter::try_new(&rust_log)
+                        .unwrap_or_else(|_| EnvFilter::new("info")),
+                )
+                .with_writer(std::io::stderr)
+                .try_init();
             None
         }
     }
