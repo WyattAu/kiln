@@ -21,6 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
+pub mod discover;
 pub mod sink_db;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +58,8 @@ pub enum ImportError {
     MissingHandle { row: usize },
     #[error("row {row}: unparsable price '{value}' in column '{column}'")]
     BadPrice { row: usize, value: String, column: &'static str },
+    #[error("crawl: {0}")]
+    Crawl(String),
 }
 
 /// Parse a decimal string ("29.99", "£1,299.00", "12.5") into minor units.

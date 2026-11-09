@@ -17,6 +17,7 @@
 use std::io::Cursor;
 
 use clap::Parser;
+use ecom_import::discover::discover_products;
 use ecom_import::parse_redirects_csv;
 use ecom_import::parse_shopify_csv;
 use ecom_import::parse_shopify_customers_csv;
@@ -59,8 +60,15 @@ struct Args {
     /// (e.g. testing boot-patch-only databases). Default is to fail loudly.
     #[arg(long)]
     allow_shortfall: bool,
-    /// Overwrite DATABASE_URL from this value instead of the environment
-    #[arg(long, env = "DATABASE_URL")]
+    /// Crawl-discovery: enumerate the source store's live product URLs
+    /// from its sitemap (crawlkit-engine) and diff against the CSV. When
+    /// set, the discovery report runs INSTEAD of the database import and
+    /// the process exits after printing it.
+    #[arg(long)]
+    crawl_origin: Option<String>,
+    /// Overwrite DATABASE_URL from this value instead of the environment.
+    /// Not required for --crawl-origin (discovery touches no database).
+    #[arg(long, env = "DATABASE_URL", default_value = "")]
     database_url: String,
 }
 
@@ -96,6 +104,36 @@ async fn shortfall(pool: &sqlx::PgPool) -> anyhow::Result<Option<(i64, usize)>> 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+
+    // Crawl-discovery mode: report origin-vs-CSV coverage, no DB writes.
+    if let Some(origin) = args.crawl_origin.as_deref() {
+        let csv_handles: Vec<String> = {
+            let file = std::fs::File::open(&args.csv)?;
+            let products = match args.format {
+                Format::Shopify => ecom_import::parse_shopify_csv(file)?,
+                Format::Woo => ecom_import::parse_woo_products_csv(file)?,
+            };
+            products.into_iter().map(|p| p.handle).collect()
+        };
+        let report = discover_products(origin, &csv_handles).await?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report)
+                .expect("discovery report serializes")
+        );
+        eprintln!(
+            "origin products: {} | csv products: {} | missing from csv: {} | dead handles: {}",
+            report.origin_product_count,
+            report.csv_product_count,
+            report.missing_from_csv.len(),
+            report.missing_on_origin.len(),
+        );
+        return Ok(());
+    }
+
+    if args.database_url.is_empty() {
+        anyhow::bail!("DATABASE_URL is required for database import (not for --crawl-origin)");
+    }
 
     if args.create_db {
         sqlx::Postgres::create_database(&args.database_url).await?;
