@@ -273,6 +273,15 @@ fn spawn_workers(
         let _ = s.run().await;
     });
 
+    // Outbound merchant webhook dispatch (G-PLATFORM-01)
+    let wh = ecom_worker::WebhookDispatcher::new(
+        pool.clone(),
+        ecom_worker::WebhookDispatcherConfig::default(),
+    );
+    tokio::spawn(async move {
+        let _ = wh.run().await;
+    });
+
     // Abandoned cart
     let ac = ecom_worker::AbandonedCartWorker::new(
         pool.clone(),
