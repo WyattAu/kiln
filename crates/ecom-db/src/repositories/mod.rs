@@ -21,6 +21,7 @@ pub mod campaign_repo;
 pub mod email_suppression_repo;
 pub mod event_outbox_repo;
 pub mod feature_flag_repo;
+pub mod merchant_webhook_repo;
 pub mod theme_repo;
 pub mod fena_repo;
 pub mod fraud_repo;

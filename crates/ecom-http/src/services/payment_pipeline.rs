@@ -155,6 +155,15 @@ async fn confirm_payment_impl(
         "Payment confirmed — order marked as paid"
     );
 
+    // Outbound merchant webhook (order.paid) — best-effort enqueue.
+    {
+        let pool = state.pool().clone();
+        let oid = order_id;
+        tokio::spawn(crate::services::webhook_emit::emit_order_event(
+            pool, "order.paid", oid,
+        ));
+    }
+
     // Best-effort status push (new paid order: customer confirmed note +
     // courier run-offer if locker).
     {

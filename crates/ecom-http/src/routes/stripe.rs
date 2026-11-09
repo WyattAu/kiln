@@ -338,6 +338,10 @@ pub async fn webhook(
                 {
                     Ok(true) => {
                         tracing::info!(order_id = %order_id, "Stripe refund: order marked refunded");
+                        let pool = state.pool().clone();
+                        tokio::spawn(crate::services::webhook_emit::emit_order_event(
+                            pool, "order.refunded", order_id,
+                        ));
                     }
                     Ok(false) => {
                         tracing::warn!(

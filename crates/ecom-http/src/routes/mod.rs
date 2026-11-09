@@ -17,6 +17,7 @@ mod admin_api_keys;
 mod admin_batches;
 mod admin_campaigns;
 mod admin_theme;
+mod admin_webhooks;
 mod admin_blog_posts;
 mod admin_claims;
 mod admin_emails;
@@ -1092,6 +1093,27 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         // Admin Theme (G-STORE-01)
         .route("/admin/theme", get(admin_theme::get_theme).put(admin_theme::update_theme).delete(admin_theme::reset_theme))
+        // Outbound merchant webhooks (G-PLATFORM-01)
+        .route(
+            "/admin/webhooks",
+            get(admin_webhooks::list_endpoints).post(admin_webhooks::create_endpoint),
+        )
+        .route(
+            "/admin/webhooks/{id}",
+            patch(admin_webhooks::set_enabled).delete(admin_webhooks::delete_endpoint),
+        )
+        .route(
+            "/admin/webhooks/{id}/rotate",
+            post(admin_webhooks::rotate_secret),
+        )
+        .route(
+            "/admin/webhooks/{id}/deliveries",
+            get(admin_webhooks::list_deliveries),
+        )
+        .route(
+            "/admin/webhooks/{id}/test",
+            post(admin_webhooks::test_endpoint),
+        )
         .route(
             "/admin/campaigns/{id}/duplicate",
             post(admin_campaigns::duplicate_campaign),
@@ -1549,7 +1571,7 @@ fn delivery_routes() -> Router<AppState> {
 /// Trade-services routes; empty without the `service` feature.
 #[cfg(feature = "service")]
 fn service_routes() -> Router<AppState> {
-    use axum::routing::{get, post, put};
+    use axum::routing::{get, patch, post, put};
     Router::new()
         // Admin: resources + weekly hours
         .route(
