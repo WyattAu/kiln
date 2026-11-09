@@ -102,6 +102,7 @@ impl BrandConfig {
         PublicBrandConfig {
             schema_version: self.schema_version,
             brand: self.brand.clone(),
+            theme: self.brand.theme.clone(),
             features: self.features.clone(),
             localization: self.localization.clone(),
             currency: self.currency.clone(),
@@ -2451,6 +2452,8 @@ pub struct PublicBrandConfig {
     pub schema_version: u32,
     /// Brand identity, theme, logos.
     pub brand: BrandIdentity,
+    /// Theme tokens (palettes, fonts, radius) for storefront theming.
+    pub theme: ThemeConfig,
     /// Feature flags.
     pub features: FeatureFlags,
     /// Locale and i18n settings.

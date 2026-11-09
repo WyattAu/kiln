@@ -16,6 +16,7 @@ mod admin_abandoned_checkouts;
 mod admin_api_keys;
 mod admin_batches;
 mod admin_campaigns;
+mod admin_theme;
 mod admin_blog_posts;
 mod admin_claims;
 mod admin_emails;
@@ -1089,6 +1090,8 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/campaigns/{id}/stats",
             get(admin_campaigns::campaign_stats),
         )
+        // Admin Theme (G-STORE-01)
+        .route("/admin/theme", get(admin_theme::get_theme).put(admin_theme::update_theme).delete(admin_theme::reset_theme))
         .route(
             "/admin/campaigns/{id}/duplicate",
             post(admin_campaigns::duplicate_campaign),

@@ -44,6 +44,23 @@ pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandCon
     // Sync payment provider enabled status from feature flags
     sync_payment_providers(&mut config.payments, &config.features);
 
+    // Apply DB theme overrides (G-STORE-01) over the compiled theme.
+    // Partial patches are merged key-wise; invalid patches leave the
+    // file theme untouched (the admin API validates before storing).
+    if let Ok(overrides) =
+        ecom_db::repositories::theme_repo::ThemeRepo::new(state.pool().clone()).get().await
+        && overrides.as_object().is_some_and(|o| !o.is_empty())
+    {
+        let current = match serde_json::to_value(&config.theme) {
+            Ok(v) => v,
+            Err(_) => serde_json::json!({}),
+        };
+        let merged = deep_merge(current, overrides);
+        if let Ok(theme) = serde_json::from_value(merged) {
+            config.theme = theme;
+        }
+    }
+
     // Cache as JSON value for 60 seconds
     if let Ok(json) = serde_json::to_value(&config) {
         cache.set("tenant:config", &json, CONFIG_CACHE_TTL).await;
@@ -144,4 +161,23 @@ fn apply_feature_overrides(
         }
     }
     result
+}
+
+
+/// Recursive JSON merge: objects merge key-wise, everything else is
+/// replaced by the override value.
+fn deep_merge(mut base: serde_json::Value, patch: serde_json::Value) -> serde_json::Value {
+    match (base.as_object_mut(), patch) {
+        (Some(base_map), serde_json::Value::Object(patch_map)) => {
+            for (key, value) in patch_map {
+                let merged = match base_map.get(&key) {
+                    Some(existing) => deep_merge(existing.clone(), value),
+                    None => value,
+                };
+                base_map.insert(key, merged);
+            }
+            base
+        }
+        (_, patch) => patch,
+    }
 }
