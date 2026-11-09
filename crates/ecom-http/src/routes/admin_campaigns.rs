@@ -9,6 +9,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::campaign_repo::CampaignRepo;
+use ecom_db::repositories::promo_repo::PromoRepo;
+use ecom_worker::campaign_worker::render_campaign;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,6 +27,8 @@ pub struct CreateCampaignRequest {
     /// Audience segment. Default `all` (every marketing-consented user).
     #[serde(default = "default_segment")]
     pub segment: String,
+    /// Optional promo code attached to the campaign (rendered at send).
+    pub promo_code_id: Option<Uuid>,
 }
 
 fn default_segment() -> String {
@@ -48,6 +52,8 @@ pub struct UpdateCampaignRequest {
     pub body_html: String,
     #[serde(default = "default_segment")]
     pub segment: String,
+    /// Optional promo code attached to the campaign (rendered at send).
+    pub promo_code_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +81,8 @@ pub struct CampaignSummary {
     pub subject: String,
     pub status: String,
     pub segment: String,
+    pub promo_code_id: Option<Uuid>,
+    pub promo_code: Option<String>,
     pub recipient_count: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -95,6 +103,8 @@ pub async fn list_campaigns(
             subject: c.subject.clone(),
             status: c.status.clone(),
             segment: c.segment.clone(),
+            promo_code_id: c.promo_code_id,
+            promo_code: c.promo_code.clone(),
             recipient_count: c.recipient_count,
             created_at: c.created_at,
             sent_at: c.sent_at,
@@ -119,9 +129,28 @@ pub async fn create_campaign(
             "segment must be one of: all, customers, recent_customers".into(),
         ));
     };
+    if let Some(pid) = body.promo_code_id {
+        let promo = PromoRepo::new(state.pool().clone());
+        let row = promo
+            .find_by_id(pid)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .ok_or_else(|| CoreError::BadRequest("promo code not found".into()))?;
+        if !row.is_active {
+            return Err(CoreError::BadRequest(
+                "promo code is not active".into(),
+            ));
+        }
+    }
     let repo = CampaignRepo::new(state.pool().clone());
     let row = repo
-        .create(body.name.trim(), body.subject.trim(), &body.body_html, segment)
+        .create(
+            body.name.trim(),
+            body.subject.trim(),
+            &body.body_html,
+            segment,
+            body.promo_code_id,
+        )
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(CampaignSummary {
@@ -130,6 +159,8 @@ pub async fn create_campaign(
         subject: row.subject,
         status: row.status,
         segment: row.segment,
+        promo_code_id: row.promo_code_id,
+        promo_code: row.promo_code,
         recipient_count: row.recipient_count,
         created_at: row.created_at,
         sent_at: row.sent_at,
@@ -175,8 +206,28 @@ pub async fn update_campaign(
         ));
     };
     let repo = CampaignRepo::new(state.pool().clone());
+    if let Some(pid) = body.promo_code_id {
+        let promo = PromoRepo::new(state.pool().clone());
+        let row = promo
+            .find_by_id(pid)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?
+            .ok_or_else(|| CoreError::BadRequest("promo code not found".into()))?;
+        if !row.is_active {
+            return Err(CoreError::BadRequest(
+                "promo code is not active".into(),
+            ));
+        }
+    }
     let updated = repo
-        .update_draft(id, body.name.trim(), body.subject.trim(), &body.body_html, segment)
+        .update_draft(
+            id,
+            body.name.trim(),
+            body.subject.trim(),
+            &body.body_html,
+            segment,
+            body.promo_code_id,
+        )
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if !updated {
@@ -195,6 +246,8 @@ pub async fn update_campaign(
         subject: row.subject,
         status: row.status,
         segment: row.segment,
+        promo_code_id: row.promo_code_id,
+        promo_code: row.promo_code,
         recipient_count: row.recipient_count,
         created_at: row.created_at,
         sent_at: row.sent_at,
@@ -220,6 +273,8 @@ pub async fn duplicate_campaign(
         subject: row.subject,
         status: row.status,
         segment: row.segment,
+        promo_code_id: row.promo_code_id,
+        promo_code: row.promo_code,
         recipient_count: row.recipient_count,
         created_at: row.created_at,
         sent_at: row.sent_at,
@@ -254,13 +309,126 @@ pub async fn test_send_campaign(
             "email sender not configured on this deployment"
         )));
     };
+    let (subject, body_html) = render_campaign(
+        &row.subject,
+        &row.body_html,
+        row.promo_code.as_deref(),
+    );
     sender
-        .send(email, &format!("[TEST] {}", row.subject), &row.body_html)
+        .send(email, &format!("[TEST] {subject}"), &body_html)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "campaign_id": id,
         "test_sent_to": email,
+    }))))
+}
+
+/// GET /api/v1/admin/campaigns/{id} — full campaign (includes body HTML
+/// for the edit flow).
+pub async fn get_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "id": row.id,
+        "name": row.name,
+        "subject": row.subject,
+        "body_html": row.body_html,
+        "status": row.status,
+        "segment": row.segment,
+        "promo_code_id": row.promo_code_id,
+        "promo_code": row.promo_code,
+        "recipient_count": row.recipient_count,
+        "created_at": row.created_at,
+        "sent_at": row.sent_at,
+    }))))
+}
+
+/// POST /api/v1/admin/campaigns/{id}/preview — rendered subject/body with
+/// the promo code substituted. No side effects.
+pub async fn preview_campaign(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+    let (subject, body_html) = render_campaign(
+        &row.subject,
+        &row.body_html,
+        row.promo_code.as_deref(),
+    );
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaign_id": id,
+        "subject": subject,
+        "body_html": body_html,
+        "promo_code": row.promo_code,
+    }))))
+}
+
+/// GET /api/v1/admin/campaigns/{id}/stats — send facts plus, when a
+/// promo code is attached, redemption attribution (usages of that code).
+pub async fn campaign_stats(
+    _auth: crate::middleware::auth::RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    use rust_decimal::Decimal;
+    let repo = CampaignRepo::new(state.pool().clone());
+    let row = repo
+        .get(id)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+        .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
+
+    let promo = match row.promo_code_id {
+        Some(pid) => {
+            let agg: (i64, Decimal, i64, Option<Decimal>) = sqlx::query_as(
+                r#"SELECT COUNT(*)::bigint AS uses,
+                          COALESCE(SUM(u.discount_applied), 0) AS discount_total,
+                          COUNT(DISTINCT u.user_email)::bigint AS customers,
+                          COALESCE(SUM(o.total) FILTER (
+                              WHERE o.status IN ('paid', 'processing',
+                                                 'shipped', 'delivered')), 0) AS revenue
+                     FROM promo_code_usages u
+                     LEFT JOIN orders o ON o.id = u.order_id
+                    WHERE u.promo_code_id = $1"#,
+            )
+            .bind(pid)
+            .fetch_one(state.pool())
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+            Some(serde_json::json!({
+                "promo_code_id": pid,
+                "code": row.promo_code,
+                "uses": agg.0,
+                "customers": agg.2,
+                "discount_total": agg.1.to_string(),
+                "attributed_revenue": agg.3.map(|v| v.to_string()),
+            }))
+        }
+        None => None,
+    };
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaign_id": id,
+        "status": row.status,
+        "segment": row.segment,
+        "recipient_count": row.recipient_count,
+        "sent_at": row.sent_at,
+        "promo": promo,
     }))))
 }
 
@@ -366,8 +534,13 @@ pub async fn send_campaign(
 
     let mut sent = 0u32;
     let mut failed = 0u32;
+    let (subject, body_html) = render_campaign(
+        &row.subject,
+        &row.body_html,
+        row.promo_code.as_deref(),
+    );
     for recipient in &recipients {
-        match sender.send(&recipient.email, &row.subject, &row.body_html).await {
+        match sender.send(&recipient.email, &subject, &body_html).await {
             Ok(()) => sent += 1,
             Err(e) => {
                 failed += 1;

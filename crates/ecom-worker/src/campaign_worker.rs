@@ -15,6 +15,33 @@ use sqlx::PgPool;
 
 use ecom_db::repositories::campaign_repo::CampaignRepo;
 
+/// Subject/body with the attached promo code rendered in.
+///
+/// `{{promo_code}}` placeholders are substituted everywhere; when the
+/// body has no placeholder, a checkout block is appended so the code
+/// always reaches the reader.
+#[must_use]
+pub fn render_campaign(
+    subject: &str,
+    body_html: &str,
+    promo_code: Option<&str>,
+) -> (String, String) {
+    match promo_code {
+        Some(code) => {
+            let subj = subject.replace("{{promo_code}}", code);
+            let body = if body_html.contains("{{promo_code}}") {
+                body_html.replace("{{promo_code}}", code)
+            } else {
+                format!(
+                    "{body_html}<p style=\"margin-top:24px\">Use code <strong>{code}</strong> at checkout.</p>"
+                )
+            };
+            (subj, body)
+        }
+        None => (subject.to_string(), body_html.to_string()),
+    }
+}
+
 /// Configuration for the campaign dispatch worker.
 #[derive(Debug, Clone)]
 pub struct CampaignWorkerConfig {
@@ -87,10 +114,15 @@ impl CampaignWorker {
 
             let mut sent = 0u32;
             let mut failed = 0u32;
+            let (subject, body_html) = render_campaign(
+                &campaign.subject,
+                &campaign.body_html,
+                campaign.promo_code.as_deref(),
+            );
             for recipient in &recipients {
                 match self
                     .sender
-                    .send(&recipient.email, &campaign.subject, &campaign.body_html)
+                    .send(&recipient.email, &subject, &body_html)
                     .await
                 {
                     Ok(()) => sent += 1,

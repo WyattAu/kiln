@@ -18,6 +18,8 @@ pub struct CampaignRow {
     pub body_html: String,
     pub status: String,
     pub segment: String,
+    pub promo_code_id: Option<Uuid>,
+    pub promo_code: Option<String>,
     pub recipient_count: i32,
     pub created_at: DateTime<Utc>,
     pub sent_at: Option<DateTime<Utc>>,
@@ -51,27 +53,33 @@ impl CampaignRepo {
         subject: &str,
         body_html: &str,
         segment: &str,
+        promo_code_id: Option<Uuid>,
     ) -> Result<CampaignRow, sqlx::Error> {
-        sqlx::query_as::<_, CampaignRow>(
-            r"INSERT INTO email_campaigns (name, subject, body_html, segment, status)
-               VALUES ($1, $2, $3, $4, 'draft')
-               RETURNING id, name, subject, body_html, status, segment,
-                         recipient_count, created_at, sent_at",
+        let inserted: (Uuid,) = sqlx::query_as(
+            r#"INSERT INTO email_campaigns (name, subject, body_html, segment,
+                                            promo_code_id, status)
+               VALUES ($1, $2, $3, $4, $5, 'draft')
+               RETURNING id"#,
         )
         .bind(name)
         .bind(subject)
         .bind(body_html)
         .bind(segment)
+        .bind(promo_code_id)
         .fetch_one(&self.pool)
-        .await
+        .await?;
+        self.get(inserted.0)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)
     }
 
     /// List campaigns, newest first.
     pub async fn list(&self) -> Result<Vec<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status, segment,
-                      recipient_count, created_at, sent_at
-                 FROM email_campaigns ORDER BY created_at DESC",
+            r"SELECT c.id, c.name, c.subject, c.body_html, c.status, c.segment,
+                      c.promo_code_id, pc.code AS promo_code,
+                      c.recipient_count, c.created_at, c.sent_at
+                 FROM email_campaigns c LEFT JOIN promo_codes pc ON pc.id = c.promo_code_id ORDER BY c.created_at DESC",
         )
         .fetch_all(&self.pool)
         .await
@@ -80,9 +88,10 @@ impl CampaignRepo {
     /// Fetch one campaign.
     pub async fn get(&self, id: Uuid) -> Result<Option<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status, segment,
-                      recipient_count, created_at, sent_at
-                 FROM email_campaigns WHERE id = $1",
+            r"SELECT c.id, c.name, c.subject, c.body_html, c.status, c.segment,
+                      c.promo_code_id, pc.code AS promo_code,
+                      c.recipient_count, c.created_at, c.sent_at
+                 FROM email_campaigns c LEFT JOIN promo_codes pc ON pc.id = c.promo_code_id WHERE c.id = $1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -109,10 +118,12 @@ impl CampaignRepo {
         subject: &str,
         body_html: &str,
         segment: &str,
+        promo_code_id: Option<Uuid>,
     ) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             r#"UPDATE email_campaigns
-                  SET name = $2, subject = $3, body_html = $4, segment = $5
+                  SET name = $2, subject = $3, body_html = $4, segment = $5,
+                      promo_code_id = $6
                 WHERE id = $1 AND status = 'draft'"#,
         )
         .bind(id)
@@ -120,6 +131,7 @@ impl CampaignRepo {
         .bind(subject)
         .bind(body_html)
         .bind(segment)
+        .bind(promo_code_id)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)
@@ -128,16 +140,21 @@ impl CampaignRepo {
     /// Duplicate a campaign as a new draft named "<name> (copy)". Works
     /// from any source status; the copy is always a draft.
     pub async fn duplicate(&self, src_id: Uuid) -> Result<Option<CampaignRow>, sqlx::Error> {
-        sqlx::query_as::<_, CampaignRow>(
-            r#"INSERT INTO email_campaigns (name, subject, body_html, segment, status)
-               SELECT name || ' (copy)', subject, body_html, segment, 'draft'
+        let inserted: Option<(Uuid,)> = sqlx::query_as(
+            r#"INSERT INTO email_campaigns (name, subject, body_html, segment,
+                                            promo_code_id, status)
+               SELECT name || ' (copy)', subject, body_html, segment,
+                      promo_code_id, 'draft'
                  FROM email_campaigns WHERE id = $1
-               RETURNING id, name, subject, body_html, status, segment,
-                         recipient_count, created_at, sent_at"#,
+               RETURNING id"#,
         )
         .bind(src_id)
         .fetch_optional(&self.pool)
-        .await
+        .await?;
+        match inserted {
+            Some((id,)) => self.get(id).await,
+            None => Ok(None),
+        }
     }
 
     /// Marketing-consented recipients for a campaign segment: users
@@ -261,10 +278,12 @@ impl CampaignRepo {
         limit: i64,
     ) -> Result<Vec<CampaignRow>, sqlx::Error> {
         sqlx::query_as::<_, CampaignRow>(
-            r"SELECT id, name, subject, body_html, status, segment,
-                      recipient_count, created_at, sent_at
-                 FROM email_campaigns
-                WHERE status = 'scheduled' AND scheduled_at <= $1
+            r"SELECT c.id, c.name, c.subject, c.body_html, c.status, c.segment,
+                      c.promo_code_id, pc.code AS promo_code,
+                      c.recipient_count, c.created_at, c.sent_at
+                 FROM email_campaigns c
+                LEFT JOIN promo_codes pc ON pc.id = c.promo_code_id
+                WHERE c.status = 'scheduled' AND c.scheduled_at <= $1
                 ORDER BY scheduled_at
                 LIMIT $2",
         )
