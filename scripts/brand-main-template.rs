@@ -24,6 +24,41 @@ use ecom_http::middleware::rate_limit::{RateLimitLayer, RateLimiter};
 use ecom_http::routes;
 use ecom_http::state::AppState;
 
+/// Load brand.toml from the configured path; parse and merge env secrets.
+/// Falls back to env-var config when the file is missing (hosted runtimes
+/// with an unpredictable CWD should bake it in at build time instead).
+fn load_brand(config: &Config) -> anyhow::Result<ecom_core::BrandConfig> {
+    let toml_content =
+        std::fs::read_to_string(&config.brand_toml_path)?;
+
+    let mut bc: ecom_core::BrandConfig =
+        toml::from_str(&toml_content).map_err(|e| anyhow::anyhow!("parse brand.toml: {e}"))?;
+
+    // Secrets are never stored in TOML; merge from env-var config.
+    bc.server.database_url.clone_from(&config.database_url);
+    bc.server.jwt_secret.clone_from(&config.jwt_secret);
+    bc.server.redis_url.clone_from(&config.redis_url);
+    bc.server.wallet_mnemonic.clone_from(&config.wallet_mnemonic);
+    bc.server.sentry_dsn.clone_from(&config.sentry_dsn);
+    bc.server.admin_email.clone_from(&config.admin_email);
+    bc.server.gocardless_token.clone_from(&config.gocardless_access_token);
+    bc.server
+        .gocardless_webhook_secret
+        .clone_from(&config.gocardless_webhook_secret);
+    bc.server
+        .gocardless_creditor_id
+        .clone_from(&config.gocardless_creditor_id);
+    bc.server
+        .fena_webhook_secret
+        .clone_from(&config.fena_webhook_secret);
+    bc.payments
+        .etherscan_api_key
+        .clone_from(&config.etherscan_api_key);
+    bc.email.from_email.clone_from(&config.admin_email);
+
+    Ok(bc)
+}
+
 fn init_tracing(config: &Config) -> Option<otelkit::TelemetryGuard> {
     let config = otelkit::TelemetryConfig::default()
         .service_name("photonix-server")
@@ -52,8 +87,34 @@ async fn main() -> anyhow::Result<()> {
     ecom_db::apply_schema_patches(&pool).await;
     tracing::info!("Database connected and migrations applied");
 
-    // Application state with port trait objects
-    let mut state = AppState::new(pool.clone(), config.clone()).await;
+    // Application state: brand.toml when present (on-disk), env-var
+    // fallback otherwise. brand.toml carries the brand identity, theme,
+    // localization, and feature flags; secrets always come from env.
+    let mut state = if std::path::Path::new(&config.brand_toml_path).exists() {
+        match load_brand(&config) {
+            Ok(brand_config) => {
+                tracing::info!(
+                    path = %config.brand_toml_path,
+                    "brand.toml loaded"
+                );
+                AppState::new_with_brand_config(pool.clone(), config.clone(), brand_config)
+                    .await
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "brand.toml parse failed - falling back to env-var config"
+                );
+                AppState::new(pool.clone(), config.clone()).await
+            }
+        }
+    } else {
+        tracing::info!(
+            path = %config.brand_toml_path,
+            "no brand.toml on disk - using env-var config"
+        );
+        AppState::new(pool.clone(), config.clone()).await
+    };
 
     // HD Wallet (optional; enable the `wallet` feature for crypto rails)
     #[cfg(feature = "wallet")]
