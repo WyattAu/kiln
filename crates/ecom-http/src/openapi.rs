@@ -27,6 +27,9 @@ use utoipa::OpenApi;
         crate::routes::health::health,
         crate::routes::payments::list_coins,
         crate::routes::products::list_products,
+        crate::routes::public_api::list_products,
+        crate::routes::public_api::list_orders,
+        crate::routes::public_api::get_order,
         crate::routes::auth::login,
         crate::routes::auth::register,
         crate::routes::auth::register_rider,
@@ -42,6 +45,7 @@ use utoipa::OpenApi;
         (name = "menu", description = "Food-ops menu availability, prep quotes, 86'ing"),
         (name = "auth", description = "Customer/staff authentication"),
         (name = "orders", description = "Order creation and status"),
+        (name = "public-integration", description = "API-key-scoped read endpoints for merchant integrations"),
     )
 )]
 pub struct ApiDoc;

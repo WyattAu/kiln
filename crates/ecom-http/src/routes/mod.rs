@@ -15,6 +15,9 @@ mod admin_abandoned_carts;
 mod admin_abandoned_checkouts;
 mod admin_api_keys;
 mod admin_batches;
+mod admin_theme;
+mod admin_webhooks;
+pub mod public_api;
 mod admin_blog_posts;
 mod admin_campaigns;
 mod admin_claims;
@@ -1118,6 +1121,19 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/admin/webhooks/{id}/test",
             post(admin_webhooks::test_endpoint),
+        )
+        // Versioned public integration API (G-PLATFORM-01): API-key scoped
+        .route(
+            "/public/products",
+            get(public_api::list_products),
+        )
+        .route(
+            "/public/orders",
+            get(public_api::list_orders),
+        )
+        .route(
+            "/public/orders/{id}",
+            get(public_api::get_order),
         )
         .route(
             "/admin/campaigns/{id}/duplicate",
