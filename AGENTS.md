@@ -10,6 +10,9 @@ Shared Rust e-commerce engine. Workspace of **22 crates** (15 ecom/ops + 7 vendo
 | `ecom-auth` | Typed tokens, sessions, MFA, API keys, policy pipelines | ecom-core |
 | `ecom-db` | Postgres repos, migrations, schema patches | ecom-core |
 | `ecom-http` | Axum routes, middleware, ports, adapters, state, config, OpenAPI contract | all others |
+| `ecom-identity` | Kiln ID: the ONE shared identity service (credentials, sessions, MFA, OAuth federation) across brand deployments | ecom-core |
+| `ecom-import` | Merchant migration importer (G-AGENCY-01) | ecom-core |
+| `ecom-docs-site` | Developer docs portal generator: engine markdown -> static HTML via docs-core | docs-core |
 | `ecom-mcp` | MCP server: agent-facing catalog tools (`ecom-http` adapts `CatalogPort` onto it) | ecom-core |
 | `ecom-wallet` | HD wallet (BIP32/39, BTC/ETH/SOL/Tron), WASM target |: |
 | `ecom-email` | Resend client, Tera templates | ecom-core |
@@ -17,6 +20,7 @@ Shared Rust e-commerce engine. Workspace of **22 crates** (15 ecom/ops + 7 vendo
 | `ecom-realtime` | Topic hub, WS fan-out, Redis Streams bridge/consumer |: |
 | `ecom-notify` | Push-notification port (FCM/APNs seam), log adapter |: |
 | `ecom-fulfilment` | Fulfilment strategy port (shipment/dispatch/machine/locker/collection) |: |
+| `ecom-import` | Import pipeline: 16 unit tests, no engine deps yet | ecom-core |
 | `ops-dispatch` | Food-ops: riders, zones, CAS assignments, PostGIS-gated schema |: |
 | `ops-devices` | Food-ops: device identity, command queue w/ reclaim, telemetry |: |
 | `ops-vendor` | Food-ops: marketplace vendors, exact-decimal commission splits | ecom-core |
@@ -151,7 +155,7 @@ Key workers: `payment_poller` (60s), `subscription_worker` (5min), `abandoned_ca
 > **⚠️ CI STATUS (2026-11-07): runners restored; 28G free on cachyos after reclaiming 31G of stale staging/data (archived to truenas `pool_HDD_x2:/archive/cachyos-2026-11/`).**
 > The `kp-ecomm` Forgejo runner (cachyos desktop, systemd `forgejo-runner@kp-ecomm`) was
 > restored (connection declared in `/opt/forgejo-runners/kp-ecomm/daemon.yml` via
-> `server.connections`; Forgejo runner v12 deprecates registration — provision runners
+> `server.connections`; Forgejo runner v12 deprecates registration: provision runners
 > through the admin API) and it immediately drained the estate-wide job backlog
 > correctly (homebite Fresh-DB chain, ecom-engine Miri/Semgrep/audit/typos/udeps).
 > It then got PAUSED: cachyos root hit 100% (3.4G -> 0 free at ~10GB/hour) while the
@@ -180,7 +184,9 @@ catch you.
 
 | Crate | lib tests | Crate | lib tests |
 |---|---|---|---|
-| `ecom-http` | 278 | `ops-devices` | 16 |
+| `ecom-http` | 282 | `ops-devices` | 16 |
+| `ecom-identity` | 2 | | |
+| `ecom-import` | 16 | | |
 | `ecom-core` | 272 | `ecom-wallet` | 17 |
 | `ecom-worker` | 152 | `ops-dispatch` | 10 |
 | `ecom-db` | 81 | `ecom-realtime` | 7 |
