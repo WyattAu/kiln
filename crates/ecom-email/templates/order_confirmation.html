@@ -148,4 +148,11 @@
     {{ t(key="support_contact_line", lang=global.locale, email=global.contact_email, order_number=order_number) }}
   </p>
   {% endif %}
+
+  {% if global.verifier_links %}
+  <p class="muted-note">
+    {{ t(key="order_confirmation_verifier_note", lang=global.locale) }}
+    {% for link in global.verifier_links %}<a href="{{ link.href | safe }}" style="color: {{ global.accent_color }}; font-weight: 500;">{{ link.label | safe }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+  </p>
+  {% endif %}
 {% endblock %}

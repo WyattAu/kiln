@@ -152,6 +152,10 @@ pub struct EmailGlobals {
     /// `nav_links` and the legal URLs are resolved against this base; templates
     /// should use it for every customer-clickable link.
     pub storefront_base_url: String,
+    /// Post-order independent-verification links from brand config
+    /// ([`EmailBranding::email_verifier_links`]). Empty = the order
+    /// confirmation's verification note doesn't render.
+    pub verifier_links: Vec<EmailNavLink>,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
     pub payment_hint: String,
@@ -264,6 +268,18 @@ impl EmailGlobals {
             refund_url: format_absolute_url(&storefront_base_url, &legal.refund_url),
             cookies_url: format_absolute_url(&storefront_base_url, &legal.cookies_url),
             nav_links,
+            verifier_links: brand
+                .email
+                .email_verifier_links
+                .iter()
+                .map(|NavLink { label, href }| EmailNavLink {
+                    label: label.clone(),
+                    // Verifier links are external absolute URLs — no
+                    // storefront-base resolution needed.
+                    href: href.clone(),
+                    url: href.clone(),
+                })
+                .collect(),
             base_url,
             storefront_base_url,
             payment_hint: payment_methods_hint(&brand.payments),
@@ -1128,6 +1144,7 @@ mod tests {
                 refund: "/returns".into(),
                 cookies: "/cookies".into(),
             },
+            verifier_links: Vec::new(),
         }
     }
 
@@ -1203,6 +1220,85 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn order_confirmation_renders_verifier_links_when_configured() {
+        let globals = EmailGlobals {
+            verifier_links: vec![
+                EmailNavLink {
+                    label: "ThePeptideWatch audit".into(),
+                    href: "https://thepeptidewatch.com/vendor/kingstonpeptides-com".into(),
+                    url: "https://thepeptidewatch.com/vendor/kingstonpeptides-com".into(),
+                },
+                EmailNavLink {
+                    label: "Trustpilot reviews".into(),
+                    href: "https://uk.trustpilot.com/review/kingstonpeptides.com".into(),
+                    url: "https://uk.trustpilot.com/review/kingstonpeptides.com".into(),
+                },
+            ],
+            ..sample_globals()
+        };
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "total": "195.30",
+            "shipping": "0.00",
+            "insurance_fee": "",
+            "insurance_selected": false,
+            "subtotal": "195.30",
+            "discount": "",
+            "display_total_hint": "",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+            "wire_payment_url": "",
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+            "currency": "GBP",
+        });
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
+        assert!(
+            html.contains("Independent verification keeps us honest"),
+            "verifier note missing: {html}"
+        );
+        assert!(
+            html.contains("https://thepeptidewatch.com/vendor/kingstonpeptides-com")
+                && html.contains("https://uk.trustpilot.com/review/kingstonpeptides.com"),
+            "verifier links missing from email: {html}"
+        );
+    }
+
+    #[test]
+    fn order_confirmation_omits_verifier_note_when_unconfigured() {
+        let globals = sample_globals(); // verifier_links: Vec::new()
+        let data = serde_json::json!({
+            "first_name": "Jane",
+            "order_number": "KP-20260101-0001",
+            "order_date": "9 Jan 2026",
+            "total": "195.30",
+            "shipping": "0.00",
+            "insurance_fee": "",
+            "insurance_selected": false,
+            "subtotal": "195.30",
+            "discount": "",
+            "display_total_hint": "",
+            "item_count": 1,
+            "items": [],
+            "order_token": "abc123",
+            "wire_payment_url": "",
+            "shipping_address": "",
+            "payment_method_key": "method_crypto",
+            "currency": "GBP",
+        });
+        let html =
+            render("order_confirmation", &data, &globals).expect("order_confirmation must render");
+        assert!(
+            !html.contains("Independent verification keeps us honest"),
+            "verifier note must not render when no links are configured: {html}"
+        );
+    }
+
     fn order_confirmation_hides_insurance_row_when_not_selected() {
         let globals = sample_globals();
         let data = serde_json::json!({

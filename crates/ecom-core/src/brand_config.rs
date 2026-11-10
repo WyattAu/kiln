@@ -2315,6 +2315,15 @@ pub struct EmailBranding {
     /// Footer text appended to transactional emails.
     #[serde(default)]
     pub footer_text: String,
+
+    /// Optional post-order independent-verification links (an external
+    /// lab-audit profile, the brand's Trustpilot page, a comparison
+    /// listing) appended as a muted note in the order-confirmation
+    /// email. Order-experience framing is the brand's responsibility;
+    /// the engine renders whatever links are configured. Empty = the
+    /// note doesn't render. Hrefs must be absolute.
+    #[serde(default)]
+    pub email_verifier_links: Vec<NavLink>,
 }
 
 impl Default for EmailBranding {
@@ -2325,6 +2334,7 @@ impl Default for EmailBranding {
             accent_color: default_email_accent(),
             logo_url: String::new(),
             footer_text: String::new(),
+            email_verifier_links: Vec::new(),
         }
     }
 }
