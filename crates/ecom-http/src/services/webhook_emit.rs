@@ -11,11 +11,7 @@ use uuid::Uuid;
 use ecom_db::repositories::merchant_webhook_repo::MerchantWebhookRepo;
 
 /// Enqueue `event_type` (e.g. `order.paid`) with an order payload.
-pub async fn emit_order_event(
-    pool: PgPool,
-    event_type: &str,
-    order_id: Uuid,
-) {
+pub async fn emit_order_event(pool: PgPool, event_type: &str, order_id: Uuid) {
     let repo = MerchantWebhookRepo::new(pool.clone());
     let endpoints = match repo.enabled_for_event(event_type).await {
         Ok(e) => e,

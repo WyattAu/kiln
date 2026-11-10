@@ -47,8 +47,9 @@ pub async fn tenant_config(State(state): State<AppState>) -> Json<PublicBrandCon
     // Apply DB theme overrides (G-STORE-01) over the compiled theme.
     // Partial patches are merged key-wise; invalid patches leave the
     // file theme untouched (the admin API validates before storing).
-    if let Ok(overrides) =
-        ecom_db::repositories::theme_repo::ThemeRepo::new(state.pool().clone()).get().await
+    if let Ok(overrides) = ecom_db::repositories::theme_repo::ThemeRepo::new(state.pool().clone())
+        .get()
+        .await
         && overrides.as_object().is_some_and(|o| !o.is_empty())
     {
         let current = match serde_json::to_value(&config.theme) {
@@ -162,7 +163,6 @@ fn apply_feature_overrides(
     }
     result
 }
-
 
 /// Recursive JSON merge: objects merge key-wise, everything else is
 /// replaced by the override value.

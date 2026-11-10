@@ -31,8 +31,8 @@
 //!     ));
 //! ```
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Request, State};
@@ -49,7 +49,9 @@ pub struct TenantSuspension {
 impl TenantSuspension {
     #[must_use]
     pub fn new() -> Self {
-        Self { suspended: Arc::new(AtomicBool::new(false)) }
+        Self {
+            suspended: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// Spawn the background poller against `config` and return the
@@ -138,22 +140,27 @@ pub async fn suspension_guard(
     use axum::http::Method;
 
     if suspension.is_suspended()
-        && !matches!(req.method(), &Method::GET | &Method::HEAD | &Method::OPTIONS)
+        && !matches!(
+            req.method(),
+            &Method::GET | &Method::HEAD | &Method::OPTIONS
+        )
     {
-        return (StatusCode::SERVICE_UNAVAILABLE, "This storefront is temporarily not accepting orders.")
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This storefront is temporarily not accepting orders.",
+        )
             .into_response();
     }
     next.run(req).await
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use tower::ServiceExt;
-    use axum::routing::{get, post};
     use axum::Router;
+    use axum::body::Body;
+    use axum::routing::{get, post};
+    use tower::ServiceExt;
 
     fn test_router(suspended: bool) -> Router {
         let state = TenantSuspension {
@@ -173,12 +180,23 @@ mod tests {
         let app = test_router(true);
         let post = app
             .clone()
-            .oneshot(Request::builder().method("POST").uri("/checkout").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/checkout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(post.status(), StatusCode::SERVICE_UNAVAILABLE);
         let get = app
-            .oneshot(Request::builder().uri("/catalog").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/catalog")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(get.status(), StatusCode::OK);
@@ -188,10 +206,15 @@ mod tests {
     async fn active_allows_mutations() {
         let app = test_router(false);
         let post = app
-            .oneshot(Request::builder().method("POST").uri("/checkout").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/checkout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(post.status(), StatusCode::OK);
     }
 }
-

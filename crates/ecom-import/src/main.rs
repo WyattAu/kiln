@@ -118,8 +118,7 @@ async fn main() -> anyhow::Result<()> {
         let report = discover_products(origin, &csv_handles).await?;
         println!(
             "{}",
-            serde_json::to_string_pretty(&report)
-                .expect("discovery report serializes")
+            serde_json::to_string_pretty(&report).expect("discovery report serializes")
         );
         eprintln!(
             "origin products: {} | csv products: {} | missing from csv: {} | dead handles: {}",

@@ -57,7 +57,11 @@ pub enum ImportError {
     #[error("row {row}: missing Handle column value")]
     MissingHandle { row: usize },
     #[error("row {row}: unparsable price '{value}' in column '{column}'")]
-    BadPrice { row: usize, value: String, column: &'static str },
+    BadPrice {
+        row: usize,
+        value: String,
+        column: &'static str,
+    },
     #[error("crawl: {0}")]
     Crawl(String),
 }
@@ -113,7 +117,11 @@ fn opt_minor(
     }
     parse_price_to_minor(&raw)
         .map(Some)
-        .ok_or(ImportError::BadPrice { row, value: raw, column: col })
+        .ok_or(ImportError::BadPrice {
+            row,
+            value: raw,
+            column: col,
+        })
 }
 
 /// Parse a Shopify products CSV export from `reader`.
@@ -163,8 +171,7 @@ pub fn parse_shopify_csv<R: Read>(reader: R) -> Result<Vec<NormalizedProduct>, I
         let price_raw = cell(&rec, &headers, "Variant Price");
         // A row with no SKU and no price is a pure image row.
         if !sku.is_empty() || !price_raw.is_empty() {
-            let price_minor = opt_minor(&rec, &headers, "Variant Price", row)?
-                .unwrap_or(0);
+            let price_minor = opt_minor(&rec, &headers, "Variant Price", row)?.unwrap_or(0);
             let compare_at = opt_minor(&rec, &headers, "Variant Compare At Price", row)?;
             let qty = cell(&rec, &headers, "Variant Inventory Qty")
                 .parse::<i64>()
@@ -216,10 +223,8 @@ pub fn parse_shopify_customers_csv<R: Read>(
         if email.is_empty() || !seen.insert(email.clone()) {
             continue; // no email, or duplicate row for the same customer
         }
-        let marketing = cell(&rec, &headers, "Accepts Email Marketing")
-            .eq_ignore_ascii_case("yes")
-            || cell(&rec, &headers, "Accepts Email Marketing")
-                .eq_ignore_ascii_case("true");
+        let marketing = cell(&rec, &headers, "Accepts Email Marketing").eq_ignore_ascii_case("yes")
+            || cell(&rec, &headers, "Accepts Email Marketing").eq_ignore_ascii_case("true");
         out.push(NormalizedCustomer {
             email,
             first_name: cell(&rec, &headers, "First Name"),
@@ -284,9 +289,7 @@ pub fn map_order_status(financial: &str, fulfillment: &str) -> &'static str {
 /// Parse a Shopify orders CSV export (one row per line item, grouped by
 /// `Name`). Non-GBP orders are parsed but flagged by the sink via their
 /// currency field. Rows with no `Lineitem sku` contribute no items.
-pub fn parse_shopify_orders_csv<R: Read>(
-    reader: R,
-) -> Result<Vec<NormalizedOrder>, ImportError> {
+pub fn parse_shopify_orders_csv<R: Read>(reader: R) -> Result<Vec<NormalizedOrder>, ImportError> {
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
     let headers: HashMap<String, usize> = reader
         .headers()?
@@ -304,9 +307,8 @@ pub fn parse_shopify_orders_csv<R: Read>(
         if name.is_empty() {
             continue;
         }
-        let money = |col: &str| -> i64 {
-            parse_price_to_minor(&cell(&rec, &headers, col)).unwrap_or(0)
-        };
+        let money =
+            |col: &str| -> i64 { parse_price_to_minor(&cell(&rec, &headers, col)).unwrap_or(0) };
         let entry = by_name.entry(name.clone()).or_insert_with(|| {
             order.push(name.clone());
             NormalizedOrder {
@@ -432,7 +434,11 @@ pub fn parse_redirects_csv<R: Read>(reader: R) -> Result<Vec<NormalizedRedirect>
             .and_then(|i| rec.get(i))
             .and_then(|v| v.trim().parse::<i32>().ok())
             .unwrap_or(301);
-        out.push(NormalizedRedirect { source_path, target_path, status_code });
+        out.push(NormalizedRedirect {
+            source_path,
+            target_path,
+            status_code,
+        });
     }
     Ok(out)
 }
@@ -440,9 +446,7 @@ pub fn parse_redirects_csv<R: Read>(reader: R) -> Result<Vec<NormalizedRedirect>
 /// Parse a WooCommerce built-in product export CSV (Woo native dialect:
 /// `Type` is simple/variable/variation, variations reference `Parent`,
 /// prices are `Regular price` / `Sale price`, `Published` is 1/-1).
-pub fn parse_woo_products_csv<R: Read>(
-    reader: R,
-) -> Result<Vec<NormalizedProduct>, ImportError> {
+pub fn parse_woo_products_csv<R: Read>(reader: R) -> Result<Vec<NormalizedProduct>, ImportError> {
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
     let headers: HashMap<String, usize> = reader
         .headers()?
@@ -610,7 +614,10 @@ Ada,Lovelace,ada@example.com,yes,200.00
         let products = parse_shopify_csv(Cursor::new(FIXTURE)).expect("parse");
         let iso = &products[1];
         assert_eq!(iso.status, "draft");
-        assert_eq!(iso.variants[0].price_minor, 129_900, "1,299.00 -> minor units");
+        assert_eq!(
+            iso.variants[0].price_minor, 129_900,
+            "1,299.00 -> minor units"
+        );
         assert_eq!(iso.variants[0].quantity, 0);
     }
 
@@ -630,9 +637,12 @@ Ada,Lovelace,ada@example.com,yes,200.00
 
     #[test]
     fn customers_dedupe_by_email_and_skip_empty() {
-        let customers = parse_shopify_customers_csv(Cursor::new(CUSTOMERS_FIXTURE))
-            .expect("parse");
-        assert_eq!(customers.len(), 3, "duplicate email dropped; all rows keep emails");
+        let customers = parse_shopify_customers_csv(Cursor::new(CUSTOMERS_FIXTURE)).expect("parse");
+        assert_eq!(
+            customers.len(),
+            3,
+            "duplicate email dropped; all rows keep emails"
+        );
         assert_eq!(customers[0].email, "ada@example.com");
         assert_eq!(customers[0].first_name, "Ada");
         assert!(customers[0].accepts_marketing);
@@ -657,7 +667,10 @@ Name,Email,Financial Status,Paid at,Fulfillment Status,Fulfilled at,Currency,Sub
 
         let paid_shipped = &orders[0];
         assert_eq!(paid_shipped.name, "#1001");
-        assert_eq!(paid_shipped.status, "shipped", "paid + fulfilled -> shipped");
+        assert_eq!(
+            paid_shipped.status, "shipped",
+            "paid + fulfilled -> shipped"
+        );
         assert_eq!(paid_shipped.email, "ada@example.com");
         assert_eq!(paid_shipped.first_name, "Ada");
         assert_eq!(paid_shipped.last_name, "Lovelace");
@@ -665,10 +678,7 @@ Name,Email,Financial Status,Paid at,Fulfillment Status,Fulfilled at,Currency,Sub
         assert_eq!(paid_shipped.items[0].sku, "APX-GD-500");
         assert_eq!(paid_shipped.items[0].price_minor, 1299);
         assert_eq!(paid_shipped.total_minor, 4048);
-        assert_eq!(
-            paid_shipped.tracking_number.as_deref(),
-            Some("TRK123")
-        );
+        assert_eq!(paid_shipped.tracking_number.as_deref(), Some("TRK123"));
 
         let refunded = &orders[1];
         assert_eq!(refunded.status, "refunded");
@@ -677,7 +687,11 @@ Name,Email,Financial Status,Paid at,Fulfillment Status,Fulfilled at,Currency,Sub
         // Zero-SKU item rows are dropped; the kernel CHECK requires
         // positive item prices, so a single-item order survives here.
         let unmatched = &orders[2];
-        assert_eq!(unmatched.items.len(), 1, "money row without email still parses");
+        assert_eq!(
+            unmatched.items.len(),
+            1,
+            "money row without email still parses"
+        );
         assert_eq!(unmatched.email, "", "guest checkout has no email");
     }
 
@@ -698,7 +712,11 @@ ID,Type,SKU,Name,Published,Is featured?,Visibility in catalog,Short description,
         let simple = &products[0];
         assert_eq!(simple.handle, "simple-widget");
         assert!(simple.description_html.starts_with("Short text"));
-        assert_eq!(simple.variants.len(), 1, "simple synthesizes default variant");
+        assert_eq!(
+            simple.variants.len(),
+            1,
+            "simple synthesizes default variant"
+        );
         assert_eq!(simple.variants[0].sku, "WO-SIMPLE-1");
         assert_eq!(simple.variants[0].price_minor, 1999);
         assert_eq!(simple.status, "active");

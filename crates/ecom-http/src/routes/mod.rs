@@ -15,10 +15,8 @@ mod admin_abandoned_carts;
 mod admin_abandoned_checkouts;
 mod admin_api_keys;
 mod admin_batches;
-mod admin_campaigns;
-mod admin_theme;
-mod admin_webhooks;
 mod admin_blog_posts;
+mod admin_campaigns;
 mod admin_claims;
 mod admin_emails;
 mod admin_features;
@@ -30,10 +28,11 @@ mod admin_pricing;
 mod admin_products;
 mod admin_stream;
 mod admin_subscriptions;
+mod admin_theme;
 mod admin_vendors;
 mod admin_views;
+mod admin_webhooks;
 mod admin_workers;
-mod internal_rollup;
 mod affiliates;
 mod alerts;
 mod analytics;
@@ -63,6 +62,7 @@ mod gdpr;
 mod gocardless;
 mod group_sessions;
 pub(crate) mod health;
+mod internal_rollup;
 mod loyalty;
 mod loyalty_redeem;
 pub(crate) mod menu;
@@ -1092,7 +1092,12 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(admin_campaigns::campaign_stats),
         )
         // Admin Theme (G-STORE-01)
-        .route("/admin/theme", get(admin_theme::get_theme).put(admin_theme::update_theme).delete(admin_theme::reset_theme))
+        .route(
+            "/admin/theme",
+            get(admin_theme::get_theme)
+                .put(admin_theme::update_theme)
+                .delete(admin_theme::reset_theme),
+        )
         // Outbound merchant webhooks (G-PLATFORM-01)
         .route(
             "/admin/webhooks",
@@ -1128,8 +1133,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         .route(
             "/admin/campaigns/{id}/schedule",
-            post(admin_campaigns::schedule_campaign)
-                .delete(admin_campaigns::cancel_schedule),
+            post(admin_campaigns::schedule_campaign).delete(admin_campaigns::cancel_schedule),
         )
         // Admin Promo Codes
         .route(

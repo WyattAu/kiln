@@ -4,14 +4,13 @@ pub mod abandoned_cart_worker;
 pub mod affiliate_worker;
 pub mod alert_evaluator;
 pub mod batch_expiry_worker;
+pub mod campaign_worker;
 pub mod capi_worker;
 pub mod confirmation_reconciler;
 pub mod confirmation_watchdog;
 pub mod data_retention;
 pub mod dynamic_pricing;
 pub mod email_log_writer;
-pub mod campaign_worker;
-pub mod webhook_dispatcher;
 pub mod email_marketing_worker;
 pub mod email_queue;
 pub mod embedding_backfill;
@@ -40,11 +39,13 @@ pub mod stock_release;
 pub mod subscription_worker;
 #[cfg(feature = "delivery")]
 pub mod temp_monitor;
+pub mod webhook_dispatcher;
 
 pub mod worker_lock;
 
 pub use abandoned_cart_worker::{AbandonedCartConfig, AbandonedCartWorker};
 pub use batch_expiry_worker::{BatchExpiryConfig, BatchExpiryWorker};
+pub use campaign_worker::{CampaignWorker, CampaignWorkerConfig};
 pub use capi_worker::{CapiConfig, CapiWorker};
 pub use data_retention::DataRetentionWorker;
 pub use dynamic_pricing::{DynamicPricingConfig, DynamicPricingWorker};
@@ -59,6 +60,5 @@ pub use regulatory_scanner::{RegulatoryScanConfig, RegulatoryScanner};
 pub use reorder_reminder::{ReorderReminderConfig, ReorderReminderWorker};
 pub use review_nudge::{ReviewNudgeCandidate, ReviewNudgeConfig, ReviewNudgeWorker};
 pub use scheduled_order_releaser::{ReleaserConfig, ScheduledOrderReleaser};
-pub use campaign_worker::{CampaignWorker, CampaignWorkerConfig};
-pub use webhook_dispatcher::{WebhookDispatcher, WebhookDispatcherConfig};
 pub use subscription_worker::{SubscriptionWorker, SubscriptionWorkerConfig};
+pub use webhook_dispatcher::{WebhookDispatcher, WebhookDispatcherConfig};

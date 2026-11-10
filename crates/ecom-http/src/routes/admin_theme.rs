@@ -5,24 +5,23 @@
 //! patch over the compiled brand.toml theme; the 60s config cache is
 //! dropped on write so storefronts pick changes up promptly.
 
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
 use ecom_core::brand_config::ThemeConfig;
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::theme_repo::ThemeRepo;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
 
-const PALETTE_STEPS: [&str; 10] =
-    ["50", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
+const PALETTE_STEPS: [&str; 10] = [
+    "50", "100", "200", "300", "400", "500", "600", "700", "800", "900",
+];
 
 fn valid_hex(value: &str) -> bool {
-    value.len() == 7
-        && value.starts_with('#')
-        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+    value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Validate an override patch. Allowed top-level keys mirror
@@ -35,9 +34,7 @@ fn validate(patch: &Value) -> Result<(), CoreError> {
         match key.as_str() {
             "primary_palette" | "surface_palette" => {
                 let Some(palette) = value.as_object() else {
-                    return Err(CoreError::BadRequest(
-                        format!("{key} must be an object"),
-                    ));
+                    return Err(CoreError::BadRequest(format!("{key} must be an object")));
                 };
                 if palette.is_empty() {
                     return Err(CoreError::BadRequest(format!(
@@ -76,10 +73,7 @@ fn validate(patch: &Value) -> Result<(), CoreError> {
                         "{key} must be 1..=300 characters"
                     )));
                 }
-                if key == "border_radius"
-                    && !text.ends_with("rem")
-                    && !text.ends_with("px")
-                {
+                if key == "border_radius" && !text.ends_with("rem") && !text.ends_with("px") {
                     return Err(CoreError::BadRequest(
                         "border_radius must end in rem or px".into(),
                     ));

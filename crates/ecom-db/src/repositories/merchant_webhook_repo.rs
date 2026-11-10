@@ -73,10 +73,7 @@ impl MerchantWebhookRepo {
     }
 
     /// Deliveries due for an attempt (CAS-claimed by setting attempts).
-    pub async fn claim_due(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<WebhookDeliveryRow>, sqlx::Error> {
+    pub async fn claim_due(&self, limit: i64) -> Result<Vec<WebhookDeliveryRow>, sqlx::Error> {
         let claimed: Vec<(Uuid,)> = sqlx::query_as(
             r#"UPDATE merchant_webhook_deliveries d
                     SET attempts = d.attempts + 1
@@ -106,11 +103,7 @@ impl MerchantWebhookRepo {
     }
 
     /// Record a success.
-    pub async fn mark_delivered(
-        &self,
-        id: Uuid,
-        status_code: i32,
-    ) -> Result<(), sqlx::Error> {
+    pub async fn mark_delivered(&self, id: Uuid, status_code: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
             r"UPDATE merchant_webhook_deliveries
                   SET status = 'delivered', last_status_code = $2, last_error = NULL
@@ -182,38 +175,30 @@ impl MerchantWebhookRepo {
     }
 
     /// Rotate the signing secret.
-    pub async fn rotate_secret(
-        &self,
-        id: Uuid,
-        new_secret: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
-            "UPDATE merchant_webhook_endpoints SET secret = $2 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(new_secret)
-        .execute(&self.pool)
-        .await?;
+    pub async fn rotate_secret(&self, id: Uuid, new_secret: &str) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("UPDATE merchant_webhook_endpoints SET secret = $2 WHERE id = $1")
+            .bind(id)
+            .bind(new_secret)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
     pub async fn set_enabled(&self, id: Uuid, enabled: bool) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
-            "UPDATE merchant_webhook_endpoints SET enabled = $2 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(enabled)
-        .execute(&self.pool)
-        .await?;
+        let result =
+            sqlx::query("UPDATE merchant_webhook_endpoints SET enabled = $2 WHERE id = $1")
+                .bind(id)
+                .bind(enabled)
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected() > 0)
     }
 
     pub async fn delete_endpoint(&self, id: Uuid) -> Result<bool, sqlx::Error> {
-        let result =
-            sqlx::query("DELETE FROM merchant_webhook_endpoints WHERE id = $1")
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
+        let result = sqlx::query("DELETE FROM merchant_webhook_endpoints WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 

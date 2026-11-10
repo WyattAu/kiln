@@ -73,7 +73,10 @@ pub async fn import_products(
     dry_run: bool,
 ) -> anyhow::Result<ImportReport> {
     let repo = ProductRepo::new(pool.clone());
-    let mut report = ImportReport { dry_run, ..Default::default() };
+    let mut report = ImportReport {
+        dry_run,
+        ..Default::default()
+    };
 
     for product in products {
         let slug = product.handle.as_str();
@@ -161,9 +164,7 @@ pub async fn import_products(
         if let Some(pid) = product_id {
             let existing_skus: HashSet<String> = match (&existing, dry_run) {
                 (_, true) => HashSet::new(),
-                (Some(found), false) => {
-                    found.variants.iter().map(|v| v.sku.clone()).collect()
-                }
+                (Some(found), false) => found.variants.iter().map(|v| v.sku.clone()).collect(),
                 (None, false) => HashSet::new(),
             };
             for v in &product.variants {
@@ -220,10 +221,7 @@ pub async fn import_products(
                         )
                         .await
                     {
-                        report.note(format!(
-                            "{}: variant {} update failed: {e}",
-                            slug, v.sku
-                        ));
+                        report.note(format!("{}: variant {} update failed: {e}", slug, v.sku));
                         continue;
                     }
                     report.variants_updated += 1;
@@ -272,7 +270,10 @@ pub async fn import_customers(
     use ecom_db::repositories::user_repo::UserRepo;
 
     let repo = UserRepo::new(pool.clone());
-    let mut report = ImportReport { dry_run, ..Default::default() };
+    let mut report = ImportReport {
+        dry_run,
+        ..Default::default()
+    };
     // Argon2 verification only succeeds on a valid PHC string; '*' never
     // validates, so the account cannot be logged into until a reset.
     const NO_LOGIN_HASH: &str = "*";
@@ -316,7 +317,11 @@ pub async fn import_customers(
 }
 
 fn non_empty(s: &str) -> Option<String> {
-    if s.is_empty() { None } else { Some(s.to_string()) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
 }
 
 /// Import historical orders through `OrderRepo::create_historical`.
@@ -328,12 +333,13 @@ pub async fn import_orders_history(
     orders: &[crate::NormalizedOrder],
     dry_run: bool,
 ) -> anyhow::Result<ImportReport> {
-    use ecom_db::repositories::order_repo::{
-        HistoricalOrderItem, OrderRepo,
-    };
+    use ecom_db::repositories::order_repo::{HistoricalOrderItem, OrderRepo};
 
     let repo = OrderRepo::new(pool.clone());
-    let mut report = ImportReport { dry_run, ..Default::default() };
+    let mut report = ImportReport {
+        dry_run,
+        ..Default::default()
+    };
 
     for o in orders {
         if o.currency != "GBP" {
@@ -347,13 +353,11 @@ pub async fn import_orders_history(
             report.note(format!("{}: no importable items; skipped", o.name));
             continue;
         }
-        let exists: Option<(i64,)> = sqlx::query_as(
-            "SELECT 1 FROM orders WHERE order_number = $1",
-        )
-        .bind(&o.name)
-        .fetch_optional(pool)
-        .await
-        .unwrap_or(None);
+        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM orders WHERE order_number = $1")
+            .bind(&o.name)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
         if exists.is_some() {
             report.variants_skipped += 1;
             continue;
@@ -362,22 +366,13 @@ pub async fn import_orders_history(
         let created_at = o
             .created_at
             .as_deref()
-            .and_then(|s| {
-                chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S %z")
-                    .ok()
-            })
+            .and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S %z").ok())
             .or_else(|| {
                 o.created_at.as_deref().and_then(|s| {
-                    chrono::NaiveDateTime::parse_from_str(
-                        s,
-                        "%Y-%m-%d %H:%M:%S",
-                    )
-                    .ok()
+                    chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok()
                 })
             })
-            .map(|naive| {
-                chrono::DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
-            })
+            .map(|naive| chrono::DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
             .unwrap_or_else(Utc::now);
 
         let items: Vec<HistoricalOrderItem> = o
@@ -456,7 +451,10 @@ pub async fn import_redirects(
     use ecom_db::repositories::seo_redirect_repo::{CreateSeoRedirect, SeoRedirectRepo};
 
     let repo = SeoRedirectRepo::new(pool.clone());
-    let mut report = ImportReport { dry_run, ..Default::default() };
+    let mut report = ImportReport {
+        dry_run,
+        ..Default::default()
+    };
 
     for r in redirects {
         match repo.lookup(&r.source_path).await {

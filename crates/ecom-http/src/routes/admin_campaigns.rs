@@ -5,8 +5,8 @@
 //! (excluding suppressed emails) and flips the campaign to `sent` with
 //! the recipient count.
 
-use axum::extract::{Path, Query, State};
 use axum::Json;
+use axum::extract::{Path, Query, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::campaign_repo::CampaignRepo;
 use ecom_db::repositories::promo_repo::PromoRepo;
@@ -94,7 +94,10 @@ pub async fn list_campaigns(
     State(state): State<AppState>,
 ) -> Result<Json<ApiResponse<Vec<CampaignSummary>>>, CoreError> {
     let repo = CampaignRepo::new(state.pool().clone());
-    let rows = repo.list().await.map_err(|e| CoreError::Internal(e.into()))?;
+    let rows = repo
+        .list()
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
     let items: Vec<CampaignSummary> = rows
         .iter()
         .map(|c| CampaignSummary {
@@ -137,9 +140,7 @@ pub async fn create_campaign(
             .map_err(|e| CoreError::Internal(e.into()))?
             .ok_or_else(|| CoreError::BadRequest("promo code not found".into()))?;
         if !row.is_active {
-            return Err(CoreError::BadRequest(
-                "promo code is not active".into(),
-            ));
+            return Err(CoreError::BadRequest("promo code is not active".into()));
         }
     }
     let repo = CampaignRepo::new(state.pool().clone());
@@ -179,7 +180,9 @@ pub async fn delete_campaign(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if deleted {
-        Ok(Json(ApiResponse::ok(serde_json::json!({ "deleted": true }))))
+        Ok(Json(ApiResponse::ok(
+            serde_json::json!({ "deleted": true }),
+        )))
     } else {
         Err(CoreError::BadRequest(
             "only draft campaigns can be deleted".into(),
@@ -214,9 +217,7 @@ pub async fn update_campaign(
             .map_err(|e| CoreError::Internal(e.into()))?
             .ok_or_else(|| CoreError::BadRequest("promo code not found".into()))?;
         if !row.is_active {
-            return Err(CoreError::BadRequest(
-                "promo code is not active".into(),
-            ));
+            return Err(CoreError::BadRequest("promo code is not active".into()));
         }
     }
     let updated = repo
@@ -309,11 +310,8 @@ pub async fn test_send_campaign(
             "email sender not configured on this deployment"
         )));
     };
-    let (subject, body_html) = render_campaign(
-        &row.subject,
-        &row.body_html,
-        row.promo_code.as_deref(),
-    );
+    let (subject, body_html) =
+        render_campaign(&row.subject, &row.body_html, row.promo_code.as_deref());
     sender
         .send(email, &format!("[TEST] {subject}"), &body_html)
         .await
@@ -365,11 +363,8 @@ pub async fn preview_campaign(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?
         .ok_or_else(|| CoreError::BadRequest("campaign not found".into()))?;
-    let (subject, body_html) = render_campaign(
-        &row.subject,
-        &row.body_html,
-        row.promo_code.as_deref(),
-    );
+    let (subject, body_html) =
+        render_campaign(&row.subject, &row.body_html, row.promo_code.as_deref());
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "campaign_id": id,
         "subject": subject,
@@ -475,9 +470,7 @@ pub async fn cancel_schedule(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if !cancelled {
-        return Err(CoreError::BadRequest(
-            "campaign is not scheduled".into(),
-        ));
+        return Err(CoreError::BadRequest("campaign is not scheduled".into()));
     }
     Ok(Json(ApiResponse::ok(
         serde_json::json!({ "campaign_id": id, "status": "draft" }),
@@ -534,11 +527,8 @@ pub async fn send_campaign(
 
     let mut sent = 0u32;
     let mut failed = 0u32;
-    let (subject, body_html) = render_campaign(
-        &row.subject,
-        &row.body_html,
-        row.promo_code.as_deref(),
-    );
+    let (subject, body_html) =
+        render_campaign(&row.subject, &row.body_html, row.promo_code.as_deref());
     for recipient in &recipients {
         match sender.send(&recipient.email, &subject, &body_html).await {
             Ok(()) => sent += 1,

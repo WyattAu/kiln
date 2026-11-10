@@ -160,7 +160,9 @@ async fn confirm_payment_impl(
         let pool = state.pool().clone();
         let oid = order_id;
         tokio::spawn(crate::services::webhook_emit::emit_order_event(
-            pool, "order.paid", oid,
+            pool,
+            "order.paid",
+            oid,
         ));
     }
 

@@ -6,8 +6,8 @@
 //! reflected in `email_log` by the delivery worker.
 
 use chrono::{DateTime, Utc};
-use sqlx::postgres::PgPool;
 use sqlx::Row;
+use sqlx::postgres::PgPool;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
@@ -68,9 +68,7 @@ impl CampaignRepo {
         .bind(promo_code_id)
         .fetch_one(&self.pool)
         .await?;
-        self.get(inserted.0)
-            .await?
-            .ok_or(sqlx::Error::RowNotFound)
+        self.get(inserted.0).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
     /// List campaigns, newest first.
@@ -100,12 +98,10 @@ impl CampaignRepo {
 
     /// Delete a draft. Sent campaigns are retained for the audit trail.
     pub async fn delete_draft(&self, id: Uuid) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
-            "DELETE FROM email_campaigns WHERE id = $1 AND status = 'draft'",
-        )
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        let result = sqlx::query("DELETE FROM email_campaigns WHERE id = $1 AND status = 'draft'")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -168,8 +164,12 @@ impl CampaignRepo {
         segment: &str,
     ) -> Result<Vec<CampaignRecipient>, sqlx::Error> {
         let order_filter = match segment {
-            "customers" => " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered'))",
-            "recent_customers" => " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered')                             AND o.created_at > now() - interval '30 days')",
+            "customers" => {
+                " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered'))"
+            }
+            "recent_customers" => {
+                " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id                             AND o.status IN ('paid', 'processing', 'shipped', 'delivered')                             AND o.created_at > now() - interval '30 days')"
+            }
             _ => "",
         };
         let query = format!(
@@ -189,11 +189,7 @@ impl CampaignRepo {
     }
 
     /// Mark a campaign sent with the recipient count.
-    pub async fn mark_sent(
-        &self,
-        id: Uuid,
-        recipient_count: i32,
-    ) -> Result<(), sqlx::Error> {
+    pub async fn mark_sent(&self, id: Uuid, recipient_count: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
             r"UPDATE email_campaigns
                  SET status = 'sent', recipient_count = $2, sent_at = now()

@@ -54,7 +54,11 @@ impl WebhookDispatcher {
             .timeout(config.request_timeout)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { pool, config, client }
+        Self {
+            pool,
+            config,
+            client,
+        }
     }
 
     /// Run the dispatch loop forever.
@@ -96,8 +100,7 @@ impl WebhookDispatcher {
                 "data": delivery.payload,
             }))?;
             let timestamp = chrono::Utc::now().timestamp();
-            let signature =
-                webhookkit::sign_payload(&body, endpoint.secret.as_bytes());
+            let signature = webhookkit::sign_payload(&body, endpoint.secret.as_bytes());
 
             let result = self
                 .client
@@ -132,7 +135,8 @@ impl WebhookDispatcher {
                     );
                 }
                 Err(e) => {
-                    repo.record_failure(delivery.id, None, &e.to_string()).await?;
+                    repo.record_failure(delivery.id, None, &e.to_string())
+                        .await?;
                     tracing::warn!(
                         delivery = %delivery.id,
                         endpoint = %endpoint.url,

@@ -151,14 +151,14 @@ pub async fn discover_products(
         locs.extend(sitemap_locs(&xml));
     }
 
-    let origin_handles: BTreeSet<String> =
-        locs.iter().filter_map(|u| product_handle_from_url(u)).collect();
+    let origin_handles: BTreeSet<String> = locs
+        .iter()
+        .filter_map(|u| product_handle_from_url(u))
+        .collect();
     let csv_set: BTreeSet<String> = csv_handles.iter().cloned().collect();
 
-    let missing_from_csv: Vec<String> =
-        origin_handles.difference(&csv_set).cloned().collect();
-    let missing_on_origin: Vec<String> =
-        csv_set.difference(&origin_handles).cloned().collect();
+    let missing_from_csv: Vec<String> = origin_handles.difference(&csv_set).cloned().collect();
+    let missing_on_origin: Vec<String> = csv_set.difference(&origin_handles).cloned().collect();
 
     Ok(DiscoveryReport {
         origin,
@@ -200,7 +200,10 @@ mod tests {
 
     #[test]
     fn non_product_urls_rejected() {
-        assert_eq!(product_handle_from_url("https://old.example/collections/all"), None);
+        assert_eq!(
+            product_handle_from_url("https://old.example/collections/all"),
+            None
+        );
         assert_eq!(product_handle_from_url("not a url"), None);
     }
 

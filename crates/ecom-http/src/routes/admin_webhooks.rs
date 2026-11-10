@@ -1,13 +1,13 @@
 //! Admin: outbound merchant webhook endpoints (G-PLATFORM-01).
 
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::merchant_webhook_repo::{
     MerchantWebhookRepo, WebhookDeliveryRow, WebhookEndpointRow,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
@@ -73,11 +73,13 @@ pub async fn list_endpoints(
             .recent_deliveries(e.id, 5)
             .await
             .map_err(|e| CoreError::Internal(e.into()))?;
-        out.push(serde_json::to_value(WebhookEndpointOut {
-            endpoint: e,
-            recent_deliveries: deliveries,
-        })
-        .map_err(|e| CoreError::Internal(e.into()))?);
+        out.push(
+            serde_json::to_value(WebhookEndpointOut {
+                endpoint: e,
+                recent_deliveries: deliveries,
+            })
+            .map_err(|e| CoreError::Internal(e.into()))?,
+        );
     }
     Ok(Json(ApiResponse::ok(out)))
 }
@@ -155,7 +157,9 @@ pub async fn set_enabled(
     if !updated {
         return Err(CoreError::BadRequest("endpoint not found".into()));
     }
-    Ok(Json(ApiResponse::ok(json!({ "id": id, "enabled": enabled }))))
+    Ok(Json(ApiResponse::ok(
+        json!({ "id": id, "enabled": enabled }),
+    )))
 }
 
 /// DELETE /api/v1/admin/webhooks/{id}.

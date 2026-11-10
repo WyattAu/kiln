@@ -2014,13 +2014,12 @@ impl OrderRepo {
     ) -> Result<HistoricalOrderOutcome, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
 
-        let user_id: Option<Uuid> = sqlx::query_as(
-            "SELECT id FROM users WHERE LOWER(email) = LOWER($1)",
-        )
-        .bind(input.email)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(|(id,)| id);
+        let user_id: Option<Uuid> =
+            sqlx::query_as("SELECT id FROM users WHERE LOWER(email) = LOWER($1)")
+                .bind(input.email)
+                .fetch_optional(&mut *tx)
+                .await?
+                .map(|(id,)| id);
 
         let (order_id,): (Uuid,) = sqlx::query_as(
             r"INSERT INTO orders (order_number, email, first_name, last_name,

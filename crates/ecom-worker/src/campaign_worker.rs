@@ -53,7 +53,10 @@ pub struct CampaignWorkerConfig {
 
 impl Default for CampaignWorkerConfig {
     fn default() -> Self {
-        Self { interval_secs: 60, batch_size: 10 }
+        Self {
+            interval_secs: 60,
+            batch_size: 10,
+        }
     }
 }
 
@@ -68,8 +71,16 @@ pub struct CampaignWorker {
 impl CampaignWorker {
     /// Create a new campaign dispatch worker.
     #[must_use]
-    pub const fn new(pool: PgPool, sender: crate::EmailSender, config: CampaignWorkerConfig) -> Self {
-        Self { pool, sender, config }
+    pub const fn new(
+        pool: PgPool,
+        sender: crate::EmailSender,
+        config: CampaignWorkerConfig,
+    ) -> Self {
+        Self {
+            pool,
+            sender,
+            config,
+        }
     }
 
     /// Run the dispatch loop forever. Call from the composition root

@@ -18,22 +18,17 @@ impl ThemeRepo {
 
     /// The stored override patch (`{}` when never customized).
     pub async fn get(&self) -> Result<Value, sqlx::Error> {
-        let (v,): (Value,) = sqlx::query_as(
-            r"SELECT theme FROM tenant_theme_overrides WHERE id = 1",
-        )
-        .fetch_optional(&self.pool)
-        .await?
-        .unwrap_or((serde_json::json!({}),));
+        let (v,): (Value,) =
+            sqlx::query_as(r"SELECT theme FROM tenant_theme_overrides WHERE id = 1")
+                .fetch_optional(&self.pool)
+                .await?
+                .unwrap_or((serde_json::json!({}),));
         Ok(v)
     }
 
     /// Replace the override patch and invalidate nothing here (the
     /// tenant-config cache is dropped by the caller).
-    pub async fn upsert(
-        &self,
-        theme: &Value,
-        updated_by: Option<&str>,
-    ) -> Result<(), sqlx::Error> {
+    pub async fn upsert(&self, theme: &Value, updated_by: Option<&str>) -> Result<(), sqlx::Error> {
         sqlx::query(
             r#"INSERT INTO tenant_theme_overrides (id, theme, updated_by)
                     VALUES (1, $1, $2)
