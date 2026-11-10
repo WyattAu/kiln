@@ -9,8 +9,8 @@
 //! contract (`GET /api/v1/openapi.json`) and follow the ratchet rule —
 //! additive changes only, breaking changes require a version bump.
 
-use axum::extract::{Path, Query, State};
 use axum::Json;
+use axum::extract::{Path, Query, State};
 use ecom_core::{ApiResponse, CoreError};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -64,12 +64,10 @@ pub async fn list_products(
     .fetch_all(state.pool())
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;
-    let total: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM products WHERE is_active = true",
-    )
-    .fetch_one(state.pool())
-    .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
+    let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE is_active = true")
+        .fetch_one(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "data": rows,
         "page": page,
@@ -194,9 +192,7 @@ pub async fn get_order(
              FROM order_items oi WHERE oi.order_id = $1",
     )
     .bind(id)
-    .try_map(|row: sqlx::postgres::PgRow| {
-        row.try_get::<serde_json::Value, _>("item")
-    })
+    .try_map(|row: sqlx::postgres::PgRow| row.try_get::<serde_json::Value, _>("item"))
     .fetch_all(state.pool())
     .await
     .map_err(|e| CoreError::Internal(e.into()))?;

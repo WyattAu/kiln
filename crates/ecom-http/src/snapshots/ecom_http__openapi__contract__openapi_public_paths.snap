@@ -12,5 +12,8 @@ expression: paths
   "/api/v1/menu/prep-quote",
   "/api/v1/orders",
   "/api/v1/payments/coins",
-  "/api/v1/products"
+  "/api/v1/products",
+  "/api/v1/public/orders",
+  "/api/v1/public/orders/{id}",
+  "/api/v1/public/products"
 ]
