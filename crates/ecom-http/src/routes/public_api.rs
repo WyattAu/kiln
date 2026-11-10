@@ -25,9 +25,7 @@ pub struct PublicProduct {
     pub slug: String,
     pub title: String,
     pub description: Option<String>,
-    pub price: rust_decimal::Decimal,
-    pub stock: i32,
-    pub is_active: bool,
+    pub price: Option<rust_decimal::Decimal>,
 }
 
 /// GET /api/v1/public/products — paginated catalog for integrations.
@@ -53,7 +51,7 @@ pub async fn list_products(
     let page = i64::from(params.page.unwrap_or(1).max(1));
     let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
     let rows: Vec<PublicProduct> = sqlx::query_as(
-        r"SELECT id, slug, name AS title, description, price, stock, is_active
+        r"SELECT id, slug, name AS title, description, display_price
              FROM products
             WHERE is_active = true
             ORDER BY created_at DESC
@@ -92,7 +90,7 @@ pub struct PublicOrder {
     pub subtotal: rust_decimal::Decimal,
     pub shipping_cost: rust_decimal::Decimal,
     pub total: rust_decimal::Decimal,
-    pub currency: Option<String>,
+    pub display_currency: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -122,7 +120,7 @@ pub async fn list_orders(
     let offset = (page - 1) * per_page;
     let rows: Vec<PublicOrder> = sqlx::query_as(
         r"SELECT id, order_number, status::text AS status, subtotal,
-                  shipping_cost, total, currency, created_at
+                  shipping_cost, total, display_currency, created_at
              FROM orders
             WHERE ($1::text IS NULL OR status::text = $1)
             ORDER BY created_at DESC
@@ -177,7 +175,7 @@ pub async fn get_order(
     key.require("orders:read")?;
     let order: Option<PublicOrder> = sqlx::query_as(
         r"SELECT id, order_number, status::text AS status, subtotal,
-                  shipping_cost, total, currency, created_at
+                  shipping_cost, total, display_currency, created_at
              FROM orders WHERE id = $1",
     )
     .bind(id)

@@ -32,6 +32,7 @@ mod admin_theme;
 mod admin_vendors;
 mod admin_views;
 mod admin_webhooks;
+pub mod public_api;
 mod admin_workers;
 mod affiliates;
 mod alerts;
