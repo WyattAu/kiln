@@ -51,7 +51,7 @@ pub async fn list_products(
     let page = i64::from(params.page.unwrap_or(1).max(1));
     let per_page = i64::from(params.per_page.unwrap_or(20).clamp(1, 100));
     let rows: Vec<PublicProduct> = sqlx::query_as(
-        r"SELECT id, slug, name AS title, description, display_price
+        r"SELECT id, slug, name AS title, description, display_price AS price
              FROM products
             WHERE is_active = true
             ORDER BY created_at DESC
