@@ -155,6 +155,7 @@ pub struct EmailGlobals {
     /// Post-order independent-verification links from brand config
     /// ([`EmailBranding::email_verifier_links`]). Empty = the order
     /// confirmation's verification note doesn't render.
+    #[serde(default)]
     pub verifier_links: Vec<EmailNavLink>,
     /// Human-readable payment-methods hint, e.g.
     /// "Pay using Bank Transfer, Cryptocurrency, or Direct Debit."
