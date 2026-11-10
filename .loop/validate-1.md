@@ -1,4 +1,4 @@
-# Validate: iteration 1 — the cycle 13 seal, reconciled and concluded
+# Validate: iteration 1: the cycle 13 seal, reconciled and concluded
 
 Date: 2026-10-29. Plan: verify the cycle 13 seal from artifacts and
 reconcile the ledger. Research revised the scope with fresh findings;
@@ -11,7 +11,7 @@ the revision was honored.
 | research | seal verified from artifacts | gate log exit 0 + tree-unchanged + PASS; loop-state valid at `879942f`; origin checked (no movement at verify time) |
 | research | fresh audit run | ran twice; surfaced the new ERROR, DRIFT growth 3→8→9 (active publisher), DEBT 1→2 |
 | prove | the new formal artifact verified | `accounting-spec` cloned; module compiles via `lake env lean`; 15 theorems, 4 honest sorries (lines 79/88/99/111); lakefile lacks a default target; module header declares the trusted axioms |
-| implement | ERROR fix | `accounting-spec` added to `estate.yml` (area money initially; the parallel session's concurrent edit corrected to research/core with their richer notes — the dedup kept theirs and folded in my verified facts) |
+| implement | ERROR fix | `accounting-spec` added to `estate.yml` (area money initially; the parallel session's concurrent edit corrected to research/core with their richer notes: the dedup kept theirs and folded in my verified facts) |
 | implement | DEBT fix | `crdts-kit = "=1.0.0"` exact pin; `collab_docs` composition tests pass against the published artifact |
 | implement | cycle 13 conclusion | landed in `docs/RESEARCH_LOOP.md` with the seal citation and the fresh-findings addendum |
 | test | schema test added | `scripts/test-estate-yml-schema.py`: 249→251 repos validated positive; mutation check (stripped `area`) caught; wired into the estate-audit workflow |
@@ -26,20 +26,20 @@ supply chain had three genuine defects now fixed at their layers: an
 unresolvable manifest on main, a published lib that does not compile
 under its own declared dependency stack, and a false doc-comment
 claim. The audit's remaining DRIFT (9) is the active publisher's
-mid-landing wave — deferred on the recorded cadence rule, with the
+mid-landing wave: deferred on the recorded cadence rule, with the
 pull-audit-wave order documented.
 
 ## Defects found this iteration
 
 1. estate-integration HEAD manifest unresolvable (parallel session's
-   recon-kit bump vs statement-camt's internal exact pin) — fixed by
+   recon-kit bump vs statement-camt's internal exact pin): fixed by
    the double hold (`bbbc08b`).
 2. webhookkit 2.2.3 published lib does not compile under its own
-   declared hmac 0.13 stack — fixed at source (`480015f`), hold
+   declared hmac 0.13 stack: fixed at source (`480015f`), hold
    documented in the consumer, 2.2.4 publish escalated.
-3. My own dedup surgery initially kept the wrong duplicate block —
+3. My own dedup surgery initially kept the wrong duplicate block : 
    caught by post-fix yaml parse + schema test, corrected.
-4. The audit's GitHub read served a stale CDN edge — worked around
+4. The audit's GitHub read served a stale CDN edge: worked around
    with a direct `gh api` read; the audit script itself may want a
    cache-buster (deferred).
 
@@ -56,7 +56,7 @@ pull-audit-wave order documented.
 ## Loop goal
 
 The plan's "done": a cold reader can trust the cycle 13 conclusion
-because every claim was re-verified this iteration. Achieved — the
+because every claim was re-verified this iteration. Achieved: the
 conclusion is on main with cited artifacts, the fresh findings are
 triaged (two fixed, one deferred on cadence, two escalated), and the
 verification layer itself was extended (the schema test) so the

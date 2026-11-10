@@ -1,4 +1,4 @@
-# Research: iteration 1 — verify the cycle 13 seal, reconcile the ledger
+# Research: iteration 1: verify the cycle 13 seal, reconcile the ledger
 
 Date: 2026-10-29. Every finding below was re-derived from artifacts
 this iteration, not from session memory.
@@ -18,17 +18,17 @@ this iteration, not from session memory.
 Fresh `estate-audit` (engineering-standards@main, pulled) against
 `estate.yml` (248 repos now, +1 since cycle 12):
 
-- **ERROR (1)**: `accounting-spec` — repo exists on GitHub
+- **ERROR (1)**: `accounting-spec`: repo exists on GitHub
   (created 2026-10-29, Lean, default branch `main`, pushed 06:00Z
   today), missing from `estate.yml`. Created by the parallel
   session this morning; the manifest lags.
-- **DRIFT (8)** (was 3): the publisher is actively landing —
+- **DRIFT (8)** (was 3): the publisher is actively landing : 
   `envstack 1.0.1`, `fx-kit 0.1.5`, `oauth-toolkit 0.4.2` published
   TODAY (2026-10-29); `trendkit-core/-profile 0.6.2` (10-28);
   `worker-kit 0.3.2` (10-29). Plus the two known deliberate holds
   (`webhookkit =1.1.2`, lifted on the 2.2.4 publish) and the known
   escalation (`script-gate-kit`, provenance).
-- **DEBT (1)**: `crdts-kit` — consumed by estate-integration
+- **DEBT (1)**: `crdts-kit`: consumed by estate-integration
   (`tests/collab_docs.rs`, RGA convergence) but pinned with a RANGE
   (`crdts-kit = "1.0.0"`, Cargo.toml:155), not an exact `=` pin:
   "nothing proves the published artifact still composes". Fix:
@@ -45,7 +45,7 @@ one-pin, all small):
 1. The `## Cycle 13: concluded` entry, recording the seal
   (finding 1) AND today's fresh findings (finding 2).
 2. The ERROR fix: add `accounting-spec` to `estate.yml` (area:
-   research — it is the Lean accounting-spec repo; status: core —
+   research: it is the Lean accounting-spec repo; status: core : 
    born-blocking Tier-A per its family), committing in
    engineering-standards.
 3. The DEBT fix: `crdts-kit = "1.0.0"` → `crdts-kit = "=1.0.0"` in

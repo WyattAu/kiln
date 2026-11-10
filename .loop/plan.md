@@ -9,7 +9,7 @@ the supply-chain catch (unresolvable manifest, broken published lib),
 the webhookkit 2.2.3 estate-wide bump, the fork rebase onto
 upstream's tip, and the vet store tightened to 1151 tests / 827
 exemptions / 80 fully audited. None of that is recorded as
-"concluded" — the ledger's last structural entry is cycle 12's
+"concluded": the ledger's last structural entry is cycle 12's
 conclusion, then cycle 13 iterations 1-4 and the estate-review
 openings, with no closing section.
 

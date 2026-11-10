@@ -7,8 +7,8 @@ Loop stopped: goal achieved. Date: 2026-10-29.
 | Phase | State | Evidence |
 |---|---|---|
 | plan | done | `.loop/plan.md`; revised once when research invalidated the prove-claims |
-| research | done | `.loop/research.md`: the seal verified from artifacts (gate log exit 0, loop-state valid at `879942f`); the fresh audit's ERROR (accounting-spec unmanifested), DRIFT 8, DEBT (crdts-kit range pin) — all artifact-cited |
-| prove | done | `.loop/prove.md`: `accounting-spec` cloned and verified — compiles via `lake env lean`, 15 theorems with 4 honest sorries (lines 79/88/99/111), lakefile lacks a default target; engine `Omni` spec untouched and sealed |
+| research | done | `.loop/research.md`: the seal verified from artifacts (gate log exit 0, loop-state valid at `879942f`); the fresh audit's ERROR (accounting-spec unmanifested), DRIFT 8, DEBT (crdts-kit range pin): all artifact-cited |
+| prove | done | `.loop/prove.md`: `accounting-spec` cloned and verified: compiles via `lake env lean`, 15 theorems with 4 honest sorries (lines 79/88/99/111), lakefile lacks a default target; engine `Omni` spec untouched and sealed |
 | implement | done | engineering-standards `7064060`+`9d539f8` (manifest entry) and `7baee74` (schema test + CI wiring); estate-integration `1275d17`→`864b7a8` (crdts-kit exact pin); engine `49d5916` (the cycle 13 conclusion) rebased to `0a8f1cb` over the parallel session's MFA fix |
 | test | done | the new schema test (249→251 repos positive, mutation check negative-caught, wired into the estate-audit workflow); estate-integration 464/464; ecom-http 355/355; engineering-standards audit ERROR 0 |
 | validate | done | `.loop/validate-1.md`: every acceptance criterion checked against live state; all four repos pushed and synced |
@@ -79,5 +79,5 @@ are owner-act or publisher-paused:
 - Re-audit a deferral's diagnosis before its retry: two "needs
   Mathlib" walls were mis-diagnoses.
 - The audit reads GitHub; the work happens on the Forgejo: pull the
-  consumer, audit second, wave third — and defer the wave when the
+  consumer, audit second, wave third: and defer the wave when the
   publisher is mid-landing.
