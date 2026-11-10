@@ -76,7 +76,6 @@ pub(crate) mod payments;
 mod paypal;
 pub(crate) mod products;
 mod promo_codes;
-pub mod public_api;
 mod purchase_orders;
 pub(crate) mod push;
 mod realtime;
