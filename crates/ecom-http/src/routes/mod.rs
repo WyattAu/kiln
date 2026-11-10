@@ -1125,6 +1125,9 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/public/products", get(public_api::list_products))
         .route("/public/orders", get(public_api::list_orders))
         .route("/public/orders/{id}", get(public_api::get_order))
+        // Catalog feeds (G-CHANNELS: feed export)
+        .route("/feeds/google-shopping.csv", get(feeds::google_shopping))
+        .route("/feeds/facebook-catalog.csv", get(feeds::facebook_catalog))
         .route(
             "/admin/campaigns/{id}/duplicate",
             post(admin_campaigns::duplicate_campaign),
