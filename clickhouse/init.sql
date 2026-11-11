@@ -1,0 +1,25 @@
+-- ClickHouse mirrors (G-ANALYTICS-02 slice 1).
+-- ReplacingMergeTree(updated_at): re-synced rows from the rolling
+-- window dedupe on merge; queries use FINAL.
+
+CREATE TABLE IF NOT EXISTS orders_mirror
+(
+    id            UUID,
+    order_number  String,
+    status        LowCardinality(String),
+    total         Decimal(10, 2),
+    currency      LowCardinality(String),
+    created_at    DateTime('UTC'),
+    updated_at    DateTime('UTC')
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY id;
+
+CREATE TABLE IF NOT EXISTS page_views_mirror
+(
+    id         UUID,
+    path       String,
+    viewed_at  DateTime('UTC')
+)
+ENGINE = ReplacingMergeTree
+ORDER BY (path, viewed_at, id);

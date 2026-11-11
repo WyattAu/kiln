@@ -33,6 +33,7 @@ mod admin_vendors;
 mod admin_views;
 mod admin_webhooks;
 pub mod feeds;
+mod admin_clickhouse;
 mod content_blocks;
 pub mod public_api;
 mod admin_workers;
@@ -1133,6 +1134,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/pages/{page_key}",
             get(content_blocks::public_page),
+        )
+        .route(
+            "/admin/analytics/clickhouse/status",
+            get(admin_clickhouse::status),
+        )
+        .route(
+            "/admin/analytics/clickhouse/revenue-by-day",
+            get(admin_clickhouse::revenue_by_day),
         )
         .route(
             "/admin/content-blocks",

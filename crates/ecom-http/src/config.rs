@@ -48,6 +48,14 @@ pub struct Config {
     #[arg(long, env = "REDIS_URL", default_value = "")]
     pub redis_url: String,
 
+    /// ClickHouse HTTP base for the analytics plane (empty = disabled).
+    #[arg(long, env = "CLICKHOUSE_URL", default_value = "")]
+    pub clickhouse_url: String,
+
+    /// ClickHouse database for the analytics plane.
+    #[arg(long, env = "CLICKHOUSE_DATABASE", default_value = "analytics")]
+    pub clickhouse_database: String,
+
     /// Admin email used as from-address and invoice brand email.
     #[arg(long, env = "ADMIN_EMAIL", default_value = "")]
     pub admin_email: String,

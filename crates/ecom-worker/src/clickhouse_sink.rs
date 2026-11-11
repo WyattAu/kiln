@@ -1,0 +1,126 @@
+//! ClickHouse sink worker (G-ANALYTICS-02 slice 1).
+//!
+//! Ships a rolling 24h window of orders into the ClickHouse mirror
+//! (`orders_mirror`, ReplacingMergeTree — idempotent re-inserts dedupe
+//! on merge). Disabled unless `CLICKHOUSE_URL` is configured (e.g.
+//! `http://127.0.0.1:8123`); bring ClickHouse up with
+//! `docker compose -f docker-compose.analytics.yml up -d`.
+//!
+//! Page-view mirroring is intentionally deferred: page_views is the
+//! highest-volume table and slice 1 proves the plane with orders only.
+
+use std::time::Duration;
+
+use sqlx::postgres::PgPool;
+
+#[derive(Debug, Clone)]
+pub struct ClickHouseSinkConfig {
+    /// ClickHouse HTTP base (empty string = worker disabled).
+    pub url: String,
+    /// ClickHouse database. Default: `analytics`.
+    pub database: String,
+    /// Sync cycle interval. Default: 60s.
+    pub interval_secs: u64,
+    /// Rolling window re-synced each cycle. Default: 24h.
+    pub window_hours: i64,
+}
+
+impl Default for ClickHouseSinkConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            database: "analytics".to_string(),
+            interval_secs: 60,
+            window_hours: 24,
+        }
+    }
+}
+
+/// The sink worker.
+#[derive(Clone)]
+pub struct ClickHouseSinkWorker {
+    pool: PgPool,
+    config: ClickHouseSinkConfig,
+    client: reqwest::Client,
+}
+
+impl ClickHouseSinkWorker {
+    #[must_use]
+    pub fn new(pool: PgPool, config: ClickHouseSinkConfig) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { pool, config, client }
+    }
+
+    /// Run the sync loop forever (no-op cycle when disabled).
+    pub async fn run(&self) {
+        loop {
+            if self.config.url.trim().is_empty() {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                continue;
+            }
+            if let Err(e) = self.sync_cycle().await {
+                tracing::warn!(error = %e, "clickhouse sink cycle failed");
+            }
+            tokio::time::sleep(Duration::from_secs(
+                self.config.interval_secs.max(1),
+            ))
+            .await;
+        }
+    }
+
+    /// One sync cycle: rolling-window orders → JSONEachRow insert.
+    ///
+    /// # Errors
+    ///
+    /// Propagates store and ClickHouse HTTP failures.
+    pub async fn sync_cycle(&self) -> anyhow::Result<()> {
+        let rows: Vec<(uuid::Uuid, String, String, rust_decimal::Decimal, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            r"SELECT id, order_number, status::text, total,
+                      display_currency, created_at, updated_at
+                 FROM orders
+                WHERE updated_at > now() - ($1 || ' hours')::interval",
+        )
+        .bind(self.config.window_hours)
+        .fetch_all(&self.pool)
+        .await?;
+
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        let mut body = String::new();
+        for (id, order_number, status, total, currency, created_at, updated_at) in &rows {
+            let currency = currency.clone().unwrap_or_else(|| "GBP".to_string());
+            body.push_str(&serde_json::json!({
+                "id": id,
+                "order_number": order_number,
+                "status": status,
+                "total": total.to_string(),
+                "currency": currency,
+                "created_at": created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+                "updated_at": updated_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+            }).to_string());
+            body.push('\n');
+        }
+
+        let stmt = format!(
+            "INSERT INTO {}.orders_mirror FORMAT JSONEachRow",
+            self.config.database
+        );
+        let resp = self
+            .client
+            .post(self.config.url.trim_end_matches('/'))
+            .query(&[("query", stmt)])
+            .body(body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("clickhouse insert returned {}", resp.status());
+        }
+        tracing::info!(rows = rows.len(), "clickhouse sink cycle complete");
+        Ok(())
+    }
+}

@@ -273,6 +273,22 @@ fn spawn_workers(
         let _ = s.run().await;
     });
 
+    // ClickHouse analytics sink (G-ANALYTICS-02): disabled unless
+    // CLICKHOUSE_URL is configured.
+    {
+        let ch = ecom_worker::ClickHouseSinkWorker::new(
+            pool.clone(),
+            ecom_worker::ClickHouseSinkConfig {
+                url: config.clickhouse_url.clone(),
+                database: config.clickhouse_database.clone(),
+                ..Default::default()
+            },
+        );
+        tokio::spawn(async move {
+            let _ = ch.run().await;
+        });
+    }
+
     // Outbound merchant webhook dispatch (G-PLATFORM-01)
     let wh = ecom_worker::WebhookDispatcher::new(
         pool.clone(),
