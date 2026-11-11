@@ -1,3 +1,5 @@
+CREATE DATABASE IF NOT EXISTS analytics;
+
 -- ClickHouse mirrors (G-ANALYTICS-02 slice 1).
 -- ReplacingMergeTree(updated_at): re-synced rows from the rolling
 -- window dedupe on merge; queries use FINAL.
