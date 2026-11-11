@@ -1682,6 +1682,12 @@ pub trait SeoRedirectPort: Send + Sync {
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<seo_redirect_repo::SeoRedirectRow>, i64), sqlx::Error>;
+    /// Public feed of active redirects (source/target/status only).
+    async fn list_active_public(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<seo_redirect_repo::SeoRedirectRow>, sqlx::Error>;
     async fn insert(
         &self,
         input: &seo_redirect_repo::CreateSeoRedirect,

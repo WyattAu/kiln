@@ -12,6 +12,32 @@ use ecom_db::repositories::{
 
 // ── SEO Redirects ────────────────────────────────────────────────
 
+/// GET /api/v1/seo/redirects — public feed of active redirects for
+/// storefront build-time `_redirects` generation (no notes, no auth).
+pub async fn public_redirects(
+    State(state): State<AppState>,
+    Query(q): Query<PaginationParams>,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let limit = i64::from(q.per_page()).clamp(1, 5000);
+    let offset = i64::try_from(q.offset()).unwrap_or(0);
+    let items = state
+        .seo_redirect_repo()
+        .list_active_public(limit, offset)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let items: Vec<serde_json::Value> = items
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "source_path": r.source_path,
+                "target_path": r.target_path,
+                "status_code": r.status_code,
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "data": items })))
+}
+
 pub async fn list_redirects(
     _auth: RequireAdmin,
     State(state): State<AppState>,

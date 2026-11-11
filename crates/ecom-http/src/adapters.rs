@@ -2998,6 +2998,13 @@ impl SeoRedirectPort for SeoRedirectAdapter {
     ) -> Result<(Vec<seo_redirect_repo::SeoRedirectRow>, i64), sqlx::Error> {
         self.repo.list(limit, offset).await
     }
+    async fn list_active_public(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<seo_redirect_repo::SeoRedirectRow>, sqlx::Error> {
+        self.repo.list_active_public(limit, offset).await
+    }
     async fn insert(
         &self,
         input: &seo_redirect_repo::CreateSeoRedirect,

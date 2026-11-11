@@ -1396,6 +1396,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(seo::get_links_for_source),
         )
         // Public: glossary
+        .route("/seo/redirects", get(seo::public_redirects))
         .route("/seo/glossary", get(seo::list_glossary_published))
         .route("/seo/glossary/{slug}", get(seo::get_glossary_term))
         // ── Customer Management ─────────────────────────────────────

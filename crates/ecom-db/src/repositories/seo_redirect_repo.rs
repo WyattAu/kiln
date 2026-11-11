@@ -74,6 +74,25 @@ impl SeoRedirectRepo {
         Ok((items, total.0))
     }
 
+    /// Public feed of active redirects (source/target/status only —
+    /// no notes). Consumed by storefront builds to generate host-level
+    /// `_redirects` files.
+    pub async fn list_active_public(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<SeoRedirectRow>, sqlx::Error> {
+        sqlx::query_as::<_, SeoRedirectRow>(&format!(
+            "SELECT {COLUMNS} FROM seo_redirects
+              WHERE is_active = true
+              ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+        ))
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     pub async fn insert(&self, input: &CreateSeoRedirect) -> Result<SeoRedirectRow, sqlx::Error> {
         sqlx::query_as::<_, SeoRedirectRow>(&format!(
             "INSERT INTO seo_redirects (source_path, target_path, status_code, notes) VALUES ($1, $2, $3, $4) RETURNING {COLUMNS}"
