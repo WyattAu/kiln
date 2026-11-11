@@ -33,6 +33,7 @@ mod admin_vendors;
 mod admin_views;
 mod admin_webhooks;
 pub mod feeds;
+mod content_blocks;
 pub mod public_api;
 mod admin_workers;
 mod affiliates;
@@ -1128,6 +1129,19 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Catalog feeds (G-CHANNELS: feed export)
         .route("/feeds/google-shopping.csv", get(feeds::google_shopping))
         .route("/feeds/facebook-catalog.csv", get(feeds::facebook_catalog))
+        // Content blocks (G-STORE-02 slice 1)
+        .route(
+            "/pages/{page_key}",
+            get(content_blocks::public_page),
+        )
+        .route(
+            "/admin/content-blocks",
+            get(content_blocks::list_blocks).post(content_blocks::create_block),
+        )
+        .route(
+            "/admin/content-blocks/{id}",
+            patch(content_blocks::update_block).delete(content_blocks::delete_block),
+        )
         .route(
             "/admin/campaigns/{id}/duplicate",
             post(admin_campaigns::duplicate_campaign),
