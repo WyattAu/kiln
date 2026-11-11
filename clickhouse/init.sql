@@ -4,7 +4,7 @@ CREATE DATABASE IF NOT EXISTS analytics;
 -- ReplacingMergeTree(updated_at): re-synced rows from the rolling
 -- window dedupe on merge; queries use FINAL.
 
-CREATE TABLE IF NOT EXISTS orders_mirror
+CREATE TABLE IF NOT EXISTS analytics.orders_mirror
 (
     id            UUID,
     order_number  String,
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS orders_mirror
 ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY id;
 
-CREATE TABLE IF NOT EXISTS page_views_mirror
+CREATE TABLE IF NOT EXISTS analytics.page_views_mirror
 (
     id         UUID,
     path       String,
