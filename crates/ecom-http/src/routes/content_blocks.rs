@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
 
-const BLOCK_TYPES: [&str; 3] = ["hero", "rich_text", "cta"];
+const BLOCK_TYPES: [&str; 5] = ["hero", "rich_text", "cta", "product_grid", "testimonials"];
 
 fn opt_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
     if let Some(v) = payload.get(key) {
@@ -38,6 +38,27 @@ fn opt_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
                 "{key} must be a root-relative path or https URL"
             )));
         }
+    }
+    Ok(())
+}
+
+fn req_str_entry(
+    entry: &Value,
+    key: &str,
+    max: usize,
+    index: usize,
+) -> Result<(), CoreError> {
+    let s = entry
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            CoreError::BadRequest(format!("entries[{index}].{key} is required"))
+        })?;
+    if s.len() > max {
+        return Err(CoreError::BadRequest(format!(
+            "entries[{index}].{key} must be at most {max} characters"
+        )));
     }
     Ok(())
 }
@@ -112,9 +133,40 @@ pub fn validate_payload(block_type: &str, payload: &Value) -> Result<(), CoreErr
                 ));
             }
         }
+        "product_grid" => {
+            opt_str(payload, "title", 200)?;
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(4);
+            if !(1..=12).contains(&limit) {
+                return Err(CoreError::BadRequest(
+                    "limit must be between 1 and 12".into(),
+                ));
+            }
+        }
+        "testimonials" => {
+            opt_str(payload, "title", 200)?;
+            let Some(entries) = payload.get("entries").and_then(Value::as_array)
+            else {
+                return Err(CoreError::BadRequest(
+                    "entries is required (array of {author, text})".into(),
+                ));
+            };
+            if entries.is_empty() || entries.len() > 10 {
+                return Err(CoreError::BadRequest(
+                    "entries must have 1..=10 items".into(),
+                ));
+            }
+            for (i, entry) in entries.iter().enumerate() {
+                req_str_entry(entry, "author", 100, i)?;
+                req_str_entry(entry, "text", 1000, i)?;
+            }
+        }
         other => {
             return Err(CoreError::BadRequest(format!(
-                "unknown block_type '{other}' (allowed: hero, rich_text, cta)"
+                "unknown block_type '{other}' (allowed: hero, rich_text, cta, \
+                 product_grid, testimonials)"
             )));
         }
     }
