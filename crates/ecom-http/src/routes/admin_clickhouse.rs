@@ -35,9 +35,12 @@ async fn ch_query(
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
         return Err(CoreError::Internal(anyhow::anyhow!(
-            "clickhouse returned {}",
-            resp.status()
+            "clickhouse returned {}: {}",
+            status,
+            body.chars().take(300).collect::<String>()
         )));
     }
     resp.text()
