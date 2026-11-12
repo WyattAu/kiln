@@ -1140,6 +1140,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(admin_clickhouse::status),
         )
         .route(
+            "/admin/analytics/clickhouse/top-page-types",
+            get(admin_clickhouse::top_page_types),
+        )
+        .route(
             "/admin/analytics/clickhouse/revenue-by-day",
             get(admin_clickhouse::revenue_by_day),
         )

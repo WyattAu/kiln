@@ -78,6 +78,53 @@ pub struct RevenueByDayQuery {
     pub days: Option<u32>,
 }
 
+/// GET /api/v1/admin/analytics/clickhouse/top-page-types — CH-backed
+/// view counts by page type (the ingestion-breadth proof for the plane).
+#[derive(Debug, Deserialize)]
+pub struct DaysQuery {
+    pub days: Option<u32>,
+}
+
+pub async fn top_page_types(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    Query(q): Query<DaysQuery>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let Some(base) = ch_base(&state) else {
+        return Ok(Json(ApiResponse::ok(json!({
+            "enabled": false,
+            "page_types": [],
+        }))));
+    };
+    let days = q.days.unwrap_or(30).clamp(1, 365);
+    let database = state.config().clickhouse_database.clone();
+    let client = reqwest::Client::new();
+    let stmt = format!(
+        "SELECT page_type, count() AS views \
+         FROM page_views_mirror FINAL \
+         WHERE created_at >= now() - INTERVAL {days} DAY \
+         GROUP BY page_type ORDER BY views DESC LIMIT 10",
+    );
+    let raw = ch_query(&client, &base, &database, &stmt)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let page_types: Vec<Value> = raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let parts: Vec<&str> = l.split('\t').collect();
+            json!({
+                "page_type": parts.first().copied().unwrap_or(""),
+                "views": parts.get(1).copied().unwrap_or("0"),
+            })
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(json!({
+        "enabled": true,
+        "page_types": page_types,
+    }))))
+}
+
 /// GET /api/v1/admin/analytics/clickhouse/revenue-by-day
 pub async fn revenue_by_day(
     _auth: RequireAdmin,
