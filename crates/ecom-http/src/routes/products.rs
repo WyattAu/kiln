@@ -512,6 +512,7 @@ pub async fn get_product_by_slug_full(
                 expiry_date: row.expiry_date,
                 status: batch_status.clone(),
                 lot_number: row.lot_number.clone(),
+                purity: row.purity,
                 purity_coa_url: row.purity_coa_url.clone(),
                 heavy_metals_coa_url: row.heavy_metals_coa_url.clone(),
                 endotoxin_coa_url: row.endotoxin_coa_url.clone(),
@@ -696,6 +697,8 @@ pub struct BatchInfo {
     /// Wave 4 / Task 9 — public certificate-of-analysis URLs surfaced
     /// through the /api/v1/products/{slug}/full endpoint so the public
     /// product page can render batch cards with download links.
+    /// HPLC assay purity value, when published (e.g. 99.2 = 99.2%).
+    pub purity: Option<rust_decimal::Decimal>,
     pub purity_coa_url: Option<String>,
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,

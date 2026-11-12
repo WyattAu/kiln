@@ -2116,7 +2116,7 @@ impl ProductRepo {
                 b.id as batch_id, b.batch_number, b.quantity, b.remaining_quantity,
                 b.cost_price, b.manufacturing_date, b.expiry_date,
                 b.status::text as batch_status, b.lot_number,
-                b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url,
+                b.purity, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url,
                 b.constituent_label,
                 b.constituents
                FROM products p
@@ -2447,6 +2447,7 @@ pub struct VariantBatchRow {
     pub expiry_date: Option<chrono::NaiveDate>,
     pub batch_status: Option<String>,
     pub lot_number: Option<String>,
+    pub purity: Option<Decimal>,
     pub purity_coa_url: Option<String>,
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,

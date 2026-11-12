@@ -21,6 +21,9 @@ pub struct BatchRow {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub lot_number: Option<String>,
+    /// HPLC assay purity (e.g. 99.2 = 99.2%). Owner-loaded from the
+    /// published certificate; NULL until entered.
+    pub purity: Option<Decimal>,
     pub purity_coa_url: Option<String>,
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,
@@ -101,6 +104,7 @@ pub struct CreateBatch {
     pub notes: Option<String>,
     pub manufacturer: Option<String>,
     pub manufacturing_facility: Option<String>,
+    pub purity: Option<Decimal>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +120,7 @@ pub struct UpdateBatch {
     pub notes: Option<String>,
     pub manufacturer: Option<String>,
     pub manufacturing_facility: Option<String>,
+    pub purity: Option<Decimal>,
     pub purity_coa_url: Option<String>,
     pub heavy_metals_coa_url: Option<String>,
     pub endotoxin_coa_url: Option<String>,
@@ -162,7 +167,7 @@ impl BatchRepo {
         // $9=limit, $10=offset.
         const LIST_ACTIVE: &str = "SELECT b.id, b.batch_number, b.product_variant_id, b.quantity, b.remaining_quantity, \
                     b.cost_price, b.manufacturing_date, b.expiry_date, b.status::text, b.notes, \
-                    b.created_at, b.updated_at, b.lot_number, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
+                    b.created_at, b.updated_at, b.lot_number, b.purity, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
                     b.manufacturer, b.manufacturing_facility, b.test_methods, b.certificates, b.constituents, b.status_history, b.deleted_at, \
                     p.name AS product_name, pv.name AS variant_name, pv.sku AS variant_sku \
              FROM batches b \
@@ -188,7 +193,7 @@ impl BatchRepo {
              LIMIT $9 OFFSET $10";
         const LIST_ALL: &str = "SELECT b.id, b.batch_number, b.product_variant_id, b.quantity, b.remaining_quantity, \
                     b.cost_price, b.manufacturing_date, b.expiry_date, b.status::text, b.notes, \
-                    b.created_at, b.updated_at, b.lot_number, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
+                    b.created_at, b.updated_at, b.lot_number, b.purity, b.purity_coa_url, b.heavy_metals_coa_url, b.endotoxin_coa_url, \
                     b.manufacturer, b.manufacturing_facility, b.test_methods, b.certificates, b.constituents, b.status_history, b.deleted_at, \
                     p.name AS product_name, pv.name AS variant_name, pv.sku AS variant_sku \
              FROM batches b \
@@ -282,7 +287,7 @@ impl BatchRepo {
         let sql = format!(
             "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                       cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at \
                FROM batches WHERE id = $1 {filter}"
         );
@@ -296,7 +301,7 @@ impl BatchRepo {
         sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
@@ -320,11 +325,11 @@ impl BatchRepo {
         let row = sqlx::query_as::<_, BatchRow>(
             r"INSERT INTO batches (batch_number, product_variant_id, quantity, remaining_quantity,
                                      cost_price, manufacturing_date, expiry_date, notes,
-                                     manufacturer, manufacturing_facility)
-               VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)
+                                     manufacturer, manufacturing_facility, purity)
+               VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10)
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
-                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                          manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at",
         )
         .bind(&input.batch_number)
@@ -336,6 +341,7 @@ impl BatchRepo {
         .bind(&input.notes)
         .bind(&input.manufacturer)
         .bind(&input.manufacturing_facility)
+        .bind(input.purity)
         .fetch_one(&self.pool)
         .await?;
 
@@ -373,11 +379,12 @@ impl BatchRepo {
                certificates = COALESCE($17::jsonb, certificates),
                constituents = COALESCE($18::jsonb, constituents),
                product_variant_id = COALESCE($19, product_variant_id),
+               purity = COALESCE($20, purity),
                updated_at = now()
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
-                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                          manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at",
         )
         .bind(id)
@@ -399,6 +406,7 @@ impl BatchRepo {
         .bind(input.certificates.as_ref().map(ToString::to_string))
         .bind(input.constituents.as_ref().map(ToString::to_string))
         .bind(input.product_variant_id)
+        .bind(input.purity)
         .fetch_one(&self.pool)
         .await?;
 
@@ -407,7 +415,7 @@ impl BatchRepo {
         let row = sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches WHERE id = $1",
         )
@@ -505,7 +513,7 @@ impl BatchRepo {
         let sql = format!(
             "SELECT id, batch_number, product_variant_id, quantity, remaining_quantity, \
                       cost_price, manufacturing_date, expiry_date, status::text, notes, \
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url, \
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at \
                FROM batches WHERE id = $1 {filter}"
         );
@@ -535,7 +543,7 @@ impl BatchRepo {
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
-                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                          manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at",
         )
         .bind(batch_id)
@@ -610,7 +618,7 @@ impl BatchRepo {
         sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches WHERE product_variant_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC",
         )
@@ -624,7 +632,7 @@ impl BatchRepo {
         sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
@@ -642,7 +650,7 @@ impl BatchRepo {
         sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
@@ -661,7 +669,7 @@ impl BatchRepo {
         sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
@@ -739,7 +747,7 @@ impl BatchRepo {
             r"UPDATE batches SET {column} = $1, updated_at = now() WHERE id = $2 AND deleted_at IS NULL
                RETURNING id, batch_number, product_variant_id, quantity, remaining_quantity,
                          cost_price, manufacturing_date, expiry_date, status::text, notes,
-                         created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                         created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                          manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at"
         );
         sqlx::query_as::<_, BatchRow>(&sql)
@@ -756,7 +764,7 @@ impl BatchRepo {
         let rows = sqlx::query_as::<_, BatchRow>(
             r"SELECT id, batch_number, product_variant_id, quantity, remaining_quantity,
                       cost_price, manufacturing_date, expiry_date, status::text, notes,
-                      created_at, updated_at, lot_number, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
+                      created_at, updated_at, lot_number, purity, purity_coa_url, heavy_metals_coa_url, endotoxin_coa_url,
                       manufacturer, manufacturing_facility, test_methods, certificates, constituents, status_history, deleted_at
                FROM batches
                WHERE status = 'active'
@@ -818,6 +826,7 @@ impl BatchRepo {
                       pv.name AS variant_name,
                       b.manufacturing_date,
                       b.expiry_date,
+                      b.purity,
                       b.purity_coa_url,
                       b.heavy_metals_coa_url,
                       b.endotoxin_coa_url,
@@ -895,6 +904,8 @@ pub struct BatchLookupRow {
     pub manufacturing_date: Option<chrono::NaiveDate>,
     /// Expiry date.
     pub expiry_date: Option<chrono::NaiveDate>,
+    /// HPLC assay purity value, when published (e.g. 99.2 = 99.2%).
+    pub purity: Option<Decimal>,
     /// Purity analysis certificate URL.
     pub purity_coa_url: Option<String>,
     /// Heavy metals analysis certificate URL.

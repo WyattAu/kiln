@@ -39,6 +39,8 @@ pub struct BatchLookupResponse {
     pub manufacturing_date: Option<String>,
     /// Expiry date (ISO 8601).
     pub expiry_date: Option<String>,
+    /// HPLC assay purity value, when published (e.g. 99.2 = 99.2%).
+    pub purity: Option<rust_decimal::Decimal>,
     /// Purity analysis certificate URL.
     pub purity_coa_url: Option<String>,
     /// Heavy metals analysis certificate URL.
@@ -59,6 +61,7 @@ impl From<ecom_db::repositories::batch_repo::BatchLookupRow> for BatchLookupResp
                 .manufacturing_date
                 .map(|d| d.format("%Y-%m-%d").to_string()),
             expiry_date: row.expiry_date.map(|d| d.format("%Y-%m-%d").to_string()),
+            purity: row.purity,
             purity_coa_url: row.purity_coa_url,
             heavy_metals_coa_url: row.heavy_metals_coa_url,
             endotoxin_coa_url: row.endotoxin_coa_url,

@@ -1105,6 +1105,10 @@ pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // query). No migration ever created this column — fresh databases
         // 500'd every product detail page. Idempotent, no-op where present.
         "ALTER TABLE batches ADD COLUMN IF NOT EXISTS constituent_label TEXT",
+        // ── v1.108.0 batches.purity (HPLC assay value from the lab
+        // certificate; surfaced on /full batch cards, batches/lookup, and
+        // the certifications index). Twin of 1794500000_batch_purity.
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS purity NUMERIC(5, 2)",
         // fx_rates_snapshot table (from 1785612001_fx_rates_snapshot)
         "CREATE TABLE IF NOT EXISTS fx_rates_snapshot (
             source TEXT NOT NULL,
