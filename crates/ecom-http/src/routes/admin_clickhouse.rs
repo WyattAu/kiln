@@ -99,7 +99,7 @@ pub async fn revenue_by_day(
          FROM orders_mirror FINAL \
          WHERE status IN ('paid', 'processing', 'shipped', 'delivered') \
            AND created_at >= now() - INTERVAL {days} DAY \
-         GROUP BY day ORDER BY day WITH FILL SKIP FILL FOR 0..{days}",
+         GROUP BY day ORDER BY day",
     );
     let raw = ch_query(&client, &base, &database, &stmt)
         .await
