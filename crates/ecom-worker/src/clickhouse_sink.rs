@@ -71,12 +71,60 @@ impl ClickHouseSinkWorker {
         }
     }
 
-    /// One sync cycle: rolling-window orders → JSONEachRow insert.
+    /// One sync cycle: rolling-window orders + page views → JSONEachRow
+    /// inserts. Idempotent (ReplacingMergeTree dedupes on merge).
     ///
     /// # Errors
     ///
     /// Propagates store and ClickHouse HTTP failures.
     pub async fn sync_cycle(&self) -> anyhow::Result<()> {
+        self.sync_orders().await?;
+        self.sync_page_views().await?;
+        Ok(())
+    }
+
+    /// Rolling-window page views.
+    async fn sync_page_views(&self) -> anyhow::Result<()> {
+        let rows: Vec<(uuid::Uuid, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            r"SELECT id, page_type, created_at
+                 FROM page_views
+                WHERE created_at > now() - ($1 || ' hours')::interval",
+        )
+        .bind(self.config.window_hours)
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut body = String::new();
+        for (id, page_type, created_at) in &rows {
+            body.push_str(&serde_json::json!({
+                "id": id,
+                "page_type": page_type,
+                "created_at": created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+            }).to_string());
+            body.push('\n');
+        }
+        let stmt = format!(
+            "INSERT INTO {}.page_views_mirror FORMAT JSONEachRow",
+            self.config.database
+        );
+        let resp = self
+            .client
+            .post(self.config.url.trim_end_matches('/'))
+            .query(&[("query", stmt)])
+            .body(body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("clickhouse page-view insert returned {}", resp.status());
+        }
+        tracing::info!(rows = rows.len(), "clickhouse page-view sink cycle complete");
+        Ok(())
+    }
+
+    /// Rolling-window orders.
+    async fn sync_orders(&self) -> anyhow::Result<()> {
         let rows: Vec<(uuid::Uuid, String, String, rust_decimal::Decimal, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
             r"SELECT id, order_number, status::text, total,
                       display_currency, created_at, updated_at

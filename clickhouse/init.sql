@@ -20,8 +20,8 @@ ORDER BY id;
 CREATE TABLE IF NOT EXISTS analytics.page_views_mirror
 (
     id         UUID,
-    path       String,
-    viewed_at  DateTime('UTC')
+    page_type  LowCardinality(String),
+    created_at DateTime('UTC')
 )
 ENGINE = ReplacingMergeTree
-ORDER BY (path, viewed_at, id);
+ORDER BY (id, created_at);
