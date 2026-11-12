@@ -28,8 +28,10 @@ async fn ch_query(
     database: &str,
     stmt: &str,
 ) -> Result<String, CoreError> {
+    // GET, not POST: ClickHouse rejects bodyless POSTs with 411
+    // Length Required (queries carry no body).
     let resp = client
-        .post(base)
+        .get(base)
         .query(&[("query", stmt), ("database", database)])
         .send()
         .await
