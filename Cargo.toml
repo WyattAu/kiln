@@ -108,6 +108,8 @@ bip39 = "2.1"
 bip32 = "0.5"
 secp256k1 = { version = "0.29", features = ["rand-std", "global-context"] }
 sha2 = "0.10"
+# OSINT recon (admin domain lookup): DNS via DoH (Cloudflare JSON API)
+# through reqwest — no native DNS stack dependency.
 
 ring = "0.17"
 sha3 = "0.10"

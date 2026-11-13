@@ -34,6 +34,7 @@ mod admin_views;
 mod admin_webhooks;
 pub mod feeds;
 mod admin_clickhouse;
+mod admin_osint;
 mod content_blocks;
 pub mod public_api;
 mod admin_workers;
@@ -1410,6 +1411,9 @@ fn api_v1(state: AppState) -> Router<AppState> {
         )
         // Public: glossary
         .route("/seo/redirects", get(seo::public_redirects))
+        .route("/seo/sitemap.xml", get(seo::sitemap_xml))
+        .route("/seo/robots.txt", get(seo::robots_txt))
+        .route("/admin/osint/domain", get(admin_osint::domain_recon))
         .route("/seo/glossary", get(seo::list_glossary_published))
         .route("/seo/glossary/{slug}", get(seo::get_glossary_term))
         // ── Customer Management ─────────────────────────────────────

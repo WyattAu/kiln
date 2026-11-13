@@ -1,4 +1,5 @@
 use axum::Json;
+use axum::response::IntoResponse;
 use axum::extract::{Path, Query, State};
 use uuid::Uuid;
 
@@ -9,6 +10,59 @@ use ecom_core::{ApiResponse, CoreError, PaginationParams};
 use ecom_db::repositories::{
     seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
 };
+
+// ── Sitemap + robots ─────────────────────────────────────────────
+
+/// GET /api/v1/seo/sitemap.xml — product sitemap for search engines.
+pub async fn sitemap_xml(
+    State(state): State<AppState>,
+) -> Result<axum::response::Response, CoreError> {
+    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let products: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        r"SELECT slug, updated_at FROM products WHERE is_active = true ORDER BY slug",
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    xml.push_str(&format!("  <url><loc>{base}/</loc></url>\n"));
+    for (slug, updated) in products {
+        let lastmod = updated
+            .map(|t| t.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        xml.push_str(&format!(
+            "  <url><loc>{base}/products/{slug}</loc>{}</url>\n",
+            if lastmod.is_empty() {
+                String::new()
+            } else {
+                format!("<lastmod>{lastmod}</lastmod>")
+            }
+        ));
+    }
+    xml.push_str("</urlset>\n");
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+        xml,
+    )
+        .into_response())
+}
+
+/// GET /api/v1/seo/robots.txt — allow all + sitemap pointer.
+pub async fn robots_txt(
+    State(state): State<AppState>,
+) -> Result<axum::response::Response, CoreError> {
+    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let body = format!(
+        "User-agent: *\nAllow: /\n\nSitemap: {base}/api/v1/seo/sitemap.xml\n"
+    );
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        body,
+    )
+        .into_response())
+}
 
 // ── SEO Redirects ────────────────────────────────────────────────
 
