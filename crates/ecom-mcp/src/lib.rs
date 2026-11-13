@@ -28,7 +28,7 @@
 //!
 //! # async fn demo(catalog: Arc<dyn AgentCatalogPort>) -> Result<(), Box<dyn std::error::Error>> {
 //! let server = CommerceServer::new_read_only(catalog);
-//! let service = rmcp::service::ServerHandler::get_info(&server);
+//! let service = rmcp::ServerHandler::get_info(&server);
 //! # let _ = service;
 //! # Ok(())
 //! # }
