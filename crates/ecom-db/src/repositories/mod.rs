@@ -55,6 +55,7 @@ pub mod stripe_repo;
 pub mod subscription_repo;
 pub mod tax_repo;
 pub mod content_block_repo;
+pub mod marketplace_repo;
 pub mod theme_repo;
 pub mod tier_pricing_repo;
 pub mod user_repo;

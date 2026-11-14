@@ -34,8 +34,10 @@ mod admin_views;
 mod admin_webhooks;
 pub mod feeds;
 mod admin_clickhouse;
+mod admin_marketplace;
 mod admin_osint;
 mod content_blocks;
+mod integration_auth;
 pub mod public_api;
 mod admin_workers;
 mod affiliates;
@@ -1130,6 +1132,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/public/orders/{id}", get(public_api::get_order))
         // Catalog feeds (G-CHANNELS: feed export)
         .route("/feeds/google-shopping.csv", get(feeds::google_shopping))
+        .route("/oauth/token", post(integration_auth::oauth_token))
         .route("/feeds/facebook-catalog.csv", get(feeds::facebook_catalog))
         // Content blocks (G-STORE-02 slice 1)
         .route(
@@ -1139,6 +1142,18 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route(
             "/admin/analytics/clickhouse/status",
             get(admin_clickhouse::status),
+        )
+        .route(
+            "/admin/marketplace/apps",
+            get(admin_marketplace::list_apps).post(admin_marketplace::create_app),
+        )
+        .route(
+            "/admin/marketplace/apps/{id}",
+            delete(admin_marketplace::delete_app),
+        )
+        .route(
+            "/admin/marketplace/apps/{id}/rotate",
+            post(admin_marketplace::rotate_secret),
         )
         .route(
             "/admin/analytics/clickhouse/top-page-types",
@@ -1414,6 +1429,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/seo/sitemap.xml", get(seo::sitemap_xml))
         .route("/seo/robots.txt", get(seo::robots_txt))
         .route("/admin/osint/domain", get(admin_osint::domain_recon))
+        .route("/admin/osint/subdomains", get(admin_osint::subdomains))
         .route("/seo/glossary", get(seo::list_glossary_published))
         .route("/seo/glossary/{slug}", get(seo::get_glossary_term))
         // ── Customer Management ─────────────────────────────────────

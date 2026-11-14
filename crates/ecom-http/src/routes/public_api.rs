@@ -15,7 +15,7 @@ use ecom_core::{ApiResponse, CoreError};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
-use crate::middleware::auth::ApiKeyAuth;
+use crate::routes::integration_auth::IntegrationAuth;
 use crate::state::AppState;
 
 /// Public product shape: catalog fields only, no cost/vendor internals.
@@ -43,7 +43,7 @@ pub struct PublicProduct {
     )
 )]
 pub async fn list_products(
-    key: ApiKeyAuth,
+    key: IntegrationAuth,
     State(state): State<AppState>,
     Query(params): Query<Pagination>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
@@ -110,7 +110,7 @@ pub struct PublicOrder {
     )
 )]
 pub async fn list_orders(
-    key: ApiKeyAuth,
+    key: IntegrationAuth,
     State(state): State<AppState>,
     Query(params): Query<OrderQuery>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
@@ -168,7 +168,7 @@ pub struct OrderQuery {
     )
 )]
 pub async fn get_order(
-    key: ApiKeyAuth,
+    key: IntegrationAuth,
     State(state): State<AppState>,
     Path(id): Path<uuid::Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
