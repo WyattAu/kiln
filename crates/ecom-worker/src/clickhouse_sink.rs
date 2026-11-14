@@ -79,7 +79,56 @@ impl ClickHouseSinkWorker {
     /// Propagates store and ClickHouse HTTP failures.
     pub async fn sync_cycle(&self) -> anyhow::Result<()> {
         self.sync_orders().await?;
+        self.sync_order_items().await?;
         self.sync_page_views().await?;
+        Ok(())
+    }
+
+    /// Rolling-window order line items (joined with their order for
+    /// status), for CH-side product aggregations.
+    async fn sync_order_items(&self) -> anyhow::Result<()> {
+        let rows: Vec<(uuid::Uuid, String, String, rust_decimal::Decimal, i32, String)> = sqlx::query_as(
+            r"SELECT oi.order_id, oi.product_name, oi.variant_name,
+                      oi.price, oi.quantity, o.status::text
+                 FROM order_items oi
+                 JOIN orders o ON o.id = oi.order_id
+                WHERE o.updated_at > now() - ($1 || ' hours')::interval",
+        )
+        .bind(self.config.window_hours)
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let mut body = String::new();
+        for (order_id, product_name, variant_name, price, quantity, status) in &rows {
+            body.push_str(&serde_json::json!({
+                "order_id": order_id,
+                "product_name": product_name,
+                "variant_name": variant_name,
+                "price": price.to_string(),
+                "quantity": quantity,
+                "status": status,
+                "synced_at": now,
+            }).to_string());
+            body.push('\n');
+        }
+        let stmt = format!(
+            "INSERT INTO {}.order_items_mirror FORMAT JSONEachRow",
+            self.config.database
+        );
+        let resp = self
+            .client
+            .post(self.config.url.trim_end_matches('/'))
+            .query(&[("query", stmt)])
+            .body(body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("clickhouse line-item insert returned {}", resp.status());
+        }
+        tracing::info!(rows = rows.len(), "clickhouse line-item sink cycle complete");
         Ok(())
     }
 
