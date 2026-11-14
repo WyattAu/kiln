@@ -11,69 +11,6 @@ use ecom_db::repositories::{
     seo_backlink_repo, seo_glossary_repo, seo_internal_link_repo, seo_redirect_repo,
 };
 
-// ── Sitemap + robots ─────────────────────────────────────────────
-
-/// GET /api/v1/seo/sitemap.xml — product sitemap for search engines.
-pub async fn sitemap_xml(
-    State(state): State<AppState>,
-) -> Result<axum::response::Response, CoreError> {
-    let base = state.config().public_base_url.trim_end_matches('/').to_string();
-    let products: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
-        r"SELECT slug, updated_at FROM products WHERE is_active = true ORDER BY slug",
-    )
-    .fetch_all(state.pool())
-    .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
-    );
-    xml.push_str(&format!("  <url><loc>{base}/</loc></url>\n"));
-    let entry = |loc: String, lastmod: Option<String>| {
-        format!(
-            "  <url><loc>{loc}</loc>{}</url>\n",
-            lastmod
-                .map(|m| format!("<lastmod>{m}</lastmod>"))
-                .unwrap_or_default()
-        )
-    };
-    for (slug, updated) in products {
-        xml.push_str(&entry(format!("{base}/products/{slug}"), updated.map(|t| t.format("%Y-%m-%d").to_string())));
-    }
-    // Blog posts with a published_at stamp.
-    let posts: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
-        r"SELECT slug, updated_at FROM blog_posts
-            WHERE published_at IS NOT NULL AND published_at <= now()
-            ORDER BY slug",
-    )
-    .fetch_all(state.pool())
-    .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
-    for (slug, updated) in posts {
-        xml.push_str(&entry(format!("{base}/blog/{slug}"), updated.map(|t| t.format("%Y-%m-%d").to_string())));
-    }
-    xml.push_str("</urlset>\n");
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/xml; charset=utf-8")],
-        xml,
-    )
-        .into_response())
-}
-
-/// GET /api/v1/seo/robots.txt — allow all + sitemap pointer.
-pub async fn robots_txt(
-    State(state): State<AppState>,
-) -> Result<axum::response::Response, CoreError> {
-    let base = state.config().public_base_url.trim_end_matches('/').to_string();
-    let body = format!(
-        "User-agent: *\nAllow: /\n\nSitemap: {base}/api/v1/seo/sitemap.xml\n"
-    );
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        body,
-    )
-        .into_response())
-}
-
 // ── SEO Redirects ────────────────────────────────────────────────
 
 /// GET /api/v1/seo/redirects — public feed of active redirects for
@@ -453,4 +390,107 @@ mod tests {
         assert_eq!(filter.min_da, Some(40));
         assert!(filter.source_domain.is_none());
     }
+}
+
+// ── Sitemap + robots ─────────────────────────────────────────────
+
+/// GET /api/v1/seo/sitemap.xml — product + blog sitemap with hreflang
+/// alternates (default locale unprefixed, others under /{locale}/).
+pub async fn sitemap_xml(
+    State(state): State<AppState>,
+) -> Result<axum::response::Response, CoreError> {
+    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let locs = state.brand_config().localization.enabled_locales.clone();
+    let default_locale = state.brand_config().localization.default_locale.clone();
+    let alt_prefixes: Vec<(String, String)> = locs
+        .iter()
+        .map(|l| {
+            if *l == default_locale {
+                (l.clone(), String::new())
+            } else {
+                (l.clone(), l.clone())
+            }
+        })
+        .collect();
+
+    let header = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" ",
+        "xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n",
+    );
+    let mut xml = String::from(header);
+
+    let entry =
+        |loc: String, lastmod: Option<String>, alts: &[(String, String)]| {
+            let mut url = format!("  <url><loc>{loc}</loc>");
+            for (lang, prefix) in alts {
+                let alt = if prefix.is_empty() {
+                    loc.clone()
+                } else {
+                    loc.replace(&format!("{base}/"), &format!("{base}/{prefix}/"))
+                };
+                url.push_str(&format!(
+                    "<xhtml:link rel=\"alternate\" hreflang=\"{lang}\" href=\"{alt}\"/>"
+                ));
+            }
+            if let Some(m) = lastmod {
+                url.push_str(&format!("<lastmod>{m}</lastmod>"));
+            }
+            url.push_str("</url>\n");
+            url
+        };
+
+    let root_alts: Vec<(String, String)> = alt_prefixes.clone();
+    xml.push_str(&entry(format!("{base}/"), None, &root_alts));
+
+    let products: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        r"SELECT slug, updated_at FROM products WHERE is_active = true ORDER BY slug",
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    for (slug, updated) in products {
+        let lastmod = updated.map(|t| t.format("%Y-%m-%d").to_string());
+        xml.push_str(&entry(
+            format!("{base}/products/{slug}"),
+            lastmod,
+            &alt_prefixes,
+        ));
+    }
+
+    let posts: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        r"SELECT slug, updated_at FROM blog_posts
+            WHERE published_at IS NOT NULL AND published_at <= now()
+            ORDER BY slug",
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    for (slug, updated) in posts {
+        let lastmod = updated.map(|t| t.format("%Y-%m-%d").to_string());
+        xml.push_str(&entry(format!("{base}/blog/{slug}"), lastmod, &alt_prefixes));
+    }
+
+    xml.push_str("</urlset>\n");
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+        xml,
+    )
+        .into_response())
+}
+
+/// GET /api/v1/seo/robots.txt — allow all + sitemap pointer.
+pub async fn robots_txt(
+    State(state): State<AppState>,
+) -> Result<axum::response::Response, CoreError> {
+    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let mut body = String::from("User-agent: *\nAllow: /\n\n");
+    body.push_str(&format!(
+        "Sitemap: {base}/api/v1/seo/sitemap.xml\n"
+    ));
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        body,
+    )
+        .into_response())
 }
