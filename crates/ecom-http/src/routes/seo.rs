@@ -28,18 +28,28 @@ pub async fn sitemap_xml(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
     );
     xml.push_str(&format!("  <url><loc>{base}/</loc></url>\n"));
+    let entry = |loc: String, lastmod: Option<String>| {
+        format!(
+            "  <url><loc>{loc}</loc>{}</url>\n",
+            lastmod
+                .map(|m| format!("<lastmod>{m}</lastmod>"))
+                .unwrap_or_default()
+        )
+    };
     for (slug, updated) in products {
-        let lastmod = updated
-            .map(|t| t.format("%Y-%m-%d").to_string())
-            .unwrap_or_default();
-        xml.push_str(&format!(
-            "  <url><loc>{base}/products/{slug}</loc>{}</url>\n",
-            if lastmod.is_empty() {
-                String::new()
-            } else {
-                format!("<lastmod>{lastmod}</lastmod>")
-            }
-        ));
+        xml.push_str(&entry(format!("{base}/products/{slug}"), updated.map(|t| t.format("%Y-%m-%d").to_string())));
+    }
+    // Blog posts with a published_at stamp.
+    let posts: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        r"SELECT slug, updated_at FROM blog_posts
+            WHERE published_at IS NOT NULL AND published_at <= now()
+            ORDER BY slug",
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+    for (slug, updated) in posts {
+        xml.push_str(&entry(format!("{base}/blog/{slug}"), updated.map(|t| t.format("%Y-%m-%d").to_string())));
     }
     xml.push_str("</urlset>\n");
     Ok((

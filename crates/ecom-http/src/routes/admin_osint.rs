@@ -24,6 +24,7 @@ pub struct ReconRequest {
 #[derive(Debug, Serialize)]
 struct DnsSection {
     a: Vec<String>,
+    ptr: Vec<String>,
     mx: Vec<String>,
     ns: Vec<String>,
     txt: Vec<String>,
@@ -125,16 +126,33 @@ pub async fn domain_recon(
         let ns_answer = doh(&client, &domain, "NS").await.unwrap_or(Value::Null);
         let txt_answer = doh(&client, &domain, "TXT").await.unwrap_or(Value::Null);
 
+        let ptr_answer = {
+            let first = answer_values(&a_answer).first().cloned();
+            match first {
+                Some(ip) => {
+                    let arpa: String = format!(
+                        "{}.in-addr.arpa",
+                        ip.split('.').rev().collect::<Vec<_>>().join(".")
+                    );
+                    match doh(&client, &arpa, "PTR").await {
+                        Some(v) => answer_values(&v),
+                        None => Vec::new(),
+                    }
+                }
+                None => Vec::new(),
+            }
+        };
         DnsSection {
             a: answer_values(&a_answer),
+            ptr: ptr_answer,
             mx: answer_values(&mx_answer),
             ns: answer_values(&ns_answer),
             txt: answer_values(&txt_answer),
         }
     };
 
-    // ── HTTP fingerprint ────────────────────────────────
-    let http = {
+    // ── HTTP fingerprint + security-header posture ──────
+    let (http, security) = {
         let resp = client
             .get(format!("https://{domain}/"))
             .header("User-Agent", "ecom-osint/0.1")
@@ -155,6 +173,21 @@ pub async fn domain_recon(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_string();
+                // Security-header posture: present/absent per header.
+                let mut security = serde_json::Map::new();
+                for header in [
+                    "strict-transport-security",
+                    "content-security-policy",
+                    "x-frame-options",
+                    "x-content-type-options",
+                    "referrer-policy",
+                    "permissions-policy",
+                ] {
+                    security.insert(
+                        header.to_string(),
+                        json!(r.headers().contains_key(header)),
+                    );
+                }
                 let snippet = r.text().await.unwrap_or_default();
                 let title = snippet
                     .split("<title>")
@@ -165,14 +198,20 @@ pub async fn domain_recon(
                     .chars()
                     .take(200)
                     .collect::<String>();
-                json!({
-                    "status": status,
-                    "server": server,
-                    "x_powered_by": powered,
-                    "title": title,
-                })
+                (
+                    json!({
+                        "status": status,
+                        "server": server,
+                        "x_powered_by": powered,
+                        "title": title,
+                    }),
+                    Value::Object(security),
+                )
             }
-            Err(e) => json!({ "status": null, "error": e.to_string() }),
+            Err(e) => (
+                json!({ "status": null, "error": e.to_string() }),
+                Value::Null,
+            ),
         }
     };
 
@@ -181,10 +220,46 @@ pub async fn domain_recon(
     });
 
     let _ = state;
+    // BGP origin-ASN for the first A record (bgpview public API).
+    let bgp = match dns.a.first() {
+        Some(ip) => {
+            let resp = client
+                .get(format!("https://api.bgpview.io/ip/{ip}"))
+                .timeout(std::time::Duration::from_secs(8))
+                .send()
+                .await;
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let v: Value = r.json().await.unwrap_or(Value::Null);
+                    let prefix0 = v
+                        .pointer("/data/prefixes/0")
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    json!({
+                        "asn": prefix0.get("asn"),
+                        "asn_description": prefix0.get("asn_description"),
+                        "prefix": prefix0.get("prefix"),
+                    })
+                }
+                Ok(r) => json!({ "error": format!("bgpview returned {}", r.status()) }),
+                Err(e) => json!({ "error": e.to_string() }),
+            }
+        }
+        None => Value::Null,
+    };
+
     Ok(Json(ApiResponse::ok(json!({
         "domain": domain,
-        "dns": dns,
+        "dns": {
+            "a": dns.a,
+            "ptr": dns.ptr,
+            "mx": dns.mx,
+            "ns": dns.ns,
+            "txt": dns.txt,
+        },
         "http": http,
+        "security": security,
+        "bgp": bgp,
         "robots": robots,
     }))))
 }
