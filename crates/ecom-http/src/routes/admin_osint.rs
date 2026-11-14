@@ -220,28 +220,31 @@ pub async fn domain_recon(
     });
 
     let _ = state;
-    // BGP origin-ASN for the first A record (bgpview public API).
+    // BGP origin-ASN for the first A record (RIPEstat - keyless, reliable;
+    // bgpview.io was frequently unreachable).
     let bgp = match dns.a.first() {
         Some(ip) => {
             let resp = client
-                .get(format!("https://api.bgpview.io/ip/{ip}"))
-                .timeout(std::time::Duration::from_secs(8))
+                .get(format!(
+                    "https://stat.ripe.net/data/prefix-overview/data.json?resource={ip}"
+                ))
+                .timeout(std::time::Duration::from_secs(10))
                 .send()
                 .await;
             match resp {
                 Ok(r) if r.status().is_success() => {
                     let v: Value = r.json().await.unwrap_or(Value::Null);
-                    let prefix0 = v
-                        .pointer("/data/prefixes/0")
+                    let asn0 = v
+                        .pointer("/data/asns/0")
                         .cloned()
                         .unwrap_or(Value::Null);
                     json!({
-                        "asn": prefix0.get("asn"),
-                        "asn_description": prefix0.get("asn_description"),
-                        "prefix": prefix0.get("prefix"),
+                        "asn": asn0.get("asn"),
+                        "holder": asn0.get("holder"),
+                        "source": "ripestat",
                     })
                 }
-                Ok(r) => json!({ "error": format!("bgpview returned {}", r.status()) }),
+                Ok(r) => json!({ "error": format!("ripestat returned {}", r.status()) }),
                 Err(e) => json!({ "error": e.to_string() }),
             }
         }
