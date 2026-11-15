@@ -1133,6 +1133,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         // Catalog feeds (G-CHANNELS: feed export)
         .route("/feeds/google-shopping.csv", get(feeds::google_shopping))
         .route("/oauth/token", post(integration_auth::oauth_token))
+        .route("/marketplace/directory", get(integration_auth::directory))
         .route("/feeds/facebook-catalog.csv", get(feeds::facebook_catalog))
         // Content blocks (G-STORE-02 slice 1)
         .route(

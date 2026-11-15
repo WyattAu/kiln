@@ -93,6 +93,17 @@ impl MarketplaceRepo {
 
     // ── Admin CRUD ──────────────────────────────────────
 
+    /// Public directory: active apps, public fields only.
+    pub async fn list_directory(&self) -> Result<Vec<MarketplaceAppRow>, sqlx::Error> {
+        sqlx::query_as::<_, MarketplaceAppRow>(
+            r"SELECT id, name, client_id, scopes, is_active, created_at
+                 FROM marketplace_apps WHERE is_active = true
+                 ORDER BY created_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
     pub async fn list_apps(&self) -> Result<Vec<MarketplaceAppRow>, sqlx::Error> {
         sqlx::query_as::<_, MarketplaceAppRow>(
             r"SELECT id, name, client_id, scopes, is_active, created_at

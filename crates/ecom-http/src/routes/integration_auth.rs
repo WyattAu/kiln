@@ -83,6 +83,32 @@ where
     }
 }
 
+/// GET /api/v1/marketplace/directory — public listing of active apps
+/// (name + scopes; no credentials).
+pub async fn directory(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, CoreError> {
+    let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(
+        state.pool().clone(),
+    );
+    let rows = repo
+        .list_directory()
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let apps: Vec<Value> = rows
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "client_id": a.client_id,
+                "scopes": a.scopes,
+                "created_at": a.created_at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "apps": apps })))
+}
+
 /// Issue an opaque access token for an app (client_credentials grant).
 ///
 /// Body: `{"client_id", "client_secret"}`. Returns the token once.
