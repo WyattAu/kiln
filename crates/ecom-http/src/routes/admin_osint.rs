@@ -11,6 +11,7 @@ use axum::Json;
 use ecom_core::{ApiResponse, CoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
@@ -63,6 +64,61 @@ async fn robots_insight(
         "sitemaps": sitemaps,
         "disallow_rules": disallows,
     }))
+}
+
+/// GET /api/v1/admin/osint/subdomains?domain=X — certificate
+/// transparency subdomain enumeration via crt.sh (unique names from
+/// CT logs, capped at 200). Slow upstream: allow up to 30s; timeouts
+/// yield an empty list, not an error.
+pub async fn subdomains(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ReconRequest>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let _ = state;
+    let domain = q.domain.trim().trim_end_matches('/').to_string();
+    if domain.is_empty() || domain.len() > 253 {
+        return Err(CoreError::BadRequest("domain required".into()));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    let url = format!(
+        "https://crt.sh/?q=%25.{domain}&output=json"
+    );
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(resp) = client
+        .get(&url)
+        .header("User-Agent", "ecom-osint/0.1")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(entries) = resp.json::<Value>().await {
+                if let Some(arr) = entries.as_array() {
+                    let mut seen = BTreeSet::new();
+                    for entry in arr {
+                        if let Some(name) = entry.get("name_value").and_then(Value::as_str) {
+                            for n in name.split('\n') {
+                                let n = n.trim().strip_prefix("*.").unwrap_or(n.trim());
+                                if n.ends_with(&domain) && seen.insert(n.to_string()) {
+                                    names.push(n.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names.sort();
+    names.truncate(200);
+    Ok(Json(ApiResponse::ok(json!({
+        "domain": domain,
+        "count": names.len(),
+        "subdomains": names,
+    }))))
 }
 
 /// GET /api/v1/admin/osint/domain?domain=X — one-shot recon.
