@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Destination lane for a PO (Keel plan Section 6.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)]
 pub enum Lane {
     /// United Kingdom (phase 1).
     Uk,
@@ -23,6 +24,7 @@ pub enum Lane {
 /// A document the merchant must present for a gated SKU.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)]
 pub enum RequiredDoc {
     /// UKCA conformity mark (UK).
     Ukca,
@@ -47,6 +49,7 @@ pub enum RequiredDoc {
 impl RequiredDoc {
     /// Human-readable name for gate logs and merchant UIs.
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)] // match cannot be const-stable on MSRV
     pub fn display(&self) -> &'static str {
         match self {
             Self::Ukca => "UKCA conformity mark",
@@ -65,6 +68,7 @@ impl RequiredDoc {
 /// One requirements-matrix entry: documents required for an HS prefix
 /// on a lane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(missing_docs)]
 pub struct MatrixEntry {
     /// HS-code prefix (longest prefix wins per lane).
     pub hs_prefix: String,
@@ -74,6 +78,7 @@ pub struct MatrixEntry {
     pub required: Vec<RequiredDoc>,
 }
 
+/// Matrix insert validation failures.
 #[derive(Debug, thiserror::Error)]
 pub enum MatrixError {
     /// The HS prefix must not be empty.
@@ -89,6 +94,7 @@ pub enum MatrixError {
 
 /// The requirements matrix: longest-prefix lookup per lane.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[allow(missing_docs)]
 pub struct RequirementsMatrix {
     entries: Vec<MatrixEntry>,
 }

@@ -37,6 +37,7 @@ pub enum GateOutcome {
     Ungated,
 }
 
+/// A document the gate requires but the merchant did not provide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MissingDoc {
     /// The missing document kind.
@@ -96,6 +97,7 @@ pub fn evaluate(
 
 /// Append-only evidence log.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[allow(missing_docs)]
 pub struct GateLog {
     entries: Vec<GateLogEntry>,
     next_seq: u64,
@@ -142,13 +144,13 @@ impl GateLog {
 
     /// Number of logged decisions.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Whether any decision has been logged.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }

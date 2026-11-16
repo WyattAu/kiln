@@ -1,4 +1,6 @@
+# build dirs (any depth - workspace + per-crate)
 /target
+**/target
 *.swp
 .env
 
