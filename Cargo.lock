@@ -5450,9 +5450,11 @@ name = "keel-landed-cost"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "clap",
  "keel-schedules",
  "pretty_assertions",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

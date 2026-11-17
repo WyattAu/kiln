@@ -11,6 +11,8 @@ chrono = { workspace = true }
 keel-schedules = { path = "../keel-schedules" }
 serde = { version = "1", features = ["derive"] }
 thiserror.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 pretty_assertions = "1"
