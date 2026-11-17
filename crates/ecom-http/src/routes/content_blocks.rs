@@ -17,7 +17,16 @@ use uuid::Uuid;
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
 
-const BLOCK_TYPES: [&str; 5] = ["hero", "rich_text", "cta", "product_grid", "testimonials"];
+const BLOCK_TYPES: [&str; 8] = [
+    "hero",
+    "rich_text",
+    "cta",
+    "product_grid",
+    "testimonials",
+    "image_banner",
+    "feature_grid",
+    "faq",
+];
 
 fn opt_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
     if let Some(v) = payload.get(key) {
@@ -71,6 +80,21 @@ fn req_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
 }
 
 /// Validate a block payload per its type.
+
+fn opt_str_entry(payload: &Value, key: &str, max: usize, index: usize) -> Result<(), CoreError> {
+    if let Some(v) = payload.get(key) {
+        let s = v.as_str().ok_or_else(|| {
+            CoreError::BadRequest(format!("items[{index}].{key} must be a string"))
+        })?;
+        if s.len() > max {
+            return Err(CoreError::BadRequest(format!(
+                "items[{index}].{key} must be at most {max} characters"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_payload(block_type: &str, payload: &Value) -> Result<(), CoreError> {
     let Some(map) = payload.as_object() else {
         return Err(CoreError::BadRequest("payload must be an object".into()));
