@@ -1159,10 +1159,6 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/admin/keel/variance", post(admin_keel::variance))
         .route("/admin/keel/compliance", post(admin_keel::compliance_check))
         .route(
-            "/admin/marketplace/apps/{id}/rotate",
-            post(admin_marketplace::rotate_secret),
-        )
-        .route(
             "/admin/analytics/clickhouse/top-page-types",
             get(admin_clickhouse::top_page_types),
         )
