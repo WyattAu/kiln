@@ -38,3 +38,15 @@ CREATE TABLE IF NOT EXISTS analytics.order_items_mirror
 )
 ENGINE = ReplacingMergeTree(synced_at)
 ORDER BY (order_id, product_name, variant_name);
+
+CREATE TABLE IF NOT EXISTS analytics.catalog_mirror
+(
+    id             UUID,
+    slug           String,
+    name           String,
+    display_price  Nullable(Decimal(10, 2)),
+    is_active      Bool,
+    synced_at      DateTime('UTC')
+)
+ENGINE = ReplacingMergeTree(synced_at)
+ORDER BY slug;

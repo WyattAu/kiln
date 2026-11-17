@@ -80,6 +80,7 @@ impl ClickHouseSinkWorker {
     pub async fn sync_cycle(&self) -> anyhow::Result<()> {
         self.sync_orders().await?;
         self.sync_order_items().await?;
+        self.sync_catalog().await?;
         self.sync_page_views().await?;
         Ok(())
     }
@@ -129,6 +130,48 @@ impl ClickHouseSinkWorker {
             anyhow::bail!("clickhouse line-item insert returned {}", resp.status());
         }
         tracing::info!(rows = rows.len(), "clickhouse line-item sink cycle complete");
+        Ok(())
+    }
+
+    /// Full catalog mirror (small table: few thousand rows, full sync
+    /// each cycle is fine; ReplacingMergeTree dedupes by slug).
+    async fn sync_catalog(&self) -> anyhow::Result<()> {
+        let rows: Vec<(uuid::Uuid, String, String, Option<rust_decimal::Decimal>, bool)> = sqlx::query_as(
+            r"SELECT id, slug, name, display_price, is_active FROM products ORDER BY slug",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let mut body = String::new();
+        for (id, slug, name, price, active) in &rows {
+            body.push_str(&serde_json::json!({
+                "id": id,
+                "slug": slug,
+                "name": name,
+                "display_price": price.map(|p| p.to_string()),
+                "is_active": active,
+                "synced_at": now,
+            }).to_string());
+            body.push('\n');
+        }
+        let stmt = format!(
+            "INSERT INTO {}.catalog_mirror FORMAT JSONEachRow",
+            self.config.database
+        );
+        let resp = self
+            .client
+            .post(self.config.url.trim_end_matches('/'))
+            .query(&[("query", stmt)])
+            .body(body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("clickhouse catalog insert returned {}", resp.status());
+        }
+        tracing::info!(rows = rows.len(), "clickhouse catalog sink cycle complete");
         Ok(())
     }
 
