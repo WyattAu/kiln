@@ -29,6 +29,12 @@ pub struct CreateCampaignRequest {
     pub segment: String,
     /// Optional promo code attached to the campaign (rendered at send).
     pub promo_code_id: Option<Uuid>,
+    /// Auto-create a promo code for this campaign with the given
+    /// percentage discount (e.g. 15 = 15% off). The code is named
+    /// after the campaign slug and valid for `promo_valid_days`.
+    pub promo_discount_pct: Option<i64>,
+    /// Validity window for the auto-created promo code (default 14).
+    pub promo_valid_days: Option<i64>,
 }
 
 fn default_segment() -> String {
@@ -143,6 +149,59 @@ pub async fn create_campaign(
             return Err(CoreError::BadRequest("promo code is not active".into()));
         }
     }
+    // Auto-create a promo code if requested (G-CORE-05: scheduled
+    // promotions). The code is named after the campaign slug + a
+    // random suffix, valid for promo_valid_days (default 14).
+    let promo_code_id = if body.promo_discount_pct.is_some() {
+        let pct = body.promo_discount_pct.unwrap();
+        if !(1..=100).contains(&pct) {
+            return Err(CoreError::BadRequest(
+                "promo_discount_pct must be 1..=100".into(),
+            ));
+        }
+        let valid_days = body.promo_valid_days.unwrap_or(14);
+        if !(1..=365).contains(&valid_days) {
+            return Err(CoreError::BadRequest(
+                "promo_valid_days must be 1..=365".into(),
+            ));
+        }
+        let slug_suffix = body
+            .name
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("-");
+        let code_suffix = &uuid::Uuid::new_v4().simple().to_string()[..6];
+        let code = format!("{}-{}", slug_suffix, code_suffix).to_uppercase();
+        let discount_value = rust_decimal::Decimal::from(pct);
+        let valid_until = chrono::Utc::now() + chrono::Duration::days(valid_days);
+        let promo = PromoRepo::new(state.pool().clone());
+        let promo_row = promo
+            .create(ecom_db::repositories::promo_repo::CreatePromoCode {
+                code,
+                description: Some(format!("Auto-created for campaign: {}", body.name.trim())),
+                discount_type: "percentage".into(),
+                discount_value: rust_decimal::Decimal::from(pct),
+                min_order_amount: None,
+                max_discount_amount: None,
+                max_uses: None,
+                max_uses_per_customer: Some(1),
+                valid_from: Some(chrono::Utc::now()),
+                valid_until: Some(valid_until),
+                applicable_category: None,
+                is_active: true,
+                target_sku: None,
+            })
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+        Some(promo_row.id)
+    } else {
+        body.promo_code_id
+    };
     let repo = CampaignRepo::new(state.pool().clone());
     let row = repo
         .create(
