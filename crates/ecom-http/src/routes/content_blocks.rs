@@ -6,12 +6,12 @@
 //!   cta       {title, subtitle?, cta_label, cta_href}
 //! The public endpoint serves enabled blocks only, position-ordered.
 
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::content_block_repo::{ContentBlockRepo, ContentBlockRow};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
@@ -21,9 +21,9 @@ const BLOCK_TYPES: [&str; 5] = ["hero", "rich_text", "cta", "product_grid", "tes
 
 fn opt_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
     if let Some(v) = payload.get(key) {
-        let s = v.as_str().ok_or_else(|| {
-            CoreError::BadRequest(format!("{key} must be a string"))
-        })?;
+        let s = v
+            .as_str()
+            .ok_or_else(|| CoreError::BadRequest(format!("{key} must be a string")))?;
         if s.len() > max {
             return Err(CoreError::BadRequest(format!(
                 "{key} must be at most {max} characters"
@@ -42,19 +42,12 @@ fn opt_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn req_str_entry(
-    entry: &Value,
-    key: &str,
-    max: usize,
-    index: usize,
-) -> Result<(), CoreError> {
+fn req_str_entry(entry: &Value, key: &str, max: usize, index: usize) -> Result<(), CoreError> {
     let s = entry
         .get(key)
         .and_then(Value::as_str)
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| {
-            CoreError::BadRequest(format!("entries[{index}].{key} is required"))
-        })?;
+        .ok_or_else(|| CoreError::BadRequest(format!("entries[{index}].{key} is required")))?;
     if s.len() > max {
         return Err(CoreError::BadRequest(format!(
             "entries[{index}].{key} must be at most {max} characters"
@@ -124,9 +117,7 @@ pub fn validate_payload(block_type: &str, payload: &Value) -> Result<(), CoreErr
             let href = payload
                 .get("cta_href")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    CoreError::BadRequest("cta_href is required".into())
-                })?;
+                .ok_or_else(|| CoreError::BadRequest("cta_href is required".into()))?;
             if !href.starts_with('/') && !href.starts_with("https://") {
                 return Err(CoreError::BadRequest(
                     "cta_href must be root-relative or https".into(),
@@ -135,10 +126,7 @@ pub fn validate_payload(block_type: &str, payload: &Value) -> Result<(), CoreErr
         }
         "product_grid" => {
             opt_str(payload, "title", 200)?;
-            let limit = payload
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(4);
+            let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(4);
             if !(1..=12).contains(&limit) {
                 return Err(CoreError::BadRequest(
                     "limit must be between 1 and 12".into(),
@@ -147,8 +135,7 @@ pub fn validate_payload(block_type: &str, payload: &Value) -> Result<(), CoreErr
         }
         "testimonials" => {
             opt_str(payload, "title", 200)?;
-            let Some(entries) = payload.get("entries").and_then(Value::as_array)
-            else {
+            let Some(entries) = payload.get("entries").and_then(Value::as_array) else {
                 return Err(CoreError::BadRequest(
                     "entries is required (array of {author, text})".into(),
                 ));
@@ -227,9 +214,7 @@ pub async fn list_blocks(
         .list_all(&q.page_key)
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
-    Ok(Json(ApiResponse::ok(
-        rows.iter().map(block_json).collect(),
-    )))
+    Ok(Json(ApiResponse::ok(rows.iter().map(block_json).collect())))
 }
 
 #[derive(Debug, Deserialize)]

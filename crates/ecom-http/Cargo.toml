@@ -65,6 +65,9 @@ futures = "0.3"
 dashmap.workspace = true
 ws-kit.workspace = true
 sha2.workspace = true
+keel-landed-cost = { path = "../keel-landed-cost" }
+keel-schedules = { path = "../keel-schedules" }
+keel-compliance = { path = "../keel-compliance" }
 bytes.workspace = true
 utoipa.workspace = true
 hex.workspace = true

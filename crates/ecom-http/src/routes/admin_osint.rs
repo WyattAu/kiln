@@ -6,11 +6,11 @@
 //! robots.txt insights (sitemaps, disallow rules). Lookup only —
 //! nothing is stored.
 
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
 use ecom_core::{ApiResponse, CoreError};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::middleware::auth::RequireAdmin;
@@ -32,10 +32,7 @@ struct DnsSection {
 }
 
 /// Fetch robots.txt and derive sitemap hints + disallow count.
-async fn robots_insight(
-    client: &reqwest::Client,
-    domain: &str,
-) -> Result<Value, CoreError> {
+async fn robots_insight(client: &reqwest::Client, domain: &str) -> Result<Value, CoreError> {
     let url = format!("https://{domain}/robots.txt");
     let body = client
         .get(&url)
@@ -84,9 +81,7 @@ pub async fn subdomains(
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| CoreError::Internal(e.into()))?;
-    let url = format!(
-        "https://crt.sh/?q=%25.{domain}&output=json"
-    );
+    let url = format!("https://crt.sh/?q=%25.{domain}&output=json");
     let mut names: Vec<String> = Vec::new();
     if let Ok(resp) = client
         .get(&url)
@@ -128,10 +123,7 @@ pub async fn domain_recon(
     axum::extract::Query(q): axum::extract::Query<ReconRequest>,
 ) -> Result<Json<ApiResponse<Value>>, CoreError> {
     let domain = q.domain.trim().trim_end_matches('/').to_string();
-    if domain.is_empty()
-        || domain.len() > 253
-        || domain.starts_with("http")
-        || domain.contains('/')
+    if domain.is_empty() || domain.len() > 253 || domain.starts_with("http") || domain.contains('/')
     {
         return Err(CoreError::BadRequest(
             "domain must be a bare hostname (no scheme, no path)".into(),
@@ -146,11 +138,7 @@ pub async fn domain_recon(
     // ── DNS ─────────────────────────────────────────────
     let dns = {
         // DNS-over-HTTPS (Cloudflare JSON API) — no native DNS stack needed.
-        async fn doh(
-            client: &reqwest::Client,
-            name: &str,
-            rtype: &str,
-        ) -> Option<Value> {
+        async fn doh(client: &reqwest::Client, name: &str, rtype: &str) -> Option<Value> {
             let resp = client
                 .get("https://cloudflare-dns.com/dns-query")
                 .header("Accept", "application/dns-json")
@@ -239,10 +227,7 @@ pub async fn domain_recon(
                     "referrer-policy",
                     "permissions-policy",
                 ] {
-                    security.insert(
-                        header.to_string(),
-                        json!(r.headers().contains_key(header)),
-                    );
+                    security.insert(header.to_string(), json!(r.headers().contains_key(header)));
                 }
                 let snippet = r.text().await.unwrap_or_default();
                 let title = snippet
@@ -271,9 +256,9 @@ pub async fn domain_recon(
         }
     };
 
-    let robots = robots_insight(&client, &domain).await.unwrap_or_else(|e| {
-        json!({ "found": false, "error": e.to_string() })
-    });
+    let robots = robots_insight(&client, &domain)
+        .await
+        .unwrap_or_else(|e| json!({ "found": false, "error": e.to_string() }));
 
     let _ = state;
     // BGP origin-ASN for the first A record (RIPEstat - keyless, reliable;
@@ -290,10 +275,7 @@ pub async fn domain_recon(
             match resp {
                 Ok(r) if r.status().is_success() => {
                     let v: Value = r.json().await.unwrap_or(Value::Null);
-                    let asn0 = v
-                        .pointer("/data/asns/0")
-                        .cloned()
-                        .unwrap_or(Value::Null);
+                    let asn0 = v.pointer("/data/asns/0").cloned().unwrap_or(Value::Null);
                     json!({
                         "asn": asn0.get("asn"),
                         "holder": asn0.get("holder"),

@@ -4,11 +4,11 @@
 //! endpoints report `enabled: false` instead of erroring — the plane is
 //! optional infrastructure.
 
-use axum::extract::{State, Query};
 use axum::Json;
+use axum::extract::{Query, State};
 use ecom_core::{ApiResponse, CoreError};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
@@ -45,9 +45,7 @@ async fn ch_query(
             body.chars().take(300).collect::<String>()
         )));
     }
-    resp.text()
-        .await
-        .map_err(|e| CoreError::Internal(e.into()))
+    resp.text().await.map_err(|e| CoreError::Internal(e.into()))
 }
 
 /// GET /api/v1/admin/analytics/clickhouse/status
@@ -63,9 +61,14 @@ pub async fn status(
     };
     let database = state.config().clickhouse_database.clone();
     let client = reqwest::Client::new();
-    let count = ch_query(&client, &base, &database, "SELECT count() FROM orders_mirror FINAL")
-        .await
-        .map_err(|e| CoreError::Internal(e.into()))?;
+    let count = ch_query(
+        &client,
+        &base,
+        &database,
+        "SELECT count() FROM orders_mirror FINAL",
+    )
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(json!({
         "enabled": true,
         "database": database,
@@ -216,5 +219,7 @@ pub async fn revenue_by_day(
             })
         })
         .collect();
-    Ok(Json(ApiResponse::ok(json!({ "enabled": true, "days": days_list }))))
+    Ok(Json(ApiResponse::ok(
+        json!({ "enabled": true, "days": days_list }),
+    )))
 }

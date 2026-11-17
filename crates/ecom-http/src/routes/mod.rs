@@ -18,11 +18,15 @@ mod admin_batches;
 mod admin_blog_posts;
 mod admin_campaigns;
 mod admin_claims;
+mod admin_clickhouse;
 mod admin_emails;
 mod admin_features;
 mod admin_fraud;
 mod admin_fsms;
+mod admin_keel;
+mod admin_marketplace;
 mod admin_orders;
+mod admin_osint;
 mod admin_payments;
 mod admin_pricing;
 mod admin_products;
@@ -32,13 +36,6 @@ mod admin_theme;
 mod admin_vendors;
 mod admin_views;
 mod admin_webhooks;
-pub mod feeds;
-mod admin_clickhouse;
-mod admin_marketplace;
-mod admin_osint;
-mod content_blocks;
-mod integration_auth;
-pub mod public_api;
 mod admin_workers;
 mod affiliates;
 mod alerts;
@@ -53,6 +50,7 @@ mod chat;
 mod checkout_sessions;
 mod consent;
 mod contact;
+mod content_blocks;
 #[cfg(feature = "delivery")]
 pub(crate) mod courier;
 mod creator;
@@ -63,12 +61,14 @@ mod email_previews;
 mod email_tracking;
 mod emails;
 mod export;
+pub mod feeds;
 pub mod fena;
 mod fx;
 mod gdpr;
 mod gocardless;
 mod group_sessions;
 pub(crate) mod health;
+mod integration_auth;
 mod internal_rollup;
 mod loyalty;
 mod loyalty_redeem;
@@ -82,6 +82,7 @@ pub(crate) mod payments;
 mod paypal;
 pub(crate) mod products;
 mod promo_codes;
+pub mod public_api;
 mod purchase_orders;
 pub(crate) mod push;
 mod realtime;
@@ -1136,10 +1137,7 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/marketplace/directory", get(integration_auth::directory))
         .route("/feeds/facebook-catalog.csv", get(feeds::facebook_catalog))
         // Content blocks (G-STORE-02 slice 1)
-        .route(
-            "/pages/{page_key}",
-            get(content_blocks::public_page),
-        )
+        .route("/pages/{page_key}", get(content_blocks::public_page))
         .route(
             "/admin/analytics/clickhouse/status",
             get(admin_clickhouse::status),
@@ -1152,6 +1150,14 @@ fn api_v1(state: AppState) -> Router<AppState> {
             "/admin/marketplace/apps/{id}",
             delete(admin_marketplace::delete_app),
         )
+        .route(
+            "/admin/marketplace/apps/{id}/rotate",
+            post(admin_marketplace::rotate_secret),
+        )
+        // Keel landed-cost + compliance gate (K2/K4)
+        .route("/admin/keel/quote", post(admin_keel::quote))
+        .route("/admin/keel/variance", post(admin_keel::variance))
+        .route("/admin/keel/compliance", post(admin_keel::compliance_check))
         .route(
             "/admin/marketplace/apps/{id}/rotate",
             post(admin_marketplace::rotate_secret),

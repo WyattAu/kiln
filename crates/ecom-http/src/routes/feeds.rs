@@ -75,20 +75,22 @@ pub async fn google_shopping(
     let base = state.config().public_base_url.clone();
     let brand = &state.brand_config().brand.name;
 
-    let mut csv = String::from(
-        "id,title,description,link,image_link,availability,price,brand,condition\n",
-    );
+    let mut csv =
+        String::from("id,title,description,link,image_link,availability,price,brand,condition\n");
     for p in &products {
-        let price = p
-            .display_price
-            .unwrap_or(p.min_price);
+        let price = p.display_price.unwrap_or(p.min_price);
         csv.push_str(&format!(
             "{},{},{},{},{},{},{} {},{},new\n",
             csv_field(&p.id.to_string()),
             csv_field(&p.name),
             csv_field(&strip_html(&p.description)),
             csv_field(&absolute(&base, &format!("/products/{}", p.slug))),
-            csv_field(&p.display_image.as_deref().map(|i| absolute(&base, i)).unwrap_or_default()),
+            csv_field(
+                &p.display_image
+                    .as_deref()
+                    .map(|i| absolute(&base, i))
+                    .unwrap_or_default()
+            ),
             availability(None),
             csv_field(&price.to_string()),
             "GBP",
@@ -112,9 +114,8 @@ pub async fn facebook_catalog(
     let base = state.config().public_base_url.clone();
     let brand = &state.brand_config().brand.name;
 
-    let mut csv = String::from(
-        "id,title,description,availability,condition,price,link,image_link,brand\n",
-    );
+    let mut csv =
+        String::from("id,title,description,availability,condition,price,link,image_link,brand\n");
     for p in &products {
         let price = p.display_price.unwrap_or(p.min_price);
         csv.push_str(&format!(
@@ -126,7 +127,12 @@ pub async fn facebook_catalog(
             csv_field(&price.to_string()),
             "GBP",
             csv_field(&absolute(&base, &format!("/products/{}", p.slug))),
-            csv_field(&p.display_image.as_deref().map(|i| absolute(&base, i)).unwrap_or_default()),
+            csv_field(
+                &p.display_image
+                    .as_deref()
+                    .map(|i| absolute(&base, i))
+                    .unwrap_or_default()
+            ),
             csv_field(brand),
         ));
     }

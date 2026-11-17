@@ -7,10 +7,10 @@
 //! Both funnel through [`IntegrationAuth::require`]; handlers stay
 //! scope-name-identical.
 
-use axum::extract::{FromRef, FromRequestParts, State};
 use axum::Json;
+use axum::extract::{FromRef, FromRequestParts, State};
 use ecom_core::CoreError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::state::AppState;
@@ -65,13 +65,14 @@ where
                 .map_err(|e| CoreError::Internal(e.into()))?
                 .ok_or(CoreError::Unauthorized)?;
             app.api_keys().touch_last_used(key.id).await;
-            return Ok(Self { scopes: key.permissions });
+            return Ok(Self {
+                scopes: key.permissions,
+            });
         }
         if let Some(raw) = header.strip_prefix("Bearer ") {
             let hash = sha256_hex(raw);
-            let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(
-                app.pool().clone(),
-            );
+            let repo =
+                ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(app.pool().clone());
             let scopes = repo
                 .token_scopes(&hash)
                 .await
@@ -85,12 +86,8 @@ where
 
 /// GET /api/v1/marketplace/directory — public listing of active apps
 /// (name + scopes; no credentials).
-pub async fn directory(
-    State(state): State<AppState>,
-) -> Result<Json<Value>, CoreError> {
-    let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(
-        state.pool().clone(),
-    );
+pub async fn directory(State(state): State<AppState>) -> Result<Json<Value>, CoreError> {
+    let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(state.pool().clone());
     let rows = repo
         .list_directory()
         .await
@@ -135,9 +132,7 @@ pub async fn oauth_token(
     }
 
     let secret_hash = sha256_hex(client_secret);
-    let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(
-        state.pool().clone(),
-    );
+    let repo = ecom_db::repositories::marketplace_repo::MarketplaceRepo::new(state.pool().clone());
     let Some((app_id, scopes)) = repo
         .verify_credentials(client_id, &secret_hash)
         .await

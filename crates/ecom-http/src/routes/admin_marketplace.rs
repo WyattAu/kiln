@@ -4,12 +4,12 @@
 //! (revokes issued tokens), delete. Scopes mirror the public API:
 //! products:read, orders:read.
 
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use ecom_core::{ApiResponse, CoreError};
 use ecom_db::repositories::marketplace_repo::{MarketplaceAppRow, MarketplaceRepo};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;

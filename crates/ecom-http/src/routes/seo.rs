@@ -1,6 +1,6 @@
 use axum::Json;
-use axum::response::IntoResponse;
 use axum::extract::{Path, Query, State};
+use axum::response::IntoResponse;
 use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
@@ -399,7 +399,11 @@ mod tests {
 pub async fn sitemap_xml(
     State(state): State<AppState>,
 ) -> Result<axum::response::Response, CoreError> {
-    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let base = state
+        .config()
+        .public_base_url
+        .trim_end_matches('/')
+        .to_string();
     let locs = state.brand_config().localization.enabled_locales.clone();
     let default_locale = state.brand_config().localization.default_locale.clone();
     let alt_prefixes: Vec<(String, String)> = locs
@@ -420,25 +424,24 @@ pub async fn sitemap_xml(
     );
     let mut xml = String::from(header);
 
-    let entry =
-        |loc: String, lastmod: Option<String>, alts: &[(String, String)]| {
-            let mut url = format!("  <url><loc>{loc}</loc>");
-            for (lang, prefix) in alts {
-                let alt = if prefix.is_empty() {
-                    loc.clone()
-                } else {
-                    loc.replace(&format!("{base}/"), &format!("{base}/{prefix}/"))
-                };
-                url.push_str(&format!(
-                    "<xhtml:link rel=\"alternate\" hreflang=\"{lang}\" href=\"{alt}\"/>"
-                ));
-            }
-            if let Some(m) = lastmod {
-                url.push_str(&format!("<lastmod>{m}</lastmod>"));
-            }
-            url.push_str("</url>\n");
-            url
-        };
+    let entry = |loc: String, lastmod: Option<String>, alts: &[(String, String)]| {
+        let mut url = format!("  <url><loc>{loc}</loc>");
+        for (lang, prefix) in alts {
+            let alt = if prefix.is_empty() {
+                loc.clone()
+            } else {
+                loc.replace(&format!("{base}/"), &format!("{base}/{prefix}/"))
+            };
+            url.push_str(&format!(
+                "<xhtml:link rel=\"alternate\" hreflang=\"{lang}\" href=\"{alt}\"/>"
+            ));
+        }
+        if let Some(m) = lastmod {
+            url.push_str(&format!("<lastmod>{m}</lastmod>"));
+        }
+        url.push_str("</url>\n");
+        url
+    };
 
     let root_alts: Vec<(String, String)> = alt_prefixes.clone();
     xml.push_str(&entry(format!("{base}/"), None, &root_alts));
@@ -468,12 +471,19 @@ pub async fn sitemap_xml(
     .map_err(|e| CoreError::Internal(e.into()))?;
     for (slug, updated) in posts {
         let lastmod = updated.map(|t| t.format("%Y-%m-%d").to_string());
-        xml.push_str(&entry(format!("{base}/blog/{slug}"), lastmod, &alt_prefixes));
+        xml.push_str(&entry(
+            format!("{base}/blog/{slug}"),
+            lastmod,
+            &alt_prefixes,
+        ));
     }
 
     xml.push_str("</urlset>\n");
     Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/xml; charset=utf-8",
+        )],
         xml,
     )
         .into_response())
@@ -483,13 +493,18 @@ pub async fn sitemap_xml(
 pub async fn robots_txt(
     State(state): State<AppState>,
 ) -> Result<axum::response::Response, CoreError> {
-    let base = state.config().public_base_url.trim_end_matches('/').to_string();
+    let base = state
+        .config()
+        .public_base_url
+        .trim_end_matches('/')
+        .to_string();
     let mut body = String::from("User-agent: *\nAllow: /\n\n");
-    body.push_str(&format!(
-        "Sitemap: {base}/api/v1/seo/sitemap.xml\n"
-    ));
+    body.push_str(&format!("Sitemap: {base}/api/v1/seo/sitemap.xml\n"));
     Ok((
-        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; charset=utf-8",
+        )],
         body,
     )
         .into_response())
