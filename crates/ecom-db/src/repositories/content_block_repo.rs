@@ -25,10 +25,7 @@ impl ContentBlockRepo {
     }
 
     /// Enabled blocks for a page, in position order.
-    pub async fn list_enabled(
-        &self,
-        page_key: &str,
-    ) -> Result<Vec<ContentBlockRow>, sqlx::Error> {
+    pub async fn list_enabled(&self, page_key: &str) -> Result<Vec<ContentBlockRow>, sqlx::Error> {
         sqlx::query_as::<_, ContentBlockRow>(
             r"SELECT id, page_key, position, block_type, payload, enabled, updated_at
                  FROM content_blocks
@@ -71,12 +68,11 @@ impl ContentBlockRepo {
         block_type: &str,
         payload: &serde_json::Value,
     ) -> Result<ContentBlockRow, sqlx::Error> {
-        let (max_pos,): (Option<i32>,) = sqlx::query_as(
-            "SELECT MAX(position) FROM content_blocks WHERE page_key = $1",
-        )
-        .bind(page_key)
-        .fetch_one(&self.pool)
-        .await?;
+        let (max_pos,): (Option<i32>,) =
+            sqlx::query_as("SELECT MAX(position) FROM content_blocks WHERE page_key = $1")
+                .bind(page_key)
+                .fetch_one(&self.pool)
+                .await?;
         let position = max_pos.unwrap_or(-1) + 1;
         sqlx::query_as::<_, ContentBlockRow>(
             r#"INSERT INTO content_blocks (page_key, position, block_type, payload)
@@ -119,9 +115,10 @@ impl ContentBlockRepo {
 
     /// Move a block to an explicit position, closing the gap it left.
     pub async fn move_to(&self, id: Uuid, new_position: i32) -> Result<bool, sqlx::Error> {
-        let block = self.get(id).await?.ok_or_else(|| {
-            sqlx::Error::RowNotFound
-        })?;
+        let block = self
+            .get(id)
+            .await?
+            .ok_or_else(|| sqlx::Error::RowNotFound)?;
         sqlx::query(
             r"UPDATE content_blocks SET position = position + 1
                 WHERE page_key = $1 AND position >= $2 AND position < $3 AND id <> $4",

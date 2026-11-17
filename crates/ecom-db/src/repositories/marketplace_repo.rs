@@ -68,10 +68,7 @@ impl MarketplaceRepo {
     }
 
     /// Resolve a bearer token to its scopes (unexpired only).
-    pub async fn token_scopes(
-        &self,
-        token_hash: &str,
-    ) -> Result<Option<Vec<String>>, sqlx::Error> {
+    pub async fn token_scopes(&self, token_hash: &str) -> Result<Option<Vec<String>>, sqlx::Error> {
         let row: Option<(Vec<String>,)> = sqlx::query_as(
             r"SELECT scopes FROM marketplace_tokens
                 WHERE token_hash = $1 AND expires_at > now()",
@@ -133,11 +130,7 @@ impl MarketplaceRepo {
         .await
     }
 
-    pub async fn rotate_secret(
-        &self,
-        id: Uuid,
-        new_hash: &str,
-    ) -> Result<bool, sqlx::Error> {
+    pub async fn rotate_secret(&self, id: Uuid, new_hash: &str) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             r"UPDATE marketplace_apps
                     SET client_secret_hash = $2
