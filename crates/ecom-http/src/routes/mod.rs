@@ -1167,6 +1167,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             get(admin_clickhouse::top_products),
         )
         .route(
+            "/admin/analytics/utm-attribution",
+            get(analytics_enhanced::utm_attribution),
+        )
+        .route(
             "/admin/analytics/clickhouse/revenue-by-day",
             get(admin_clickhouse::revenue_by_day),
         )

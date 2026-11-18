@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
-use ecom_core::CoreError;
+use ecom_core::{ApiResponse, CoreError};
 
 /// Statuses that represent realised (paid) revenue. Refunded orders are
 /// excluded here because their value is netted out through `refunds`.
@@ -759,4 +759,57 @@ fn normalize_range(
     let from = from.unwrap_or_else(|| now - chrono::Duration::days(default_days));
     let to = to.unwrap_or(now);
     if from > to { (to, from) } else { (from, to) }
+}
+
+/// GET /api/v1/admin/analytics/utm-attribution — revenue per UTM
+/// campaign. Joins checkout_sessions (utm_campaign) to converted
+/// orders; paid orders only. Connects marketing campaigns to real
+/// revenue — the metric merchants always ask for.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/analytics/utm-attribution",
+    tag = "analytics",
+    responses(
+        (status = 200, description = "Revenue per UTM campaign"),
+        (status = 401, description = "Unauthorized"),
+    )
+)]
+#[allow(clippy::unused_async)]
+pub async fn utm_attribution(
+    State(state): State<AppState>,
+    _auth: crate::middleware::auth::RequireAdmin,
+) -> Result<Json<ApiResponse<serde_json::Value>>, CoreError> {
+    let rows: Vec<(Option<String>, i64, i64, rust_decimal::Decimal)> = sqlx::query_as(
+        r#"SELECT cs.utm_campaign,
+                  count(DISTINCT cs.id) AS sessions,
+                  count(DISTINCT cs.converted_order_id) AS conversions,
+                  COALESCE(SUM(o.total), 0) AS revenue
+             FROM checkout_sessions cs
+             LEFT JOIN orders o
+               ON o.id = cs.converted_order_id
+              AND o.status IN ('paid','processing','shipped','delivered')
+            WHERE cs.utm_campaign IS NOT NULL AND cs.utm_campaign != ''
+            GROUP BY cs.utm_campaign
+            ORDER BY revenue DESC
+            LIMIT 20"#,
+    )
+    .fetch_all(state.pool())
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let campaigns: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(campaign, sessions, conversions, revenue)| {
+            serde_json::json!({
+                "campaign": campaign,
+                "sessions": sessions,
+                "conversions": conversions,
+                "revenue": revenue.to_string(),
+            })
+        })
+        .collect();
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "campaigns": campaigns,
+    }))))
 }
