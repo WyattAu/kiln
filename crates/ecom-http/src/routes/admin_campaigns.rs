@@ -152,8 +152,7 @@ pub async fn create_campaign(
     // Auto-create a promo code if requested (G-CORE-05: scheduled
     // promotions). The code is named after the campaign slug + a
     // random suffix, valid for promo_valid_days (default 14).
-    let promo_code_id = if body.promo_discount_pct.is_some() {
-        let pct = body.promo_discount_pct.unwrap();
+    let promo_code_id = if let Some(pct) = body.promo_discount_pct {
         if !(1..=100).contains(&pct) {
             return Err(CoreError::BadRequest(
                 "promo_discount_pct must be 1..=100".into(),
@@ -374,7 +373,7 @@ pub async fn test_send_campaign(
     sender
         .send(email, &format!("[TEST] {subject}"), &body_html)
         .await
-        .map_err(|e| CoreError::Internal(e.into()))?;
+        .map_err(CoreError::Internal)?;
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "campaign_id": id,
         "test_sent_to": email,

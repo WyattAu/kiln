@@ -13,6 +13,18 @@ use std::time::Duration;
 
 use sqlx::postgres::PgPool;
 
+/// One mirrored order row: (id, order_number, status, total,
+/// display_currency, created_at, updated_at).
+type OrderMirrorRow = (
+    uuid::Uuid,
+    String,
+    String,
+    rust_decimal::Decimal,
+    Option<String>,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+
 #[derive(Debug, Clone)]
 pub struct ClickHouseSinkConfig {
     /// ClickHouse HTTP base (empty string = worker disabled).
@@ -217,7 +229,7 @@ impl ClickHouseSinkWorker {
 
     /// Rolling-window orders.
     async fn sync_orders(&self) -> anyhow::Result<()> {
-        let rows: Vec<(uuid::Uuid, String, String, rust_decimal::Decimal, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        let rows: Vec<OrderMirrorRow> = sqlx::query_as(
             r"SELECT id, order_number, status::text, total,
                       display_currency, created_at, updated_at
                  FROM orders

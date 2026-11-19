@@ -4,17 +4,13 @@
 //! KeelRepo for persistent matrix entries, gate decisions, and saved
 //! quotes. The merchant console (K5) composes these into the PO flow.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::Json;
-use chrono::{DateTime, Utc};
 use ecom_core::{ApiResponse, CoreError};
-use ecom_db::repositories::keel_repo::{KeelGateDecisionRow, KeelQuoteRow};
-use keel_compliance::matrix::{Lane, MatrixEntry, RequiredDoc, RequirementsMatrix};
-use keel_compliance::ProvidedDoc;
+use keel_compliance::matrix::{MatrixEntry, RequiredDoc, RequirementsMatrix};
 use keel_landed_cost::{calculate, quote_vs_actual, LandedCostInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
 use crate::state::AppState;
@@ -133,6 +129,142 @@ pub async fn variance(
     let v = quote_vs_actual(body.quote_minor, body.actual_minor, tolerance);
     Ok(Json(ApiResponse::ok(
         serde_json::to_value(v).unwrap_or(json!({})),
+    )))
+}
+
+// ── POs (gate-enforced) ──────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePoRequest {
+    pub po_number: String,
+    pub hs_code: String,
+    pub lane: String,
+    pub units: u64,
+    pub unit_fob_minor: u64,
+    /// Required documents for this HS prefix x lane.
+    pub required: Vec<Value>,
+    /// Documents the merchant has presented: [{doc, reference}].
+    #[serde(default)]
+    pub provided: Vec<Value>,
+    #[serde(default)]
+    pub merchant_id: String,
+}
+
+/// POST /api/v1/admin/keel/pos — create a PO behind the compliance
+/// gate. Default-deny: the PO is created only when the gate passes;
+/// the passing decision is linked as the audit trail.
+pub async fn create_po(
+    State(state): State<AppState>,
+    Json(body): Json<CreatePoRequest>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let lane = match body.lane.as_str() {
+        "uk" => keel_compliance::matrix::Lane::Uk,
+        "us" => keel_compliance::matrix::Lane::Us,
+        "eu" => keel_compliance::matrix::Lane::Eu,
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "unknown lane '{other}' (allowed: uk, us, eu)"
+            )))
+        }
+    };
+    let mut matrix = RequirementsMatrix::new();
+    for req in &body.required {
+        let hs_prefix = req
+            .get("hs_prefix")
+            .and_then(Value::as_str)
+            .unwrap_or(&body.hs_code)
+            .to_string();
+        let docs: Vec<RequiredDoc> = req
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|d| serde_json::from_value(d.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        matrix
+            .insert(MatrixEntry { hs_prefix, lane, required: docs })
+            .map_err(|e| CoreError::BadRequest(e.to_string()))?;
+    }
+    let provided: Vec<keel_compliance::ProvidedDoc> = body
+        .provided
+        .iter()
+        .filter_map(|v| serde_json::from_value(v.clone()).ok())
+        .collect();
+
+    let outcome = keel_compliance::evaluate(&matrix, &body.hs_code, lane, &provided);
+    let outcome_str = match &outcome {
+        keel_compliance::GateOutcome::Pass => "pass",
+        keel_compliance::GateOutcome::Blocked { .. } => "blocked",
+        keel_compliance::GateOutcome::Ungated => "ungated",
+    };
+
+    let merchant = if body.merchant_id.is_empty() {
+        "admin"
+    } else {
+        &body.merchant_id
+    };
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    let missing_json = serde_json::to_value(&outcome).unwrap_or(json!(null));
+    let provided_json = serde_json::to_value(&body.provided).unwrap_or(json!(null));
+    repo.insert_gate_decision(
+        merchant,
+        &body.hs_code,
+        &body.lane,
+        outcome_str,
+        Some(missing_json),
+        Some(provided_json),
+    )
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
+    if !matches!(outcome, keel_compliance::GateOutcome::Pass) {
+        return Err(CoreError::Validation(format!(
+            "compliance gate {outcome_str}: PO rejected for {} on {}",
+            body.hs_code, body.lane
+        )));
+    }
+
+    let po = ecom_db::repositories::keel_repo::KeelPoRow {
+        id: uuid::Uuid::new_v4(),
+        merchant_id: merchant.to_string(),
+        po_number: body.po_number.clone(),
+        hs_code: body.hs_code.clone(),
+        lane: body.lane.clone(),
+        units: body.units as i64,
+        unit_fob_minor: body.unit_fob_minor as i64,
+        gate_decision_id: None,
+        status: "gate_passed".into(),
+        created_at: chrono::Utc::now(),
+    };
+    let po_id = repo.insert_po(&po).await.map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(json!({
+        "po_id": po_id,
+        "po_number": body.po_number,
+        "decision": "pass",
+    }))))
+}
+
+/// GET /api/v1/admin/keel/pos — list POs (optionally per merchant).
+#[derive(Debug, Deserialize)]
+pub struct ListPosQuery {
+    #[serde(default)]
+    pub merchant_id: String,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+pub async fn list_pos(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ListPosQuery>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let pos = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone())
+        .list_pos(&q.merchant_id, q.limit.unwrap_or(50).clamp(1, 500))
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(
+        serde_json::to_value(pos).unwrap_or(json!([])),
     )))
 }
 

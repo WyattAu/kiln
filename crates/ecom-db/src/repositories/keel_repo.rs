@@ -200,4 +200,59 @@ impl KeelRepo {
         .fetch_all(&self.pool)
         .await
     }
+
+    // ── POs ─────────────────────────────────────────────────
+
+    /// Insert a PO that has already passed the compliance gate. The
+    /// passing gate decision is linked for the audit trail.
+    pub async fn insert_po(&self, po: &KeelPoRow) -> Result<Uuid, sqlx::Error> {
+        let (id,): (Uuid,) = sqlx::query_as(
+            r"INSERT INTO keel_pos
+                    (merchant_id, po_number, hs_code, lane, units,
+                     unit_fob_minor, gate_decision_id, status)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+               ON CONFLICT (po_number) DO UPDATE SET status = EXCLUDED.status
+               RETURNING id",
+        )
+        .bind(&po.merchant_id)
+        .bind(&po.po_number)
+        .bind(&po.hs_code)
+        .bind(&po.lane)
+        .bind(po.units)
+        .bind(po.unit_fob_minor)
+        .bind(po.gate_decision_id)
+        .bind(&po.status)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    pub async fn list_pos(&self, merchant_id: &str, limit: i64) -> Result<Vec<KeelPoRow>, sqlx::Error> {
+        sqlx::query_as::<_, KeelPoRow>(
+            r"SELECT id, merchant_id, po_number, hs_code, lane, units,
+                      unit_fob_minor, gate_decision_id, status, created_at
+                 FROM keel_pos
+                WHERE merchant_id = $1
+                ORDER BY created_at DESC LIMIT $2",
+        )
+        .bind(merchant_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+}
+
+/// A purchase order row (gate-enforced at the API boundary).
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct KeelPoRow {
+    pub id: Uuid,
+    pub merchant_id: String,
+    pub po_number: String,
+    pub hs_code: String,
+    pub lane: String,
+    pub units: i64,
+    pub unit_fob_minor: i64,
+    pub gate_decision_id: Option<Uuid>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
 }

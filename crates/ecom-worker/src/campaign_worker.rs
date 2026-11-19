@@ -104,7 +104,7 @@ impl CampaignWorker {
         let now = Utc::now();
         let repo = CampaignRepo::new(self.pool.clone());
         let due = repo
-            .list_due_scheduled(now, i64::from(self.config.batch_size))
+            .list_due_scheduled(now, self.config.batch_size)
             .await?;
 
         for campaign in due {

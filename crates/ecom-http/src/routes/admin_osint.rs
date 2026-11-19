@@ -88,20 +88,17 @@ pub async fn subdomains(
         .header("User-Agent", "ecom-osint/0.1")
         .send()
         .await
+        && resp.status().is_success()
+        && let Ok(entries) = resp.json::<Value>().await
+        && let Some(arr) = entries.as_array()
     {
-        if resp.status().is_success() {
-            if let Ok(entries) = resp.json::<Value>().await {
-                if let Some(arr) = entries.as_array() {
-                    let mut seen = BTreeSet::new();
-                    for entry in arr {
-                        if let Some(name) = entry.get("name_value").and_then(Value::as_str) {
-                            for n in name.split('\n') {
-                                let n = n.trim().strip_prefix("*.").unwrap_or(n.trim());
-                                if n.ends_with(&domain) && seen.insert(n.to_string()) {
-                                    names.push(n.to_string());
-                                }
-                            }
-                        }
+        let mut seen = BTreeSet::new();
+        for entry in arr {
+            if let Some(name) = entry.get("name_value").and_then(Value::as_str) {
+                for n in name.split('\n') {
+                    let n = n.trim().strip_prefix("*.").unwrap_or(n.trim());
+                    if n.ends_with(&domain) && seen.insert(n.to_string()) {
+                        names.push(n.to_string());
                     }
                 }
             }

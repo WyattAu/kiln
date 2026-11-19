@@ -79,7 +79,7 @@ impl WebhookDispatcher {
     /// retried with backoff, not fatal.
     pub async fn dispatch_cycle(&self) -> anyhow::Result<()> {
         let repo = MerchantWebhookRepo::new(self.pool.clone());
-        let due = repo.claim_due(i64::from(self.config.batch_size)).await?;
+        let due = repo.claim_due(self.config.batch_size).await?;
         for delivery in due {
             let Some(endpoint) = repo
                 .enabled_for_event(&delivery.event_type)

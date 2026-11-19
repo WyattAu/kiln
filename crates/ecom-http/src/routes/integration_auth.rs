@@ -4,6 +4,7 @@
 //!   1. `Authorization: ApiKey <key>` — scopes from api_keys.permissions
 //!   2. `Authorization: Bearer <opaque token>` — scopes from
 //!      marketplace_tokens (app marketplace client_credentials flow)
+//!
 //! Both funnel through [`IntegrationAuth::require`]; handlers stay
 //! scope-name-identical.
 

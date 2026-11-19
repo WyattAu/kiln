@@ -80,7 +80,6 @@ fn req_str(payload: &Value, key: &str, max: usize) -> Result<(), CoreError> {
 }
 
 /// Validate a block payload per its type.
-
 fn opt_str_entry(payload: &Value, key: &str, max: usize, index: usize) -> Result<(), CoreError> {
     if let Some(v) = payload.get(key) {
         let s = v.as_str().ok_or_else(|| {
