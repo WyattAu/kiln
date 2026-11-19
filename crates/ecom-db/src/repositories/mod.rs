@@ -30,6 +30,7 @@ pub mod gdpr_repo;
 pub mod group_order_repo;
 pub mod identity_links;
 pub mod loyalty_repo;
+pub mod keel_repo;
 pub mod marketplace_repo;
 pub mod menu_item_ops_repo;
 pub mod merchant_webhook_repo;

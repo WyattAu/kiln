@@ -1,56 +1,55 @@
 //! Admin Keel endpoints: landed-cost quotes + compliance gate checks.
 //!
-//! Thin JSON wrappers over the pure-domain crates (K1-K4) - no
-//! storage, no side effects. The merchant console (K5) composes these
-//! into the PO flow. Rate data comes from the caller (UK GT lookup)
-//! until a tariff dataset deployment lands (K1.2).
+//! Thin JSON wrappers over the pure-domain crates (K1-K4), backed by
+//! KeelRepo for persistent matrix entries, gate decisions, and saved
+//! quotes. The merchant console (K5) composes these into the PO flow.
 
+use axum::extract::{Path, Query, State};
 use axum::Json;
+use chrono::{DateTime, Utc};
 use ecom_core::{ApiResponse, CoreError};
-use keel_landed_cost::{LandedCostInput, calculate, quote_vs_actual};
+use ecom_db::repositories::keel_repo::{KeelGateDecisionRow, KeelQuoteRow};
+use keel_compliance::matrix::{Lane, MatrixEntry, RequiredDoc, RequirementsMatrix};
+use keel_compliance::ProvidedDoc;
+use keel_landed_cost::{calculate, quote_vs_actual, LandedCostInput};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::middleware::auth::RequireAdmin;
+use crate::state::AppState;
 
 fn parse_date(s: &str) -> Result<chrono::NaiveDate, CoreError> {
     chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .map_err(|e| CoreError::BadRequest(format!("bad date '{s}': {e}")))
 }
 
+// ── Landed-cost quote ────────────────────────────────────────────
+
 #[derive(Debug, Deserialize)]
 pub struct QuoteRequest {
     pub hs_code: String,
-    /// ISO origin country code (e.g. `CN`).
     pub origin: String,
     pub units: u64,
-    /// Factory invoice per unit, minor units.
     pub unit_fob_minor: u64,
-    /// Freight + origin charges, minor units.
     pub freight_minor: u64,
-    /// Insurance in basis points of CIF.
     #[serde(default)]
     pub insurance_bp: i64,
-    /// Customs entry + brokerage, minor units.
     pub brokerage_minor: u64,
-    /// Destination haulage, minor units.
     pub haulage_minor: u64,
     /// Duty rate in basis points (from the UK GT lookup).
     pub rate_bp: i64,
-    /// Rate label for the breakdown.
     #[serde(default)]
     pub rate_label: String,
-    /// Quote date, `YYYY-MM-DD`.
     pub on_date: String,
+    /// Save the quote for future variance tracking.
+    #[serde(default)]
+    pub save: bool,
 }
 
 /// POST /api/v1/admin/keel/quote — landed-cost breakdown.
-///
-/// The caller supplies the duty rate (from the UK GT lookup) until a
-/// tariff dataset deployment (K1.2) lets the endpoint resolve from
-/// the schedule graph directly.
 pub async fn quote(
-    _auth: RequireAdmin,
+    State(state): State<AppState>,
     Json(body): Json<QuoteRequest>,
 ) -> Result<Json<ApiResponse<Value>>, CoreError> {
     let on_date = parse_date(&body.on_date)?;
@@ -65,8 +64,6 @@ pub async fn quote(
         haulage_minor: body.haulage_minor,
         on_date,
     };
-    // The schedule graph here resolves the caller-supplied rate so
-    // the breakdown carries the label + additive layers correctly.
     let mut schedules = keel_schedules::ScheduleGraph::new();
     schedules
         .insert(keel_schedules::ScheduleEntry {
@@ -83,8 +80,38 @@ pub async fn quote(
             kind: keel_schedules::EntryKind::Base,
         })
         .map_err(|e| CoreError::BadRequest(e.to_string()))?;
-    let breakdown = calculate(&input, &schedules)
-        .ok_or_else(|| CoreError::BadRequest("no duty schedule matches this HS code".into()))?;
+    let breakdown = calculate(&input, &schedules).ok_or_else(|| {
+        CoreError::BadRequest("no duty schedule matches this HS code".into())
+    })?;
+
+    // Persist the quote for variance tracking.
+    if body.save {
+        let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+        let row = ecom_db::repositories::keel_repo::KeelQuoteRow {
+            id: uuid::Uuid::new_v4(),
+            hs_code: body.hs_code.clone(),
+            origin: body.origin.clone(),
+            units: body.units as i64,
+            unit_fob_minor: body.unit_fob_minor as i64,
+            freight_minor: body.freight_minor as i64,
+            insurance_bp: body.insurance_bp as i32,
+            brokerage_minor: body.brokerage_minor as i64,
+            haulage_minor: body.haulage_minor as i64,
+            duty_rate_bp: breakdown.duty_rate_bp as i32,
+            schedule_label: breakdown.schedule_label.clone(),
+            goods_minor: breakdown.goods_minor as i64,
+            duty_minor: breakdown.duty_minor as i64,
+            insurance_minor: breakdown.insurance_minor as i64,
+            total_minor: breakdown.total_minor as i64,
+            per_unit_minor: breakdown.per_unit_minor as i64,
+            markup_over_fob_bp: breakdown.markup_over_fob_bp as i64,
+            quoted_at: chrono::Utc::now(),
+        };
+        repo.insert_quote(&row)
+            .await
+            .map_err(|e| CoreError::Internal(e.into()))?;
+    }
+
     Ok(Json(ApiResponse::ok(
         serde_json::to_value(breakdown).unwrap_or(json!({})),
     )))
@@ -94,7 +121,6 @@ pub async fn quote(
 pub struct VarianceRequest {
     pub quote_minor: u64,
     pub actual_minor: u64,
-    /// Tolerance in basis points (default 200 = the 2% KPI).
     #[serde(default)]
     pub tolerance_bp: Option<u64>,
 }
@@ -110,6 +136,8 @@ pub async fn variance(
     )))
 }
 
+// ── Compliance gate ──────────────────────────────────────────────
+
 #[derive(Debug, Deserialize)]
 pub struct ComplianceCheckRequest {
     pub hs_code: String,
@@ -121,34 +149,39 @@ pub struct ComplianceCheckRequest {
     /// Documents the merchant has presented: [{doc, reference}].
     #[serde(default)]
     pub provided: Vec<Value>,
+    /// Merchant identifier for the evidence log (defaults to "admin"
+    /// until K5 supplies the real merchant identity).
+    #[serde(default)]
+    pub merchant_id: String,
 }
 
-/// POST /api/v1/admin/keel/compliance — gate evaluation.
+/// POST /api/v1/admin/keel/compliance — gate evaluation + evidence log.
 ///
-/// The caller supplies the requirements (from the UK GT matrix
-/// lookup) and the merchant's provided docs; the gate evaluates and
-/// returns Pass/Blocked/Ungated with missing docs listed.
+/// Evaluates the merchant's provided docs against the required docs,
+/// persists the decision to the evidence log, and returns
+/// Pass/Blocked with missing docs.
 pub async fn compliance_check(
+    State(state): State<AppState>,
     Json(body): Json<ComplianceCheckRequest>,
 ) -> Result<Json<ApiResponse<Value>>, CoreError> {
     let lane = match body.lane.as_str() {
-        "uk" => keel_compliance::Lane::Uk,
-        "us" => keel_compliance::Lane::Us,
-        "eu" => keel_compliance::Lane::Eu,
+        "uk" => keel_compliance::matrix::Lane::Uk,
+        "us" => keel_compliance::matrix::Lane::Us,
+        "eu" => keel_compliance::matrix::Lane::Eu,
         other => {
             return Err(CoreError::BadRequest(format!(
                 "unknown lane '{other}' (allowed: uk, us, eu)"
-            )));
+            )))
         }
     };
-    let mut matrix = keel_compliance::RequirementsMatrix::new();
-    for (i, req) in body.required.iter().enumerate() {
+    let mut matrix = RequirementsMatrix::new();
+    for req in &body.required {
         let hs_prefix = req
             .get("hs_prefix")
             .and_then(Value::as_str)
             .unwrap_or(&body.hs_code)
             .to_string();
-        let docs: Vec<keel_compliance::RequiredDoc> = req
+        let docs: Vec<RequiredDoc> = req
             .get("required")
             .and_then(Value::as_array)
             .map(|arr| {
@@ -157,13 +190,8 @@ pub async fn compliance_check(
                     .collect()
             })
             .unwrap_or_default();
-        let _ = i;
         matrix
-            .insert(keel_compliance::MatrixEntry {
-                hs_prefix,
-                lane,
-                required: docs,
-            })
+            .insert(MatrixEntry { hs_prefix, lane, required: docs })
             .map_err(|e| CoreError::BadRequest(e.to_string()))?;
     }
     let provided: Vec<keel_compliance::ProvidedDoc> = body
@@ -171,7 +199,34 @@ pub async fn compliance_check(
         .iter()
         .filter_map(|v| serde_json::from_value(v.clone()).ok())
         .collect();
+
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
     let outcome = keel_compliance::evaluate(&matrix, &body.hs_code, lane, &provided);
+
+    // Persist the gate decision (evidence store).
+    let merchant = if body.merchant_id.is_empty() {
+        "admin"
+    } else {
+        &body.merchant_id
+    };
+    let outcome_str = match &outcome {
+        keel_compliance::GateOutcome::Pass => "pass",
+        keel_compliance::GateOutcome::Blocked { .. } => "blocked",
+        keel_compliance::GateOutcome::Ungated => "ungated",
+    };
+    let missing_json = serde_json::to_value(&outcome).unwrap_or(json!(null));
+    let provided_json = serde_json::to_value(&body.provided).unwrap_or(json!(null));
+    repo.insert_gate_decision(
+        merchant,
+        &body.hs_code,
+        &body.lane,
+        outcome_str,
+        Some(missing_json),
+        Some(provided_json),
+    )
+    .await
+    .map_err(|e| CoreError::Internal(e.into()))?;
+
     Ok(Json(ApiResponse::ok(
         serde_json::to_value(outcome).unwrap_or(json!({})),
     )))

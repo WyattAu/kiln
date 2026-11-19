@@ -13,3 +13,5 @@
 # poison the next run's fingerprint baseline (the gate would self-invalidate).
 docs/loop-state.json
 /crates/ecom-docs-site/dist
+
+.cargo/
