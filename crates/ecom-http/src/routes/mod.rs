@@ -1158,6 +1158,9 @@ fn api_v1(state: AppState) -> Router<AppState> {
         .route("/admin/keel/quote", post(admin_keel::quote))
         .route("/admin/keel/variance", post(admin_keel::variance))
         .route("/admin/keel/compliance", post(admin_keel::compliance_check))
+        .route("/admin/keel/matrix", post(admin_keel::matrix_upsert))
+        .route("/admin/keel/matrix", get(admin_keel::matrix_list))
+        .route("/admin/keel/quotes", get(admin_keel::list_quotes))
         .route("/admin/keel/pos", post(admin_keel::create_po))
         .route("/admin/keel/pos", get(admin_keel::list_pos))
         .route(

@@ -91,18 +91,21 @@ impl KeelRepo {
         .await
     }
 
+    /// Longest-prefix-wins requirements for (hs_code, lane), matching
+    /// keel-compliance matrix semantics. Returns the required-docs JSON
+    /// array (as string codes) when a matrix entry covers the code.
     pub async fn get_matrix_requirements(
         &self,
         hs_code: &str,
-        _lane: &str,
+        lane: &str,
     ) -> Result<Option<serde_json::Value>, sqlx::Error> {
-        // Longest-prefix-wins, matching keel-compliance matrix semantics.
         let row: Option<(serde_json::Value,)> = sqlx::query_as(
             r"SELECT required_docs FROM keel_matrix_entries
-                WHERE $1 LIKE hs_prefix || '%'
+                WHERE lane = $2 AND $1 LIKE hs_prefix || '%'
                 ORDER BY length(hs_prefix) DESC LIMIT 1",
         )
         .bind(hs_code)
+        .bind(lane)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|(v,)| v))

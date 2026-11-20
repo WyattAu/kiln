@@ -132,6 +132,156 @@ pub async fn variance(
     )))
 }
 
+// ── Matrix (persistent requirements source) ──────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct MatrixUpsertRequest {
+    pub hs_prefix: String,
+    pub lane: String,
+    /// Document kinds required for this prefix x lane (snake_case
+    /// RequiredDoc codes, e.g. "product_safety_doc", "ukca").
+    pub required: Vec<String>,
+}
+
+/// POST /api/v1/admin/keel/matrix — upsert one requirements entry.
+/// Validated with the same rules as keel-compliance (non-empty
+/// requirements; an exemption must be an explicit empty list at a
+/// more-specific prefix, so we reject empty here at the API too).
+pub async fn matrix_upsert(
+    State(state): State<AppState>,
+    Json(body): Json<MatrixUpsertRequest>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let lane = parse_lane(&body.lane)?;
+    if body.hs_prefix.is_empty() {
+        return Err(CoreError::Validation("hs_prefix must not be empty".into()));
+    }
+    if body.required.is_empty() {
+        return Err(CoreError::Validation(
+            "requirements must not be empty (an ungated SKU must be explicit in the domain layer, not an API accident)".into(),
+        ));
+    }
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    let docs = json!(body.required);
+    repo.upsert_matrix_entry(&body.hs_prefix, lane, docs.clone())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(json!({
+        "hs_prefix": body.hs_prefix,
+        "lane": body.lane,
+        "required": docs,
+    }))))
+}
+
+/// GET /api/v1/admin/keel/matrix — all matrix entries.
+pub async fn matrix_list(
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    let entries = repo
+        .list_matrix_entries()
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(
+        serde_json::to_value(entries).unwrap_or(json!([])),
+    )))
+}
+
+fn parse_lane(lane: &str) -> Result<&'static str, CoreError> {
+    match lane {
+        "uk" => Ok("uk"),
+        "us" => Ok("us"),
+        "eu" => Ok("eu"),
+        other => Err(CoreError::BadRequest(format!(
+            "unknown lane '{other}' (allowed: uk, us, eu)"
+        ))),
+    }
+}
+
+/// Build the evaluation matrix: from the request's ad-hoc `required`
+/// list when supplied (back-compat), otherwise from the persistent
+/// DB matrix. When the DB has no covering entry the matrix stays
+/// empty and `evaluate` returns `Ungated` (default-deny).
+async fn build_matrix(
+    state: &AppState,
+    hs_code: &str,
+    lane: keel_compliance::matrix::Lane,
+    required: &[Value],
+) -> Result<RequirementsMatrix, CoreError> {
+    let mut matrix = RequirementsMatrix::new();
+    if !required.is_empty() {
+        for req in required {
+            let hs_prefix = req
+                .get("hs_prefix")
+                .and_then(Value::as_str)
+                .unwrap_or(hs_code)
+                .to_string();
+            let docs: Vec<RequiredDoc> = req
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|d| serde_json::from_value(d.clone()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            matrix
+                .insert(MatrixEntry { hs_prefix, lane, required: docs })
+                .map_err(|e| CoreError::BadRequest(e.to_string()))?;
+        }
+        return Ok(matrix);
+    }
+    let lane_str = match lane {
+        keel_compliance::matrix::Lane::Uk => "uk",
+        keel_compliance::matrix::Lane::Us => "us",
+        keel_compliance::matrix::Lane::Eu => "eu",
+    };
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    if let Some(docs_json) = repo
+        .get_matrix_requirements(hs_code, lane_str)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?
+    {
+        let docs: Vec<RequiredDoc> = docs_json
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|d| serde_json::from_value(d.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        matrix
+            .insert(MatrixEntry {
+                hs_prefix: hs_code.to_string(),
+                lane,
+                required: docs,
+            })
+            .map_err(|e| CoreError::BadRequest(e.to_string()))?;
+    }
+    Ok(matrix)
+}
+
+/// GET /api/v1/admin/keel/quotes — saved landed-cost quotes, newest
+/// first (the variance-tracking feed for K5).
+#[derive(Debug, Deserialize)]
+pub struct ListQuotesQuery {
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+pub async fn list_quotes(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ListQuotesQuery>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    let quotes = repo
+        .list_quotes(q.limit.unwrap_or(50).clamp(1, 500))
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+    Ok(Json(ApiResponse::ok(
+        serde_json::to_value(quotes).unwrap_or(json!([])),
+    )))
+}
+
 // ── POs (gate-enforced) ──────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
@@ -167,26 +317,7 @@ pub async fn create_po(
             )))
         }
     };
-    let mut matrix = RequirementsMatrix::new();
-    for req in &body.required {
-        let hs_prefix = req
-            .get("hs_prefix")
-            .and_then(Value::as_str)
-            .unwrap_or(&body.hs_code)
-            .to_string();
-        let docs: Vec<RequiredDoc> = req
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|d| serde_json::from_value(d.clone()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        matrix
-            .insert(MatrixEntry { hs_prefix, lane, required: docs })
-            .map_err(|e| CoreError::BadRequest(e.to_string()))?;
-    }
+    let matrix = build_matrix(&state, &body.hs_code, lane, &body.required).await?;
     let provided: Vec<keel_compliance::ProvidedDoc> = body
         .provided
         .iter()
@@ -310,26 +441,7 @@ pub async fn compliance_check(
             )))
         }
     };
-    let mut matrix = RequirementsMatrix::new();
-    for req in &body.required {
-        let hs_prefix = req
-            .get("hs_prefix")
-            .and_then(Value::as_str)
-            .unwrap_or(&body.hs_code)
-            .to_string();
-        let docs: Vec<RequiredDoc> = req
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|d| serde_json::from_value(d.clone()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        matrix
-            .insert(MatrixEntry { hs_prefix, lane, required: docs })
-            .map_err(|e| CoreError::BadRequest(e.to_string()))?;
-    }
+    let matrix = build_matrix(&state, &body.hs_code, lane, &body.required).await?;
     let provided: Vec<keel_compliance::ProvidedDoc> = body
         .provided
         .iter()
