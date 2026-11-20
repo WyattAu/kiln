@@ -193,8 +193,22 @@ impl KeelRepo {
         Ok(id)
     }
 
-    pub async fn list_quotes(&self, limit: i64) -> Result<Vec<KeelQuoteRow>, sqlx::Error> {
+    /// Load one saved quote (for quote→PO composition).
+    pub async fn get_quote(&self, id: Uuid) -> Result<Option<KeelQuoteRow>, sqlx::Error> {
         sqlx::query_as::<_, KeelQuoteRow>(
+            r"SELECT id, hs_code, origin, units, unit_fob_minor, freight_minor,
+                      insurance_bp, brokerage_minor, haulage_minor,
+                      duty_rate_bp, schedule_label, goods_minor, duty_minor,
+                      insurance_minor, total_minor, per_unit_minor,
+                      markup_over_fob_bp, quoted_at
+                 FROM keel_quotes WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    pub async fn list_quotes(&self, limit: i64) -> Result<Vec<KeelQuoteRow>, sqlx::Error> {        sqlx::query_as::<_, KeelQuoteRow>(
             r"SELECT id, hs_code, origin, units, unit_fob_minor, freight_minor,
                       insurance_bp, brokerage_minor, haulage_minor,
                       duty_rate_bp, schedule_label, goods_minor, duty_minor,

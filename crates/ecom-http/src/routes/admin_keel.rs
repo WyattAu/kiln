@@ -291,6 +291,11 @@ pub struct CreatePoRequest {
     pub lane: String,
     pub units: u64,
     pub unit_fob_minor: u64,
+    /// Create from a saved landed-cost quote: hs_code, units, and
+    /// unit_fob_minor come from the quote and override the fields
+    /// above (the operational quote→gate→PO loop).
+    #[serde(default)]
+    pub quote_id: Option<uuid::Uuid>,
     /// Required documents for this HS prefix x lane.
     pub required: Vec<Value>,
     /// Documents the merchant has presented: [{doc, reference}].
@@ -317,14 +322,27 @@ pub async fn create_po(
             )))
         }
     };
-    let matrix = build_matrix(&state, &body.hs_code, lane, &body.required).await?;
+    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
+    // Quote→PO composition: a saved quote supplies the SKU dimensions.
+    let (hs_code, units, unit_fob_minor) = match body.quote_id {
+        Some(qid) => {
+            let q = repo
+                .get_quote(qid)
+                .await
+                .map_err(|e| CoreError::Internal(e.into()))?
+                .ok_or_else(|| CoreError::NotFound(format!("quote {qid} not found")))?;
+            (q.hs_code, q.units as u64, q.unit_fob_minor as u64)
+        }
+        None => (body.hs_code.clone(), body.units, body.unit_fob_minor),
+    };
+    let matrix = build_matrix(&state, &hs_code, lane, &body.required).await?;
     let provided: Vec<keel_compliance::ProvidedDoc> = body
         .provided
         .iter()
         .filter_map(|v| serde_json::from_value(v.clone()).ok())
         .collect();
 
-    let outcome = keel_compliance::evaluate(&matrix, &body.hs_code, lane, &provided);
+    let outcome = keel_compliance::evaluate(&matrix, &hs_code, lane, &provided);
     let outcome_str = match &outcome {
         keel_compliance::GateOutcome::Pass => "pass",
         keel_compliance::GateOutcome::Blocked { .. } => "blocked",
@@ -336,13 +354,12 @@ pub async fn create_po(
     } else {
         &body.merchant_id
     };
-    let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
     let missing_json = serde_json::to_value(&outcome).unwrap_or(json!(null));
     let provided_json = serde_json::to_value(&body.provided).unwrap_or(json!(null));
     let decision_id = repo
         .insert_gate_decision(
             merchant,
-            &body.hs_code,
+            &hs_code,
             &body.lane,
             outcome_str,
             Some(missing_json),
@@ -354,7 +371,7 @@ pub async fn create_po(
     if !matches!(outcome, keel_compliance::GateOutcome::Pass) {
         return Err(CoreError::Validation(format!(
             "compliance gate {outcome_str}: PO rejected for {} on {}",
-            body.hs_code, body.lane
+            hs_code, body.lane
         )));
     }
 
@@ -362,10 +379,10 @@ pub async fn create_po(
         id: uuid::Uuid::new_v4(),
         merchant_id: merchant.to_string(),
         po_number: body.po_number.clone(),
-        hs_code: body.hs_code.clone(),
+        hs_code: hs_code.clone(),
         lane: body.lane.clone(),
-        units: body.units as i64,
-        unit_fob_minor: body.unit_fob_minor as i64,
+        units: units as i64,
+        unit_fob_minor: unit_fob_minor as i64,
         gate_decision_id: Some(decision_id),
         status: "gate_passed".into(),
         created_at: chrono::Utc::now(),
@@ -374,6 +391,9 @@ pub async fn create_po(
     Ok(Json(ApiResponse::ok(json!({
         "po_id": po_id,
         "po_number": body.po_number,
+        "hs_code": hs_code,
+        "units": units,
+        "from_quote": body.quote_id,
         "decision": "pass",
     }))))
 }
