@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS analytics.orders_mirror
     status        LowCardinality(String),
     total         Decimal(10, 2),
     currency      LowCardinality(String),
+    -- Pseudonymized customer key (lowercased email, '' when unknown).
+    -- Enables cohort/retention aggregation without storing PII.
+    customer_key  String,
     created_at    DateTime('UTC'),
     updated_at    DateTime('UTC')
 )

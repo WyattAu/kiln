@@ -14,12 +14,13 @@ use std::time::Duration;
 use sqlx::postgres::PgPool;
 
 /// One mirrored order row: (id, order_number, status, total,
-/// display_currency, created_at, updated_at).
+/// display_currency, customer_key, created_at, updated_at).
 type OrderMirrorRow = (
     uuid::Uuid,
     String,
     String,
     rust_decimal::Decimal,
+    Option<String>,
     Option<String>,
     chrono::DateTime<chrono::Utc>,
     chrono::DateTime<chrono::Utc>,
@@ -73,6 +74,12 @@ impl ClickHouseSinkWorker {
                 tokio::time::sleep(Duration::from_secs(300)).await;
                 continue;
             }
+            // Idempotent schema catch-up for mirrors created before the
+            // customer_key column (cohort slice). Fresh installs get it
+            // from init.sql.
+            if let Err(e) = self.ensure_orders_columns().await {
+                tracing::warn!(error = %e, "clickhouse orders_mirror column ensure failed");
+            }
             if let Err(e) = self.sync_cycle().await {
                 tracing::warn!(error = %e, "clickhouse sink cycle failed");
             }
@@ -81,6 +88,25 @@ impl ClickHouseSinkWorker {
             ))
             .await;
         }
+    }
+
+    async fn ensure_orders_columns(&self) -> anyhow::Result<()> {
+        let stmt = format!(
+            "ALTER TABLE {}.orders_mirror ADD COLUMN IF NOT EXISTS customer_key String",
+            self.config.database
+        );
+        let resp = self
+            .client
+            .post(self.config.url.trim_end_matches('/'))
+            .query(&[("query", stmt)])
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("clickhouse alter returned {}: {}", status, body);
+        }
+        Ok(())
     }
 
     /// One sync cycle: rolling-window orders + page views → JSONEachRow
@@ -231,7 +257,7 @@ impl ClickHouseSinkWorker {
     async fn sync_orders(&self) -> anyhow::Result<()> {
         let rows: Vec<OrderMirrorRow> = sqlx::query_as(
             r"SELECT id, order_number, status::text, total,
-                      display_currency, created_at, updated_at
+                      display_currency, lower(email), created_at, updated_at
                  FROM orders
                 WHERE updated_at > now() - ($1 || ' hours')::interval",
         )
@@ -244,14 +270,17 @@ impl ClickHouseSinkWorker {
         }
 
         let mut body = String::new();
-        for (id, order_number, status, total, currency, created_at, updated_at) in &rows {
+        for (id, order_number, status, total, currency, customer_key, created_at, updated_at) in &rows
+        {
             let currency = currency.clone().unwrap_or_else(|| "GBP".to_string());
+            let customer_key = customer_key.clone().unwrap_or_default();
             body.push_str(&serde_json::json!({
                 "id": id,
                 "order_number": order_number,
                 "status": status,
                 "total": total.to_string(),
                 "currency": currency,
+                "customer_key": customer_key,
                 "created_at": created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
                 "updated_at": updated_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             }).to_string());

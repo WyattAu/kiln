@@ -223,3 +223,79 @@ pub async fn revenue_by_day(
         json!({ "enabled": true, "days": days_list }),
     )))
 }
+
+/// GET /api/v1/admin/analytics/clickhouse/cohorts — first-purchase
+/// cohorts with repeat-purchase retention (month offsets), computed
+/// in CH from the orders mirror. CH slice 4: the query joins the full
+/// history on the pseudonymized customer key - not feasible on PG
+/// row-level aggregates at this granularity.
+pub async fn cohorts(
+    _auth: RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Value>>, CoreError> {
+    let Some(base) = ch_base(&state) else {
+        return Ok(Json(ApiResponse::ok(json!({
+            "enabled": false,
+            "cohorts": [],
+        }))));
+    };
+    let database = state.config().clickhouse_database.clone();
+    let client = reqwest::Client::new();
+    let stmt = "\
+        WITH first_orders AS ( \
+            SELECT customer_key, min(toStartOfMonth(created_at)) AS first_month \
+            FROM orders_mirror FINAL \
+            WHERE customer_key != '' AND status NOT IN ('cancelled', 'refunded', 'pending', 'failed') \
+            GROUP BY customer_key \
+        ) \
+        SELECT toString(first_month) AS cohort_month, \
+               dateDiff('month', first_month, toStartOfMonth(o.created_at)) AS month_offset, \
+               uniqExact(o.customer_key) AS active_customers \
+        FROM orders_mirror AS o \
+        INNER JOIN first_orders AS f ON o.customer_key = f.customer_key \
+        WHERE o.customer_key != '' AND o.status NOT IN ('cancelled', 'refunded', 'pending', 'failed') \
+        GROUP BY first_month, month_offset \
+        ORDER BY first_month, month_offset \
+        FORMAT TSV";
+    let raw = ch_query(&client, &base, &database, stmt)
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    // Fold the (cohort_month, offset, active) rows into per-cohort
+    // retention vectors.
+    let mut order: Vec<String> = Vec::new();
+    let mut by_cohort: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
+    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        let cohort = parts.first().copied().unwrap_or("").to_string();
+        let offset = parts.get(1).copied().unwrap_or("0");
+        let active = parts.get(2).copied().unwrap_or("0");
+        if !order.contains(&cohort) {
+            order.push(cohort.clone());
+        }
+        by_cohort.entry(cohort).or_default().push(json!({
+            "month_offset": offset.parse::<u32>().unwrap_or(0),
+            "active": active.parse::<u64>().unwrap_or(0),
+        }));
+    }
+    let cohorts: Vec<Value> = order
+        .into_iter()
+        .map(|c| {
+            let retention = by_cohort.get(&c).cloned().unwrap_or_default();
+            let customers = retention
+                .first()
+                .and_then(|r| r["active"].as_u64())
+                .unwrap_or(0);
+            json!({
+                "cohort_month": c,
+                "customers": customers,
+                "retention": retention,
+            })
+        })
+        .collect();
+    Ok(Json(ApiResponse::ok(json!({
+        "enabled": true,
+        "cohorts": cohorts,
+    }))))
+}
