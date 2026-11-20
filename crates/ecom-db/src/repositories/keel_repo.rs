@@ -110,6 +110,8 @@ impl KeelRepo {
 
     // ── Gate decisions ─────────────────────────────────────
 
+    /// Insert a gate decision (evidence log) and return its id for
+    /// audit-trail linking (e.g. from a gate-enforced PO).
     pub async fn insert_gate_decision(
         &self,
         merchant_id: &str,
@@ -118,11 +120,12 @@ impl KeelRepo {
         outcome: &str,
         missing_docs: Option<serde_json::Value>,
         provided_docs: Option<serde_json::Value>,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
+    ) -> Result<Uuid, sqlx::Error> {
+        let (id,): (Uuid,) = sqlx::query_as(
             r"INSERT INTO keel_gate_decisions
                     (merchant_id, hs_code, lane, outcome, missing_docs, provided_docs)
-                    VALUES ($1, $2, $3, $4, $5, $6)",
+                    VALUES ($1, $2, $3, $4, $5, $6)
+               RETURNING id",
         )
         .bind(merchant_id)
         .bind(hs_code)
@@ -130,9 +133,9 @@ impl KeelRepo {
         .bind(outcome)
         .bind(missing_docs)
         .bind(provided_docs)
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await?;
-        Ok(())
+        Ok(id)
     }
 
     pub async fn list_gate_decisions(
@@ -227,18 +230,38 @@ impl KeelRepo {
         Ok(id)
     }
 
-    pub async fn list_pos(&self, merchant_id: &str, limit: i64) -> Result<Vec<KeelPoRow>, sqlx::Error> {
-        sqlx::query_as::<_, KeelPoRow>(
-            r"SELECT id, merchant_id, po_number, hs_code, lane, units,
-                      unit_fob_minor, gate_decision_id, status, created_at
-                 FROM keel_pos
-                WHERE merchant_id = $1
-                ORDER BY created_at DESC LIMIT $2",
-        )
-        .bind(merchant_id)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
+    /// List POs, newest first. `None` lists all merchants (admin
+    /// console); `Some(m)` scopes to one merchant.
+    pub async fn list_pos(
+        &self,
+        merchant_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<KeelPoRow>, sqlx::Error> {
+        match merchant_id {
+            Some(m) => {
+                sqlx::query_as::<_, KeelPoRow>(
+                    r"SELECT id, merchant_id, po_number, hs_code, lane, units,
+                              unit_fob_minor, gate_decision_id, status, created_at
+                         FROM keel_pos WHERE merchant_id = $1
+                        ORDER BY created_at DESC LIMIT $2",
+                )
+                .bind(m)
+                .bind(limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+            None => {
+                sqlx::query_as::<_, KeelPoRow>(
+                    r"SELECT id, merchant_id, po_number, hs_code, lane, units,
+                              unit_fob_minor, gate_decision_id, status, created_at
+                         FROM keel_pos
+                        ORDER BY created_at DESC LIMIT $1",
+                )
+                .bind(limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+        }
     }
 }
 

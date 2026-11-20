@@ -208,16 +208,17 @@ pub async fn create_po(
     let repo = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone());
     let missing_json = serde_json::to_value(&outcome).unwrap_or(json!(null));
     let provided_json = serde_json::to_value(&body.provided).unwrap_or(json!(null));
-    repo.insert_gate_decision(
-        merchant,
-        &body.hs_code,
-        &body.lane,
-        outcome_str,
-        Some(missing_json),
-        Some(provided_json),
-    )
-    .await
-    .map_err(|e| CoreError::Internal(e.into()))?;
+    let decision_id = repo
+        .insert_gate_decision(
+            merchant,
+            &body.hs_code,
+            &body.lane,
+            outcome_str,
+            Some(missing_json),
+            Some(provided_json),
+        )
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
 
     if !matches!(outcome, keel_compliance::GateOutcome::Pass) {
         return Err(CoreError::Validation(format!(
@@ -234,7 +235,7 @@ pub async fn create_po(
         lane: body.lane.clone(),
         units: body.units as i64,
         unit_fob_minor: body.unit_fob_minor as i64,
-        gate_decision_id: None,
+        gate_decision_id: Some(decision_id),
         status: "gate_passed".into(),
         created_at: chrono::Utc::now(),
     };
@@ -260,7 +261,10 @@ pub async fn list_pos(
     axum::extract::Query(q): axum::extract::Query<ListPosQuery>,
 ) -> Result<Json<ApiResponse<Value>>, CoreError> {
     let pos = ecom_db::repositories::keel_repo::KeelRepo::new(state.pool().clone())
-        .list_pos(&q.merchant_id, q.limit.unwrap_or(50).clamp(1, 500))
+        .list_pos(
+            (!q.merchant_id.is_empty()).then_some(q.merchant_id.as_str()),
+            q.limit.unwrap_or(50).clamp(1, 500),
+        )
         .await
         .map_err(|e| CoreError::Internal(e.into()))?;
     Ok(Json(ApiResponse::ok(
