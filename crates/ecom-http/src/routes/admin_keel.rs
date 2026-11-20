@@ -103,9 +103,13 @@ pub async fn quote(
             markup_over_fob_bp: breakdown.markup_over_fob_bp as i64,
             quoted_at: chrono::Utc::now(),
         };
-        repo.insert_quote(&row)
+        let quote_id = repo
+            .insert_quote(&row)
             .await
             .map_err(|e| CoreError::Internal(e.into()))?;
+        let mut body = serde_json::to_value(breakdown).unwrap_or(json!({}));
+        body["quote_id"] = json!(quote_id);
+        return Ok(Json(ApiResponse::ok(body)));
     }
 
     Ok(Json(ApiResponse::ok(
