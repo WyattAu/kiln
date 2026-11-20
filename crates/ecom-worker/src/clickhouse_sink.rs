@@ -95,9 +95,12 @@ impl ClickHouseSinkWorker {
             "ALTER TABLE {}.orders_mirror ADD COLUMN IF NOT EXISTS customer_key String",
             self.config.database
         );
+        // GET, not POST: ClickHouse rejects bodyless POSTs with 411
+        // Length Required (same constraint as ch_query in the admin
+        // routes).
         let resp = self
             .client
-            .post(self.config.url.trim_end_matches('/'))
+            .get(self.config.url.trim_end_matches('/'))
             .query(&[("query", stmt)])
             .send()
             .await?;
