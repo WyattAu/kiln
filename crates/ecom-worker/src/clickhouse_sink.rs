@@ -95,13 +95,15 @@ impl ClickHouseSinkWorker {
             "ALTER TABLE {}.orders_mirror ADD COLUMN IF NOT EXISTS customer_key String",
             self.config.database
         );
-        // GET, not POST: ClickHouse rejects bodyless POSTs with 411
-        // Length Required (same constraint as ch_query in the admin
-        // routes).
+        // POST with the query as the body: GET implies readonly in
+        // ClickHouse, and a bodyless POST is rejected with 411 Length
+        // Required. Carrying the query as the body sets
+        // Content-Length, so the ALTER is accepted (same transport the
+        // JSONEachRow inserts use).
         let resp = self
             .client
-            .get(self.config.url.trim_end_matches('/'))
-            .query(&[("query", stmt)])
+            .post(self.config.url.trim_end_matches('/'))
+            .body(stmt)
             .send()
             .await?;
         if !resp.status().is_success() {
