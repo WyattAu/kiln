@@ -118,7 +118,10 @@ return {count + 1, 0}
 // In-memory fallback (same as original)
 #[derive(Clone)]
 pub struct DashMapRateLimiter {
-    windows: dashmap::DashMap<String, Vec<std::time::Instant>>,
+    /// Shared across clones: axum clones tower services per request, so
+    /// the window state must be `Arc`-backed or every request gets a
+    /// fresh empty map and the limiter is silently a no-op.
+    windows: std::sync::Arc<dashmap::DashMap<String, Vec<std::time::Instant>>>,
     max_requests: usize,
     window_duration: Duration,
     /// Last opportunistic sweep (epoch seconds, lock-free). Bounds the
@@ -135,7 +138,7 @@ const MAX_LIMITER_ENTRIES: usize = 100_000;
 impl DashMapRateLimiter {
     pub fn new(max_requests: usize, window_duration: Duration) -> Self {
         Self {
-            windows: dashmap::DashMap::new(),
+            windows: std::sync::Arc::new(dashmap::DashMap::new()),
             max_requests,
             window_duration,
             last_sweep_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
