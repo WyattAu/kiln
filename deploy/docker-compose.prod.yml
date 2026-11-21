@@ -1,0 +1,71 @@
+# Janus brand production stack (single VPS profile).
+# Postgres + ClickHouse + Caddy in Docker; the brand binary runs on
+# the host under systemd and reaches them via 127.0.0.1 published
+# ports. Databases are never exposed publicly.
+#
+#   docker compose -f deploy/docker-compose.prod.yml up -d
+#   docker compose -f deploy/docker-compose.prod.yml --profile analytics up -d
+#
+# Secrets live in /opt/<brand>/env (0600, read by the systemd unit) —
+# never in this file.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in /opt/<brand>/env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in /opt/<brand>/env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Defense-in-depth (SIS house pattern)
+    security_opt:
+      - no-new-privileges:true
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    restart: unless-stopped
+    profiles: ["analytics"]
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in /opt/<brand>/env}
+    ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - postgres
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pg-data:
+  clickhouse-data:
+  caddy-data:
+  caddy-config:

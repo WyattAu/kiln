@@ -1,0 +1,30 @@
+# Janus brand reverse proxy. Replace brand.example.com with the
+# storefront/admin host. Caddy issues and renews Let's Encrypt
+# certificates automatically; nothing else to configure for TLS.
+#
+# The brand binary listens on 127.0.0.1:4000 (systemd unit).
+
+brand.example.com {
+	encode gzip
+
+	# Security headers (OWASP baseline).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options    "nosniff"
+		X-Frame-Options           "DENY"
+		Referrer-Policy           "strict-origin-when-cross-origin"
+		Permissions-Policy        "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# API and admin go to the brand binary.
+	reverse_proxy /api/*  127.0.0.1:4000
+	reverse_proxy /auth/* 127.0.0.1:4000
+	reverse_proxy /oauth/* 127.0.0.1:4000
+	reverse_proxy /admin/* 127.0.0.1:4000
+
+	# Static storefront (Cloudflare Pages build output or local dist).
+	root * /opt/<brand>/storefront
+	try_files {path} /index.html
+	file_server
+}

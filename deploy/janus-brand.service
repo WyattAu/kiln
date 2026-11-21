@@ -1,0 +1,41 @@
+# Janus brand systemd unit — install as
+# /etc/systemd/system/janus-brand.service, then:
+#   systemctl daemon-reload && systemctl enable --now janus-brand
+#
+# /opt/<brand>/env is 0600 root:root and carries the secret contract:
+#   DATABASE_URL=postgres://janus:<pw>@127.0.0.1:5432/<brand>
+#   JWT_SECRET=<64 hex chars — openssl rand -hex 32>
+#   PORT=4000
+#   CORS_ORIGINS=https://brand.example.com
+#   CLICKHOUSE_URL=http://127.0.0.1:8123   (analytics profile only)
+#   STAFF_MFA_REQUIRED=true
+#   RUST_LOG=info
+
+[Unit]
+Description=Janus brand server
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=janus
+Group=janus
+EnvironmentFile=/opt/%i/env
+ExecStart=/opt/%i/bin/brand-server
+Restart=always
+RestartSec=3
+
+# Hardening (systemd sandbox).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/%i
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
