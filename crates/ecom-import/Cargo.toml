@@ -9,10 +9,11 @@ description = "Merchant migration importer: normalize Shopify/WooCommerce export
 csv = "1.3"
 thiserror = "2"
 # Crawl-discovery: sitemap enumeration of the source store. Direct
-# reqwest+quick-xml because crawlkit-engine is not yet externally
-# consumable as a library: its breaker/throttle-kit deps are relative
-# paths to sibling checkouts that exist only in the estate CI sandbox
-# (upstream backlog: swap to the published registry crates).
+# reqwest+quick-xml (2026-11-21 dogfood review): crawlkit-engine IS
+# published (crates.io, 2.0.0 — the old relative-path blocker is gone)
+# but is declined on scope — a 28-analyzer crawler/client for a
+# ~100-line sitemap-loc parser. Revisit only if import grows full-site
+# SEO analysis.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
 quick-xml = "0.37"
 url = "2"

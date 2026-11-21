@@ -213,6 +213,28 @@ breaker = { version = "=2.0.2" }
 
 # Estate crate adopted 2026-11 (dogfood cycle): typedids =0.1.0 (derive
 # crate 0.1.2 carries the #[id(new = false, as_uuid = false)] suppression
+
+# ── 2026-11-21 dogfood audit: evaluated, kept hand-rolled ──────────
+# Each entry states the estate alternative and the revisit condition.
+#
+# rate_limit.rs (auth/admin/public tiers): throttle-kit 3.0.0 declined —
+#   its SlidingWindowBackend/InMemoryBackend carried the same bare-DashMap
+#   clone-per-request no-op we fixed here (Arc'd 2026-11-21, live-verified
+#   401x10 -> 429), and its sliding window lacks the 100k-entry bound +
+#   sweep ours has (unbounded keys on a public API). Upstream fix
+#   committed to WyattAu/ratelimit 8e37bf2 (3.0.1 prep). REVISIT at
+#   >=3.0.1 published: port the contract (per-IP+path keys, XFF walk,
+#   admin tier, health bypass, entry bound) into tests, then swap.
+#
+# is_scraper_bot (UA classification): no estate crate covers it —
+#   bot-kit's `snake` crate is a game AI, not a UA classifier. Keep.
+#   REVISIT if bot-kit grows a UA-classification crate.
+#
+# audit module (admin Audit Log page): tamper-audit 0.2.3 (SHA-256
+#   chain, tamper-evident) is the estate alternative and the stronger
+#   artifact — deferred: migrating audit data on a platform about to
+#   hold money wants a dual-write cutover, not a pre-launch swap.
+#   REVISIT post-first-production-deploy.
 # knobs) unifies the two ID macros on one estate mechanism.
 typedids = { version = "=0.1.0" }
 
