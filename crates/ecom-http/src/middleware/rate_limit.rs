@@ -654,6 +654,35 @@ mod tests {
     }
 
     #[test]
+    fn cloned_limiter_shares_window_state() {
+        // Regression test (2026-11-21 security pass): `windows` was a
+        // bare DashMap, and axum clones tower services per request —
+        // DashMap clone deep-copies, so every request ran against a
+        // fresh empty window and limits never enforced. The clone must
+        // observe the original's consumed budget (Arc-backed state).
+        let limiter = make_limiter(3, Duration::from_mins(1));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut results = Vec::new();
+        for i in 0..5u32 {
+            // Alternate original/clone exactly as axum would: the
+            // layer's service is cloned into each call.
+            let probe = if i % 2 == 0 {
+                limiter.clone()
+            } else {
+                limiter.clone()
+            };
+            results.push(rt.block_on(probe.check("shared-key")).is_err());
+        }
+        // requests 4 and 5 exceed the 3-cap THROUGH THE CLONE.
+        assert!(
+            results[3] && results[4],
+            "cloned limiter must share window state: {:?}",
+            results
+        );
+        assert_eq!(results.iter().filter(|r| !**r).count(), 3);
+    }
+
+    #[test]
     fn requests_exceeding_limit_return_err_with_retry_after() {
         let limiter = make_limiter(3, Duration::from_mins(1));
         let rt = tokio::runtime::Runtime::new().unwrap();
