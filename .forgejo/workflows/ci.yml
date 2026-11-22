@@ -284,3 +284,31 @@ jobs:
           persist-credentials: false
       - name: Build release
         run: cargo build --release --workspace --locked
+
+  deploy-compose:
+    name: Deploy assets (compose + Caddyfile)
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compose interpolates with all required vars
+        run: |
+          cd deploy
+          POSTGRES_PASSWORD=ci POSTGRES_DB=ci CLICKHOUSE_PASSWORD=ci \
+            docker compose -f docker-compose.prod.yml config -q
+      - name: Compose refuses to interpolate without secrets (negative)
+        run: |
+          cd deploy
+          # The :? guards exist so the stack cannot boot half-configured.
+          # If this ever interpolates cleanly, the guards regressed.
+          if docker compose -f docker-compose.prod.yml config -q 2>/dev/null; then
+            echo "::error::compose interpolated without required secrets - the :? guards regressed"
+            exit 1
+          fi
+      - name: Caddyfile syntax validates
+        run: |
+          docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            docker.io/library/caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1
