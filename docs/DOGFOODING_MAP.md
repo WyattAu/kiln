@@ -1,9 +1,10 @@
 # WyattAu Estate Dogfooding Map: engine seams
 
-The `WyattAu` GitHub estate (136 repos, ~30 Rust kits, actively published
-to crates.io) is first-party tooling. This map records which estate crates
-the engine uses today, which seams should adopt them next, and why the
-seams that deliberately DON'T are correct as-is.
+The `WyattAu` GitHub estate (234 repos, 142 Rust crates as of
+2026-11-22, actively published to crates.io) is first-party tooling.
+This map records which estate crates the engine uses today, which seams
+should adopt them next, and why the seams that deliberately DON'T are
+correct as-is.
 
 Cross-crate proof of composition lives in `estate-integration` (GitHub),
 which files honest per-crate findings back to the estate: read its
@@ -19,7 +20,7 @@ crates.io with `=x.y.z` pins in `[workspace.dependencies]`.
 |---|---|---|
 | `blobkit` | =0.4.2 | Storage backends (`ecom-http/src/storage.rs`) |
 | `media-kit` | =0.2.1 | Image processing/CDN variants |
-| `webhookkit` | =2.2.0 | Webhook signature verification (Stripe et al.) |
+| `webhookkit` | =2.2.4 | Webhook signature verification (Stripe et al.) |
 | `healthkit` | =1.3.1 | Health check registry |
 | `decimal-money` | =1.1.1 | Monetary math alongside `ecom_core::Money` |
 | `loop-retry` | =0.1.1 | Retry wrappers |
@@ -31,10 +32,80 @@ crates.io with `=x.y.z` pins in `[workspace.dependencies]`.
 |---|---|---|
 | `oauth-toolkit` | **=0.2.2** (exact-pinned, estate discipline) | `ecom-identity`: CSRF + opaque one-time tokens (`crypto::generate_opaque_token`). Milestone 3 builds the OIDC provider on its `pkce` (server-side RFC 7636 verify), `oidc` (discovery) and `oidc_validator` (JWKS) modules. |
 
+| `salting` | `ecom_auth::password` | Only if the current argon2id parameters drift from estate defaults; scheme parity with existing hashes is the gate. |
+
+## 2026-11-22 estate growth sweep
+
+The estate doubled in three weeks (136 → 234 repos; ~30 → 142 Rust
+crates; ~20 new publishes on Nov 20-22 alone). Every new published
+crate was mapped against an engine seam. Verdicts below; adoption
+executes in risk order across later sessions, gated on the founder
+lanes (no hot-path swaps before the first production deploy).
+
+### Evaluated this session (2026-11-21 security pass + dogfood audit)
+
+| Crate | Verdict | Detail |
+|---|---|---|
+| `throttle-kit` 3.0.0 | **DECLINED, upstream fixed** | Both in-memory backends carried the bare-DashMap clone-per-request no-op (same class as the engine limiter's HIGH, fixed `ff573a6`) and the sliding window lacks an entry bound. Arc fix + clone regression test contributed upstream (`8e37bf2`/`723f20d`/`5b80978`, version-bumped 3.0.1). **REVISIT when 3.0.1 publishes to crates.io** (repo-side; crates.io release flow pending): port the engine contract (per-IP+path keys, XFF walk, admin tier, health bypass, entry bound) into tests, then swap. |
+| `crawlkit-engine` 2.0.0 | **DECLINED on scope** | Published (the old relative-path blocker is gone) but it is a 28-analyzer crawler/client; `ecom-import::discover` needs one sitemap-loc parser. Revisit if import grows full-site SEO analysis. |
+| `tamper-audit` 0.2.3 | **PLANNED, post-first-deploy** | Tamper-evident SHA-256 chain beats the hand-rolled audit module; migrating audit data pre-money wants a dual-write cutover. |
+
+### New publishes vs engine seams (verdicts)
+
+| Crate | Engine seam | Verdict |
+|---|---|---|
+| `worker-kit` 0.3.2 | `ecom-worker`: 37 hand-rolled `loop` sites (sink, poller, campaign, dispatcher, abandoned-cart) | **PLANNED, top of queue** — jittered intervals, graceful drain, breaker-aware replace per-loop hand-rolling. Swap one worker at a time behind its existing trait; live-probe each. |
+| `shutdown-kit` 0.3.3 | brand template already uses `axum_stack::shutdown_signal()`; `ecom-identity` hand-rolls `ctrl_c` | **PLANNED (trivial)** — finish the sweep in the hand-rolled binaries. |
+| `axum-stack` 1.0.0 | brand template: cors, request-id, shutdown ✓ | **PARTIALLY ADOPTED** — remaining: engine-internal binaries still hand-roll request-id/CORS (correlation_id.rs). Consolidate opportunistically. |
+| `webauthn-kit` 1.0.0 | `ecom-auth` uses `webauthn-rs 0.5` | **PLANNED, HIGH swap risk** — challenge/session serialization compat (`danger-allow-state-serialisation` is load-bearing); dual-run required before cutover. |
+| `tokenkit` 1.0.1 | `ecom-auth` uses `jsonwebtoken 9.3` | **GATED** (existing map row): only for the OIDC M3 id_token; `/auth` compat tokens stay the exact `ecom_auth` JWT dialect. Estate finding on flattened errors still applies. |
+| `salting` 2.0.1 | `ecom_auth::password` uses `argon2 0.5` | **GATED** (existing map row): scheme parity with existing PHC hashes is the gate; a mismatch locks out every user. Dual-verify on a scratch DB first. |
+| `validkit` 1.3.3 | `validator 0.20` derive | **PLANNED** — incremental, per-endpoint; new endpoints use validkit, old ones migrate opportunistically. |
+| `api-paginate` 0.2.0 | hand-rolled LIMIT/OFFSET in every repo | **PLANNED** — new list endpoints adopt; hottest lists migrate last (order list is the public hot path). |
+| `testkit` 0.2.2 | hand-rolled test DB/HTTP/auth helpers | **PLANNED (dev-only, zero prod risk)** — adopt for new tests; migrate suites opportunistically. |
+| `ws-kit` 1.0.1 | `ecom-realtime` Hub + redis_stream | **EVALUATE** — Hub already has Redis streaming; ws-kit adds typed rooms + heartbeat. Needs a design pass before touching the realtime plane. |
+| `api-types` 0.1.2 | `ecom_core::ApiResponse` | **DECLINED** — the ApiResponse JSON shape is the public contract every client and the storefront depend on; api-types' shapes differ. Contract break for zero user gain. |
+| `config-kit` 1.0.0 | `ecom_http::config` + brand.toml loader | **GATED** (existing map row): blocked until hot-reload semantics for feature overrides are decided. Version fact updated (0.1.1 → 1.0.0). |
+| `outbox-kit` 0.2.2 | `ecom-worker::event_publisher` | **GATED** (existing map row): breaker `timeout`-feature unification finding — re-check against breaker =2.0.2 (now adopted). |
+| `poolkit` 0.1.3 | raw `sqlx::Pool` construction | **EVALUATE** — health-check wrapper is nice; the engine's pool setup is small. Low priority. |
+| `telemetry-init` 1.0.1 + `otelkit` | brand template already calls `otelkit::init` | **ADOPTED (template)** — the "otelkit init refused" boot line is its no-OTLP fallback; expected in dev. |
+| `siegekit` | manual security probes | **PLANNED** — authorized-testing automation over crawlkit; use for the next security pass's live checks instead of hand-built curl batteries. |
+| `scim-kit` 1.0.0, `tantivy-helper` 0.3.1, `sheet-*`, `actor-kit`, `crdts-kit`, `shm-rings`, `slab-pool`, `uds-kit`, `uring-kit`, `shared-state`, `sieve-kit`, `simd-tokenizer` | no engine seam today | **No action** — domain-specific or infrastructure for problems the engine does not have. |
+
+### New estate: accounting + tax stack (commerce-adjacent, big)
+
+`ledger-kit` 1.0.2 (double-entry, outbox-backed), `pay-kit` 0.1.4
+(webhooks → settled ledger entries, Stripe/GoCardless), `recon-kit` +
+`statement-ofx`/`statement-camt` (bank reconciliation), `report-kit`
+(trial balance, aging), `ap-kit`, `vat-return`/`vat-mtd` (HMRC Making
+Tax Digital bridge)/`vat-rules`, `sales-tax` 0.2.1 (US, nexus-gated),
+`accounting-api`. **PLANNED as its own lane** — this is a feature
+integration (the engine's invoices/payments settling into a real
+ledger; UK VAT return filing for the KP brand; HMRC MTD is a direct
+KP-relevant capability), not a refactor. Deserves its own design doc
+before any code; sequenced after the founder lanes open the KP brand
+(billing taxes on real transactions make the VAT work concrete).
+
+### Keel Lane-2 tooling spotted
+
+`outreachkit` (cold-outreach engine: contact gates, alias-aware leads)
+and `contact-miner` (multi-engine contact discovery) are direct tooling
+for the 25-call discovery campaign — founder lane support, zero engine
+impact. Evaluate when the campaign starts.
+
+### Corrections to this map
+
+- webhookkit pin fact updated: manifest is `=2.2.4` (2.2.3 does not
+  compile against hmac 0.13) — the adopted-table row said 2.2.0.
+- Rate limiter incident: the hand-rolled limiter's HIGH (per-request
+  no-op) is documented in the security pass
+  (janus_docs docs/security-pass-2026-11.md) with regression pins in
+  both repos; the throttle-kit evaluation above inherits that contract.
+
 ## Planned adoption (seam + trigger)
 
 Latest published versions verified 2026-10-03 against crates.io
-(idempotency-kit 0.1.0, outbox-kit 0.2.0, config-kit 0.1.1, metrics-kit
+(idempotency-kit 0.1.0, outbox-kit 0.2.2, config-kit 1.0.0, metrics-kit
 0.2.0, percentile-kit 0.1.0, chaos-kit 0.1.1, crawlkit 0.5.0).
 
 | Crate | Engine seam | Trigger / notes |
