@@ -86,12 +86,28 @@ KP-relevant capability), not a refactor. Deserves its own design doc
 before any code; sequenced after the founder lanes open the KP brand
 (billing taxes on real transactions make the VAT work concrete).
 
-### Keel Lane-2 tooling spotted
+### ### Registry-of-record sweep (2026-11-22, estate.yml: 307 repos, 226 published crates)
 
-`outreachkit` (cold-outreach engine: contact gates, alias-aware leads)
-and `contact-miner` (multi-engine contact discovery) are direct tooling
-for the 25-call discovery campaign — founder lane support, zero engine
-impact. Evaluate when the campaign starts.
+Statuses from the registry (`core` = composition-proven by an
+estate-integration suite — safest adoption; `support` = published,
+not yet composed). New verdicts beyond the table above:
+
+| Crate(s) | Status | Engine seam | Verdict |
+|---|---|---|---|
+| `mailkit` (SMTP/Resend/SES/SendGrid/Postmark + queue) | **core** | `ecom-email` hand-rolls 2 providers (Resend/Brevo) + retrieval | **PLANNED, HIGH value** — 5 providers + queue vs 2 hand-rolled; swap = provider-adapter migration, templates stay. |
+| `fetch-kit` + `resilient-fetch` | **core** | ~6 hand-rolled `reqwest::Client` sites (import discover, OSINT, webhook dispatcher, campaigns, health probes) | **PLANNED, HIGH value** — breaker/retry-aware fetch replaces the repeated hand-rolled client+timeout+error pattern. |
+| `worker-kit` | **core** | 37 `loop` sites | **PLANNED, top of queue** (row above). |
+| `invoice-kit`, `ledger-pg`, `fx-kit`, `group-kit` | **core** (fx/group/invoice) / support (ledger-pg) | accounting lane | **Strengthens the accounting design lane**: invoices, a Postgres ledger backend, FX, and group accounting all have composition-proven crates. Design doc covers the seam map. |
+| `policy-kit` | **core** | role checks (`RequireAdmin`, roles text column) | **EVALUATE** — Cedar-backed RBAC vs a roles column; only worth it if multi-tenant roles grow (K5). |
+| `i18n-kit` (BCP 47, fallback chains, pluralization) | support | 11-locale storefront catalogs | **EVALUATE** — the storefront's locale catalogs are hand-rolled; adopt at the next locale addition, not before. |
+| `flag-kit` | support | `FeatureFlags` in brand config | **EVALUATE** — brand.toml flags are config-file-scoped; flag-kit is runtime flags. Different problems today. |
+| `eventbus-kit` | support | domain_events + outbox | **GATED** behind the outbox-kit row (same estate finding). |
+| `edureel` | personal/product | none (Astro+SolidJS sibling venture, scaffold) | Noted — same frontend stack, no engine impact. |
+
+Keel Lane-2 tooling statuses: `outreachkit` support (app repo, no
+published crate), `contact-miner` support (published), `siegekit`
+support. All usable from source or crates.io; adoption is campaign-side,
+not engine-side.
 
 ### Corrections to this map
 
