@@ -3742,11 +3742,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shutdown-kit",
  "sqlx",
  "tokio",
  "tracing",
  "uuid",
  "webhookkit",
+ "worker-kit",
 ]
 
 [[package]]
@@ -8580,6 +8582,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "shutdown-kit"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff081a0c5bb39c71cce5128c14a104110e7581f628de6ebac9894343480584a0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10660,6 +10673,19 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "worker-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46151e750f600346586a8e6a72746b248b591adec3d4a21b7392f4db1a58d8ba"
+dependencies = [
+ "breaker",
+ "futures",
+ "shutdown-kit",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "writeable"

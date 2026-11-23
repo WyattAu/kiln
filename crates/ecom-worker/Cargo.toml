@@ -8,6 +8,15 @@ edition.workspace = true
 ecom-core = { path = "../ecom-core" }
 ecom-db = { path = "../ecom-db" }
 ecom-email = { path = "../ecom-email" }
+# Estate kit adopted 2026-11-22 (dogfood cycle): worker-kit =0.3.2
+# replaces the hand-rolled sleep loop in the clickhouse sink (jitter,
+# drain cap, per-job status, fire_at_start). Exact-pinned per estate
+# discipline; the crates.io 3.0.x throttle-kit companion stays declined
+# separately (see docs/DOGFOODING_MAP.md).
+worker-kit = { version = "=0.3.2" }
+# Direct dep: the sink constructs its own supervisor's ShutdownGuard
+# (process-level graceful shutdown wiring stays with the binaries).
+shutdown-kit = { version = "=0.3.3" }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 tracing.workspace = true

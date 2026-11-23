@@ -9,9 +9,12 @@
 //! Page-view mirroring is intentionally deferred: page_views is the
 //! highest-volume table and slice 1 proves the plane with orders only.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use shutdown_kit::ShutdownGuard;
 use sqlx::postgres::PgPool;
+use worker_kit::{Job, JitterPolicy, JobError, JobSpec, Trigger, WorkerSupervisor};
 
 /// One mirrored order row: (id, order_number, status, total,
 /// display_currency, customer_key, created_at, updated_at).
@@ -68,26 +71,48 @@ impl ClickHouseSinkWorker {
     }
 
     /// Run the sync loop forever (no-op cycle when disabled).
+    ///
+    /// Scheduled by `worker-kit` (estate dogfood adoption 2026-11-22,
+    /// =0.3.2): jittered interval, graceful drain, per-job status —
+    /// replacing the hand-rolled sleep loop. `use_breaker` stays off:
+    /// a local-DB sweep in a single-instance app should keep retrying
+    /// through transient CH errors rather than pause (crate guidance).
     pub async fn run(&self) {
-        loop {
-            if self.config.url.trim().is_empty() {
+        // Disabled: park forever without a supervisor.
+        if self.config.url.trim().is_empty() {
+            loop {
                 tokio::time::sleep(Duration::from_secs(300)).await;
-                continue;
             }
-            // Idempotent schema catch-up for mirrors created before the
-            // customer_key column (cohort slice). Fresh installs get it
-            // from init.sql.
-            if let Err(e) = self.ensure_orders_columns().await {
-                tracing::warn!(error = %e, "clickhouse orders_mirror column ensure failed");
-            }
-            if let Err(e) = self.sync_cycle().await {
-                tracing::warn!(error = %e, "clickhouse sink cycle failed");
-            }
-            tokio::time::sleep(Duration::from_secs(
-                self.config.interval_secs.max(1),
-            ))
-            .await;
         }
+        // Schema catch-up once per boot (idempotent ALTER for mirrors
+        // created before the customer_key column; fresh installs get it
+        // from init.sql).
+        if let Err(e) = self.ensure_orders_columns().await {
+            tracing::warn!(error = %e, "clickhouse orders_mirror column ensure failed");
+        }
+
+        let worker = Arc::new(self.clone());
+        let interval = Duration::from_secs(self.config.interval_secs.max(1));
+        let job: worker_kit::Job = Arc::new(move |_ctx| {
+            let w = Arc::clone(&worker);
+            Box::pin(async move { w.sync_cycle().await.map_err(worker_kit::JobError::new) })
+        });
+        let mut spec = worker_kit::JobSpec::new(
+            "clickhouse-sink",
+            worker_kit::Trigger::Interval(interval),
+            job,
+        );
+        // First flush shortly after startup (fresh containers repopulate
+        // on boot instead of one interval later); keep retrying through
+        // transient CH errors.
+        spec.fire_at_start = true;
+        spec.use_breaker = false;
+
+        let mut sup = worker_kit::WorkerSupervisor::new(shutdown_kit::ShutdownGuard::new());
+        sup.jitter(worker_kit::JitterPolicy::new(0.1));
+        sup.drain_cap(Duration::from_secs(30));
+        sup.register(spec).expect("register clickhouse-sink job");
+        Arc::new(sup).run().await;
     }
 
     async fn ensure_orders_columns(&self) -> anyhow::Result<()> {
