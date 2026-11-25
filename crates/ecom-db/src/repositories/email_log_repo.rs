@@ -168,6 +168,28 @@ impl EmailLogRepo {
         Ok(result.rows_affected())
     }
 
+    /// Read the recipient recorded for a provider id.
+    ///
+    /// Resend webhook payloads carry only provider ids, never the address, so
+    /// callers that need to act on the recipient (for example suppressing an
+    /// address after a bounce) read it back from the row. Returns `None` when
+    /// no row matches or the row was pruned.
+    pub async fn recipient_for_provider_id(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar::<_, String>(
+            r"SELECT recipient
+                FROM email_log
+               WHERE message_id = $1
+               ORDER BY sent_at DESC
+               LIMIT 1",
+        )
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     /// List email log entries with optional filters and pagination.
     pub async fn list(
         &self,

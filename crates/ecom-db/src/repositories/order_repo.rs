@@ -1094,7 +1094,7 @@ impl OrderRepo {
                                     AND o4.abandoned_reminder_sent_at IS NOT NULL
                                     AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
                  -- Respect one-click marketing opt-out (email level).
-                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE lower(es.email) = lower(o.email))
                  -- Respect account-level marketing preference (registered customers).
                  AND NOT EXISTS (SELECT 1 FROM users u
                                   JOIN notification_preferences np ON np.user_id = u.id
@@ -1168,7 +1168,7 @@ impl OrderRepo {
                  AND o.id = (SELECT o2.id FROM orders o2 WHERE o2.email = o.email AND o2.status = 'pending_payment' ORDER BY o2.created_at DESC LIMIT 1)
                  AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.email = o.email AND o3.status IN ('paid', 'processing', 'shipped', 'delivered') AND o3.created_at >= o.created_at)
                  AND NOT EXISTS (SELECT 1 FROM orders o4 WHERE o4.email = o.email AND o4.abandoned_reminder_sent_at IS NOT NULL AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
-                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE lower(es.email) = lower(o.email))
                  AND NOT EXISTS (SELECT 1 FROM users u JOIN notification_preferences np ON np.user_id = u.id WHERE u.email = o.email AND np.marketing_promotional = false)
                  {search_clause}
                  {test_clause}
@@ -1191,7 +1191,7 @@ impl OrderRepo {
                  AND o.id = (SELECT o2.id FROM orders o2 WHERE o2.email = o.email AND o2.status = 'pending_payment' ORDER BY o2.created_at DESC LIMIT 1)
                  AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.email = o.email AND o3.status IN ('paid', 'processing', 'shipped', 'delivered') AND o3.created_at >= o.created_at)
                  AND NOT EXISTS (SELECT 1 FROM orders o4 WHERE o4.email = o.email AND o4.abandoned_reminder_sent_at IS NOT NULL AND o4.abandoned_reminder_sent_at > NOW() - INTERVAL '7 days')
-                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                 AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE lower(es.email) = lower(o.email))
                  AND NOT EXISTS (SELECT 1 FROM users u JOIN notification_preferences np ON np.user_id = u.id WHERE u.email = o.email AND np.marketing_promotional = false)
                  {search_clause}
                  {test_clause}"
@@ -1480,7 +1480,7 @@ impl OrderRepo {
                     AND o.email NOT LIKE '%@anonymized.local'
                     AND o.email NOT LIKE 'sha256:%'
                     -- Respect one-click marketing opt-out (email level).
-                    AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                    AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE lower(es.email) = lower(o.email))
                     -- Respect account-level reorder preference (registered customers).
                     AND NOT EXISTS (SELECT 1 FROM users u
                                     JOIN notification_preferences np ON np.user_id = u.id

@@ -294,7 +294,7 @@ impl ReviewNudgeWorker {
                        JOIN users u ON u.id = pr.user_id
                        WHERE u.email = o.email AND pr.product_id = p.id)
                    -- Respect one-click marketing opt-out (email level).
-                   AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email = o.email)
+                   AND NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE lower(es.email) = lower(o.email))
                    -- At most one nudge per order per 90 days (audit-backed).
                    AND NOT EXISTS (
                        SELECT 1 FROM email_log el

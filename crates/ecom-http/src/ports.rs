@@ -1374,6 +1374,10 @@ pub trait EmailLogPort: Send + Sync {
         delivery_status: &str,
         bounce_reason: Option<&str>,
     ) -> Result<u64, sqlx::Error>;
+    async fn recipient_for_provider_id(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<String>, sqlx::Error>;
 }
 
 // ── Tax rates ──────────────────────────────────────────────────────

@@ -3,7 +3,8 @@
 //! - `POST /api/v1/resend/webhook` — Svix-signed events from Resend
 //!   (`email.delivered`, `email.bounced`, `email.complained`,
 //!   `email.delivery_delayed`). Updates `email_log.delivery_status` /
-//!   `bounce_reason` by matching the provider id.
+//!   `bounce_reason` by matching the provider id, and suppresses the
+//!   recipient address in `email_suppressions` on `bounced` / `complained`.
 //!
 //! Requires `RESEND_WEBHOOK_SECRET` (from the Resend dashboard webhook
 //! settings). Unknown or unhandled event types are acknowledged with 200 so
@@ -16,6 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use ecom_core::CoreError;
+use ecom_db::repositories::email_suppression_repo::EmailSuppressionRepo;
 use serde_json::Value;
 use svix::webhooks::Webhook;
 
@@ -46,23 +48,60 @@ pub async fn webhook(
     };
 
     let repo = state.email_log_repo();
-    let mut matched = 0_u64;
+    let mut matched_id = None;
     for id in &provider_ids {
-        matched += repo
+        let updated = repo
             .update_delivery_status(id, &status, bounce_reason.as_deref())
             .await?;
-        if matched > 0 {
+        if updated > 0 {
+            matched_id = Some(id.clone());
             break;
         }
     }
-    if matched == 0 {
+
+    let Some(matched_id) = matched_id else {
         tracing::warn!(
             provider_ids = ?provider_ids,
             status,
             "resend webhook: no matching email_log row"
         );
+        return Ok(StatusCode::OK);
+    };
+
+    // A hard bounce or a spam complaint must stop future sends to the address.
+    // The payload carries only provider ids, so the recipient comes from the
+    // row just matched. Delivered/delayed events never suppress.
+    if suppresses_recipient(&status) {
+        match repo.recipient_for_provider_id(&matched_id).await? {
+            Some(recipient) if !recipient.trim().is_empty() => {
+                let suppressions = EmailSuppressionRepo::new(state.pool().clone());
+                suppressions.suppress(recipient.trim()).await?;
+                tracing::info!(
+                    provider_id = %matched_id,
+                    status,
+                    "resend webhook: address suppressed"
+                );
+            }
+            _ => tracing::warn!(
+                provider_id = %matched_id,
+                status,
+                "resend webhook: suppression skipped, matched row has no recipient"
+            ),
+        }
     }
+
     Ok(StatusCode::OK)
+}
+
+/// Whether a delivery outcome must also suppress the recipient address.
+///
+/// `bounced` (mailbox does not exist) and `complained` (marked as spam) both
+/// mean the next message damages sender reputation and lands in spam, so the
+/// address joins `email_suppressions` — the same table the one-click
+/// unsubscribe writes. Everything else (`delivered`, `delayed`) is
+/// informational.
+fn suppresses_recipient(status: &str) -> bool {
+    matches!(status, "bounced" | "complained")
 }
 
 use crate::state::AppState;
@@ -167,6 +206,20 @@ mod tests {
         assert!(parse_event(&json!({ "type": "email.delivered" })).is_none());
         assert!(parse_event(&json!({ "type": "email.delivered", "data": {} })).is_none());
         assert!(parse_event(&json!({ "data": { "email_id": "x" } })).is_none());
+    }
+
+    #[test]
+    fn bounce_and_complaint_suppress_the_recipient() {
+        assert!(suppresses_recipient("bounced"));
+        assert!(suppresses_recipient("complained"));
+    }
+
+    #[test]
+    fn delivered_delayed_and_unknown_statuses_do_not_suppress() {
+        assert!(!suppresses_recipient("delivered"));
+        assert!(!suppresses_recipient("delayed"));
+        assert!(!suppresses_recipient(""));
+        assert!(!suppresses_recipient("opened"));
     }
 
     #[test]

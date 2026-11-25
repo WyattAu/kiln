@@ -44,6 +44,17 @@ webhooks; consuming them closes the loop.
   retry forever; unhandled types (`email.sent/opened/clicked`) are ignored.
 - Delivery status is last-write-wins; a rare out-of-order `delayed` after
   `delivered` is accepted at this volume.
+- **Bounce/complaint suppression**: a `bounced` or `complained` event also
+  stops future mail to the address. The payload carries only provider ids, so
+  the handler reads the recipient back from the row it just updated
+  (`EmailLogRepo::recipient_for_provider_id`) and calls the same idempotent
+  `EmailSuppressionRepo::suppress()` used by the unsubscribe link. `delivered`,
+  `delayed`, and unknown event types never suppress. `suppress()` lowercases
+  the address, and every audience query compares case-insensitively
+  (`lower(es.email) = lower(o.email)`), so a mixed-case `email_log.recipient`
+  still excludes the address from campaigns, abandoned-cart reminders, reorder
+  reminders, and review nudges. A failed suppression fails the request (500)
+  so Resend retries; status updates and suppression are both idempotent.
 
 ## Activation (operator steps)
 

@@ -2967,6 +2967,12 @@ impl EmailLogPort for EmailLogAdapter {
             .update_delivery_status(provider_id, delivery_status, bounce_reason)
             .await
     }
+    async fn recipient_for_provider_id(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        self.repo.recipient_for_provider_id(provider_id).await
+    }
 }
 
 // ── SEO redirects ──────────────────────────────────────────────────
