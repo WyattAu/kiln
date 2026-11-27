@@ -80,6 +80,7 @@ base64.workspace = true
 image = { workspace = true }
 media-kit = { workspace = true }
 mime = { workspace = true }
+fetch-kit = { workspace = true }
 reqwest = { workspace = true }
 retry-backoff = { workspace = true }
 regex = "1"
