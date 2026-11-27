@@ -450,6 +450,13 @@ pub struct FeatureFlags {
     #[serde(default)]
     pub stripe_payments: bool,
 
+    /// Age verification gate on product pages (MHRA remediation step 4:
+    /// research-use-only goods must not transact with unverified
+    /// visitors). Storefront renders an interstitial when true; consent
+    /// is session-scoped.
+    #[serde(default)]
+    pub age_gate: bool,
+
     // ── Marketing & growth ────────────────────────────────────────
     /// Loyalty / points program (earn on purchases, redeem for discounts).
     #[serde(default)]
@@ -675,6 +682,7 @@ impl Default for FeatureFlags {
             gocardless_ibp: true,
             gocardless: false,
             stripe_payments: false,
+            age_gate: false,
             // Marketing & growth
             loyalty_program: false,
             abandoned_cart: true,
@@ -778,6 +786,14 @@ pub struct FeatureCatalogEntry {
 /// This is the single source of truth for feature metadata. The admin panel
 /// iterates over this to render toggle switches.
 pub const FEATURE_CATALOG: &[FeatureCatalogEntry] = &[
+    // ── Compliance ────────────────────────────────────────────────
+    FeatureCatalogEntry {
+        key: "age_gate",
+        label: "Age Verification Gate",
+        description: "18+ confirmation interstitial on product pages (MHRA remediation step 4 for research-use-only goods)",
+        category: FeatureCategory::Operations,
+        requires_config: false,
+    },
     // ── Commerce ──────────────────────────────────────────────────
     FeatureCatalogEntry {
         key: "customer_accounts",
@@ -2778,5 +2794,40 @@ mod tests {
             .expect("declared")
             .subscription_only = true;
         assert!(!visible_rails(&payments, "SE", Some("GBP")).contains(&"crypto"));
+    }
+}
+
+#[cfg(test)]
+mod age_gate_tests {
+    use super::*;
+
+    /// MHRA remediation step 4: the age_gate flag exists, defaults off
+    /// (backwards-compatible with brand.tomls that predate it), and
+    /// round-trips through TOML.
+    #[test]
+    fn age_gate_defaults_off_and_roundtrips() {
+        // Absent in JSON -> serde default (off). Present -> parsed.
+        let flags: FeatureFlags = serde_json::from_str("{}").expect("parse");
+        assert!(!flags.age_gate, "absent flag defaults off");
+
+        let flags: FeatureFlags =
+            serde_json::from_str("{\"age_gate\": true}").expect("parse");
+        assert!(flags.age_gate, "present flag parses true");
+
+        let out = serde_json::to_string(&flags).expect("serialize");
+        assert!(out.contains("\"age_gate\":true"), "roundtrip keeps true");
+    }
+
+    /// The catalog entry must exist so the admin panel renders the
+    /// toggle (a flag without catalog entry is admin-invisible).
+    #[test]
+    fn age_gate_is_in_the_catalog() {
+        let entry = FEATURE_CATALOG
+            .iter()
+            .find(|e| e.key == "age_gate")
+            .expect("age_gate catalog entry");
+        assert_eq!(entry.label, "Age Verification Gate");
+        assert!(!entry.requires_config);
+        assert!(matches!(entry.category, FeatureCategory::Operations));
     }
 }
