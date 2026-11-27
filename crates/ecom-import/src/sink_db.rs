@@ -405,6 +405,7 @@ pub async fn import_orders_history(
             payment_method: "import",
             created_at,
             tracking_number: o.tracking_number.as_deref(),
+            display_currency: &o.currency,
             items: &items,
         };
         match repo.create_historical(input).await {

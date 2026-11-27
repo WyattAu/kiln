@@ -780,3 +780,41 @@ old-page,/pages/new
         assert_eq!(map_order_status("weird", "weird"), "pending_payment");
     }
 }
+
+#[cfg(test)]
+mod multi_currency_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// G-AGENCY-01: migrated orders keep their presentment currency.
+    /// The CSV "Currency" column flows through to NormalizedOrder.currency
+    /// (blank defaults GBP); line items and totals are unaffected.
+    #[test]
+    fn orders_preserve_presentment_currency() {
+        let csv = "\
+Name,Email,Financial Status,Paid at,Fulfillment Status,Currency,Subtotal,Shipping,Taxes,Total,Created at,Lineitem quantity,Lineitem name,Lineitem price,Lineitem sku,Billing Name
+#2001,eu@buyer.example,paid,2026-05-02,,EUR,45,5,0,50,2026-05-01,1,Glow,45.00,GLOW-1,Hans Becker
+#2002,us@buyer.example,refunded,2026-05-03,,USD,30,0,0,30,2026-05-02,1,TB-500,30.00,TB-US-1,Carla Reyes
+#2003,gb@buyer.example,paid,2026-05-04,,GBP,25,0,0,25,2026-05-03,1,GHK-Cu,25.00,GHK-UK-1,British Buyer";
+        let orders = parse_shopify_orders_csv(Cursor::new(csv)).expect("parse");
+        assert_eq!(orders.len(), 3);
+        assert_eq!(orders[0].currency, "EUR");
+        assert_eq!(orders[0].total_minor, 5000);
+        assert_eq!(orders[1].currency, "USD");
+        assert_eq!(orders[2].currency, "GBP");
+        // European decimal comma in the total still parses to minor units.
+        assert_eq!(orders[0].items[0].price_minor, 4500);
+    }
+
+    /// Blank Currency cells default to GBP (the storefront's base
+    /// currency) so legacy exports without the column still import.
+    #[test]
+    fn orders_default_currency_is_gbp() {
+        let csv = "\
+Name,Email,Financial Status,Subtotal,Shipping,Taxes,Total,Created at,Lineitem quantity,Lineitem name,Lineitem price,Lineitem sku
+#3001,gb@legacy.example,paid,10,0,0,10,2026-01-01,1,Legacy,10.00,LEG-1";
+        let orders = parse_shopify_orders_csv(Cursor::new(csv)).expect("parse");
+        assert_eq!(orders.len(), 1);
+        assert_eq!(orders[0].currency, "GBP");
+    }
+}

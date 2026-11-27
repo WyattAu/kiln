@@ -1981,6 +1981,11 @@ pub struct CreateHistoricalOrder<'a> {
     /// Historical placement time (the platform's original order date).
     pub created_at: DateTime<Utc>,
     pub tracking_number: Option<&'a str>,
+    /// Presentment currency of the migrated order (ISO 4217, e.g.
+    /// "GBP", "EUR"). G-AGENCY-01: defaults to GBP at the call site
+    /// when the source platform omits it; never assumed — migrated
+    /// multi-currency history must keep its original currency.
+    pub display_currency: &'a str,
     pub items: &'a [HistoricalOrderItem<'a>],
 }
 
@@ -2029,7 +2034,7 @@ impl OrderRepo {
                                    display_currency, display_total,
                                    discount_amount, fulfilment_method)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::order_status, $9,
-                       $10, $10, $11, $12, 'GBP', $7, $13, 'shipment')
+                       $10, $10, $11, $12, $13, $7, $14, 'shipment')
                RETURNING id",
         )
         .bind(input.order_number)
@@ -2044,6 +2049,7 @@ impl OrderRepo {
         .bind(input.created_at)
         .bind(input.tracking_number)
         .bind(user_id)
+        .bind(input.display_currency)
         .bind(input.discount_amount)
         .fetch_one(&mut *tx)
         .await?;
