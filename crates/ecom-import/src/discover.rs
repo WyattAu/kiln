@@ -85,13 +85,16 @@ fn sitemap_locs(xml: &str) -> Vec<String> {
 }
 
 /// Fetch a URL as text (10s timeout, gzip; errors surfaced as `Crawl`).
-async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, ImportError> {
+// Discovery fetches ride fetch-kit (estate dogfood adoption
+// 2026-11-24, =0.2.3): retries with backoff + optional breaker
+// replace the bare reqwest client. crawlkit-engine stays declined on
+// scope (see the 2026-11-21 note above).
+async fn fetch_text(client: &fetch_kit::Client, url: &str) -> Result<String, ImportError> {
     client
         .get(url)
         .header("User-Agent", "ecom-import discovery (+https://wyattau.com)")
         .send()
         .await
-        .and_then(|r| r.error_for_status())
         .map_err(|e| ImportError::Crawl(format!("GET {url}: {e}")))?
         .text()
         .await
@@ -110,10 +113,11 @@ pub async fn discover_products(
     csv_handles: &[String],
 ) -> Result<DiscoveryReport, ImportError> {
     let origin = origin_base.trim_end_matches('/').to_string();
-    let client = reqwest::Client::builder()
+    let client = fetch_kit::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| ImportError::Crawl(format!("http client: {e}")))?;
+        .retries(2)
+        .user_agent("ecom-import discovery (+https://wyattau.com)")
+        .build();
 
     // Sitemap URLs: robots.txt `Sitemap:` lines first, then fallbacks.
     let robots_raw = fetch_text(&client, &format!("{origin}/robots.txt")).await;
