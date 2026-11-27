@@ -3533,6 +3533,7 @@ dependencies = [
  "ecom-realtime",
  "ecom-wallet",
  "ecom-worker",
+ "fetch-kit",
  "flume",
  "fred",
  "futures",

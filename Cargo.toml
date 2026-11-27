@@ -211,6 +211,12 @@ geo-kit = { version = "=1.1.1", features = ["regex"] }
 # timeout stay off.
 breaker = { version = "=2.0.2" }
 
+# Estate crate adopted 2026-11-24 (dogfood cycle): fetch-kit =0.2.3
+# (retry + breaker-ready client) replaces the hand-rolled reqwest
+# clients in the OSINT recon routes; ecom-import adopted it the same
+# week. Exact-pinned per estate discipline.
+fetch-kit = { version = "=0.2.3" }
+
 # Estate crate adopted 2026-11 (dogfood cycle): typedids =0.1.0 (derive
 # crate 0.1.2 carries the #[id(new = false, as_uuid = false)] suppression
 

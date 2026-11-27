@@ -9,6 +9,7 @@
 use axum::Json;
 use axum::extract::State;
 use ecom_core::{ApiResponse, CoreError};
+use fetch_kit::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -32,7 +33,7 @@ struct DnsSection {
 }
 
 /// Fetch robots.txt and derive sitemap hints + disallow count.
-async fn robots_insight(client: &reqwest::Client, domain: &str) -> Result<Value, CoreError> {
+async fn robots_insight(client: &fetch_kit::Client, domain: &str) -> Result<Value, CoreError> {
     let url = format!("https://{domain}/robots.txt");
     let body = client
         .get(&url)
@@ -77,10 +78,12 @@ pub async fn subdomains(
     if domain.is_empty() || domain.len() > 253 {
         return Err(CoreError::BadRequest("domain required".into()));
     }
-    let client = reqwest::Client::builder()
+    // fetch-kit (estate dogfood adoption 2026-11-24): retries absorb
+    // crt.sh's frequent 5xx/timeouts without caller-visible failures.
+    let client = fetch_kit::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| CoreError::Internal(e.into()))?;
+        .retries(2)
+        .build();
     let url = format!("https://crt.sh/?q=%25.{domain}&output=json");
     let mut names: Vec<String> = Vec::new();
     if let Ok(resp) = client
@@ -127,15 +130,16 @@ pub async fn domain_recon(
         ));
     }
 
-    let client = reqwest::Client::builder()
+    // fetch-kit: retry+timeout for the DoH and fingerprint fetches.
+    let client = fetch_kit::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| CoreError::Internal(e.into()))?;
+        .retries(2)
+        .build();
 
     // ── DNS ─────────────────────────────────────────────
     let dns = {
         // DNS-over-HTTPS (Cloudflare JSON API) — no native DNS stack needed.
-        async fn doh(client: &reqwest::Client, name: &str, rtype: &str) -> Option<Value> {
+        async fn doh(client: &fetch_kit::Client, name: &str, rtype: &str) -> Option<Value> {
             let resp = client
                 .get("https://cloudflare-dns.com/dns-query")
                 .header("Accept", "application/dns-json")
