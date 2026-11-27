@@ -54,7 +54,7 @@ lanes (no hot-path swaps before the first production deploy).
 
 | Crate | Engine seam | Verdict |
 |---|---|---|
-| `worker-kit` 0.3.2 | `ecom-worker`: 37 hand-rolled `loop` sites (sink, poller, campaign, dispatcher, abandoned-cart) | **PLANNED, top of queue** — jittered intervals, graceful drain, breaker-aware replace per-loop hand-rolling. Swap one worker at a time behind its existing trait; live-probe each. |
+| `worker-kit` 0.3.2 | `ecom-worker`: 42 worker files | **ADOPTED (scoped)** — clickhouse sink migrated (was the one genuinely hand-rolled-worse worker: no shutdown, no lock, no jitter; live-probed `c496ce6`). The other workers already run on the crate's `Shutdown` abstraction + `worker_lock` distributed locking — swapping those to worker-kit jitter/status is churn without user gain (metrics-kit precedent). worker-kit is the pick for NEW workers. |
 | `shutdown-kit` 0.3.3 | brand template already uses `axum_stack::shutdown_signal()`; `ecom-identity` hand-rolls `ctrl_c` | **PLANNED (trivial)** — finish the sweep in the hand-rolled binaries. |
 | `axum-stack` 1.0.0 | brand template: cors, request-id, shutdown ✓ | **PARTIALLY ADOPTED** — remaining: engine-internal binaries still hand-roll request-id/CORS (correlation_id.rs). Consolidate opportunistically. |
 | `webauthn-kit` 1.0.0 | `ecom-auth` uses `webauthn-rs 0.5` | **PLANNED, HIGH swap risk** — challenge/session serialization compat (`danger-allow-state-serialisation` is load-bearing); dual-run required before cutover. |
@@ -94,7 +94,7 @@ not yet composed). New verdicts beyond the table above:
 
 | Crate(s) | Status | Engine seam | Verdict |
 |---|---|---|---|
-| `mailkit` (SMTP/Resend/SES/SendGrid/Postmark + queue) | **core** | `ecom-email` hand-rolls 2 providers (Resend/Brevo) + retrieval | **PLANNED, HIGH value** — 5 providers + queue vs 2 hand-rolled; swap = provider-adapter migration, templates stay. |
+| `mailkit` 0.x (5 providers + queue, send-layer) | **core** | `ecom-email`: 2 hand-rolled provider adapters (Resend/Brevo) + retrieve_html (admin email preview) + 2,237-line template engine + unsubscribe | **DEFERRED** — mailkit is send-only; it lacks retrieval, so the swap regresses the admin email preview. **Trigger: the next new email provider requirement** — implement it as a mailkit provider and migrate the send layer then; templates/unsubscribe stay in ecom-email regardless. |
 | `fetch-kit` + `resilient-fetch` | **core** | ~6 hand-rolled `reqwest::Client` sites (import discover, OSINT, webhook dispatcher, campaigns, health probes) | **PLANNED, HIGH value** — breaker/retry-aware fetch replaces the repeated hand-rolled client+timeout+error pattern. |
 | `worker-kit` | **core** | 37 `loop` sites | **PLANNED, top of queue** (row above). |
 | `invoice-kit`, `ledger-pg`, `fx-kit`, `group-kit` | **core** (fx/group/invoice) / support (ledger-pg) | accounting lane | **Strengthens the accounting design lane**: invoices, a Postgres ledger backend, FX, and group accounting all have composition-proven crates. Design doc covers the seam map. |
@@ -108,6 +108,16 @@ Keel Lane-2 tooling statuses: `outreachkit` support (app repo, no
 published crate), `contact-miner` support (published), `siegekit`
 support. All usable from source or crates.io; adoption is campaign-side,
 not engine-side.
+
+**Live-pipeline findings (2026-11-27)**: the campaign pipeline ran
+end-to-end on real data (deep-crawl of our own storefront -> harvest ->
+export -> campaign gates -> lead store -> drafts). Search-engine
+discovery is degraded from datacenter IPs (brave timeouts, bing
+zero-results — the crate's documented arms-race); the reliable path is
+curated target URLs + `deep-crawl`, which needs no search engine. One
+upstream finding for contact-miner: vendor-support emails harvested
+from CDN/footer links (support@cloudinary.com et al) pass the gates —
+a vendor-domain skip list is needed in the store or gates layer.
 
 ### Corrections to this map
 
