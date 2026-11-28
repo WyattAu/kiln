@@ -500,6 +500,8 @@ pub async fn place(
         fx_rate_lock_expires_at: chrono::Utc::now() + chrono::Duration::seconds(1800),
         items: Box::leak(lines.into_boxed_slice()),
         applied_promo: None,
+        // Counter/collection path: no sitewide web promotion applies.
+        auto_discount: Decimal::ZERO,
         referral_code: None,
         attribution: None,
     };

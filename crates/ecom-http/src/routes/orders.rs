@@ -501,6 +501,26 @@ async fn create_order_uncached(
     let applied_promo =
         validate_and_apply_promo(state, &body, subtotal, country, &order_items_data).await?;
 
+    // ── Phase 3a: Black Friday sitewide offer (automatic, codeless) ──
+    // `brand.toml [promotions.black_friday]` applies to every order whose
+    // pre-discount merchandise subtotal meets the threshold — no code.
+    // Winner-takes-all against a typed promo: when Black Friday saves more,
+    // the promo is superseded for the order (discount and free-shipping
+    // perk alike are never stacked).
+    let promo_discount = applied_promo
+        .as_ref()
+        .map_or(Decimal::ZERO, |p| p.discount_amount);
+    let bf_discount = ecom_core::promotions::black_friday_discount_for_config(
+        state.brand_config(),
+        subtotal,
+        chrono::Utc::now(),
+    );
+    let (applied_promo, auto_discount) = if bf_discount > promo_discount {
+        (None, bf_discount)
+    } else {
+        (applied_promo, Decimal::ZERO)
+    };
+
     // ── Phase 3b: Resolve fulfilment method (strategy seam) ────────
     // Absent → `shipment`, the byte-for-byte historical path for every
     // existing client. Non-shipment methods require the brand's food-ops
@@ -653,7 +673,8 @@ async fn create_order_uncached(
     };
     let discount_amount = applied_promo
         .as_ref()
-        .map_or(Decimal::ZERO, |p| p.discount_amount);
+        .map_or(Decimal::ZERO, |p| p.discount_amount)
+        + auto_discount;
     let total = (subtotal + shipping)
         .saturating_sub(discount_amount)
         .max(Decimal::ZERO);
@@ -926,6 +947,10 @@ async fn create_order_uncached(
                 discount_amount: p.discount_amount,
                 free_shipping: p.free_shipping,
             }),
+            // Black Friday sitewide discount (zero unless it won Phase 3a).
+            // Stored in `discount_amount` with `promo_code(_id)` NULL —
+            // attribution is by date window, never by code.
+            auto_discount,
             referral_code: body.ref_code.as_deref(),
             attribution: if body.visitor_id.is_some()
                 || body.client_session_id.is_some()

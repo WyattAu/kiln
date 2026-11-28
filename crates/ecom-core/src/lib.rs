@@ -30,6 +30,7 @@ pub mod money;
 pub mod order_status;
 pub mod pagination;
 pub mod payment_lifecycle;
+pub mod promotions;
 pub mod refund;
 pub mod rrf;
 pub mod tenancy;

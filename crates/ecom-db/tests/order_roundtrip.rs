@@ -74,6 +74,7 @@ fn fixture_input(
         fx_rate_lock_expires_at: chrono::Utc::now() + chrono::Duration::seconds(1800),
         items: Box::leak(lines.into_boxed_slice()),
         applied_promo: None,
+        auto_discount: Decimal::ZERO,
         referral_code: None,
         attribution: None,
     }

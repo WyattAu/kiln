@@ -596,7 +596,7 @@ impl OrderRepo {
     ) -> Result<(Uuid, String, Uuid), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
 
-        let (promo_code_id, promo_code, discount_amount, free_shipping) = input
+        let (promo_code_id, promo_code, promo_discount, free_shipping) = input
             .applied_promo
             .as_ref()
             .map_or((None, None, Decimal::ZERO, false), |p| {
@@ -607,6 +607,10 @@ impl OrderRepo {
                     p.free_shipping,
                 )
             });
+        // Sitewide automatic discount (Black Friday): the caller resolves
+        // winner-takes-all before constructing the input, so plain addition
+        // here can never stack. Stored with `promo_code(_id)` NULL.
+        let discount_amount = promo_discount + input.auto_discount;
 
         let order_id: Uuid = sqlx::query_scalar(
             r"INSERT INTO orders (order_number, email, first_name, last_name, phone, notes,

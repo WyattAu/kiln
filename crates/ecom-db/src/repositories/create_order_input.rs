@@ -170,6 +170,13 @@ pub struct CreateOrderInput<'a> {
     /// inserted in the same transaction as the order.
     pub applied_promo: Option<AppliedPromo>,
 
+    // ── Sitewide automatic discount ─────────────────────────────
+    /// Codeless sitewide discount (e.g. Black Friday) already resolved by
+    /// the caller under winner-takes-all rules. Added to `discount_amount`
+    /// with `promo_code`/`promo_code_id` NULL: no `promo_code_usages` row,
+    /// attribution by date window rather than by code.
+    pub auto_discount: Decimal,
+
     // ── Affiliate referral (optional) ───────────────────────────────
     /// Referral code captured at checkout (typically `?ref=CODE` cookie).
     /// When the code matches an active affiliate, a `affiliate_referrals`

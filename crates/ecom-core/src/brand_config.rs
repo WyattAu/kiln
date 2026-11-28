@@ -86,6 +86,47 @@ pub struct BrandConfig {
     /// Server-only secrets (never serialised to the frontend).
     #[serde(default)]
     pub server: ServerSecrets,
+
+    /// Sitewide (codeless) promotions applied automatically at order
+    /// creation. Absent when the brand configures none — never serialised
+    /// to the frontend.
+    #[serde(default)]
+    pub promotions: Option<PromotionsConfig>,
+}
+
+/// Sitewide (codeless) promotions applied automatically at order creation.
+///
+/// The Black Friday offer lives here (`brand.toml [promotions.black_friday]`).
+/// `None` (or an absent section) means no sitewide promotion is configured
+/// and order totals behave exactly as before.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PromotionsConfig {
+    /// Black Friday sitewide offer, when configured.
+    #[serde(default)]
+    pub black_friday: Option<BlackFridayConfig>,
+}
+
+/// A single sitewide percentage-off promotion with a spend threshold and expiry.
+///
+/// Fail-closed defaults: unless `enabled` is explicitly `true` with a future
+/// `ends_at`, the rule function returns zero (see `crate::promotions`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BlackFridayConfig {
+    /// Stable identifier (e.g. `"black-friday-2026-11"`).
+    #[serde(default)]
+    pub id: String,
+    /// Master switch — `false` (the default) disables the offer with no code change.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Minimum pre-discount merchandise subtotal, in minor units (pence).
+    #[serde(default)]
+    pub threshold_pence: u64,
+    /// Percentage off the qualifying subtotal (e.g. `50`).
+    #[serde(default)]
+    pub discount_percent: u32,
+    /// RFC 3339 instant; the offer applies at or before this instant.
+    #[serde(default)]
+    pub ends_at: String,
 }
 
 /// Default schema version.
@@ -148,6 +189,7 @@ impl Default for BrandConfig {
             navigation: NavigationConfig::default(),
             email: EmailBranding::default(),
             server: ServerSecrets::default(),
+            promotions: None,
         }
     }
 }
@@ -2801,7 +2843,7 @@ mod tests {
 mod age_gate_tests {
     use super::*;
 
-    /// MHRA remediation step 4: the age_gate flag exists, defaults off
+    /// MHRA remediation step 4: the `age_gate` flag exists, defaults off
     /// (backwards-compatible with brand.tomls that predate it), and
     /// round-trips through TOML.
     #[test]
