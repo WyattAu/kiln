@@ -501,25 +501,32 @@ async fn create_order_uncached(
     let applied_promo =
         validate_and_apply_promo(state, &body, subtotal, country, &order_items_data).await?;
 
-    // ── Phase 3a: Black Friday sitewide offer (automatic, codeless) ──
-    // `brand.toml [promotions.black_friday]` applies to every order whose
-    // pre-discount merchandise subtotal qualifies — no code. With a
-    // `tiers` ladder configured, the highest qualifying rung decides the
-    // discount plus the shipping waiver and credit-back percentage (the
-    // credit itself is granted by the binary's PaymentConfirmed hook).
-    // Winner-takes-all against a typed promo: Black Friday supersedes only
-    // when it saves more — savings never stack.
+    // ── Phase 3a: Automatic promotion layers (codeless) ─────────────
+    // Resolution priority: the holiday calendar (override), then the
+    // standing ladder, then the legacy `black_friday` single rule. The
+    // winning layer's tiers decide the discount, the shipping waiver, and
+    // the credit-back percentage (the credit itself is granted by the
+    // binary's `PaymentConfirmed` hook).
+    //
+    // Typed promo codes STACK multiplicatively on top (owner decision
+    // 2026-11-28): 50% auto + 10% code = 55% total, never 60% additive.
+    // The stored `discount_amount` is the combined saving; the promo
+    // record keeps the code's own part for attribution.
     let promo_discount = applied_promo
         .as_ref()
         .map_or(Decimal::ZERO, |p| p.discount_amount);
-    let bf_resolution = ecom_core::promotions::resolve_black_friday(
+    let auto = ecom_core::promotions::resolve_active_promotion(
         state.brand_config(),
         subtotal,
         chrono::Utc::now(),
     );
-    let (applied_promo, auto_discount, bf_free_shipping) = match bf_resolution {
-        Some(ref r) if r.discount > promo_discount => (None, r.discount, r.free_shipping),
-        _ => (applied_promo, Decimal::ZERO, false),
+    let auto_discount = auto.as_ref().map_or(Decimal::ZERO, |r| r.discount);
+    let bf_free_shipping = auto.as_ref().map_or(false, |r| r.free_shipping);
+    let auto_discount = if promo_discount > Decimal::ZERO && auto_discount > Decimal::ZERO {
+        ecom_core::promotions::combine_auto_with_code(subtotal, auto_discount, promo_discount)
+            - promo_discount
+    } else {
+        auto_discount
     };
 
     // ── Phase 3b: Resolve fulfilment method (strategy seam) ────────

@@ -96,14 +96,109 @@ pub struct BrandConfig {
 
 /// Sitewide (codeless) promotions applied automatically at order creation.
 ///
-/// The Black Friday offer lives here (`brand.toml [promotions.black_friday]`).
-/// `None` (or an absent section) means no sitewide promotion is configured
-/// and order totals behave exactly as before.
+/// Three layers, resolved in priority order at order time:
+/// 1. An ACTIVE HOLIDAY from the calendar (`holidays`) — replaces the
+///    standing ladder for its window (override semantics).
+/// 2. The STANDING ladder (`standing`) — the always-on tiered discount.
+/// 3. The legacy `black_friday` single rule (compatibility only; new
+///    deployments express Black Friday as a holiday entry instead).
+///
+/// Typed promo CODES stack multiplicatively on top of whichever automatic
+/// layer won (the owner's 2026-11-28 decision: codes apply on top — the
+/// old winner-takes-all rule is retired).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PromotionsConfig {
-    /// Black Friday sitewide offer, when configured.
+    /// Black Friday sitewide offer (legacy single-rule shape).
     #[serde(default)]
     pub black_friday: Option<BlackFridayConfig>,
+    /// Always-on tiered ladder outside holiday windows.
+    #[serde(default)]
+    pub standing: Option<StandingLadder>,
+    /// Calendar-driven holiday overrides (recurring or one-off).
+    #[serde(default)]
+    pub holidays: Vec<HolidayPromotion>,
+}
+
+/// An always-on tiered ladder for non-holiday periods.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandingLadder {
+    /// Master switch.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The rungs (same shape as holiday rungs).
+    #[serde(default)]
+    pub tiers: Vec<BlackFridayTier>,
+    /// Storefront label (e.g. `"Member savings"`).
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// A calendar holiday promotion.
+///
+/// Recurring by fixed date or nth-weekday anchor, or one-off via explicit
+/// `starts_at`/`ends_at`. When active, the holiday's tiers REPLACE the
+/// standing ladder (override, not stack) and typed promo codes stack
+/// multiplicatively on top.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HolidayPromotion {
+    /// Stable identifier (e.g. `"black-friday"`).
+    pub id: String,
+    /// Storefront name (e.g. `"Black Friday"`).
+    #[serde(default)]
+    pub name: String,
+    /// Master switch.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Higher wins when two holidays overlap (e.g. BF over Thanksgiving-week).
+    #[serde(default)]
+    pub priority: u32,
+    /// Recurrence rule. Omit when `starts_at`/`ends_at` pin a one-off window.
+    #[serde(default)]
+    pub recurrence: Option<Recurrence>,
+    /// One-off window start (RFC 3339). Takes precedence over `recurrence`.
+    #[serde(default)]
+    pub starts_at: Option<String>,
+    /// One-off window end (RFC 3339, inclusive).
+    #[serde(default)]
+    pub ends_at: Option<String>,
+    /// For recurring rules: days before the anchor date the window opens
+    /// (e.g. `2` = the offer starts two days ahead of the holiday).
+    #[serde(default)]
+    pub window_days_before: u32,
+    /// For recurring rules: how many days the window stays open.
+    #[serde(default = "default_window_days")]
+    pub duration_days: u32,
+    /// The ladder this holiday offers (highest qualifying rung wins).
+    #[serde(default)]
+    pub tiers: Vec<BlackFridayTier>,
+}
+
+const fn default_window_days() -> u32 {
+    1
+}
+
+/// Recurrence rule for a holiday anchor date.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Recurrence {
+    /// A fixed calendar day every year (e.g. Halloween, month 10 day 31).
+    Fixed {
+        /// Month of the anchor (1-12).
+        month: u32,
+        /// Day of the anchor month (1-31).
+        day: u32,
+    },
+    /// The `week`th `weekday` of `month` (e.g. US Thanksgiving: 4th
+    /// Thursday of November). `week` counts forward from the first of the
+    /// month; `5` means "last occurrence" when the month has a fifth.
+    NthWeekday {
+        /// Month of the anchor (1-12).
+        month: u32,
+        /// Which occurrence (1-5; 5 = last in month).
+        week: u32,
+        /// Weekday number, Monday=1 .. Sunday=7 (chrono numbering).
+        weekday: u32,
+    },
 }
 
 /// A single sitewide percentage-off promotion with a spend threshold and expiry.
@@ -133,7 +228,7 @@ pub struct BlackFridayConfig {
     /// above are ignored. Tiers make the offer progressive: bigger baskets
     /// unlock bigger discounts plus per-tier perks (free shipping,
     /// post-payment credit back — the credit itself is granted by the
-    /// binary's PaymentConfirmed hook, never by order math).
+    /// binary's `PaymentConfirmed` hook, never by order math).
     #[serde(default)]
     pub tiers: Vec<BlackFridayTier>,
 }

@@ -67,7 +67,7 @@ pub fn black_friday_discount_for_config(
 /// One resolved Black Friday outcome for an order: the money discount, the
 /// shipping waiver (tier perk), and the post-payment credit-back percentage
 /// (honoured by the binary hook, never by order math).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlackFridayResolution {
     /// Discount off the qualifying subtotal, rounded half away from zero
     /// to 2dp — identical to the storefront estimate's rule.
@@ -187,6 +187,217 @@ pub fn credit_back_percent_for_spend(config: &BrandConfig, subtotal: Decimal) ->
         .map_or(0, |t| t.credit_back_percent)
 }
 
+/// The source layer a resolved promotion came from (storefront + receipt
+/// attribution).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromotionSource {
+    /// An active holiday from the calendar (carries the holiday id).
+    Holiday(String),
+    /// The always-on standing ladder.
+    Standing,
+    /// The legacy `black_friday` single rule.
+    LegacyBlackFriday,
+}
+
+/// A resolved automatic promotion: the money discount, shipping waiver,
+/// credit-back percentage, and attribution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromotionResolution {
+    /// Discount off the qualifying subtotal, rounded half away from zero
+    /// to 2dp — identical to the storefront estimate's rule.
+    pub discount: Decimal,
+    /// Waive the flat-table shipping fee (tier perk; vendor/dispatch zone
+    /// fees are strategy economics and stay chargeable).
+    pub free_shipping: bool,
+    /// Post-payment store-credit percentage of the qualifying subtotal.
+    pub credit_back_percent: u32,
+    /// Storefront label of the winning tier.
+    pub tier_label: Option<String>,
+    /// Which layer won.
+    pub source: PromotionSource,
+}
+
+/// Concrete UTC window for a holiday in the given year.
+///
+/// `(starts_at, ends_at inclusive-second)`: one-off overrides parse
+/// directly; recurring rules anchor on the rule's date and open
+/// `window_days_before` days early for `duration_days`.
+#[must_use]
+pub fn holiday_window(
+    holiday: &crate::brand_config::HolidayPromotion,
+    year: i32,
+) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+    use chrono::{Datelike, Duration, TimeZone, Utc};
+
+    if let (Some(s), Some(e)) = (&holiday.starts_at, &holiday.ends_at) {
+        let start = s.parse::<chrono::DateTime<chrono::Utc>>().ok()?;
+        let end = e.parse::<chrono::DateTime<chrono::Utc>>().ok()?;
+        return Some((start, end));
+    }
+    let recurrence = holiday.recurrence.as_ref()?;
+    let use_tz = |y: i32, m: u32, d: u32| Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).single();
+    let anchor = match recurrence {
+        crate::brand_config::Recurrence::Fixed { month, day } => use_tz(year, *month, *day)?,
+        crate::brand_config::Recurrence::NthWeekday {
+            month,
+            week,
+            weekday,
+        } => {
+            if *weekday == 0 || *weekday > 7 || *week == 0 || *week > 5 {
+                return None;
+            }
+            // chrono Weekday: Mon=0 .. Sun=6 (num_days_from_monday numbering).
+            let target_num = *weekday - 1;
+            let target = match target_num {
+                0 => chrono::Weekday::Mon,
+                1 => chrono::Weekday::Tue,
+                2 => chrono::Weekday::Wed,
+                3 => chrono::Weekday::Thu,
+                4 => chrono::Weekday::Fri,
+                5 => chrono::Weekday::Sat,
+                _ => chrono::Weekday::Sun,
+            };
+            // First `weekday` of the month, then step forward (week-1)
+            // occurrences; week 5 clamps to the last occurrence in month.
+            let first = use_tz(year, *month, 1)?;
+            let first_wd = first.weekday().num_days_from_monday();
+            let offset = (target.num_days_from_monday() + 7 - first_wd) % 7
+                + (*week - 1) * 7;
+            let candidate = first + Duration::days(i64::from(offset));
+            if candidate.month() == *month {
+                candidate
+            } else {
+                // The requested week-th occurrence spills out of the month:
+                // clamp to the month's last matching weekday.
+                let last = use_tz(year, *month, 1)? + Duration::days(31);
+                let last = last - Duration::days(i64::from(last.day() - 1));
+                let back = (last.weekday().num_days_from_monday() + 7
+                    - target.num_days_from_monday())
+                    % 7;
+                last - Duration::days(i64::from(back))
+            }
+        }
+    };
+    let start =
+        anchor - Duration::days(i64::from(holiday.window_days_before));
+    let end = anchor + Duration::days(i64::from(holiday.duration_days.saturating_sub(1)))
+        + Duration::hours(23)
+        + Duration::minutes(59)
+        + Duration::seconds(59);
+    Some((start, end))
+}
+
+fn tiers_resolution(
+    tiers: &[crate::brand_config::BlackFridayTier],
+    subtotal: Decimal,
+    source: PromotionSource,
+) -> Option<PromotionResolution> {
+    let subtotal_pence = (subtotal * Decimal::from(100))
+        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+    let winning = tiers
+        .iter()
+        .filter(|t| Decimal::from(t.min_subtotal_pence) <= subtotal_pence)
+        .max_by_key(|t| t.min_subtotal_pence)?;
+    if winning.discount_percent == 0
+        && !winning.free_shipping
+        && winning.credit_back_percent == 0
+    {
+        return None;
+    }
+    Some(PromotionResolution {
+        discount: percent_off(subtotal, winning.discount_percent),
+        free_shipping: winning.free_shipping,
+        credit_back_percent: winning.credit_back_percent,
+        tier_label: winning.label.clone(),
+        source,
+    })
+}
+
+/// Resolve the ACTIVE automatic promotion for an order.
+///
+/// Priority: holiday calendar (highest priority, latest start among
+/// overlaps), then the standing ladder, then the legacy `black_friday`
+/// rule. Recurring holidays are evaluated for `now`'s year and the prior
+/// year (a Jan 1 order still sees a Dec 31-anchored window).
+#[must_use]
+pub fn resolve_active_promotion(
+    config: &BrandConfig,
+    subtotal: Decimal,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<PromotionResolution> {
+    use chrono::Datelike;
+    let promotions = config.promotions.as_ref()?;
+
+    // 1. Holiday calendar (overrides the standing ladder for its window).
+    let mut holidays: Vec<_> = promotions
+        .holidays
+        .iter()
+        .filter(|h| h.enabled)
+        .collect();
+    holidays.sort_by_key(|h| std::cmp::Reverse(h.priority));
+    for holiday in holidays {
+        for year in [now.year(), now.year() - 1] {
+            if let Some((start, end)) = holiday_window(holiday, year) {
+                if now < start || now > end {
+                    continue;
+                }
+                if let Some(r) = tiers_resolution(
+                    &holiday.tiers,
+                    subtotal,
+                    PromotionSource::Holiday(holiday.id.clone()),
+                ) {
+                    return Some(r);
+                }
+            }
+        }
+    }
+
+    // 2. Standing ladder.
+    if let Some(r) = promotions
+        .standing
+        .as_ref()
+        .filter(|s| s.enabled)
+        .and_then(|s| tiers_resolution(&s.tiers, subtotal, PromotionSource::Standing))
+    {
+        return Some(r);
+    }
+
+    // 3. Legacy black_friday single rule.
+    resolve_black_friday(config, subtotal, now).map(|r| PromotionResolution {
+        discount: r.discount,
+        free_shipping: r.free_shipping,
+        credit_back_percent: r.credit_back_percent,
+        tier_label: r.tier_label,
+        source: PromotionSource::LegacyBlackFriday,
+    })
+}
+
+/// Combine an automatic discount with a typed promo code MULTIPLICATIVELY.
+///
+/// The owner's 2026-11-28 decision: codes apply on top of the automatic
+/// layer — a 50% auto + 10% code yields 55% total, never 60% additive,
+/// and the result can never exceed the subtotal.
+#[must_use]
+pub fn combine_auto_with_code(
+    subtotal: Decimal,
+    auto_discount: Decimal,
+    code_discount: Decimal,
+) -> Decimal {
+    if subtotal <= Decimal::ZERO {
+        return Decimal::ZERO;
+    }
+    if auto_discount <= Decimal::ZERO {
+        return code_discount.min(subtotal);
+    }
+    if code_discount <= Decimal::ZERO {
+        return auto_discount.min(subtotal);
+    }
+    let auto_rate = Decimal::ONE - (auto_discount / subtotal).min(Decimal::ONE);
+    let code_rate = Decimal::ONE - (code_discount / subtotal).min(Decimal::ONE);
+    (subtotal * (Decimal::ONE - auto_rate * code_rate))
+        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +488,8 @@ mod tests {
     fn tiered_config(tiers: Vec<BlackFridayTier>) -> BrandConfig {
         BrandConfig {
             promotions: Some(PromotionsConfig {
+                standing: None,
+                holidays: Vec::new(),
                 black_friday: Some(BlackFridayConfig {
                     id: "bf-tiers".into(),
                     enabled: true,
@@ -351,6 +564,8 @@ mod tests {
     fn legacy_single_rule_still_works_without_tiers() {
         let config = BrandConfig {
             promotions: Some(PromotionsConfig {
+                standing: None,
+                holidays: Vec::new(),
                 black_friday: Some(BlackFridayConfig {
                     id: "bf-legacy".into(),
                     enabled: true,
@@ -393,6 +608,126 @@ mod tests {
                 gbp(50_000)
             ),
             0
+        );
+    }
+
+    // ── resolve_active_promotion: holiday calendar + standing ladder ──
+
+    use crate::brand_config::{HolidayPromotion, PromotionsConfig as P2, Recurrence, StandingLadder};
+
+    fn holiday(id: &str, priority: u32, recurrence: Option<Recurrence>, tiers: Vec<BlackFridayTier>) -> HolidayPromotion {
+        HolidayPromotion {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            priority,
+            recurrence,
+            starts_at: None,
+            ends_at: None,
+            window_days_before: 0,
+            duration_days: 1,
+            tiers,
+        }
+    }
+
+    fn full_config(standing: Option<StandingLadder>, holidays: Vec<HolidayPromotion>) -> BrandConfig {
+        BrandConfig {
+            promotions: Some(P2 {
+                black_friday: Some(BlackFridayConfig {
+                    id: "bf-legacy".into(),
+                    enabled: true,
+                    threshold_pence: 10_000,
+                    discount_percent: 50,
+                    ends_at: "2099-01-01T00:00:00Z".into(),
+                    tiers: Vec::new(),
+                }),
+                standing,
+                holidays,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fixed_recurrence_window_activates_on_the_day() {
+        let h = holiday("halloween", 10, Some(Recurrence::Fixed { month: 10, day: 31 }), vec![tier(10_000, 30, true, 0)]);
+        let config = full_config(None, vec![h]);
+        let on = Utc.with_ymd_and_hms(2027, 10, 31, 12, 0, 0).unwrap();
+        let r = resolve_active_promotion(&config, gbp(20_000), on).expect("halloween active");
+        assert_eq!(r.discount, gbp(6_000));
+        assert!(matches!(r.source, PromotionSource::Holiday(id) if id == "halloween"));
+        // The day after: falls through to the legacy rule.
+        let off = Utc.with_ymd_and_hms(2027, 11, 1, 12, 0, 0).unwrap();
+        let r = resolve_active_promotion(&config, gbp(20_000), off).expect("legacy active");
+        assert!(matches!(r.source, PromotionSource::LegacyBlackFriday));
+    }
+
+    #[test]
+    fn nth_weekday_recurrence_computes_us_thanksgiving_2026() {
+        // 4th Thursday of November 2026 = Nov 26.
+        let h = holiday(
+            "thanksgiving",
+            5,
+            Some(Recurrence::NthWeekday { month: 11, week: 4, weekday: 4 }),
+            vec![tier(10_000, 40, false, 0)],
+        );
+        let config = full_config(None, vec![h]);
+        let on = Utc.with_ymd_and_hms(2026, 11, 26, 12, 0, 0).unwrap();
+        let r = resolve_active_promotion(&config, gbp(20_000), on).expect("thanksgiving active");
+        assert_eq!(r.discount, gbp(8_000));
+    }
+
+    #[test]
+    fn holiday_overrides_standing_and_higher_priority_wins_overlaps() {
+        let standing = StandingLadder {
+            enabled: true,
+            tiers: vec![tier(10_000, 10, false, 0)],
+            label: Some("Member savings".into()),
+        };
+        let halloween = holiday("halloween", 10, Some(Recurrence::Fixed { month: 10, day: 31 }), vec![tier(10_000, 30, true, 0)]);
+        let mut bf = holiday("black-friday", 50, None, vec![tier(10_000, 50, true, 5)]);
+        bf.starts_at = Some("2026-11-27T00:00:00Z".into());
+        bf.ends_at = Some("2026-11-30T23:59:59Z".into());
+        let config = full_config(Some(standing), vec![halloween, bf]);
+
+        // Normal time: the standing ladder wins.
+        let calm = Utc.with_ymd_and_hms(2027, 3, 15, 12, 0, 0).unwrap();
+        let r = resolve_active_promotion(&config, gbp(20_000), calm).expect("standing active");
+        assert!(matches!(r.source, PromotionSource::Standing));
+        assert_eq!(r.discount, gbp(2_000));
+
+        // Halloween: overrides standing.
+        let r = resolve_active_promotion(&config, gbp(20_000), Utc.with_ymd_and_hms(2027, 10, 31, 12, 0, 0).unwrap()).expect("halloween");
+        assert!(matches!(r.source, PromotionSource::Holiday(id) if id == "halloween"));
+
+        // BF weekend: highest priority wins the overlap (BF priority 50).
+        let bf_day = Utc.with_ymd_and_hms(2026, 11, 28, 12, 0, 0).unwrap();
+        let r = resolve_active_promotion(&config, gbp(20_000), bf_day).expect("bf active");
+        assert!(matches!(r.source, PromotionSource::Holiday(id) if id == "black-friday"));
+        assert_eq!(r.discount, gbp(10_000));
+        assert!(r.free_shipping);
+    }
+
+    #[test]
+    fn codes_stack_multiplicatively_on_the_auto_layer() {
+        // 50% auto + 10% code: 1 - 0.5×0.9 = 55% total.
+        assert_eq!(
+            combine_auto_with_code(gbp(20_000), gbp(10_000), gbp(2_000)),
+            gbp(11_000)
+        );
+        // 55% auto + 10% code: 1 - 0.45×0.9 = 59.5% total.
+        assert_eq!(
+            combine_auto_with_code(gbp(20_000), gbp(11_000), gbp(2_000)),
+            gbp(11_900)
+        );
+        // Only a code: passes through.
+        assert_eq!(combine_auto_with_code(gbp(20_000), Decimal::ZERO, gbp(2_000)), gbp(2_000));
+        // Only auto: passes through.
+        assert_eq!(combine_auto_with_code(gbp(20_000), gbp(10_000), Decimal::ZERO), gbp(10_000));
+        // Multiplicative never reaches 100%: 95% auto × 95% code = 99.75% off.
+        assert_eq!(
+            combine_auto_with_code(gbp(20_000), gbp(19_000), gbp(19_000)),
+            gbp(19_950)
         );
     }
 }
