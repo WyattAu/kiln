@@ -1125,7 +1125,12 @@ pub const SCHEMA_PATCH_STATEMENTS: &[&str] = &[
         // checksum-mismatched older migration on long-lived databases, so the
         // widening is re-applied here every boot (idempotent).
         "ALTER TABLE store_credit_transactions DROP CONSTRAINT IF EXISTS store_credit_transactions_reason_check",
-        "ALTER TABLE store_credit_transactions ADD CONSTRAINT store_credit_transactions_reason_check CHECK (reason IN ('refund','redemption','release','adjustment','admin_grant','creator_earning','crypto_cashback_10pct'))",
+        "ALTER TABLE store_credit_transactions ADD CONSTRAINT store_credit_transactions_reason_check CHECK (reason IN ('refund','redemption','release','adjustment','admin_grant','creator_earning','crypto_cashback_10pct','black_friday_credit_back'))",
+        // ── v1.112.0 black-friday credit-back exactly-once — the tiered
+        // credit-back perk mirrors the cashback escalation: one grant per
+        // order at the schema layer, with the brand hook's advisory lock +
+        // COUNT as the readable pre-check (constraints over checks).
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_store_credit_bf_credit_order ON store_credit_transactions (order_id) WHERE reason = 'black_friday_credit_back' AND order_id IS NOT NULL",
         // ── v1.106.0 crypto-cashback exactly-once (from
         // 1793448000_cashback_unique_order). One crypto_cashback_10pct
         // grant per order at the schema layer (KP cycle 14 iteration 1

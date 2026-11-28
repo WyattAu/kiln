@@ -503,22 +503,23 @@ async fn create_order_uncached(
 
     // ── Phase 3a: Black Friday sitewide offer (automatic, codeless) ──
     // `brand.toml [promotions.black_friday]` applies to every order whose
-    // pre-discount merchandise subtotal meets the threshold — no code.
-    // Winner-takes-all against a typed promo: when Black Friday saves more,
-    // the promo is superseded for the order (discount and free-shipping
-    // perk alike are never stacked).
+    // pre-discount merchandise subtotal qualifies — no code. With a
+    // `tiers` ladder configured, the highest qualifying rung decides the
+    // discount plus the shipping waiver and credit-back percentage (the
+    // credit itself is granted by the binary's PaymentConfirmed hook).
+    // Winner-takes-all against a typed promo: Black Friday supersedes only
+    // when it saves more — savings never stack.
     let promo_discount = applied_promo
         .as_ref()
         .map_or(Decimal::ZERO, |p| p.discount_amount);
-    let bf_discount = ecom_core::promotions::black_friday_discount_for_config(
+    let bf_resolution = ecom_core::promotions::resolve_black_friday(
         state.brand_config(),
         subtotal,
         chrono::Utc::now(),
     );
-    let (applied_promo, auto_discount) = if bf_discount > promo_discount {
-        (None, bf_discount)
-    } else {
-        (applied_promo, Decimal::ZERO)
+    let (applied_promo, auto_discount, bf_free_shipping) = match bf_resolution {
+        Some(ref r) if r.discount > promo_discount => (None, r.discount, r.free_shipping),
+        _ => (applied_promo, Decimal::ZERO, false),
     };
 
     // ── Phase 3b: Resolve fulfilment method (strategy seam) ────────
@@ -667,7 +668,13 @@ async fn create_order_uncached(
         calculate_shipping(
             country,
             subtotal,
-            applied_promo.as_ref().map(|p| p.free_shipping),
+            // Shipping waiver: a winning Black Friday rung waives the
+            // flat-table fee exactly like a typed promo's free-shipping
+            // perk; vendor/dispatch zone fees stay chargeable either way.
+            applied_promo
+                .as_ref()
+                .map(|p| p.free_shipping)
+                .or_else(|| bf_free_shipping.then_some(true)),
             shipping_config,
         )
     };

@@ -127,6 +127,41 @@ pub struct BlackFridayConfig {
     /// RFC 3339 instant; the offer applies at or before this instant.
     #[serde(default)]
     pub ends_at: String,
+    /// Progressive spend ladder (optional). When non-empty, the HIGHEST
+    /// tier whose `min_subtotal_pence` is at or below the order's
+    /// merchandise subtotal wins, and `threshold_pence`/`discount_percent`
+    /// above are ignored. Tiers make the offer progressive: bigger baskets
+    /// unlock bigger discounts plus per-tier perks (free shipping,
+    /// post-payment credit back — the credit itself is granted by the
+    /// binary's PaymentConfirmed hook, never by order math).
+    #[serde(default)]
+    pub tiers: Vec<BlackFridayTier>,
+}
+
+/// One rung of the progressive spend ladder (`[promotions.black_friday.tiers]`).
+///
+/// A tier qualifies when the order's merchandise subtotal (minor units) is
+/// at or above `min_subtotal_pence`; among qualifying tiers the highest
+/// `min_subtotal_pence` wins — bigger spend always lands on the better rung.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlackFridayTier {
+    /// Qualifying merchandise subtotal, in minor units (pence).
+    #[serde(default)]
+    pub min_subtotal_pence: u64,
+    /// Percentage off the qualifying subtotal (e.g. `55`).
+    #[serde(default)]
+    pub discount_percent: u32,
+    /// Waive the flat-table shipping fee for orders landing on this rung.
+    #[serde(default)]
+    pub free_shipping: bool,
+    /// Post-payment store-credit percentage of the qualifying subtotal
+    /// (e.g. `5` = 5% back). Granted by the binary hook after payment
+    /// confirmation; order math ignores it.
+    #[serde(default)]
+    pub credit_back_percent: u32,
+    /// Storefront label shown on the discount bar (e.g. `"Gold"`).
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// Default schema version.
