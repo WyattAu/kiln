@@ -32,6 +32,11 @@ pub async fn health(State(pool): State<PgPool>) -> Result<Json<Value>, StatusCod
         "status": "ok",
         "service": "ecom-server",
         "version": env!("CARGO_PKG_VERSION"),
+        // Build-provenance marker (Dockerfile ARG GIT_SHA → ENV): deploy-api
+        // compares this against the built commit so a stale/failed image
+        // swap can never masquerade as a successful deploy again
+        // (the 2026-11-28→29 promotion-never-shipped class).
+        "git_sha": std::env::var("GIT_SHA").unwrap_or_else(|_| "unknown".into()),
         "database": "connected",
     })))
 }
