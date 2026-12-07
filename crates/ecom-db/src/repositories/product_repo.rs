@@ -394,7 +394,7 @@ impl ProductRepo {
         let variants: Vec<VariantRow> = sqlx::query_as(
             r"SELECT pv.product_id, pv.id, pv.name, pv.price,
                       pv.is_vegetarian, pv.is_vegan, pv.is_halal, pv.is_gluten_free, pv.allergens,
-                      COALESCE(mo.sold_out, false) AS sold_out
+                      (COALESCE(mo.sold_out, false) OR pv.stock <= 0) AS sold_out
                  FROM product_variants pv
                  LEFT JOIN menu_item_ops mo ON mo.variant_id = pv.id
                 WHERE pv.is_active = true AND pv.product_id = ANY($1)

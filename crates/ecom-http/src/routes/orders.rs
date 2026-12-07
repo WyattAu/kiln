@@ -98,15 +98,28 @@ pub async fn validate_cart(
         });
     }
 
+    // Phase 3a parity: the cart quote carries the same automatic
+    // promotion resolution as order creation (holiday calendar →
+    // standing ladder → legacy rule) so the storefront quotes what the
+    // engine will actually charge. Read-only: resolve_active_promotion
+    // is pure and nothing here reserves stock.
+    let auto = ecom_core::promotions::resolve_active_promotion(
+        state.brand_config(),
+        subtotal,
+        chrono::Utc::now(),
+    );
+    let discount = auto.as_ref().map_or(Decimal::ZERO, |r| r.discount);
     let shipping = {
         let cfg = &state.brand_config().shipping;
-        if subtotal >= Decimal::from_f64_retain(cfg.free_threshold).unwrap_or_default() {
+        if auto.as_ref().map_or(false, |r| r.free_shipping)
+            || subtotal >= Decimal::from_f64_retain(cfg.free_threshold).unwrap_or_default()
+        {
             Decimal::ZERO
         } else {
             cfg.shipping_cost_for_country("GB")
         }
     };
-    let total = subtotal + shipping;
+    let total = (subtotal - discount).max(Decimal::ZERO) + shipping;
 
     Ok(Json(ApiResponse::ok(CartValidation {
         valid: true,
@@ -114,6 +127,11 @@ pub async fn validate_cart(
         subtotal,
         shipping,
         total,
+        promotion: auto.map(|r| CartPromotionQuote {
+            discount: r.discount,
+            label: r.tier_label,
+            free_shipping: r.free_shipping,
+        }),
     })))
 }
 
@@ -2525,6 +2543,23 @@ pub struct CartValidation {
     pub subtotal: Decimal,
     pub shipping: Decimal,
     pub total: Decimal,
+    /// The winning automatic promotion (holiday calendar / standing
+    /// ladder / legacy rule), quoted read-only — `None` when no layer is
+    /// active for this subtotal. Additive field: existing consumers of
+    /// `/orders/validate` are unaffected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion: Option<CartPromotionQuote>,
+}
+
+/// The quote-level automatic promotion surfaced by `POST /orders/validate`
+/// — the same resolution order creation applies (Phase 3a parity).
+#[derive(Debug, Serialize)]
+pub struct CartPromotionQuote {
+    pub discount: Decimal,
+    /// Storefront label of the winning tier (e.g. "Bronze — 10% off").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub free_shipping: bool,
 }
 
 #[derive(Debug, Serialize)]
