@@ -198,7 +198,7 @@ time — no promo codes required for the base layers:
 ## Testing
 
 ```bash
-# Unit tests (667 tests, 0 in production code)
+# Unit tests (1075 across the workspace, 0 in production code)
 cargo test --workspace --lib
 
 # Property-based tests (Money, pagination)

@@ -143,6 +143,7 @@ pub async fn validate_cart(
             discount: r.discount,
             label: r.tier_label,
             free_shipping: r.free_shipping,
+            credit_back_percent: r.credit_back_percent,
         }),
         next_tier,
     })))
@@ -1213,6 +1214,7 @@ async fn create_order_uncached(
             discount: r.discount,
             label: r.tier_label.clone(),
             free_shipping: r.free_shipping,
+            credit_back_percent: r.credit_back_percent,
         }),
     };
 
@@ -2595,6 +2597,9 @@ pub struct CartPromotionQuote {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub free_shipping: bool,
+    /// Post-payment store-credit percentage of the qualifying subtotal
+    /// (granted by the PaymentConfirmed hook, not deducted here).
+    pub credit_back_percent: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -2641,6 +2646,8 @@ pub struct OrderPromotionApplied {
     pub label: Option<String>,
     /// Whether the winning tier waived the flat-table shipping fee.
     pub free_shipping: bool,
+    /// Post-payment store-credit percentage of the qualifying subtotal.
+    pub credit_back_percent: u32,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
