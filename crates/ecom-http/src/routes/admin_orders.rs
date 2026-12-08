@@ -867,3 +867,112 @@ pub async fn bulk_update_status(
         "results": results,
     }))))
 }
+
+// ── Pending stock reservations (TTL observability) ──────────────────
+
+/// One `pending_payment` order currently holding a stock reservation.
+/// `remaining_secs` goes negative when the order is past its rail's
+/// timeout: the 5-minute reservation sweep will release it. Orders whose
+/// payment method has no timeout (`remaining_secs: null`) are NEVER
+/// auto-released — they need an explicit cancel.
+#[derive(Debug, Serialize)]
+pub struct PendingReservation {
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub payment_method: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub age_secs: i64,
+    /// The rail's timeout in seconds; `None` = no auto-release.
+    pub timeout_secs: Option<i64>,
+    /// `timeout_secs - age_secs`; negative = awaiting the sweep.
+    pub remaining_secs: Option<i64>,
+    /// Order lines holding a batch reservation.
+    pub reserved_lines: i64,
+}
+
+/// Mirror of the reservation timeout worker's rail map (the SQL in
+/// `ecom_worker::reservation_timeout_worker::check_and_release`): any
+/// method it does not match is never auto-released.
+fn reservation_timeout_secs(
+    cfg: &ecom_worker::reservation_timeout_worker::ReservationTimeoutConfig,
+    payment_method: &str,
+) -> Option<i64> {
+    let mins = match payment_method {
+        "stripe" | "gocardless_ibp" | "bacs_dd" | "paypal" => cfg.card_timeout_mins,
+        "fena" | "wallid" => cfg.bank_rail_timeout_mins,
+        "crypto" => cfg.crypto_timeout_mins,
+        "gocardless" => cfg.dd_timeout_mins,
+        _ => return None,
+    };
+    Some(mins * 60)
+}
+
+/// GET /api/v1/admin/orders/pending-reservations
+///
+/// Read-only ops view of stock held by unpaid orders, oldest first:
+/// the age, the rail's timeout, and what remains (negative = the sweep
+/// is due). Answers "is stock stuck?" without probe orders.
+pub async fn pending_reservations(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<PendingReservation>>>, CoreError> {
+    let rows: Vec<(Uuid, String, String, chrono::DateTime<chrono::Utc>, i64, i64)> =
+        sqlx::query_as(
+            r"SELECT o.id, o.order_number, o.payment_method, o.created_at,
+                      EXTRACT(EPOCH FROM (NOW() - o.created_at))::bigint,
+                      (SELECT COUNT(*) FROM order_items oi
+                        WHERE oi.order_id = o.id AND oi.batch_id IS NOT NULL)::bigint
+                 FROM orders o
+                WHERE o.status = 'pending_payment'
+                  AND EXISTS (SELECT 1 FROM order_items oi
+                               WHERE oi.order_id = o.id AND oi.batch_id IS NOT NULL)
+                ORDER BY o.created_at ASC
+                LIMIT 200",
+        )
+        .fetch_all(state.pool())
+        .await
+        .map_err(|e| CoreError::Internal(e.into()))?;
+
+    let cfg = ecom_worker::reservation_timeout_worker::ReservationTimeoutConfig::default();
+    let items = rows
+        .into_iter()
+        .map(
+            |(order_id, order_number, payment_method, created_at, age_secs, reserved_lines)| {
+                let timeout_secs = reservation_timeout_secs(&cfg, &payment_method);
+                PendingReservation {
+                    order_id,
+                    order_number,
+                    payment_method,
+                    created_at,
+                    age_secs,
+                    timeout_secs,
+                    remaining_secs: timeout_secs.map(|t| t - age_secs),
+                    reserved_lines,
+                }
+            },
+        )
+        .collect();
+    Ok(Json(ApiResponse::ok(items)))
+}
+
+#[cfg(test)]
+mod reservation_map_tests {
+    use super::*;
+    use ecom_worker::reservation_timeout_worker::ReservationTimeoutConfig;
+
+    #[test]
+    fn rail_map_matches_the_worker_sql() {
+        let cfg = ReservationTimeoutConfig::default();
+        // The four groups in check_and_release's SQL.
+        for m in ["stripe", "gocardless_ibp", "bacs_dd", "paypal"] {
+            assert_eq!(reservation_timeout_secs(&cfg, m), Some(cfg.card_timeout_mins * 60), "{m}");
+        }
+        for m in ["fena", "wallid"] {
+            assert_eq!(reservation_timeout_secs(&cfg, m), Some(cfg.bank_rail_timeout_mins * 60), "{m}");
+        }
+        assert_eq!(reservation_timeout_secs(&cfg, "crypto"), Some(cfg.crypto_timeout_mins * 60));
+        assert_eq!(reservation_timeout_secs(&cfg, "gocardless"), Some(cfg.dd_timeout_mins * 60));
+        // Unmatched methods are never auto-released.
+        assert_eq!(reservation_timeout_secs(&cfg, "niftipay"), None);
+    }
+}

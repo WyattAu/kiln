@@ -818,6 +818,10 @@ fn api_v1(state: AppState) -> Router<AppState> {
             post(admin_orders::bulk_update_status),
         )
         .route("/admin/orders", get(admin_orders::list_orders))
+        .route(
+            "/admin/orders/pending-reservations",
+            get(admin_orders::pending_reservations),
+        )
         .route("/admin/orders/export", get(admin_orders::export_orders))
         // Marketplace vendors (admin CRUD) + public directory.
         .route(
