@@ -121,6 +121,18 @@ pub async fn validate_cart(
     };
     let total = (subtotal - discount).max(Decimal::ZERO) + shipping;
 
+    let next_tier = auto
+        .as_ref()
+        .and_then(|r| r.next_tier.clone())
+        .or_else(|| {
+            ecom_core::promotions::ladder_next_tier(state.brand_config(), subtotal, chrono::Utc::now())
+        })
+        .map(|n| CartNextTier {
+            label: n.label,
+            discount_percent: n.discount_percent,
+            remaining: Decimal::from(n.remaining_pence) / Decimal::from(100),
+        });
+
     Ok(Json(ApiResponse::ok(CartValidation {
         valid: true,
         items: validated_items,
@@ -132,6 +144,7 @@ pub async fn validate_cart(
             label: r.tier_label,
             free_shipping: r.free_shipping,
         }),
+        next_tier,
     })))
 }
 
@@ -2554,6 +2567,23 @@ pub struct CartValidation {
     /// `/orders/validate` are unaffected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promotion: Option<CartPromotionQuote>,
+    /// The next rung above this subtotal, for "spend X more" nudges:
+    /// from the winning layer when a rung is active, else the standing
+    /// ladder's next rung. Additive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_tier: Option<CartNextTier>,
+}
+
+/// The next promotion rung above the cart's subtotal.
+#[derive(Debug, Serialize)]
+pub struct CartNextTier {
+    /// Storefront label of the rung (e.g. "Gold").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Percentage off at the rung.
+    pub discount_percent: u32,
+    /// Pounds more needed to reach it.
+    pub remaining: Decimal,
 }
 
 /// The quote-level automatic promotion surfaced by `POST /orders/validate`
@@ -3398,6 +3428,7 @@ mod snapshot_tests {
             shipping: Decimal::ZERO,
             total: Decimal::new(2999, 2),
             promotion: None,
+            next_tier: None,
         };
         let json = serde_json::to_value(&validation).unwrap();
         insta::assert_json_snapshot!("cart_validation", json);

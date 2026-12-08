@@ -283,7 +283,7 @@ ecom-engine/
 
 ## License
 
-**GPLv3 with plugin exception**: free to use, modify, and self-host. Plugins can be any license (including proprietary). Commercial enterprise features (RBAC, SSO, audit) available under a separate commercial license.
+**GPLv3** (the canonical text in `LICENSE`): free to use, modify, and self-host. Commercial enterprise features (RBAC, SSO, audit) are available under a separate commercial license. A plugin exception is deliberately *not* granted yet — it is an ecosystem instrument that should be drafted by counsel when there is an ecosystem to serve; the current grant is the plain, unambiguous GPLv3.
 
 See [LICENSE](./LICENSE) for details.
 

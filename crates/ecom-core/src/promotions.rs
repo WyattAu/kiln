@@ -215,6 +215,46 @@ pub struct PromotionResolution {
     pub tier_label: Option<String>,
     /// Which layer won.
     pub source: PromotionSource,
+    /// The next rung above the current subtotal, for "spend X more"
+    /// nudges; `None` at the top rung or when nothing further grants.
+    pub next_tier: Option<NextTier>,
+}
+
+/// The rung above the current subtotal within the winning layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextTier {
+    /// Storefront label of the rung (e.g. `"Gold"`).
+    pub label: Option<String>,
+    /// The rung's qualifying subtotal, in minor units.
+    pub min_subtotal_pence: u64,
+    /// Percentage off at the rung.
+    pub discount_percent: u32,
+    /// How much more the basket needs, in minor units.
+    pub remaining_pence: u64,
+}
+
+/// Qualifying subtotal in minor units, the same rounding the tier match uses.
+fn subtotal_pence(subtotal: Decimal) -> u64 {
+    let pence = (subtotal * Decimal::from(100))
+        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+    u64::try_from(pence.mantissa()).unwrap_or(0)
+}
+
+/// The cheapest rung strictly above `subtotal_pence` that actually grants
+/// something (a zero-grant rung is not a nudge).
+fn next_tier_in(tiers: &[crate::brand_config::BlackFridayTier], subtotal: Decimal) -> Option<NextTier> {
+    let current = subtotal_pence(subtotal);
+    tiers
+        .iter()
+        .filter(|t| t.min_subtotal_pence > current)
+        .filter(|t| t.discount_percent > 0 || t.free_shipping || t.credit_back_percent > 0)
+        .min_by_key(|t| t.min_subtotal_pence)
+        .map(|t| NextTier {
+            label: t.label.clone(),
+            min_subtotal_pence: t.min_subtotal_pence,
+            discount_percent: t.discount_percent,
+            remaining_pence: t.min_subtotal_pence - current,
+        })
 }
 
 /// Concrete UTC window for a holiday in the given year.
@@ -292,11 +332,10 @@ fn tiers_resolution(
     subtotal: Decimal,
     source: PromotionSource,
 ) -> Option<PromotionResolution> {
-    let subtotal_pence = (subtotal * Decimal::from(100))
-        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+    let current_pence = subtotal_pence(subtotal);
     let winning = tiers
         .iter()
-        .filter(|t| Decimal::from(t.min_subtotal_pence) <= subtotal_pence)
+        .filter(|t| t.min_subtotal_pence <= current_pence)
         .max_by_key(|t| t.min_subtotal_pence)?;
     if winning.discount_percent == 0
         && !winning.free_shipping
@@ -310,6 +349,7 @@ fn tiers_resolution(
         credit_back_percent: winning.credit_back_percent,
         tier_label: winning.label.clone(),
         source,
+        next_tier: next_tier_in(tiers, subtotal),
     })
 }
 
@@ -369,7 +409,38 @@ pub fn resolve_active_promotion(
         credit_back_percent: r.credit_back_percent,
         tier_label: r.tier_label,
         source: PromotionSource::LegacyBlackFriday,
+        next_tier: None,
     })
+}
+
+/// The next standing-ladder rung for cart nudges, independent of whether a
+/// rung currently wins (the "spend £30 more for 10% off" case below the
+/// first rung). `None` while a holiday window is live (the holiday
+/// promotion's own `next_tier` owns that display), when the ladder is off,
+/// or at the top rung.
+#[must_use]
+pub fn ladder_next_tier(
+    config: &BrandConfig,
+    subtotal: Decimal,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<NextTier> {
+    use chrono::Datelike;
+    let promotions = config.promotions.as_ref()?;
+    // Mirror resolve_active_promotion's priority: a live holiday window wins.
+    let holiday_active = promotions
+        .holidays
+        .iter()
+        .filter(|h| h.enabled)
+        .any(|h| {
+            [now.year(), now.year() - 1].iter().any(|&year| {
+                holiday_window(h, year).is_some_and(|(start, end)| now >= start && now <= end)
+            })
+        });
+    if holiday_active {
+        return None;
+    }
+    let ladder = promotions.standing.as_ref().filter(|s| s.enabled)?;
+    next_tier_in(&ladder.tiers, subtotal)
 }
 
 /// Combine an automatic discount with a typed promo code MULTIPLICATIVELY.
@@ -729,5 +800,68 @@ mod tests {
             combine_auto_with_code(gbp(20_000), gbp(19_000), gbp(19_000)),
             gbp(19_950)
         );
+    }
+}
+
+#[cfg(test)]
+mod next_tier_tests {
+    use super::*;
+    use crate::brand_config::{BlackFridayTier, BrandConfig};
+    use chrono::TimeZone;
+
+    fn rung(pence: u64, pct: u32, label: &str) -> BlackFridayTier {
+        BlackFridayTier {
+            min_subtotal_pence: pence,
+            discount_percent: pct,
+            free_shipping: false,
+            credit_back_percent: 0,
+            label: Some(label.to_string()),
+        }
+    }
+
+    fn config() -> BrandConfig {
+        use crate::brand_config::{PromotionsConfig, StandingLadder};
+        let mut c = BrandConfig::default();
+        let mut p = PromotionsConfig::default();
+        p.standing = Some(StandingLadder {
+            enabled: true,
+            label: Some("Member savings".to_string()),
+            tiers: vec![
+                rung(15000, 10, "Bronze"),
+                rung(30000, 15, "Silver"),
+                rung(60000, 20, "Gold"),
+            ],
+        });
+        c.promotions = Some(p);
+        c
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        // Mid-year: no holiday window can be live.
+        chrono::Utc.with_ymd_and_hms(2027, 6, 15, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn resolution_carries_the_next_rung() {
+        let r = resolve_active_promotion(&config(), Decimal::new(20000, 2), now()).expect("Bronze wins");
+        let next = r.next_tier.expect("a rung above");
+        assert_eq!(next.label.as_deref(), Some("Silver"));
+        assert_eq!(next.min_subtotal_pence, 30000);
+        assert_eq!(next.remaining_pence, 10000);
+    }
+
+    #[test]
+    fn top_rung_has_no_next() {
+        let r = resolve_active_promotion(&config(), Decimal::new(70000, 2), now()).expect("Gold wins");
+        assert!(r.next_tier.is_none());
+    }
+
+    #[test]
+    fn below_the_first_rung_the_ladder_preview_still_nudges() {
+        // No winning tier at £100 -- but the preview names the first rung.
+        assert!(resolve_active_promotion(&config(), Decimal::new(10000, 2), now()).is_none());
+        let next = ladder_next_tier(&config(), Decimal::new(10000, 2), now()).expect("preview");
+        assert_eq!(next.label.as_deref(), Some("Bronze"));
+        assert_eq!(next.remaining_pence, 5000);
     }
 }
