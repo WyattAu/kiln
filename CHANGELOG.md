@@ -3,6 +3,28 @@
 All notable changes to the commerce engine. Semver tags; entries newest-first.
 Earlier history predates this file and lives in `git log`.
 
+## [Unreleased]
+
+### Added
+- **Next-tier preview**: `PromotionResolution.next_tier` and
+  `ladder_next_tier` - the cheapest granting rung above the subtotal, even
+  below the first rung; `POST /orders/validate` returns it as
+  `next_tier: { label, discount_percent, remaining }`.
+- **Credit-back visibility**: `credit_back_percent` on the cart quote and
+  the order-created response.
+- **Admin promotion preview**: `GET /api/v1/admin/promotions?subtotal=X`
+  resolves the live config (layer, discount, next rung, rung table).
+- **Pending-reservations view**: `GET /api/v1/admin/orders/pending-reservations`
+  - stock held by unpaid orders, age vs rail timeout, remaining seconds.
+- **Miri in CI**: `ecom-core` runs under the interpreter on every push
+  (verified locally: 292 passed).
+
+### Fixed
+- Test linking on hosts with OpenSSL 4.x: `ecom-core` vendors OpenSSL 3.x
+  (4.x dropped symbols the `openssl` 0.10.x crate references).
+- `map_or_else` instead of `map_or_default` (stable on rustc 1.97 and
+  accepted by clippy 1.100).
+
 ## [v1.114.3]
 
 ### Added

@@ -35,6 +35,7 @@ use utoipa::OpenApi;
         crate::routes::auth::register_rider,
         crate::routes::auth::refresh,
         crate::routes::orders::create_order,
+        crate::routes::orders::validate_cart,
         crate::routes::menu::availability,
         crate::routes::menu::prep_quote,
     ),

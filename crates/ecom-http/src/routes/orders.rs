@@ -54,6 +54,18 @@ fn ensure_idempotency_janitor() {
 ///
 /// OPTIMIZATION: Replaced N+1 pattern (querying each variant individually in a loop)
 /// with a single batch query using `WHERE pv.id = ANY($1)`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/orders/validate",
+    tag = "orders",
+    request_body = ValidateCartRequest,
+    responses(
+        (status = 200, description = "Cart valid: line items, subtotal, shipping, total, the winning automatic promotion (discount/label/free_shipping/credit_back_percent) and the next tier for nudges. Read-only - no stock reservation",
+             body = ecom_core::ApiResponse<CartValidation>),
+        (status = 400, description = "Validation failed (empty cart, insufficient stock)"),
+        (status = 404, description = "Unknown variant"),
+    )
+)]
 pub async fn validate_cart(
     State(state): State<AppState>,
     Json(body): Json<ValidateCartRequest>,
@@ -2365,7 +2377,7 @@ pub async fn redeem_promo(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ValidateCartRequest {
     pub items: Vec<CartItem>,
 }
@@ -2556,7 +2568,7 @@ pub struct LookupRequest {
     pub order_number: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CartValidation {
     pub valid: bool,
     pub items: Vec<ValidatedItem>,
@@ -2577,7 +2589,7 @@ pub struct CartValidation {
 }
 
 /// The next promotion rung above the cart's subtotal.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CartNextTier {
     /// Storefront label of the rung (e.g. "Gold").
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2590,7 +2602,7 @@ pub struct CartNextTier {
 
 /// The quote-level automatic promotion surfaced by `POST /orders/validate`
 /// — the same resolution order creation applies (Phase 3a parity).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CartPromotionQuote {
     pub discount: Decimal,
     /// Storefront label of the winning tier (e.g. "Bronze — 10% off").
@@ -2602,7 +2614,7 @@ pub struct CartPromotionQuote {
     pub credit_back_percent: u32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ValidatedItem {
     pub variant_id: Uuid,
     pub product_name: String,
