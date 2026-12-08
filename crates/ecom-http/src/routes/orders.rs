@@ -1196,6 +1196,11 @@ async fn create_order_uncached(
         insurance_fee,
         total,
         payment_method: body.payment_method.clone(),
+        promotion: auto.as_ref().map(|r| OrderPromotionApplied {
+            discount: r.discount,
+            label: r.tier_label.clone(),
+            free_shipping: r.free_shipping,
+        }),
     };
 
     // Memory cache for same-process fast-path replay (DB persistence is
@@ -2587,6 +2592,25 @@ pub struct OrderCreated {
     pub insurance_fee: Decimal,
     pub total: Decimal,
     pub payment_method: String,
+    /// The winning automatic promotion (Phase 3a: holiday calendar /
+    /// standing ladder / legacy rule) as applied to this order — the
+    /// storefront's confirmation display. `None` (omitted) when no
+    /// layer was active. Additive field: existing consumers unaffected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion: Option<OrderPromotionApplied>,
+}
+
+/// The automatic promotion attribution on a created order.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct OrderPromotionApplied {
+    /// The combined automatic saving (promo-code discounts are reported
+    /// separately by the promo record; this is the Phase 3a layer only).
+    pub discount: Decimal,
+    /// Storefront label of the winning tier (e.g. "Bronze").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the winning tier waived the flat-table shipping fee.
+    pub free_shipping: bool,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
