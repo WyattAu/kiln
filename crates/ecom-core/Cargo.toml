@@ -10,6 +10,13 @@ typedids = { workspace = true }
 utoipa = { workspace = true, optional = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
+# Vendored OpenSSL 3.x for the whole build graph (feature unification): the
+# workstation rolled to OpenSSL 4.1.1 (2026-12-01) and 4.x dropped symbols the
+# openssl 0.10.x crate references (ERR_get_error_all, OSSL_PROVIDER_unload) -
+# every workspace test link failed with undefined symbols. ecom-core is in the
+# graph of every build, so this one reference makes the link deterministic on
+# any host. Revisit when the openssl crate ships OpenSSL-4 support.
+openssl = { version = "0.10", features = ["vendored"] }
 serde_json = { workspace = true }
 async-trait = { workspace = true }
 uuid = { workspace = true }

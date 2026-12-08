@@ -2878,6 +2878,7 @@ mod tests {
             insurance_fee: Decimal::ZERO,
             total: Decimal::new(300, 2),
             payment_method: "crypto".into(),
+            promotion: None,
         };
         let json = serde_json::to_value(&oc).expect("serialize");
         assert_eq!(json["discount"], "10.00");
@@ -3379,6 +3380,7 @@ mod snapshot_tests {
             insurance_fee: Decimal::ZERO,
             total: Decimal::new(3199, 2),
             payment_method: "crypto".into(),
+            promotion: None,
         };
         let json = serde_json::to_value(&response).unwrap();
         insta::assert_json_snapshot!("order_created", json, {
@@ -3395,6 +3397,7 @@ mod snapshot_tests {
             subtotal: Decimal::new(2999, 2),
             shipping: Decimal::ZERO,
             total: Decimal::new(2999, 2),
+            promotion: None,
         };
         let json = serde_json::to_value(&validation).unwrap();
         insta::assert_json_snapshot!("cart_validation", json);
