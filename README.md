@@ -171,6 +171,28 @@ One engine binary supports N brands via `BrandConfig` feature gates:
 - `crypto_payments`, `subscriptions`, `b2b_orders`: optional commerce modes
 - Each brand gets its own `brand.toml` with identity, feature gates, and shipping zones
 
+### Automatic Promotions (`resolve_active_promotion`)
+
+A layered, codeless promotion engine resolved from `brand.toml` at order
+time — no promo codes required for the base layers:
+
+| Layer | Priority | Shape |
+|-------|----------|-------|
+| Holiday calendar | Highest | Date-windowed campaigns (Black Friday, seasonal) with per-tier spend thresholds |
+| Standing ladder | Next | Progressive spend tiers (e.g. 10% at £150+, 15% at £300+), optional free-shipping waiver |
+| Legacy rule | Fallback | The original single sitewide rule |
+
+- The winning layer's tiers decide the discount, the shipping waiver, and
+  the credit-back percentage; higher layers override lower ones for their
+  window.
+- Typed promo codes **stack multiplicatively** on top (50% auto + 10%
+  code = 55% total, never 60% additive).
+- `POST /api/v1/orders/validate` returns the same resolution read-only
+  (`promotion: { discount, label, free_shipping }`) — carts quote exactly
+  what the engine will charge, with zero stock reservation.
+- Resolution is pure and deterministic: same config + subtotal + instant
+  → same result.
+
 ---
 
 ## Testing
