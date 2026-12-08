@@ -976,3 +976,96 @@ mod reservation_map_tests {
         assert_eq!(reservation_timeout_secs(&cfg, "niftipay"), None);
     }
 }
+
+// ── Promotion configuration preview (read-only ops view) ────────────
+
+#[derive(Debug, Deserialize)]
+pub struct PromotionPreviewQuery {
+    /// Basket subtotal to resolve against (default 0 = the entry rung).
+    pub subtotal: Option<rust_decimal::Decimal>,
+}
+
+/// What the live promotion config would do for a given basket right now:
+/// the winning layer, the discount, and the next rung. Ops answers
+/// "why did this order get 10%?" without reading brand.toml + redeploying.
+#[derive(Debug, Serialize)]
+pub struct PromotionPreview {
+    pub subtotal: rust_decimal::Decimal,
+    /// `Some("Standing")` / `Some("Holiday(black-friday)")` / ... when a layer wins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discount: Option<rust_decimal::Decimal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub credit_back_percent: u32,
+    pub free_shipping: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_tier: Option<PreviewTier>,
+    pub standing_enabled: bool,
+    /// The standing ladder's rungs, cheapest first.
+    pub ladder_tiers: Vec<PreviewTier>,
+    pub holidays_enabled: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreviewTier {
+    pub min_subtotal: rust_decimal::Decimal,
+    pub discount_percent: u32,
+    pub free_shipping: bool,
+    pub credit_back_percent: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn preview_tier(t: &ecom_core::brand_config::BlackFridayTier) -> PreviewTier {
+    PreviewTier {
+        min_subtotal: rust_decimal::Decimal::from(t.min_subtotal_pence) / rust_decimal::Decimal::from(100),
+        discount_percent: t.discount_percent,
+        free_shipping: t.free_shipping,
+        credit_back_percent: t.credit_back_percent,
+        label: t.label.clone(),
+    }
+}
+
+/// GET /api/v1/admin/promotions?subtotal=200.00
+pub async fn promotion_preview(
+    _auth: RequireAdminOrManager,
+    State(state): State<AppState>,
+    Query(q): Query<PromotionPreviewQuery>,
+) -> Json<ApiResponse<PromotionPreview>> {
+    use rust_decimal::Decimal;
+    let subtotal = q.subtotal.unwrap_or(Decimal::ZERO);
+    let now = chrono::Utc::now();
+    let cfg = state.brand_config();
+    let active = ecom_core::promotions::resolve_active_promotion(cfg, subtotal, now);
+    let standing = cfg.promotions.as_ref().and_then(|p| p.standing.as_ref());
+    let next = active
+        .as_ref()
+        .and_then(|r| r.next_tier.clone())
+        .or_else(|| ecom_core::promotions::ladder_next_tier(cfg, subtotal, now))
+        .map(|n| PreviewTier {
+            min_subtotal: Decimal::from(n.min_subtotal_pence) / Decimal::from(100),
+            discount_percent: n.discount_percent,
+            free_shipping: false,
+            credit_back_percent: 0,
+            label: n.label,
+        });
+    Json(ApiResponse::ok(PromotionPreview {
+        subtotal,
+        source: active.as_ref().map(|r| format!("{:?}", r.source)),
+        discount: active.as_ref().map(|r| r.discount),
+        label: active.as_ref().and_then(|r| r.tier_label.clone()),
+        credit_back_percent: active.as_ref().map_or(0, |r| r.credit_back_percent),
+        free_shipping: active.as_ref().map_or(false, |r| r.free_shipping),
+        next_tier: next,
+        standing_enabled: standing.map_or(false, |s| s.enabled),
+        ladder_tiers: standing
+            .map(|s| s.tiers.iter().map(preview_tier).collect())
+            .unwrap_or_default(),
+        holidays_enabled: cfg
+            .promotions
+            .as_ref()
+            .map_or(0, |p| p.holidays.iter().filter(|h| h.enabled).count()),
+    }))
+}
