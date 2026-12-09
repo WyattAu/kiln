@@ -30,6 +30,11 @@ pub struct ReservationTimeoutConfig {
     pub crypto_timeout_mins: i64,
     /// Timeout for Direct Debit payments (minutes) — DD takes 5 days to clear.
     pub dd_timeout_mins: i64,
+    /// Timeout for payment methods outside the known rail map (minutes) —
+    /// e.g. revolut, niftipay. 24h: conservative for any money-in-flight
+    /// rail, but finite: the 2026-12-09 audit found unmatched methods
+    /// holding stock for months (the never-auto-released gap).
+    pub default_timeout_mins: i64,
 }
 
 impl Default for ReservationTimeoutConfig {
@@ -40,6 +45,7 @@ impl Default for ReservationTimeoutConfig {
             bank_rail_timeout_mins: 24 * 60, // 24h — reconciler-aligned
             crypto_timeout_mins: 120,
             dd_timeout_mins: 6 * 24 * 60, // 6 days
+            default_timeout_mins: 24 * 60, // 24h for unmapped rails
         }
     }
 }
@@ -132,12 +138,18 @@ impl ReservationTimeoutWorker {
                   -- Direct Debit: 6-day timeout (charge takes 5 working days)
                   (o.payment_method = 'gocardless'
                    AND o.created_at < NOW() - make_interval(mins => $3::int))
+                  OR
+                  -- Any other method: finite default (never hold forever)
+                  (o.payment_method NOT IN ('stripe','gocardless_ibp','bacs_dd','paypal',
+                                            'fena','wallid','crypto','gocardless')
+                   AND o.created_at < NOW() - make_interval(mins => $5::int))
               )",
         )
         .bind(self.config.card_timeout_mins)
         .bind(self.config.bank_rail_timeout_mins)
         .bind(self.config.crypto_timeout_mins)
         .bind(self.config.dd_timeout_mins)
+        .bind(self.config.default_timeout_mins)
         .fetch_all(&self.pool)
         .await?;
 
