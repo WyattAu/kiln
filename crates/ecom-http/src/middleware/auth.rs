@@ -233,6 +233,36 @@ where
 #[derive(Debug, Clone)]
 pub struct RequireAdminOrManager(pub AuthUser);
 
+/// Header-shape dispatch for the staff guards: `Authorization: ApiKey ...`
+/// resolves the API-key principal (an `admin`-permission key maps to the
+/// Admin role), anything else the session/JWT path. The 2026-12-09 finding:
+/// admin routes rejected keys even with the admin permission because only
+/// the session extractor was wired.
+async fn resolve_staff_auth<S>(parts: &mut Parts, state: &S) -> Result<AuthUser, CoreError>
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+    Config: FromRef<S>,
+{
+    let is_api_key = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("ApiKey "));
+    if !is_api_key {
+        return AuthUser::from_request_parts(parts, state).await;
+    }
+    let key = ApiKeyAuth::from_request_parts(parts, state).await?;
+    let is_admin = key.permissions.iter().any(|p| p == "admin");
+    Ok(AuthUser {
+        user_id: key.user_id.map(|u| u.to_string()).unwrap_or_default(),
+        email: String::new(),
+        role: if is_admin { UserRole::Admin } else { UserRole::Customer },
+        vendor_id: None,
+        session_id: None,
+    })
+}
+
 impl<S> FromRequestParts<S> for RequireAdminOrManager
 where
     S: Send + Sync,
@@ -242,7 +272,7 @@ where
     type Rejection = CoreError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let auth = AuthUser::from_request_parts(parts, state).await?;
+        let auth = resolve_staff_auth(parts, state).await?;
         if !auth.role.is_admin_or_manager() {
             return Err(CoreError::Forbidden("Insufficient permissions".into()));
         }
@@ -262,7 +292,7 @@ where
     type Rejection = CoreError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let auth = AuthUser::from_request_parts(parts, state).await?;
+        let auth = resolve_staff_auth(parts, state).await?;
         if auth.role != UserRole::Admin {
             return Err(CoreError::Forbidden("Admin access required".into()));
         }
