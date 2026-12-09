@@ -864,4 +864,20 @@ mod next_tier_tests {
         assert_eq!(next.label.as_deref(), Some("Bronze"));
         assert_eq!(next.remaining_pence, 5000);
     }
+
+    #[test]
+    fn tier_boundaries_are_exact() {
+        // One penny under the rung: no promotion at all.
+        assert!(resolve_active_promotion(&config(), Decimal::new(14999, 2), now()).is_none());
+        // Exactly at the rung: Bronze wins with its full percentage.
+        let r = resolve_active_promotion(&config(), Decimal::new(15000, 2), now()).expect("Bronze at threshold");
+        assert_eq!(r.discount, Decimal::new(1500, 2));
+        assert_eq!(r.tier_label.as_deref(), Some("Bronze"));
+        // The boundary belongs to the higher rung.
+        let r = resolve_active_promotion(&config(), Decimal::new(30000, 2), now()).expect("Silver");
+        assert_eq!(r.discount, Decimal::new(4500, 2));
+        // Rounding: 10% of 155.55 = 15.555 -> 15.56 (midpoint away from zero).
+        let r = resolve_active_promotion(&config(), Decimal::new(15555, 2), now()).expect("Bronze");
+        assert_eq!(r.discount, Decimal::new(1556, 2));
+    }
 }
