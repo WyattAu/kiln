@@ -881,3 +881,121 @@ mod next_tier_tests {
         assert_eq!(r.discount, Decimal::new(1556, 2));
     }
 }
+
+#[cfg(test)]
+mod promotion_properties {
+    use super::*;
+    use crate::brand_config::{BlackFridayTier, BrandConfig, PromotionsConfig, StandingLadder};
+    use chrono::TimeZone;
+    use proptest::prelude::*;
+
+    fn tier(min: u64, pct: u32) -> BlackFridayTier {
+        BlackFridayTier {
+            min_subtotal_pence: min,
+            discount_percent: pct,
+            free_shipping: false,
+            credit_back_percent: 0,
+            label: Some(format!("T{min}")),
+        }
+    }
+
+    fn config_with(tiers: Vec<BlackFridayTier>) -> BrandConfig {
+        let mut c = BrandConfig::default();
+        let mut p = PromotionsConfig::default();
+        p.standing = Some(StandingLadder { enabled: true, label: Some("ladder".into()), tiers });
+        c.promotions = Some(p);
+        c
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc.with_ymd_and_hms(2027, 6, 15, 12, 0, 0).unwrap()
+    }
+
+    fn ladder(mins: &[u64], pcts: &[u32]) -> BrandConfig {
+        config_with(mins.iter().zip(pcts).map(|(m, p)| tier(*m, *p)).collect())
+    }
+
+    /// A well-formed ladder: rungs sorted by subtotal with non-decreasing
+    /// percentages - the shape brand.toml is documented to hold
+    /// ("bigger spend always lands on the better rung").
+    fn monotone_ladder(mins: &[u64], pcts: &[u32]) -> BrandConfig {
+        let mut rungs: Vec<(u64, u32)> = mins.iter().copied().zip(pcts.iter().copied()).collect();
+        rungs.sort_unstable();
+        let mut best = 0u32;
+        let tiers = rungs
+            .into_iter()
+            .map(|(m, p)| { best = best.max(p); tier(m, best) })
+            .collect();
+        config_with(tiers)
+    }
+
+    #[test]
+    fn the_cash_discount_can_fall_when_a_higher_rung_trades_it_for_shipping() {
+        // "Better rung" is not "bigger cash discount": a higher rung may
+        // trade percentage for free shipping (or credit-back), so the cash
+        // discount is NOT monotone in spend even on a well-formed ladder.
+        // This documents the semantics so the product question (is a
+        // 0%+free-shipping rung "better" than 20%?) is visible, not silent.
+        let mut shipping_rung = tier(27_500, 0);
+        shipping_rung.free_shipping = true;
+        let cfg = config_with(vec![tier(0, 20), shipping_rung]);
+        let low = resolve_active_promotion(&cfg, Decimal::new(100, 2), now()).unwrap();
+        let high = resolve_active_promotion(&cfg, Decimal::new(27_551, 2), now()).unwrap();
+        assert_eq!(low.discount, Decimal::new(20, 2), "£1.00 at 20%");
+        assert_eq!(high.discount, Decimal::ZERO, "the higher rung grants no cash");
+        assert!(high.free_shipping, "but it grants free shipping");
+    }
+
+    proptest! {
+        #[test]
+        fn discount_never_exceeds_subtotal(
+            mins in prop::collection::vec(0u64..100_000, 1..5),
+            pcts in prop::collection::vec(0u32..60, 1..5),
+            sub in 0i64..200_000i64,
+        ) {
+            let s = Decimal::new(sub, 2);
+            if let Some(r) = resolve_active_promotion(&ladder(&mins, &pcts), s, now()) {
+                prop_assert!(r.discount >= Decimal::ZERO);
+                prop_assert!(r.discount <= s);
+            }
+        }
+
+        #[test]
+        fn discount_is_monotone_in_spend(
+            mins in prop::collection::vec(0u64..100_000, 1..5),
+            pcts in prop::collection::vec(0u32..60, 1..5),
+            a in 0i64..200_000i64,
+            b in 0i64..200_000i64,
+        ) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let cfg = monotone_ladder(&mins, &pcts);
+            let d = |v: i64| resolve_active_promotion(&cfg, Decimal::new(v, 2), now()).map_or(Decimal::ZERO, |r| r.discount);
+            prop_assert!(d(lo) <= d(hi), "bigger spend must never discount less");
+        }
+
+        #[test]
+        fn resolution_is_deterministic(
+            mins in prop::collection::vec(0u64..100_000, 1..5),
+            pcts in prop::collection::vec(0u32..60, 1..5),
+            sub in 0i64..200_000i64,
+        ) {
+            let cfg = ladder(&mins, &pcts);
+            let s = Decimal::new(sub, 2);
+            prop_assert_eq!(resolve_active_promotion(&cfg, s, now()), resolve_active_promotion(&cfg, s, now()));
+        }
+
+        #[test]
+        fn stacking_stays_between_the_max_and_the_subtotal(
+            sub in 0i64..200_000i64,
+            auto in 0i64..100_000i64,
+            code in 0i64..100_000i64,
+        ) {
+            let s = Decimal::new(sub, 2);
+            let a = Decimal::new(auto, 2).min(s);
+            let c = Decimal::new(code, 2).min(s);
+            let combined = combine_auto_with_code(s, a, c);
+            prop_assert!(combined <= s, "never above the subtotal");
+            prop_assert!(combined >= a.max(c), "stacking never reduces the best single saving");
+        }
+    }
+}
