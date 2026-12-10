@@ -27,17 +27,17 @@ ecom-core = { path = "../ecom-core", version = "0.1.0" }
 schemars = { version = "1", features = ["uuid1"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+async-trait = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rmcp = { version = "=3.9.0", features = ["server", "transport-io"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rmcp = { version = "=3.9.0", features = ["server"] }
-async-trait = { workspace = true }
-uuid = { workspace = true }
-thiserror = { workspace = true }
-tracing = { workspace = true }
-tokio = { workspace = true }
 
 [features]
 # Exposes `FakeCatalog` so brand repos and integration suites can stand up a
