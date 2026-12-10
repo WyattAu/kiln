@@ -1,0 +1,38 @@
+[package]
+name = "ecom-engine-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ecom-core = { path = "../crates/ecom-core" }
+ecom-http = { path = "../crates/ecom-http" }
+toml = "0.8"
+serde_json = "1"
+rust_decimal = "1"
+chrono = "0.4"
+
+[[bin]]
+name = "brand_toml"
+path = "fuzz_targets/brand_toml.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "order_dto"
+path = "fuzz_targets/order_dto.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "promotion_resolver"
+path = "fuzz_targets/promotion_resolver.rs"
+test = false
+doc = false
+
+[profile.release]
+debug = 1
