@@ -851,6 +851,43 @@ mod next_tier_tests {
     }
 
     #[test]
+    fn the_holiday_layer_owns_the_next_tier_inside_its_window() {
+        use crate::brand_config::HolidayPromotion;
+        // A holiday window live at now() (2027-06-15) with its own rungs,
+        // sitting above a standing ladder with different rungs.
+        let mut c = config();
+        let holiday = HolidayPromotion {
+            id: "test-season".into(),
+            name: "Test season".into(),
+            enabled: true,
+            priority: 10,
+            recurrence: None,
+            starts_at: Some("2027-06-10T00:00:00Z".into()),
+            ends_at: Some("2027-06-20T23:59:59Z".into()),
+            window_days_before: 0,
+            duration_days: 0,
+            tiers: vec![rung(10000, 25, "Season-A"), rung(20000, 35, "Season-B")],
+        };
+        c.promotions.as_mut().unwrap().holidays.push(holiday);
+
+        let r = resolve_active_promotion(&c, Decimal::new(12000, 2), now()).expect("holiday wins");
+        assert_eq!(r.tier_label.as_deref(), Some("Season-A"), "the holiday layer, not the ladder");
+        let next = r.next_tier.expect("its next rung");
+        assert_eq!(next.label.as_deref(), Some("Season-B"));
+        assert_eq!(next.remaining_pence, 8000);
+
+        // Outside the window the ladder takes over with ITS rungs.
+        let outside = chrono::Utc.with_ymd_and_hms(2027, 7, 1, 12, 0, 0).unwrap();
+        let r2 = resolve_active_promotion(&c, Decimal::new(16000, 2), outside).expect("ladder");
+        assert_eq!(r2.tier_label.as_deref(), Some("Bronze"));
+        assert_eq!(
+            r2.next_tier.and_then(|n| n.label).as_deref(),
+            Some("Silver"),
+            "the ladder's own next rung"
+        );
+    }
+
+    #[test]
     fn top_rung_has_no_next() {
         let r = resolve_active_promotion(&config(), Decimal::new(70000, 2), now()).expect("Gold wins");
         assert!(r.next_tier.is_none());
