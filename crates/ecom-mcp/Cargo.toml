@@ -21,13 +21,18 @@ ecom-core = { path = "../ecom-core", version = "0.1.0" }
 # Official Anthropic MCP SDK. Exact-pinned: it releases weekly and the
 # 2.0.0 fix for CVE-2026-63128 (stateful Streamable HTTP) must not be
 # silently regressed by a semver-compatible range.
-rmcp = { version = "=3.9.0", features = ["server", "transport-io"] }
-# The JsonSchema derive expands to `schemars::` paths, so the crate itself
-# must be a direct dependency even though rmcp re-exports it. Kept at the
-# same 1.x major rmcp resolves (1.2.2) so no duplicate schema tree is built.
+# transport-io pulls tokio/process + tokio/signal (mio) - gated off wasm
+# for the Workers + Hyperdrive migration; the server is transport-agnostic
+# (rmcp's transport-worker serves wasm).
 schemars = { version = "1", features = ["uuid1"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rmcp = { version = "=3.9.0", features = ["server", "transport-io"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rmcp = { version = "=3.9.0", features = ["server"] }
 async-trait = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
