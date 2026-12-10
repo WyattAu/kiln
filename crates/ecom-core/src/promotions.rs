@@ -414,10 +414,12 @@ pub fn resolve_active_promotion(
 }
 
 /// The next standing-ladder rung for cart nudges, independent of whether a
-/// rung currently wins (the "spend £30 more for 10% off" case below the
-/// first rung). `None` while a holiday window is live (the holiday
-/// promotion's own `next_tier` owns that display), when the ladder is off,
-/// or at the top rung.
+/// rung currently wins.
+///
+/// Covers the "spend £30 more for 10% off" case below the first rung.
+/// `None` while a holiday window is live (the holiday promotion's own
+/// `next_tier` owns that display), when the ladder is off, or at the top
+/// rung.
 #[must_use]
 pub fn ladder_next_tier(
     config: &BrandConfig,
