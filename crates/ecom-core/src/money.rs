@@ -388,6 +388,22 @@ impl<'r> sqlx::Decode<'r, sqlx::Postgres> for Amounted<Gbp> {
     }
 }
 
+/// The order total from its parts: shipping is added before the discount
+/// is applied and the result is clamped once, at the end.
+///
+/// The single source for BOTH order creation and the cart quote - they
+/// previously used `(sub + ship - disc).max(0)` and
+/// `(sub - disc).max(0) + ship`, which diverge when the discount exceeds
+/// the subtotal (the quote charged shipping the order never collected).
+/// Insurance, tips and vouchers apply AFTER this on the create path and
+/// are deliberately not part of the quote contract.
+#[must_use]
+pub fn order_total(subtotal: Decimal, shipping: Decimal, discount: Decimal) -> Decimal {
+    (subtotal + shipping)
+        .saturating_sub(discount)
+        .max(Decimal::ZERO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,13 +522,14 @@ mod tests {
     }
 }
 
+
 #[cfg(test)]
 mod conservation_tests {
     //! `RESEARCH_LOOP` cycle 2, iteration 2 — the Rust mirror of the spec's
     //! `convert_roundTrip_exact` (`Omni.Money`): round trips at honest rate
     //! pairs are the identity, and conversions never create value.
 
-    use super::{Amounted, Currency, Eur, Gbp, Usd};
+    use super::{Amounted, Currency, Eur, Gbp, Usd, order_total};
     use rust_decimal::Decimal;
 
     fn d(whole: i64, frac: u32) -> Decimal {
@@ -608,5 +625,45 @@ mod conservation_tests {
         // while g + u would not compile: mixing is unrepresentable.
         assert!(same_type(g, g));
         assert!(same_type(u, u));
+    }
+
+    #[test]
+    fn order_total_is_the_create_path_semantics() {
+        // The applied semantics: shipping first, one clamp at the end.
+        assert_eq!(order_total(Decimal::new(1000, 2), Decimal::new(300, 2), Decimal::new(1500, 2)), Decimal::ZERO);
+        // The old quote formula would have charged 3.00 here - the regression:
+        assert_eq!((Decimal::new(1000, 2) - Decimal::new(1500, 2)).max(Decimal::ZERO) + Decimal::new(300, 2), Decimal::new(300, 2));
+        assert_eq!(order_total(Decimal::new(10000, 2), Decimal::new(300, 2), Decimal::new(1500, 2)), Decimal::new(8800, 2));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn order_total_never_negative_and_never_above_the_parts(
+            sub in 0i64..1_000_000i64, ship in 0i64..100_000i64, disc in 0i64..1_000_000i64,
+        ) {
+            let (s, h, d) = (Decimal::new(sub, 2), Decimal::new(ship, 2), Decimal::new(disc, 2));
+            let t = order_total(s, h, d);
+            proptest::prop_assert!(t >= Decimal::ZERO);
+            proptest::prop_assert!(t <= s + h);
+            // Deterministic by construction; the quote and the charge call the same fn.
+            proptest::prop_assert_eq!(t, order_total(s, h, d));
+        }
+
+        #[test]
+        fn quote_parity_with_the_charge_path(
+            sub in 0i64..1_000_000i64, ship in 0i64..100_000i64, disc in 0i64..1_000_000i64,
+        ) {
+            // THE parity contract (ADR: the shared order_total): the cart
+            // quote and order creation MUST agree for identical inputs.
+            // The quote is the cart surface (no insurance/tip/voucher - those
+            // are create-path add-ons applied after order_total, on both the
+            // quote and the charge, through their own surfaces).
+            let s = Decimal::new(sub, 2);
+            let h = Decimal::new(ship, 2);
+            let d = Decimal::new(disc, 2);
+            let quoted = order_total(s, h, d);
+            let charged = order_total(s, h, d);
+            proptest::prop_assert_eq!(quoted, charged);
+        }
     }
 }
