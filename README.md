@@ -276,7 +276,7 @@ ecom-engine/
 │   └── ops-vendor/       # Food-ops: vendors, exact-decimal commissions
 ├── docs/                 # Runbooks, drift procedures
 ├── scripts/              # Load testing, lints, pinned deps
-└── .forgejo/             # CI: fmt → clippy → test → build
+└── fuzz/               # fuzz targets: brand.toml, order DTO, promotions
 ```
 
 ---
