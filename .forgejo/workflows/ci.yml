@@ -74,7 +74,11 @@ jobs:
         run: rustup toolchain install nightly --component miri --profile minimal
       - name: Run Miri
         # -Zmiri-disable-isolation: the tests read the clock (chrono::Utc::now).
-        run: cargo +nightly miri test -p ecom-core --lib
+        # ecom-auth rides with core: both hold token/session primitives where
+        # an UB bug is a security event, not a correctness curiosity.
+        run: |
+          cargo +nightly miri test -p ecom-core --lib
+          MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p ecom-auth --lib
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
