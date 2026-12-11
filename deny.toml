@@ -1,0 +1,36 @@
+[advisories]
+# RUSTSEC-2026-0002: lru IterMut unsoundness via alloy 0.8 (crypto payment verification)
+# RUSTSEC-2026-0187: lopdf stack overflow via printpdf (invoice generation)
+# Both are transitive deps with no direct fix. We don't parse untrusted PDFs
+# (lopdf) and never call lru::IterMut directly.
+ignore = ["RUSTSEC-2026-0002", "RUSTSEC-2026-0187"]
+# Only flag unmaintained crates in our own workspace, not transitive deps
+unmaintained = "workspace"
+
+[licenses]
+# Proprietary engine — no copyleft allowed in dependencies
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "BSL-1.0",
+    "OpenSSL",
+    "Unlicense",
+    "AGPL-3.0-only",  # Our own crates
+    "MITNFA",         # hex_lit (bitcoin ecosystem)
+    "NCSA",           # libfuzzer-sys (QR code generation)
+    "CDLA-Permissive-2.0",  # webpki-roots
+]
+
+[bans]
+# Warn on duplicate versions (common with transitive deps)
+multiple-versions = "warn"
+# Allow wildcard workspace dependencies (version ranges like "0.8")
+wildcards = "allow"

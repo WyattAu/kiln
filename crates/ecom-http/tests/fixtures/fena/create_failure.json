@@ -1,0 +1,4 @@
+{
+  "error": "Invalid request",
+  "message": "Missing required field: amount"
+}

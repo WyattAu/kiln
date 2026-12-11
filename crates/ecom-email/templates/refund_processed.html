@@ -1,0 +1,24 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_refund_processed", lang=global.locale) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="refund_processed_intro", lang=global.locale, order_number=order_number) }}</strong></p>
+
+  <div class="amount-box">
+    <p class="amount">{{ amount }}</p>
+    {% if refund_method %}
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_method", lang=global.locale, refund_method=refund_method) }}</p>
+    {% endif %}
+    {% if transaction_reference %}
+    <p class="meta" style="margin: 4px 0 0;">{{ t(key="label_reference", lang=global.locale, transaction_reference=transaction_reference) }}</p>
+    {% endif %}
+  </div>
+
+  <p class="success">{{ t(key="refund_processed_funds_sent", lang=global.locale) }}</p>
+
+  {% if global.contact_email %}
+  <p class="meta">
+    {{ t(key="refund_processed_contact_us", lang=global.locale, email=global.contact_email) }}
+  </p>
+  {% endif %}
+{% endblock %}

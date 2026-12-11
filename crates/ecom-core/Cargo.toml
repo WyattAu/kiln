@@ -1,0 +1,44 @@
+[package]
+name = "ecom-core"
+description = "Domain types, enums, errors, pagination, money, and brand configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+typedids = { workspace = true }
+utoipa = { workspace = true, optional = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+
+# Vendored OpenSSL 3.x for the whole host build graph (feature unification):
+# the workstation rolled to OpenSSL 4.1.1 (2026-12-01) and 4.x dropped symbols
+# the openssl 0.10.x crate references (ERR_get_error_all, OSSL_PROVIDER_unload).
+# Target-conditional: openssl-sys is C and has no wasm32 story (the Workers +
+# Hyperdrive migration), so wasm builds never see it. Revisit when the
+# openssl crate ships OpenSSL-4 support.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+openssl = { version = "0.10", features = ["vendored"] }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+decimal-money = { workspace = true }
+axum = { workspace = true }
+sqlx = { workspace = true }
+tracing.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+# Integration tests share the runtime dep (no version movement — same
+# workspace pin); the vector mirror builds Decimal literals with it.
+rust_decimal = { workspace = true }
+
+[lints]
+workspace = true
+
+[features]
+# Derive utoipa::ToSchema on shared DTOs for code-first OpenAPI generation.
+utoipa = ["dep:utoipa"]

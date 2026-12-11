@@ -1,0 +1,34 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_order_shipped", lang=global.locale, order_number=order_number) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p><strong>{{ t(key="order_shipped_great_news", lang=global.locale, order_number=order_number) }}</strong></p>
+  <p class="meta">{{ t(key="label_estimated_delivery", lang=global.locale) }}: {{ t(key="estimated_delivery_standard", lang=global.locale) }}</p>
+
+  {% if tracking_number %}
+  <div class="tracking-box">
+    {% if carrier %}
+    <p style="margin: 0 0 4px; color: #6b7280; font-size: 14px;">{{ t(key="label_carrier", lang=global.locale, carrier=carrier) }}</p>
+    {% endif %}
+    <p class="tracking-number">{{ tracking_number }}</p>
+  </div>
+
+  {% if tracking_url %}
+  <p>
+    <a href="{{ tracking_url }}" class="btn">{{ t(key="button_track_package", lang=global.locale) }}</a>
+  </p>
+  {% endif %}
+
+  <p class="muted-note">
+    {{ t(key="order_shipped_tracking_note", lang=global.locale) }}
+  </p>
+  {% else %}
+  <p>
+    {{ t(key="order_shipped_tracking_follows", lang=global.locale) }}
+  </p>
+  {% endif %}
+
+  <p>
+    <a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
+  </p>
+{% endblock %}

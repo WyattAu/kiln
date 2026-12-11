@@ -1,0 +1,26 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_review_nudge", lang=global.locale, product=product_name) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="review_nudge_intro", lang=global.locale) }}</p>
+
+  <table style="width: 100%; margin: 16px 0; border-collapse: collapse;">
+    <tr>
+      <td style="padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafafa;">
+        <span style="font-weight: 600; color: #1a1a2e;">{{ product_name }} ({{ variant_name }})</span>
+      </td>
+    </tr>
+  </table>
+
+  <p>{{ t(key="review_nudge_ask", lang=global.locale) }}</p>
+
+  <p style="margin: 24px 0;">
+    <a href="{{ review_url }}" class="btn">{{ t(key="review_nudge_cta", lang=global.locale) }}</a>
+  </p>
+
+  <p class="muted-note">{{ t(key="review_nudge_note", lang=global.locale) }}</p>
+  <p class="muted-note">{{ global.payment_hint }}</p>
+  {% if unsubscribe_url %}
+  <p class="muted-note"><a href="{{ unsubscribe_url }}">{{ t(key="unsubscribe_link", lang=global.locale) }}</a></p>
+  {% endif %}
+{% endblock %}

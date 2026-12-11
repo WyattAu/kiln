@@ -1,0 +1,30 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_subscription_renewal_due", lang=global.locale, order_number=order_number) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="subscription_invoice_due", lang=global.locale) }} <span class="badge badge-warning">{{ t(key="badge_action_required", lang=global.locale) }}</span></p>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_subscription", lang=global.locale) }}</div>
+    <strong>{{ product_name }} ({{ variant_name }})</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_cycle", lang=global.locale) }}</div>
+    <strong>#{{ cycle_number }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_amount_due", lang=global.locale) }}</div>
+    <strong>{{ total }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_due_date", lang=global.locale) }}</div>
+    <strong>{{ due_date }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_order_number", lang=global.locale) }}</div>
+    <strong>{{ order_number }}</strong>
+  </div>
+  <p><a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_pay_now", lang=global.locale) }}</a></p>
+  <p class="muted-note">
+    {{ global.payment_hint }} {{ t(key="subscription_invoice_continue", lang=global.locale) }}
+  </p>
+{% endblock %}

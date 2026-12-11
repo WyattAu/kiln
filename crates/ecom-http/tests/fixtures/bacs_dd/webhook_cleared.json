@@ -1,0 +1,5 @@
+{
+  "provider_payment_id": "bacs_123",
+  "status": "cleared",
+  "failure_reason": null
+}

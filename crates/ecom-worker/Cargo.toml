@@ -1,0 +1,58 @@
+[package]
+name = "ecom-worker"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+ecom-core = { path = "../ecom-core" }
+ecom-db = { path = "../ecom-db" }
+ecom-email = { path = "../ecom-email" }
+# Estate kit adopted 2026-11-22 (dogfood cycle): worker-kit =0.3.2
+# replaces the hand-rolled sleep loop in the clickhouse sink (jitter,
+# drain cap, per-job status, fire_at_start). Exact-pinned per estate
+# discipline; the crates.io 3.0.x throttle-kit companion stays declined
+# separately (see docs/DOGFOODING_MAP.md).
+worker-kit = { version = "=0.3.2" }
+# Direct dep: the sink constructs its own supervisor's ShutdownGuard
+# (process-level graceful shutdown wiring stays with the binaries).
+shutdown-kit = { version = "=0.3.3" }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+tracing.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+sqlx = { workspace = true }
+flume.workspace = true
+async-trait = { workspace = true }
+ecom-fulfilment = { path = "../ecom-fulfilment" }
+ecom-realtime = { path = "../ecom-realtime" }
+ops-devices = { path = "../ops-devices", optional = true }
+ops-dispatch = { path = "../ops-dispatch", optional = true }
+deadpool-redis = { workspace = true }
+redis = { workspace = true }
+rust_decimal = { workspace = true }
+sha2 = { workspace = true }
+webhookkit = { workspace = true }
+hex.workspace = true
+printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }# lopdf ^0.31 (transitive): GHSA-6fj4-rcr3-r7rr HIGH (parse-path stack
+# overflow) is NOT reachable from this crate: we only WRITE invoices via
+# printpdf; no PDF parsing of untrusted input exists. Accepted risk;
+# revisit when printpdf releases on lopdf >= 0.42.
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
+
+[features]
+default = ["delivery", "marketplace"]
+# Delivery vertical: dispatch strategy, temp monitor (ops-devices +
+# ops-dispatch). Commerce-only deployments may turn this off.
+delivery = ["dep:ops-devices", "dep:ops-dispatch"]
+# Marketplace: reserved for vendor-surface worker items.
+marketplace = []

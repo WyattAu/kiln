@@ -1,0 +1,45 @@
+[package]
+name = "ecom-wallet"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tracing.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
+bitcoin = { workspace = true }
+bech32.workspace = true
+alloy = { workspace = true }
+bip39.workspace = true
+bip32.workspace = true
+secp256k1.workspace = true
+sha2.workspace = true
+sha3.workspace = true
+hmac.workspace = true
+hex.workspace = true
+bs58.workspace = true
+ed25519-dalek.workspace = true
+qrcode = { workspace = true }
+base64.workspace = true
+rand.workspace = true
+zeroize = { version = "1.8", features = ["zeroize_derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+serde-wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+[features]
+default = []
+wasm = []
+
+[lints]
+workspace = true

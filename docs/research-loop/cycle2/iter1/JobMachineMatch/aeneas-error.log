@@ -1,0 +1,235 @@
+[[92mInfo[39m ] Imported: /home/wyatt/.local/state/hax/money-trial/proofs/lean/llbc/money_trial.llbc
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 51:0-51:70
+[[93mWarn[39m ] Could not translate type decl 'money_trial::Amounted because of previous error
+Name pattern: 'money_trial::Amounted'
+Source: 'src/lib.rs', lines 51:0-51:70
+Compiler source: symbolic/SymbolicToPure.ml, line 146
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 144:4-146:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 125:4-130:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 135:4-140:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 116:4-121:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 183:4-185:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 212:4-214:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 175:4-177:5
+[[91mError[39m] There should be no bottoms in the value
+Source: 'src/jobmachine.rs', lines 40:4-51:5
+[[93mWarn[39m ] Could not translate the body of function 'money_trial::jobmachine::{money_trial::jobmachine::JobStatus}::as_str because of previous error
+Name pattern: 'money_trial::jobmachine::{money_trial::jobmachine::JobStatus}::as_str'
+Definition span: 'src/jobmachine.rs', lines 40:4-51:5
+Source: 'src/jobmachine.rs', lines 40:4-51:5
+Compiler source: interp/Interp.ml, line 617
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 240:4-242:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 190:4-193:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 162:4-164:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 205:4-207:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 198:4-200:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 150:4-152:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 246:4-252:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 156:4-158:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 176:37-176:65
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 79:4-81:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 104:4-106:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 218:4-220:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 100:4-100:60
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 65:4-67:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 224:4-226:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 168:4-170:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 85:4-87:5
+[[91mError[39m] Unreachable
+Source: 'src/lib.rs', lines 41:9-41:14
+[[91mError[39m] Unreachable
+Source: 'src/lib.rs', lines 33:9-33:14
+[[91mError[39m] Unreachable
+Source: 'src/lib.rs', lines 25:9-25:14
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 230:4-232:5
+[[91mError[39m] Arrow types are not supported yet
+Source: 'src/lib.rs', lines 91:4-95:5
+[[91mError[39m] There should be no bottoms in the value
+Source: 'src/jobmachine.rs', lines 64:4-81:5
+[[93mWarn[39m ] Could not translate the body of function 'money_trial::jobmachine::{money_trial::jobmachine::JobStatus}::predecessors because of previous error
+Name pattern: 'money_trial::jobmachine::{money_trial::jobmachine::JobStatus}::predecessors'
+Definition span: 'src/jobmachine.rs', lines 64:4-81:5
+Source: 'src/jobmachine.rs', lines 64:4-81:5
+Compiler source: interp/Interp.ml, line 617
+[[91mError[39m] Unreachable
+Source: 'src/jobmachine.rs', lines 14:9-14:14
+[[92mInfo[39m ] Aeneas__HaxProducer.produce, line 182:
+hax-specs: produced 0 FunctionSpec entries
+[[92mInfo[39m ] Generated the partial file (because of 33 errors, including 4 unique errors): /home/wyatt/.local/state/hax/money-trial/proofs/lean/MoneyTrial/Extraction/TypesExternal_Template.lean
+[[93mWarn[39m ] Mutually recursive trait declarations are not supported; the following group of mutually recursive traits is going to be extracted but their model will not type-check:
+'serde_core::ser::Serialize', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 234:0-234:19
+'serde_core::ser::Serializer', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 355:0-355:27
+'serde_core::ser::SerializeSeq', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1518:0-1518:22
+'serde_core::ser::SerializeTuple', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1624:0-1624:24
+'serde_core::ser::SerializeTupleStruct', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1675:0-1675:30
+'serde_core::ser::SerializeTupleVariant', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1739:0-1739:31
+'serde_core::ser::SerializeMap', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1811:0-1811:22
+'serde_core::ser::SerializeStruct', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1907:0-1907:25
+'serde_core::ser::SerializeStructVariant', source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229/src/ser/mod.rs', lines 1977:0-1977:32
+Compiler source: Translate.ml, line 1238
+[[92mInfo[39m ] Generated the partial file (because of 33 errors, including 4 unique errors): /home/wyatt/.local/state/hax/money-trial/proofs/lean/MoneyTrial/Extraction/Types.lean
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 65:4-67:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 65:4-67:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 79:4-81:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 79:4-81:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 85:4-87:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 91:4-95:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 100:4-100:60
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 104:4-106:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 116:4-121:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 116:4-121:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 116:4-121:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 125:4-130:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 125:4-130:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 125:4-130:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 135:4-140:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 135:4-140:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 144:4-146:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 144:4-146:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 150:4-152:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 156:4-158:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 162:4-164:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 168:4-170:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 176:37-176:65
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 175:4-177:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 175:4-177:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 183:4-185:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 190:4-193:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 198:4-200:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 198:4-200:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 198:4-200:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 205:4-207:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 205:4-207:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 205:4-207:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 212:4-214:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 212:4-214:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 218:4-220:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 224:4-226:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 230:4-232:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 240:4-242:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 246:4-252:5
+[[92mInfo[39m ] Generated the partial file (because of 73 errors, including 5 unique errors): /home/wyatt/.local/state/hax/money-trial/proofs/lean/MoneyTrial/Extraction/FunsExternal_Template.lean
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 57:4-59:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 57:4-59:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 56:0-60:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 62:0-62:41
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 64:0-68:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 64:0-68:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 70:0-70:39
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 73:4-75:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 73:4-75:5
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 72:0-76:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 72:0-76:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 78:0-82:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 84:0-88:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 90:0-96:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 176:37-176:65
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 196:0-201:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 196:0-201:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 196:0-201:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 203:0-208:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 203:0-208:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 203:0-208:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 210:0-215:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 210:0-215:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 217:0-221:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 223:0-227:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 229:0-233:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 239:0-243:1
+[[91mError[39m] Could not find: type name: money_trial::Amounted
+Source: 'src/lib.rs', lines 245:0-253:1
+[[92mInfo[39m ] Generated the partial file (because of 101 errors, including 5 unique errors): /home/wyatt/.local/state/hax/money-trial/proofs/lean/MoneyTrial/Extraction/Funs.lean
+[[92mInfo[39m ] Total execution time: 2.325819 seconds

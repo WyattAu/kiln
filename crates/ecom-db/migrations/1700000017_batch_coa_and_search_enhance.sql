@@ -1,0 +1,6 @@
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS coa_document_url TEXT;
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS coa_upload_date TIMESTAMPTZ;
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS supplier VARCHAR(255);
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS purchase_order VARCHAR(255);
+
+CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);

@@ -1,0 +1,20 @@
+# gitleaks allowlist — deterministic test fixtures only.
+# Everything below is fabricated test data (synthetic IDs / test HMAC
+# secrets); no real credential has ever been committed here. Extend
+# this file only with a justification comment per entry.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''tests/fixtures/stripe/create_intent_success\.json''']
+description = "Fabricated Stripe payment-intent fixture (documented example format, not a real secret)"
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''tests/payment_contracts\.rs''']
+description = "Test HMAC secret for webhook-signature unit tests (wallid_secret_123)"

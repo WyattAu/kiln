@@ -1,0 +1,130 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_payment_received", lang=global.locale, order_number=order_number) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="payment_received_we_received", lang=global.locale) }} <span class="badge badge-success">{{ t(key="badge_confirmed", lang=global.locale) }}</span></p>
+
+  <table class="meta-table" style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280; width: 40%;">{{ t(key="label_order_date", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ order_date }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_payment_method", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key=payment_method_key, lang=global.locale) }}</td>
+    </tr>
+    {% if payment_method_key == "method_crypto" and coin and amount %}
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_amount_paid", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key="crypto_paid_detail", lang=global.locale, amount=amount, coin=coin, confirmations=confirmations) }}</td>
+    </tr>
+    {% endif %}
+  </table>
+
+  {% if items %}
+  <table class="item-table">
+    <thead>
+      <tr>
+        <th>{{ t(key="label_product", lang=global.locale) }}</th>
+        <th>{{ t(key="label_qty", lang=global.locale) }}</th>
+        <th>{{ t(key="label_amount", lang=global.locale) }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td>
+          {% if item.image_url %}
+          <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; vertical-align: middle;">
+          {% endif %}
+          {{ item.product_name }} ({{ item.variant_name }})
+        </td>
+        <td>{{ item.quantity }}</td>
+        <td>{{ item.line_total }} {{ currency }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="2">{{ t(key="label_subtotal", lang=global.locale) }}</td>
+        <td>{{ subtotal }} {{ currency }}</td>
+      </tr>
+      {% if promo_code and promo_discount != "0.00" %}
+      <tr>
+        <td colspan="2" style="color: #166534;">
+          {{ t(key="label_promo_discount", lang=global.locale) }} ({{ promo_code }})
+        </td>
+        <td style="color: #166534;">-{{ promo_discount }} {{ currency }}</td>
+      </tr>
+      <tr>
+        <td colspan="2">{{ t(key="label_subtotal_after_promo", lang=global.locale) }}</td>
+        <td>{{ subtotal_after_promo }} {{ currency }}</td>
+      </tr>
+      {% endif %}
+      <tr>
+        <td colspan="2">{{ t(key="label_shipping", lang=global.locale) }}</td>
+        <td>{% if shipping == "0.00" %}{{ t(key="label_free", lang=global.locale) }}{% else %}{{ shipping }} {{ currency }}{% endif %}</td>
+      </tr>
+      <tr class="total-row">
+        <td colspan="2">{{ t(key="label_total", lang=global.locale) }}</td>
+        <td>{{ gbp_total }} {{ currency }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_order", lang=global.locale) }}</div>
+    <strong>{{ order_number }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_subtotal", lang=global.locale) }}</div>
+    <strong>{{ subtotal }} {{ currency }}</strong>
+  </div>
+  {% if promo_code and promo_discount != "0.00" %}
+  <div class="detail">
+    <div class="detail-label" style="color: #166534;">{{ t(key="label_promo_discount", lang=global.locale) }} ({{ promo_code }})</div>
+    <strong style="color: #166534;">-{{ promo_discount }} {{ currency }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_subtotal_after_promo", lang=global.locale) }}</div>
+    <strong>{{ subtotal_after_promo }} {{ currency }}</strong>
+  </div>
+  {% endif %}
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_shipping", lang=global.locale) }}</div>
+    <strong>{% if shipping == "0.00" %}{{ t(key="label_free", lang=global.locale) }}{% else %}{{ shipping }} {{ currency }}{% endif %}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_total", lang=global.locale) }}</div>
+    <strong>{{ gbp_total }} {{ currency }}</strong>
+  </div>
+  {% endif %}
+
+  {% if shipping_address %}
+  <table style="width: 100%; border-collapse: collapse; margin: 24px 0; background: #f9fafb; border-radius: 8px;">
+    <tr>
+      <td style="padding: 16px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_shipping_address", lang=global.locale) }}</p>
+        {# See `order_confirmation.html` for the explanation of why this
+           uses `white-space: pre-line` instead of `| linebreaksbr`. #}
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5; white-space: pre-line;">{{ shipping_address }}</p>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+
+  <p>{{ t(key="payment_received_processing", lang=global.locale) }}</p>
+  <p class="muted-note">
+    {{ t(key="next_steps_shipping", lang=global.locale) }}
+  </p>
+
+  <p>
+    <a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
+  </p>
+
+  {% if global.contact_email %}
+  <p class="muted-note">
+    {{ t(key="support_contact_line", lang=global.locale, email=global.contact_email, order_number=order_number) }}
+  </p>
+  {% endif %}
+{% endblock %}

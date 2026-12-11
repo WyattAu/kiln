@@ -1,0 +1,18 @@
+[package]
+name = "keel-schedules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Effective-dated duty schedule graph for the Keel landed-cost engine"
+
+[dependencies]
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

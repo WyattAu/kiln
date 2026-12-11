@@ -1,0 +1,21 @@
+-- Phase 0.1: add UnderReview to the OrderStatus enum.
+--
+-- Engine `OrderStatus` (crates/ecom-core/src/order_status.rs) already has a
+-- first-class `UnderReview` variant, and several code paths write it to the
+-- database:
+--   * `payment_pipeline::ensure_reservations` parks an order in
+--     `under_review` when a late bank-rail payment clears but the stock can
+--     no longer be re-reserved.
+--   * `confirm_wire_payment` accepts `under_review` as a current status.
+--   * The Fena/Wallid repositories query `status IN ('pending_payment',
+--     'under_review')`.
+-- The database `order_status` enum was never migrated to include the value,
+-- so those writes fail with `invalid input value for enum order_status:
+-- "under_review"` — every bank-rail reconciler cycle (once a minute) errors
+-- on any order parked under shortage. This fills the gap.
+--
+-- Requires Postgres ≥ 12 for transactional `ALTER TYPE ADD VALUE`.
+-- On Postgres < 12, this migration must be split into a separate
+-- transaction (the new value is not usable in the same transaction block).
+-- See https://www.postgresql.org/docs/15/sql-createtype.html
+ALTER TYPE public.order_status ADD VALUE IF NOT EXISTS 'under_review' AFTER 'processing';

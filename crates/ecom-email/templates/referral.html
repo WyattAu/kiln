@@ -1,0 +1,20 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="subject_referral", lang=global.locale, percent=discount_percent) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="referral_intro", lang=global.locale, first_name=first_name) }}</p>
+
+  <div style="margin: 24px 0; padding: 20px; background: #f0f0ff; border-radius: 12px; text-align: center;">
+    <p style="margin: 0 0 8px; color: #6b7280; font-size: 14px;">{{ t(key="referral_share", lang=global.locale) }}</p>
+    <p style="margin: 0; word-break: break-all; color: #1a1a2e; font-size: 14px;">{{ referral_url }}</p>
+    <p style="margin: 12px 0 0; color: #166534; font-weight: 600; font-size: 14px;">{{ t(key="referral_discount_line", lang=global.locale, percent=discount_percent) }}</p>
+  </div>
+
+  <p>
+    <a href="{{ referral_url }}" class="btn">{{ t(key="referral_cta", lang=global.locale) }}</a>
+  </p>
+
+  {% if unsubscribe_url %}
+  <p class="muted-note"><a href="{{ unsubscribe_url }}">{{ t(key="unsubscribe_link", lang=global.locale) }}</a></p>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+name = "ecom-core"
+version = "0.1.0"
+defaultTargets = ["EcomCore"]
+
+[[lean_lib]]
+name = "EcomCore"
+
+[[require]]
+name = "aeneas"
+git = "https://github.com/cryspen/aeneas"
+rev = "build-183e4f0"
+subDir = "backends/lean"
+
+[[require]]
+name = "hax"
+git = "https://github.com/cryspen/hax-lean"
+rev = "v0.3.30"

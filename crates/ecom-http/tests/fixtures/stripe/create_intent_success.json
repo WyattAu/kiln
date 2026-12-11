@@ -1,0 +1,7 @@
+{
+  "id": "pi_3PqGz2eZvKYlo2C0AbCdEfGh",
+  "client_secret": "pi_3PqGz2eZvKYlo2C0AbCdEfGh_secret_abc123",
+  "amount": 4999,
+  "currency": "gbp",
+  "status": "requires_payment_method"
+}

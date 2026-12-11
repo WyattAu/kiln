@@ -1,0 +1,145 @@
+[package]
+name = "ecom-http"
+description = "Axum HTTP server — routes, middleware, state for the e-commerce platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Architecture
+ecom-core = { path = "../ecom-core", features = ["utoipa"] }
+http-body-util = { workspace = true }
+ecom-auth = { path = "../ecom-auth" }
+url = { workspace = true }
+ecom-db = { path = "../ecom-db", features = ["utoipa"] }
+# Agent-facing catalog seam (MCP). Adapters live here; the crate itself is
+# engine-agnostic and knows nothing about Postgres.
+ecom-mcp = { path = "../ecom-mcp", version = "0.1.0" }
+ops-devices = { path = "../ops-devices", optional = true }
+ecom-wallet = { path = "../ecom-wallet" }
+ecom-email = { path = "../ecom-email" }
+ecom-fulfilment = { path = "../ecom-fulfilment" }
+ecom-notify = { path = "../ecom-notify" }
+ecom-realtime = { path = "../ecom-realtime", optional = true }
+ecom-worker = { path = "../ecom-worker" }
+ops-dispatch = { path = "../ops-dispatch", optional = true }
+ops-service = { path = "../ops-service", optional = true }
+ops-vendor = { path = "../ops-vendor", optional = true }
+
+# Web framework
+axum = { workspace = true }
+svix = "2"
+axum-extra = { workspace = true }
+prometheus = { workspace = true }
+breaker = { workspace = true }
+time = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tokio = { workspace = true }
+
+# Database
+sqlx = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Utilities
+validator = { workspace = true }
+thiserror.workspace = true
+anyhow.workspace = true
+uuid = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+jsonwebtoken = { workspace = true }
+argon2 = { workspace = true }
+totp-rs = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tera.workspace = true
+rand.workspace = true
+dotenvy.workspace = true
+async-stream = "0.3"
+tokio-stream = "0.1"
+futures = "0.3"
+dashmap.workspace = true
+ws-kit.workspace = true
+sha2.workspace = true
+keel-landed-cost = { path = "../keel-landed-cost" }
+keel-schedules = { path = "../keel-schedules" }
+keel-compliance = { path = "../keel-compliance" }
+bytes.workspace = true
+utoipa.workspace = true
+hex.workspace = true
+flume.workspace = true
+clap.workspace = true
+sentry = { workspace = true }
+constant_time_eq = "0.3"
+hmac.workspace = true
+base64.workspace = true
+image = { workspace = true }
+media-kit = { workspace = true }
+mime = { workspace = true }
+fetch-kit = { workspace = true }
+reqwest = { workspace = true }
+retry-backoff = { workspace = true }
+regex = "1"
+pulldown-cmark = { workspace = true }
+async-trait = "0.1"
+
+# Shared crates
+webhookkit = { workspace = true }
+healthkit = { workspace = true }
+blobkit = { workspace = true }
+geo-kit = { workspace = true }
+
+# OpenTelemetry distributed tracing
+opentelemetry = "0.27"
+opentelemetry_sdk = { version = "0.27", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.27", features = ["tonic"] }
+tracing-opentelemetry = "0.28"
+opentelemetry-semantic-conventions = "0.27"
+
+# Optional Redis
+fred = { version = "9", features = ["i-all"], optional = true }
+tikv-jemallocator = { workspace = true, optional = true }
+deadpool-redis = { workspace = true, optional = true }
+redis = { workspace = true, optional = true }
+web-push = "0.11.0"
+
+[features]
+default = ["delivery", "marketplace"]
+# Delivery vertical: courier runs, dispatch, riders, locker devices
+# (ops-devices + ops-dispatch). Commerce-only deployments may turn this
+# off — the routes and the ops-* dependencies compile out entirely.
+delivery = ["dep:ops-devices", "dep:ops-dispatch"]
+# Marketplace commission splits over ops-vendor (vendor orders only).
+marketplace = ["dep:ops-vendor"]
+# Trade-services vertical (quotes, jobs, resource scheduling) over
+# ops-service. NOT default-on: unlike `marketplace`, whose routes this
+# feature family demonstrably failed to gate (see TRADE_SERVICE_VERTICAL.md),
+# a new vertical mounts nothing unless a brand asks for it.
+service = ["dep:ops-service"]
+# jemalloc global allocator (brand binaries opt in). Measured wins for
+# long-running servers: lower RSS growth under churn, better tail
+# latency under concurrent allocation. NOT default: WASM and musl
+# targets don't support it, and the win is workload-dependent — brands
+# should A/B with scripts/bench-baseline.sh before adopting.
+jemalloc = ["dep:tikv-jemallocator"]
+redis-cache = ["fred"]
+redis-queue = ["deadpool-redis", "redis"]
+redis-rate-limit = ["deadpool-redis", "redis"]
+# Distributed idempotency reservations (multi-replica replay protection).
+redis-idempotency = ["deadpool-redis", "redis"]
+# WebSocket realtime fan-out (hub + /api/v1/realtime/ws).
+realtime = ["dep:ecom-realtime", "axum/ws"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+insta = { version = "1.39", features = ["json", "redactions"] }
+rust_decimal = { workspace = true }
+serde_urlencoded = "0.7"
+wiremock = "0.6"
+tower = { workspace = true, features = ["util"] }

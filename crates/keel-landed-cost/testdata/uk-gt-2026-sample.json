@@ -1,0 +1,8 @@
+[
+  {"hs_prefix": "9405", "effective_from": "2026-01-01", "rate_bp": 470, "label": "UK Global Tariff 2026 - Lamps"},
+  {"hs_prefix": "8517", "effective_from": "2026-01-01", "rate_bp": 0, "label": "UK GT - Phones 0%"},
+  {"hs_prefix": "6109", "origin": "CN", "effective_from": "2026-01-01", "rate_bp": 1200, "label": "UK GT - CN Knitwear 12%"},
+  {"hs_prefix": "8507", "effective_from": "2026-01-01", "rate_bp": 250, "label": "UK GT - Batteries"},
+  {"hs_prefix": "8507", "origin": "CN", "effective_from": "2026-07-23", "rate_bp": 1500, "label": "Section 301 CN Batteries +12.5%", "kind": "additive"},
+  {"hs_prefix": "9405.40", "effective_from": "2026-01-01", "rate_bp": 240, "label": "UK GT - Reading Lamps"}
+]

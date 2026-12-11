@@ -1,0 +1,477 @@
+//! Abandoned cart recovery worker.
+//!
+//! Finds orders stuck in `pending_payment` status for >24 hours, mints a
+//! per-order single-use recovery promo code (15% off, 14-day validity),
+//! and sends a reminder email showing the customer the code and the
+//! store-credit equivalent of the discount **in their own currency**.
+//!
+//! The recovery code is attached to the order (`orders.abandoned_cart_promo_code_id`)
+//! BEFORE the email is sent, and reused on retries — a crash between mint and
+//! send (or a failed send retried next cycle) never mints a second code.
+//! Redemption happens on the order page via `POST /orders/{token}/redeem-promo`;
+//! every payment provider reads `orders.total` at payment-creation time, so the
+//! discounted amount flows through every checkout path automatically.
+
+#![allow(clippy::too_many_lines)]
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use chrono::{Duration, Utc};
+use ecom_db::repositories::order_repo::{AbandonedCartCandidate, OrderRepo, OrderRow};
+use ecom_db::repositories::promo_repo::{
+    CreatePromoCode, PromoCodeRow, PromoRepo, recovery_credit_amount, validate_recovery_promo,
+};
+use ecom_email::money;
+use ecom_email::templates::{self, EmailGlobals, OrderItemData};
+use rust_decimal::Decimal;
+use sqlx::PgPool;
+use std::time::Duration as StdDuration;
+use tokio::time;
+
+use crate::email_queue::EmailSender;
+use crate::feature_check::is_cycle_enabled;
+use crate::promo_mint::{
+    MAX_PROMO_MINT_ATTEMPTS, format_discount_percent, is_unique_violation, recovery_promo_code,
+};
+
+/// Configuration for the abandoned cart worker.
+#[derive(Debug, Clone)]
+pub struct AbandonedCartConfig {
+    /// How often to check (seconds). Default: 3600 (1 hour).
+    pub interval_secs: u64,
+    /// Hours after which an unpaid order is considered abandoned. Default: 24.
+    pub abandonment_hours: i64,
+    /// Max reminders to send per run. Default: 50.
+    pub batch_size: i64,
+    /// HMAC secret used to sign the one-click unsubscribe link (`JWT_SECRET`).
+    /// Empty = omit the opt-out link from the email.
+    pub unsubscribe_secret: String,
+    /// Discount percent of the minted recovery promo. Default: 15.
+    pub discount_pct: Decimal,
+    /// Validity of the minted recovery promo, in days. Default: 14.
+    pub promo_valid_days: i64,
+}
+
+impl Default for AbandonedCartConfig {
+    fn default() -> Self {
+        Self {
+            interval_secs: 3600,
+            abandonment_hours: 24,
+            batch_size: 50,
+            unsubscribe_secret: String::new(),
+            discount_pct: Decimal::new(15, 0),
+            promo_valid_days: 14,
+        }
+    }
+}
+
+/// Whether an order is still recoverable right now: still `pending_payment`,
+/// no wire transfer reported (customer is waiting on manual confirmation),
+/// and no existing discount — either a real one (`discount_amount > 0`) or a
+/// free-shipping promo (which leaves `discount_amount` at 0 but occupies the
+/// order's single promo slot via the `promo_code` snapshot).
+#[must_use]
+fn is_still_recoverable(order: &OrderRow) -> bool {
+    order.status == "pending_payment"
+        && order.wire_payment_reported_at.is_none()
+        && order.discount_amount == Decimal::ZERO
+        && order.promo_code.is_none()
+}
+
+/// The abandoned cart recovery worker.
+#[derive(Clone)]
+pub struct AbandonedCartWorker {
+    pool: PgPool,
+    config: AbandonedCartConfig,
+    sender: Option<EmailSender>,
+    email_globals: Arc<EmailGlobals>,
+
+    worker_lock: Option<crate::worker_lock::WorkerLock>,
+}
+
+impl AbandonedCartWorker {
+    /// Create a new abandoned cart worker.
+    #[must_use]
+    pub const fn new(
+        pool: PgPool,
+        config: AbandonedCartConfig,
+        email_globals: Arc<EmailGlobals>,
+    ) -> Self {
+        Self {
+            pool,
+            config,
+            sender: None,
+            email_globals,
+            worker_lock: None,
+        }
+    }
+
+    /// Set the email sender.
+    #[must_use]
+    pub fn with_sender(mut self, sender: EmailSender) -> Self {
+        self.sender = Some(sender);
+        self
+    }
+
+    /// Attach a distributed lock so only one instance runs each cycle.
+    #[must_use]
+    pub fn with_worker_lock(mut self, lock: crate::worker_lock::WorkerLock) -> Self {
+        self.worker_lock = Some(lock);
+        self
+    }
+
+    /// Run the abandoned cart worker loop.
+    pub async fn run(&self) -> Result<()> {
+        let mut interval = time::interval(StdDuration::from_secs(self.config.interval_secs));
+
+        tracing::info!(
+            interval_secs = self.config.interval_secs,
+            abandonment_hours = self.config.abandonment_hours,
+            "Starting abandoned cart worker"
+        );
+
+        if self.config.unsubscribe_secret.is_empty() {
+            tracing::warn!(
+                "UNSUBSCRIBE_SECRET not configured — marketing emails will omit unsubscribe links (CAN-SPAM/GDPR risk)"
+            );
+        }
+
+        // Consume the immediate first tick: don't burst a full recovery pass
+        // at boot (avoids the restart -> heavy cycle -> OOM -> restart loop).
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            // The distributed lock is acquired inside `run_cycle` (not here)
+            // so the admin manual-trigger endpoint gets the same protection.
+            if let Err(e) = self.run_cycle().await {
+                tracing::error!(error = %e, "Abandoned cart worker cycle failed");
+            }
+        }
+    }
+
+    /// Mint (or reuse) the recovery promo for a candidate order.
+    ///
+    /// Idempotent: if the order already has a promo attached
+    /// (`abandoned_cart_promo_code_id`), that code is reused — a failed send
+    /// or a crash between mint and send must not mint a duplicate next cycle.
+    /// Returns `None` when the promo could not be created (code collisions
+    /// exhausted, DB error) — the order is skipped this cycle and retried.
+    async fn mint_or_reuse_recovery_promo(
+        &self,
+        candidate: &AbandonedCartCandidate,
+    ) -> Result<Option<PromoCodeRow>> {
+        let order_repo = OrderRepo::new(self.pool.clone());
+        let promo_repo = PromoRepo::new(self.pool.clone());
+
+        if let Some(id) = candidate.abandoned_cart_promo_code_id
+            && let Some(row) = promo_repo.find_by_id(id).await?
+        {
+            return Ok(Some(row));
+        }
+
+        let valid_until = Utc::now() + Duration::days(self.config.promo_valid_days);
+        for _ in 0..MAX_PROMO_MINT_ATTEMPTS {
+            let input = CreatePromoCode {
+                code: recovery_promo_code(),
+                // Human-readable label shown in the admin panel and on the
+                // order page: identifies whose abandoned cart this code was
+                // minted for (the order number is already on the order row).
+                description: Some(format!("{}'s abandoned cart", candidate.email)),
+                discount_type: "percentage".to_string(),
+                discount_value: self.config.discount_pct,
+                // No currency-ambiguous caps: `min_order_amount`/`max_discount_amount`
+                // are GBP-denominated on the promo row, so a 15% recovery code
+                // must be uncapped (15% is self-bounded) to price multi-currency
+                // orders correctly.
+                min_order_amount: Some(Decimal::ZERO),
+                max_discount_amount: None,
+                max_uses: Some(1),
+                max_uses_per_customer: Some(1),
+                valid_from: Some(Utc::now()),
+                valid_until: Some(valid_until),
+                is_active: true,
+                applicable_category: None,
+                target_sku: None,
+            };
+            match promo_repo.create(input).await {
+                Ok(row) => {
+                    // Attach to the order. If a concurrent cycle attached a
+                    // different promo first, use THAT one so the email always
+                    // shows the code that will actually redeem.
+                    if order_repo
+                        .attach_abandoned_promo(candidate.id, row.id)
+                        .await?
+                    {
+                        return Ok(Some(row));
+                    }
+                    if let Some(id) = order_repo.get_abandoned_promo_id(candidate.id).await?
+                        && let Some(existing) = promo_repo.find_by_id(id).await?
+                    {
+                        return Ok(Some(existing));
+                    }
+                    // Raced again — fall through to mint a fresh code.
+                }
+                Err(e) if is_unique_violation(&e) => {
+                    tracing::debug!(error = %e, "Recovery promo code collision, retrying");
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        tracing::error!(
+            order_id = %candidate.id,
+            attempts = MAX_PROMO_MINT_ATTEMPTS,
+            "Failed to mint abandoned-cart recovery promo"
+        );
+        Ok(None)
+    }
+
+    /// Execute one abandoned cart recovery cycle.
+    ///
+    /// The distributed lock lives here (not in [`Self::run`]) so every caller
+    /// — the scheduled loop AND the admin manual-trigger endpoint — gets the
+    /// same single-instance protection: a manual run while the hourly tick is
+    /// in flight is skipped instead of double-sending the same batch.
+    pub async fn run_cycle(&self) -> Result<u64> {
+        let locked = if let Some(ref lock) = self.worker_lock {
+            if !lock
+                .try_acquire("abandoned_cart", self.config.interval_secs * 2)
+                .await
+                .unwrap_or(false)
+            {
+                tracing::debug!("abandoned_cart: lock held by another instance, skipping");
+                return Ok(0);
+            }
+            true
+        } else {
+            false
+        };
+
+        let result = self.run_cycle_inner().await;
+        if locked && let Some(ref lock) = self.worker_lock {
+            lock.release("abandoned_cart").await;
+        }
+        result
+    }
+
+    /// The actual cycle body — runs under the distributed lock (see
+    /// [`Self::run_cycle`]).
+    async fn run_cycle_inner(&self) -> Result<u64> {
+        // Cheap pre-check first: dev / CI instances that never wired up the
+        // email sender must not hit the DB just to bail out.
+        let Some(ref sender) = self.sender else {
+            tracing::debug!("No email sender configured, skipping abandoned cart cycle");
+            return Ok(0);
+        };
+
+        // Feature gate: respect the admin-panel toggle on
+        // `feature_overrides.feature_key = 'abandoned_cart'`. Compiled
+        // default is `true` so a missing row is permissive.
+        if !is_cycle_enabled(&self.pool, "abandoned_cart", true).await? {
+            tracing::info!("Abandoned cart emails disabled via feature flag, skipping cycle");
+            return Ok(0);
+        }
+
+        let cutoff = Utc::now() - Duration::hours(self.config.abandonment_hours);
+
+        let order_repo = OrderRepo::new(self.pool.clone());
+
+        // Find orders in pending_payment that are older than the cutoff
+        // and haven't had a reminder sent yet (structured rows — items are
+        // already decoded, no string parsing).
+        let orders = order_repo
+            .find_abandoned_carts(cutoff, self.config.batch_size)
+            .await?;
+
+        let mut count = 0u64;
+        for candidate in &orders {
+            // Re-check status: the order may have been paid, discounted, or
+            // wire-reported between the candidate query and this point.
+            let Some(current) = order_repo.find_by_id(candidate.id).await? else {
+                continue;
+            };
+            if !is_still_recoverable(&current) {
+                continue;
+            }
+
+            // Mint (or reuse) the single-use recovery promo.
+            let Some(promo) = self.mint_or_reuse_recovery_promo(candidate).await? else {
+                continue;
+            };
+
+            // Store-credit amount: computed by the SAME validate_promo the
+            // redeem route uses, so the email amount ≡ applied amount by
+            // construction (no drift through caps/rounding).
+            let validation =
+                validate_recovery_promo(&promo, candidate.subtotal, candidate.shipping_cost);
+            if !validation.valid {
+                tracing::warn!(
+                    order_id = %candidate.id,
+                    error = ?validation.error,
+                    "Minted recovery promo failed validation; skipping order"
+                );
+                continue;
+            }
+            let discount = validation.discount_amount.round_dp(2);
+            let credit = recovery_credit_amount(discount, candidate.fx_rate_locked);
+            let credit_amount =
+                money::format_money(credit, &candidate.display_currency, &candidate.locale);
+            let expiry_date = promo
+                .valid_until
+                .map(|d| d.format("%d %b %Y").to_string())
+                .unwrap_or_default();
+            let discount_percent = format_discount_percent(self.config.discount_pct);
+
+            // Every amount is rendered ONLY in the customer's display
+            // currency (GBP × `fx_rate_locked`), formatted per their locale
+            // to match the storefront byte-for-byte.
+            let rate = candidate.fx_rate_locked;
+            let items: Vec<OrderItemData> = candidate
+                .items
+                .0
+                .iter()
+                .map(|item| OrderItemData {
+                    product_name: item.product_name.clone(),
+                    variant_name: item.variant_name.clone(),
+                    price: money::format_money(
+                        item.price * rate,
+                        &candidate.display_currency,
+                        &candidate.locale,
+                    ),
+                    quantity: item.quantity,
+                    line_total: money::format_money(
+                        item.line_total * rate,
+                        &candidate.display_currency,
+                        &candidate.locale,
+                    ),
+                    image_url: item.image_url.clone(),
+                    allergens: Vec::new(),
+                    extras: Vec::new(),
+                    notes: None,
+                })
+                .collect();
+
+            let unsubscribe_url = ecom_email::unsubscribe::marketing_unsubscribe_url(
+                &candidate.email,
+                &self.config.unsubscribe_secret,
+                &self.email_globals.base_url,
+            );
+            let data = templates::AbandonedCartData {
+                first_name: candidate.first_name.clone(),
+                order_number: candidate.order_number.clone(),
+                total: money::format_money(
+                    candidate.total * rate,
+                    &candidate.display_currency,
+                    &candidate.locale,
+                ),
+                credit_amount,
+                promo_code: promo.code.clone(),
+                discount_percent,
+                promo_expiry: expiry_date,
+                items,
+                unsubscribe_url,
+            };
+
+            // Per-customer locale: the order row stores the locale that
+            // was set at order creation. We build per-email globals so the
+            // `t()` function and subject line use the customer's language
+            // rather than the brand default.
+            let customer_globals = self.email_globals.with_locale(candidate.locale.clone());
+
+            match templates::render(
+                templates::template_names::ABANDONED_CART,
+                &data,
+                &customer_globals,
+            ) {
+                Ok(html) => {
+                    // Re-check before send: the customer may have paid, wire-
+                    // reported, or redeemed between the mint and now. Cheap
+                    // PK lookup; only runs for orders about to be emailed.
+                    let Some(current) = order_repo.find_by_id(candidate.id).await? else {
+                        continue;
+                    };
+                    if !is_still_recoverable(&current) {
+                        tracing::debug!(
+                            order_id = %candidate.id,
+                            "Order changed after promo mint; skipping reminder"
+                        );
+                        continue;
+                    }
+
+                    let subject = ecom_email::i18n::subject(
+                        &customer_globals.locale,
+                        "subject_abandoned_cart",
+                        &[("amount", &data.credit_amount)],
+                    );
+                    // send_for_order threads order_id + the real template name
+                    // into email_log (previously generic transactional/NULL).
+                    match sender
+                        .send_for_order(
+                            candidate.id,
+                            &candidate.email,
+                            &subject,
+                            &html,
+                            templates::template_names::ABANDONED_CART,
+                        )
+                        .await
+                    {
+                        Ok(()) => {
+                            // Mark as sent. On send failure we deliberately do
+                            // NOT mark — the next cycle reuses the same promo
+                            // and retries the email. A mark failure must be
+                            // logged loudly: silently swallowing it would
+                            // re-send the reminder next cycle (same promo,
+                            // but duplicate nagging).
+                            if let Err(e) =
+                                order_repo.mark_abandoned_reminder_sent(candidate.id).await
+                            {
+                                tracing::error!(
+                                    order_id = %candidate.id,
+                                    error = %e,
+                                    "Failed to mark abandoned-cart reminder sent; next cycle will retry"
+                                );
+                            }
+
+                            tracing::info!(
+                                order_id = %candidate.id,
+                                order_number = %candidate.order_number,
+                                email = %candidate.email,
+                                promo_code = %promo.code,
+                                "Abandoned cart reminder sent"
+                            );
+                            count += 1;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Failed to send abandoned cart email");
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to render abandoned cart template");
+                }
+            }
+        }
+
+        if count > 0 {
+            tracing::info!(sent = count, "Abandoned cart cycle complete");
+        }
+
+        Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abandoned_cart_config_default() {
+        let config = AbandonedCartConfig::default();
+        assert_eq!(config.interval_secs, 3600);
+        assert_eq!(config.abandonment_hours, 24);
+        assert_eq!(config.batch_size, 50);
+        assert_eq!(config.unsubscribe_secret, "");
+        assert_eq!(config.discount_pct, Decimal::new(15, 0));
+        assert_eq!(config.promo_valid_days, 14);
+    }
+}

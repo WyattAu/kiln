@@ -1,0 +1,19 @@
+[package]
+description = "Fulfilment strategy seam: shipment, dispatch, machine, locker, collection"
+name = "ecom-fulfilment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "status": "pending",
+    "isFullyPaid": false,
+    "paidAmount": "0.00",
+    "leftToPayAmount": "6.00",
+    "completedAt": null
+  }
+}

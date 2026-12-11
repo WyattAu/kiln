@@ -1,0 +1,279 @@
+[workspace]
+resolver = "2"
+exclude = ["fuzz"]
+members = [
+    "crates/ecom-core",
+    "crates/ecom-auth",
+    "crates/ecom-db",
+    "crates/ecom-http",
+    "crates/ecom-mcp",
+    "crates/ecom-wallet",
+    "crates/ecom-email",
+    "crates/ecom-fulfilment",
+    "crates/ecom-identity",
+    "crates/ecom-notify",
+    "crates/ecom-realtime",
+    "crates/ecom-import",
+    "crates/ecom-docs-site",
+    "crates/keel-schedules",
+    "crates/keel-compliance",
+    "crates/keel-pools",
+    "crates/keel-landed-cost",
+    "crates/ops-devices",
+    "crates/ops-dispatch",
+    "crates/ops-service",
+    "crates/ops-vendor",
+    "crates/ecom-worker",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+# Web framework
+# Memory allocator (5-15% reduction for long-running servers)
+tikv-jemallocator = "0.6"
+# Error type derivation
+thiserror = "2"
+# Fast non-crypto hashing
+ahash = "0.8"
+axum = { version = "0.8", features = ["macros", "ws", "multipart"] }
+axum-extra = { version = "0.10", features = ["typed-header", "cookie", "cookie-private"] }
+prometheus = { version = "0.14", features = ["process"] }
+tower = { version = "0.5", features = ["full"] }
+tower-http = { version = "0.6", features = [
+    "cors", "trace", "compression-gzip", "compression-br",
+    "timeout", "request-id", "set-header", "limit",
+    "normalize-path", "catch-panic", "metrics",
+] }
+hyper = { version = "1.6", features = ["full"] }
+http = "1.3"
+bytes = "1"
+utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono", "decimal"] }
+http-body-util = "0.1"
+# Pin time to 0.3.49 permanently — cookie 0.18.1 (via axum-extra) breaks
+# with time 0.3.50+. Remove this pin when cookie/axum-extra is updated.
+time = { version = "=0.3.49", features = ["serde", "formatting", "parsing", "macros"] }
+
+# Async runtime
+tokio = { version = "1.44", features = ["full"] }
+
+# Database
+sqlx = { version = "0.8", features = [
+    "runtime-tokio", "tls-rustls", "postgres", "uuid",
+    "chrono", "rust_decimal", "migrate", "macros",
+] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Validation
+validator = { version = "0.20", features = ["derive"] }
+
+# Error handling
+async-trait = "0.1"
+anyhow = "1.0"
+
+# IDs
+uuid = { version = "1.16", features = ["v4", "v7", "serde"] }
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Money -- ALWAYS use this, never f64
+rust_decimal = { version = "1.37", features = ["serde", "serde-str"] }
+
+# Auth
+jsonwebtoken = "9.3"
+argon2 = { version = "0.5", features = ["std"] }
+totp-rs = { version = "5.7", features = ["gen_secret", "otpauth"] }
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+constant_time_eq = "0.3"
+zeroize = "1"
+
+# Email templates
+tera = "1.20"
+
+# HTTP client (for Resend API)
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+regex = "1"
+
+# Crypto
+bitcoin = { version = "0.32", features = ["serde", "rand-std"] }
+bech32 = "0.11"
+alloy = { version = "0.8", features = [
+    "sol-types", "contract", "providers", "signers",
+    "signer-local", "network", "transport-http",
+] }
+bip39 = "2.1"
+bip32 = "0.5"
+secp256k1 = { version = "0.29", features = ["rand-std", "global-context"] }
+sha2 = "0.10"
+# OSINT recon (admin domain lookup): DNS via DoH (Cloudflare JSON API)
+# through reqwest — no native DNS stack dependency.
+
+ring = "0.17"
+sha3 = "0.10"
+qrcode = { version = "0.14", features = ["svg"] }
+hmac = "0.12"
+base64 = "0.22"
+aes-gcm = "0.10"
+hex = "0.4"
+
+# Base58 encoding (Tron/Solana addresses)
+bs58 = "0.5"
+
+# Ed25519 (Solana key derivation)
+ed25519-dalek = { version = "2.1", features = ["rand_core", "zeroize"] }
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = [
+    "env-filter", "json", "registry", "fmt",
+] }
+sentry = { version = "0.37", features = ["tracing", "panic"] }
+sentry-tracing = "0.37"
+metrics = "0.24"
+metrics-exporter-prometheus = "0.16"
+axum-prometheus = "0.8"
+
+# Security
+rustls = { version = "0.23", features = ["ring"] }
+tokio-rustls = "0.26"
+rustls-pemfile = "2.2"
+
+# Testing
+insta = { version = "1.42", features = ["json", "redactions"] }
+proptest = "1.6"
+wiremock = "0.6"
+fake = { version = "4.3", features = ["derive", "uuid", "chrono", "decimal"] }
+
+# WASM
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"
+console_error_panic_hook = "0.1"
+gloo = "0.11"
+
+# Image processing
+image = { version = "0.25", features = ["webp", "jpeg", "png"] }
+mime = "0.3"
+
+# Misc
+rand = "0.9"
+url = "2"
+dotenvy = "0.15"
+pulldown-cmark = "0.9"
+
+# Concurrent data structures
+dashmap = "6"
+ws-kit = { git = "https://github.com/WyattAu/ws-kit.git", features = ["axum"] }
+
+# Channels
+flume = "0.11"
+
+# Redis job queue
+deadpool-redis = "0.18"
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+
+# CLI / Config
+clap = { version = "4", features = ["derive", "env"] }
+
+# Shared estate crates — vendored snapshots dissolved 2026-10: all seven are
+# published on crates.io and consumed as exact-pinned registry deps (no ^ drift).
+# Features verified against each published crate's manifest:
+#   healthkit 1.3.1  "axum"     ✓ (also default)
+#   webhookkit 2.2.4 none       ✓ (default = std + hmac-sha256; 2.2.4
+#   fixes the hmac 0.13 constant-time compare; 2.2.3 does not compile
+#   against the digest 0.11 hybrid-array types)
+#   loop-retry 0.1.1 none       ✓ (optional "tracing" not needed)
+#   decimal-money 1.1.1 none    ✓ (default = serde_impl)
+#   media-kit 0.2.1  "webp-lossy" ✓ (defaults gained exif+parallel vs snapshot)
+#   blobkit 0.4.2    "s3"       ✓ (default = std + memory)
+#   geo-kit 1.1.1    "regex"    ✓
+webhookkit = { version = "=2.2.4" }
+healthkit = { version = "=1.3.1", features = ["axum"] }
+retry-backoff = { version = "=0.1.1", package = "loop-retry" }
+decimal-money = { version = "=1.1.1" }
+media-kit = { version = "=0.2.1", features = ["webp-lossy"] }
+# Default features = std + memory: LocalStore for on-disk uploads, MemoryStore
+# for tests. "s3" enables the real aws-sdk-s3-backed S3Store for prod object
+# storage.
+blobkit = { version = "=0.4.2", features = ["s3"] }
+geo-kit = { version = "=1.1.1", features = ["regex"] }
+
+# Estate kit adopted 2026-11 (dogfood cycle): breaker =2.0.2 replaces the
+# in-tree circuit_breaker.rs state machine. Consecutive-streak contract
+# preserved via failure_rate_threshold(0.0); BackoffStrategy::Fixed is the
+# 1.x wait_duration behavior. Default features (std only): metrics/tower/
+# timeout stay off.
+breaker = { version = "=2.0.2" }
+
+# Estate crate adopted 2026-11-24 (dogfood cycle): fetch-kit =0.2.3
+# (retry + breaker-ready client) replaces the hand-rolled reqwest
+# clients in the OSINT recon routes; ecom-import adopted it the same
+# week. Exact-pinned per estate discipline.
+fetch-kit = { version = "=0.2.3" }
+
+# Estate crate adopted 2026-11 (dogfood cycle): typedids =0.1.0 (derive
+# crate 0.1.2 carries the #[id(new = false, as_uuid = false)] suppression
+
+# ── 2026-11-21 dogfood audit: evaluated, kept hand-rolled ──────────
+# Each entry states the estate alternative and the revisit condition.
+#
+# rate_limit.rs (auth/admin/public tiers): throttle-kit 3.0.0 declined —
+#   its SlidingWindowBackend/InMemoryBackend carried the same bare-DashMap
+#   clone-per-request no-op we fixed here (Arc'd 2026-11-21, live-verified
+#   401x10 -> 429), and its sliding window lacks the 100k-entry bound +
+#   sweep ours has (unbounded keys on a public API). Upstream fix
+#   committed to WyattAu/ratelimit 8e37bf2 (3.0.1 prep). REVISIT at
+#   >=3.0.1 published: port the contract (per-IP+path keys, XFF walk,
+#   admin tier, health bypass, entry bound) into tests, then swap.
+#
+# is_scraper_bot (UA classification): no estate crate covers it —
+#   bot-kit's `snake` crate is a game AI, not a UA classifier. Keep.
+#   REVISIT if bot-kit grows a UA-classification crate.
+#
+# audit module (admin Audit Log page): tamper-audit 0.2.3 (SHA-256
+#   chain, tamper-evident) is the estate alternative and the stronger
+#   artifact — deferred: migrating audit data on a platform about to
+#   hold money wants a dual-write cutover, not a pre-launch swap.
+#   REVISIT post-first-production-deploy.
+# knobs) unifies the two ID macros on one estate mechanism.
+typedids = { version = "=0.1.0" }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+multiple_crate_versions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+cargo_common_metadata = "allow"
+# TODO (Phase 1): Enable these once ~25 unwrap() instances are replaced.
+# unwrap_used = "deny"
+# indexing_slicing = "deny"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[profile.dev.package."*"]
+opt-level = 2

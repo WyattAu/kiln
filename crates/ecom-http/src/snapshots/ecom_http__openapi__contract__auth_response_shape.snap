@@ -1,0 +1,22 @@
+---
+source: crates/ecom-http/src/openapi.rs
+expression: res
+---
+{
+  "user": {
+    "id": "0197b7d2-0000-7000-8000-000000000001",
+    "email": "customer@example.com",
+    "role": "customer",
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "mfa_enabled": false
+  },
+  "access_token": "ACCESS",
+  "refresh_token": "REFRESH",
+  "csrf_token": "CSRF",
+  "mfa_required": {
+    "pending_token": "PENDING",
+    "enrollment_required": false,
+    "passkey_deadline_days": null
+  }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "keel-compliance"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Compliance gate: per-HS-code cert matrix that blocks PO creation (K4)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+pretty_assertions = "1"
+
+[lints]
+workspace = true

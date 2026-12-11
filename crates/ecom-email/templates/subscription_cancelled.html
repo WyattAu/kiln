@@ -1,0 +1,20 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_subscription_cancelled", lang=global.locale) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="subscription_cancelled_message", lang=global.locale) }} <span class="badge badge-danger">{{ t(key="badge_cancelled", lang=global.locale) }}</span></p>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_subscription", lang=global.locale) }}</div>
+    <strong>{{ product_name }} ({{ variant_name }})</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_quantity", lang=global.locale) }}</div>
+    <strong>{{ quantity }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_price_per_cycle", lang=global.locale) }}</div>
+    <strong>{{ price }}</strong>
+  </div>
+  <p>{{ t(key="subscription_cancelled_no_further", lang=global.locale) }}</p>
+  <p><a href="{{ global.storefront_base_url }}/products" class="btn">{{ t(key="button_browse_products", lang=global.locale) }}</a></p>
+{% endblock %}

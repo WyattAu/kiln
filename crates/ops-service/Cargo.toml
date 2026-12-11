@@ -1,0 +1,24 @@
+[package]
+name = "ops-service"
+description = "Trade-services vertical: quotes, jobs, resource scheduling, deposit/balance billing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+ecom-core = { path = "../ecom-core" }
+rust_decimal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+ecom-db = { path = "../ecom-db" }
+tokio = { workspace = true }

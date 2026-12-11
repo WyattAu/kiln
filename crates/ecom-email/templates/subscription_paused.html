@@ -1,0 +1,26 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_subscription_paused", lang=global.locale) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="subscription_paused_message", lang=global.locale) }} <span class="badge badge-info">{{ t(key="badge_paused", lang=global.locale) }}</span></p>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_subscription", lang=global.locale) }}</div>
+    <strong>{{ product_name }} ({{ variant_name }})</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_quantity", lang=global.locale) }}</div>
+    <strong>{{ quantity }}</strong>
+  </div>
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_price_per_cycle", lang=global.locale) }}</div>
+    <strong>{{ price }}</strong>
+  </div>
+  {% if resume_date %}
+  <div class="detail">
+    <div class="detail-label">{{ t(key="label_auto_resume_date", lang=global.locale) }}</div>
+    <strong>{{ resume_date }}</strong>
+  </div>
+  {% endif %}
+  <p>{{ t(key="subscription_paused_no_further", lang=global.locale) }}</p>
+  <p><a href="{{ global.storefront_base_url }}/account" class="btn">{{ t(key="button_manage_subscription", lang=global.locale) }}</a></p>
+{% endblock %}

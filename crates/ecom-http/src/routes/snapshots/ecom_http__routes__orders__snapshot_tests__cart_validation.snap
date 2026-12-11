@@ -1,0 +1,11 @@
+---
+source: crates/ecom-http/src/routes/orders.rs
+expression: json
+---
+{
+  "items": [],
+  "shipping": "0",
+  "subtotal": "29.99",
+  "total": "29.99",
+  "valid": true
+}

@@ -1,0 +1,8 @@
+[tarpaulin]
+# Run with: cargo tarpaulin --workspace --out Html --output-dir coverage/
+workspace = true
+exclude-files = ["target/*", "tests/*", "examples/*"]
+timeout = "120"
+fail-under = 0  # Don't fail CI on coverage; informational only
+covered-lines = true
+covered-expressions = true

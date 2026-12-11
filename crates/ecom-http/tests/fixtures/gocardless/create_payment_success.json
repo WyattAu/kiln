@@ -1,0 +1,10 @@
+{
+  "payments": {
+    "id": "PM12345678",
+    "status": "created",
+    "charge_date": "2026-08-25",
+    "amount": 4999,
+    "currency": "GBP",
+    "reference": "KP-20260818-0001"
+  }
+}

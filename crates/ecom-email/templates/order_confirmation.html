@@ -1,0 +1,158 @@
+{% extends "base" %}
+{% block preheader %}{{ global.brand_name }} — {{ t(key="preheader_order_confirmed", lang=global.locale, order_number=order_number) }}{% endblock %}
+{% block content %}
+  <p>{{ t(key="greeting", lang=global.locale, first_name=first_name) }}</p>
+  <p>{{ t(key="order_confirmation_thanks", lang=global.locale) }}</p>
+
+  <p class="order-number">{{ t(key="order_confirmation_order_label", lang=global.locale, order_number=order_number) }}</p>
+
+  <table class="meta-table" style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280; width: 40%;">{{ t(key="label_order_date", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ order_date }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_payment_method", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key=payment_method_key, lang=global.locale) }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 4px 0; color: #6b7280;">{{ t(key="label_estimated_delivery", lang=global.locale) }}</td>
+      <td style="padding: 4px 0; color: #1a1a2e; font-weight: 500;">{{ t(key="estimated_delivery_standard", lang=global.locale) }}</td>
+    </tr>
+  </table>
+
+  {% if item_count == 1 %}
+    <p>{{ t(key="order_confirmation_you_ordered_singular", lang=global.locale, count=item_count) }}</p>
+  {% else %}
+    <p>{{ t(key="order_confirmation_you_ordered_plural", lang=global.locale, count=item_count) }}</p>
+  {% endif %}
+
+  <table class="item-table">
+    <thead>
+      <tr>
+        <th>{{ t(key="label_product", lang=global.locale) }}</th>
+        <th>{{ t(key="label_qty", lang=global.locale) }}</th>
+        <th>{{ t(key="label_price", lang=global.locale) }}</th>
+        <th>{{ t(key="label_amount", lang=global.locale) }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td>
+          {% if item.image_url %}
+          <img src="{{ item.image_url }}" alt="{{ item.product_name }}" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; vertical-align: middle;">
+          {% endif %}
+          {{ item.product_name }} ({{ item.variant_name }})
+          {% if item.allergens %}
+          <div style="font-size: 11px; color: #6b5d52; margin-top: 2px;">Allergens: {{ item.allergens | join(sep=", ") }}</div>
+          {% endif %}
+          {% if item.extras %}
+          <div style="font-size: 11px; color: #6b5d52; margin-top: 2px;">Extras: {{ item.extras | join(sep=", ") }}</div>
+          {% endif %}
+          {% if item.notes %}
+          <div style="font-size: 11px; color: #6b5d52; margin-top: 2px; font-style: italic;">Note: {{ item.notes }}</div>
+          {% endif %}
+        </td>
+        <td>{{ item.quantity }}</td>
+        <td>{{ item.price }} {{ currency }}</td>
+        <td>{{ item.line_total }} {{ currency }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3">{{ t(key="label_subtotal", lang=global.locale) }}</td>
+        <td>{{ subtotal }} {{ currency }}</td>
+      </tr>
+      {% if discount %}
+      <tr>
+        <td colspan="3" style="color: #166534;">{{ t(key="label_promo_discount", lang=global.locale) }}</td>
+        <td style="color: #166534;">-{{ discount }} {{ currency }}</td>
+      </tr>
+      {% endif %}
+      <tr>
+        <td colspan="3">{{ t(key="label_shipping", lang=global.locale) }}</td>
+        <td>{% if shipping == "0.00" %}{{ t(key="label_free", lang=global.locale) }}{% else %}{{ shipping }} {{ currency }}{% endif %}</td>
+      </tr>
+      {% if insurance_selected %}
+      <tr>
+        <td colspan="3">{{ t(key="label_shipping_insurance", lang=global.locale) }}</td>
+        <td>{{ insurance_fee }} {{ currency }}</td>
+      </tr>
+      {% endif %}
+      <tr class="total-row">
+        <td colspan="3">{{ t(key="label_total", lang=global.locale) }}</td>
+        <td>{{ total }} {{ currency }}{% if display_total_hint %} (≈ {{ display_total_hint }}){% endif %}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <p>
+    <a href="{{ global.storefront_base_url }}/order/{{ order_token }}" class="btn">{{ t(key="button_view_order", lang=global.locale) }}</a>
+  </p>
+
+  {% if wire_payment_url is defined and wire_payment_url %}
+  <p>
+    <a href="{{ wire_payment_url }}" class="btn">{{ t(key="button_complete_bank_transfer", lang=global.locale) }}</a>
+  </p>
+  {% endif %}
+
+  {% if shipping_address %}
+  <table style="width: 100%; border-collapse: collapse; margin: 24px 0; background: #f9fafb; border-radius: 8px;">
+    <tr>
+      <td style="padding: 16px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">{{ t(key="label_shipping_address", lang=global.locale) }}</p>
+        {# `format_shipping_address` joins with `\n`. `white-space: pre-line`
+           collapses runs of spaces but preserves newline breaks, so address
+           lines render as separate lines. We deliberately do NOT use
+           `| linebreaksbr` here — Tera's autoescape (enabled in
+           `build_tera()`) would render the resulting `<br>` as the literal
+           text `&lt;br&gt;`. CSS-only rendering avoids that pitfall and
+           keeps user-controlled address bytes auto-escaped (XSS-safe).
+           Mirrors `invoice.html`'s `seller_address` / `buyer_address`. #}
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5; white-space: pre-line;">{{ shipping_address }}</p>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+
+  {% if notes is defined and notes %}
+  <table style="width: 100%; border-collapse: collapse; margin: 0 0 24px 0; background: #f9fafb; border-radius: 8px;">
+    <tr>
+      <td style="padding: 16px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Order Notes</p>
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5; white-space: pre-line;">{{ notes }}</p>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+
+  {% if gift_wrap %}
+  <table style="width: 100%; border-collapse: collapse; margin: 0 0 24px 0; background: #fdf6ec; border-radius: 8px;">
+    <tr>
+      <td style="padding: 16px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; color: #9a7b4f; text-transform: uppercase; letter-spacing: 0.5px;">🎁 Gift wrapping</p>
+        <p style="margin: 0; color: #1a1a2e; line-height: 1.5;">{% if gift_message %}{{ gift_message }}{% else %}This order will arrive gift-wrapped.{% endif %}</p>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+
+  <p class="muted-note">
+    {{ t(key="order_confirmation_payment_intro", lang=global.locale) }}
+  </p>
+
+  {% if global.contact_email %}
+  <p class="muted-note">
+    {{ t(key="support_contact_line", lang=global.locale, email=global.contact_email, order_number=order_number) }}
+  </p>
+  {% endif %}
+
+  {% if global.verifier_links %}
+  <p class="muted-note">
+    {{ t(key="order_confirmation_verifier_note", lang=global.locale) }}
+    {% for link in global.verifier_links %}<a href="{{ link.href | safe }}" style="color: {{ global.accent_color }}; font-weight: 500;">{{ link.label | safe }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+{% endblock %}
