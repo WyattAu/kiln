@@ -21,7 +21,6 @@ chrono = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 ecom-db = { path = "../ecom-db" }
-sqlx = { workspace = true }
 tokio = { workspace = true }
 uuid.workspace = true
 anyhow.workspace = true
@@ -34,3 +33,8 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+# wasm profile: sqlx's runtime-tokio + tls-rustls are host-only (mio rejects
+# wasm32-unknown-unknown). Wasm builds use the runtime-agnostic core.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls"] }

@@ -25,7 +25,6 @@ serde_json.workspace = true
 anyhow.workspace = true
 uuid.workspace = true
 chrono.workspace = true
-sqlx = { workspace = true }
 flume.workspace = true
 async-trait = { workspace = true }
 ecom-fulfilment = { path = "../ecom-fulfilment" }
@@ -56,3 +55,8 @@ default = ["delivery", "marketplace"]
 delivery = ["dep:ops-devices", "dep:ops-dispatch"]
 # Marketplace: reserved for vendor-surface worker items.
 marketplace = []
+
+# wasm profile: sqlx's runtime-tokio + tls-rustls are host-only (mio rejects
+# wasm32-unknown-unknown). Wasm builds use the runtime-agnostic core.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls"] }

@@ -38,7 +38,6 @@ tower-http = { workspace = true }
 tokio = { workspace = true }
 
 # Database
-sqlx = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
@@ -143,3 +142,8 @@ rust_decimal = { workspace = true }
 serde_urlencoded = "0.7"
 wiremock = "0.6"
 tower = { workspace = true, features = ["util"] }
+
+# wasm profile: sqlx's runtime-tokio + tls-rustls are host-only (mio rejects
+# wasm32-unknown-unknown). Wasm builds use the runtime-agnostic core.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls"] }

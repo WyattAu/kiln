@@ -42,3 +42,4 @@ workspace = true
 [features]
 # Derive utoipa::ToSchema on shared DTOs for code-first OpenAPI generation.
 utoipa = ["dep:utoipa"]
+

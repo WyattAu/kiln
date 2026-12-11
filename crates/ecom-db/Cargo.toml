@@ -8,7 +8,6 @@ edition.workspace = true
 utoipa = { workspace = true, optional = true }
 ecom-core = { path = "../ecom-core" }
 ecom-auth = { path = "../ecom-auth" }
-sqlx = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
@@ -34,3 +33,8 @@ utoipa = ["dep:utoipa"]
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+# wasm profile: sqlx's runtime-tokio + tls-rustls are host-only (mio rejects
+# wasm32-unknown-unknown). Wasm builds use the runtime-agnostic core.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls"] }
