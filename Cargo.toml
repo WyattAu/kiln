@@ -62,10 +62,18 @@ time = { version = "=0.3.49", features = ["serde", "formatting", "parsing", "mac
 tokio = { version = "1.44", features = ["full"] }
 
 # Database
-sqlx = { version = "0.8", features = [
-    "runtime-tokio", "tls-rustls", "postgres", "uuid",
-    "chrono", "rust_decimal", "migrate", "macros",
+# The wasm profile: sqlx without runtime-tokio/tls-rustls (mio rejects
+# wasm32-unknown-unknown). Host builds keep the full feature set; wasm
+# builds use the runtime-agnostic core (the Workers + Hyperdrive lane
+# supplies the socket). See docs/architecture/engine-wasm-profile-workorder.md.
+sqlx = { version = "0.8", default-features = false, features = [
+    "postgres", "uuid", "chrono", "rust_decimal", "macros",
 ] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.sqlx]
+version = "0.8"
+default-features = false
+features = ["runtime-tokio", "tls-rustls"]
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
