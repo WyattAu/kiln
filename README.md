@@ -99,7 +99,7 @@ cd my-restaurant
 
 ```bash
 # Clone the engine
-git clone https://forgejo.wyattau.com/Kiln/ecom-engine.git
+git clone https://github.com/WyattAu/kiln.git
 cd ecom-engine
 
 # Run locally

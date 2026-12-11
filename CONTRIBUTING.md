@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Kiln! This document describes how
 
 ```bash
 # Clone the repo
-git clone https://forgejo.wyattau.com/Kiln/ecom-engine.git
+git clone https://github.com/WyattAu/kiln.git
 cd ecom-engine
 
 # Run tests (must pass before any PR)
