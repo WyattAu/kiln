@@ -147,6 +147,7 @@ tokio-rustls = "0.26"
 rustls-pemfile = "2.2"
 
 # Testing
+criterion = "0.8"
 insta = { version = "1.42", features = ["json", "redactions"] }
 proptest = "1.6"
 wiremock = "0.6"

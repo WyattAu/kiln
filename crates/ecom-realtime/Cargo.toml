@@ -27,3 +27,8 @@ redis = ["dep:deadpool-redis", "dep:redis"]
 
 [dev-dependencies]
 uuid = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "hub"
+harness = false
