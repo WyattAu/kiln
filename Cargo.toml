@@ -272,6 +272,13 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# iai-callgrind (MS-5) locates its instrumentation toggles through the
+# binary's symbols: a stripped bench binary makes callgrind report 0
+# instructions, i.e. a gate that silently passes. Keep symbols in the
+# bench profile only; release artifacts stay stripped.
+[profile.bench]
+strip = false
+
 [profile.dev]
 opt-level = 0
 debug = true

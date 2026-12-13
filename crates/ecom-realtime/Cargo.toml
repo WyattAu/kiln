@@ -28,7 +28,13 @@ redis = ["dep:deadpool-redis", "dep:redis"]
 [dev-dependencies]
 uuid = { workspace = true }
 criterion = { workspace = true }
+iai-callgrind = "0.16"
 
 [[bench]]
 name = "hub"
+harness = false
+
+# MS-5 instruction-count gate for the publish fan-out hot path.
+[[bench]]
+name = "iai"
 harness = false
