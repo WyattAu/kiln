@@ -131,7 +131,7 @@ pub async fn validate_cart(
             cfg.shipping_cost_for_country("GB")
         }
     };
-    let total = (subtotal - discount).max(Decimal::ZERO) + shipping;
+    let total = ecom_core::money::order_total(subtotal, shipping, discount);
 
     let next_tier = auto
         .as_ref()
@@ -733,9 +733,7 @@ async fn create_order_uncached(
         .as_ref()
         .map_or(Decimal::ZERO, |p| p.discount_amount)
         + auto_discount;
-    let total = (subtotal + shipping)
-        .saturating_sub(discount_amount)
-        .max(Decimal::ZERO);
+    let total = ecom_core::money::order_total(subtotal, shipping, discount_amount);
 
     // ── Phase 4b: Shipping insurance (optional, opt-in) ────────────
     // Fee always comes from brand config, never from the client.
